@@ -15,7 +15,7 @@ main() {
   SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
   VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || true)"
   [[ -n "$VERSION" ]] || { echo "BLOCKED: VERSION file is missing or empty."; exit 2; }
-  NAME="LC三合一_v${VERSION}"
+  NAME="LC-SanHeYi_v${VERSION}"
   OUTPUT="$PROJECT_DIR/build/${NAME}.dylib"
   # 切换器模块分成两个文件存放（Web 上传单文件体积受限），这里拼回一个编译单元。
   # 拼接是纯文本还原，等价于原来的 LCSwitcherKit.m。
@@ -46,7 +46,7 @@ main() {
   python3 scripts/verify_macho.py "$OUTPUT"
   shasum -a 256 "$OUTPUT"
   cp "$OUTPUT" "dist/${NAME}.dylib"
-  ln -sfn "${NAME}.dylib" dist/LC三合一.dylib
+  ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   if [ -d assets/KanameRana_Default ]; then python3 scripts/pack_default_theme.py assets/KanameRana_Default dist/KanameRana_Default.lctheme; fi
   set +x
   echo "BUILD VERIFIED -> dist/${NAME}.dylib"
