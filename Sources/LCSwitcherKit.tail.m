@@ -239,7 +239,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
     if (section == 1) return @"抽屉网格布局";
     if (section == 2) return @"单开模式";
     if (section == 3) return @"多任务屏蔽";
-    return @"版本与更新";
+    return @"版本";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -255,7 +255,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
     if (section == 3) {
         return @"屏蔽的应用不会出现在多任务抽屉；从 LiveContainer 主列表启动会强制单任务，若当前有多任务窗口会先确认关闭。";
     }
-    return @"自动检查更新每 6 小时执行一次；更新会下载并替换当前插件，完全退出 LiveContainer 后重新打开生效。";
+    return nil;
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -417,14 +417,6 @@ static void LCReleaseModalHostWindowIfUnused(void);
         cell.accessoryView = manageButton;
     } else {
         cell.textLabel.text = [NSString stringWithFormat:@"当前版本 v%@", LCSwitcherVersionString];
-        UIButton *checkButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [checkButton setTitle:@"检查更新" forState:UIControlStateNormal];
-        checkButton.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
-        [checkButton addTarget:self action:@selector(handleCheckUpdateTapped) forControlEvents:UIControlEventTouchUpInside];
-        [checkButton sizeToFit];
-        cell.accessoryView = checkButton;
-        _checkUpdateCell = cell;
-        _checkUpdateButton = checkButton;
     }
 
     return cell;
