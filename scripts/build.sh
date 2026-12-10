@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds one dylib WITHOUT the icon grid: switcher (LC*), updater (LCUpdater*/LCS*),
-# plus LCNoGridCompat.m providing the symbols the grid module used to export.
+# LCNoGridCompat.m providing the symbols the grid module used to export, and the
+# LCAnimeTheme module (LCAT*, from 123huaiyy/LCAnimeTheme v1.4.1, MIT).
 # Prefixes do not overlap, so no symbols collide.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
@@ -22,17 +23,20 @@ main() {
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
+    -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
     -dynamiclib -fobjc-arc -fblocks -O2 -g -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
     -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \
     -framework ImageIO -framework AVKit -framework AVFoundation \
+    -framework CoreText -framework CoreMedia -framework CoreMotion \
+    -framework WebKit -framework GameController \
     -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater \
     -install_name "@rpath/${NAME}.dylib" \
     -Wl,-undefined,error \
     Sources/LCNoGridCompat.m build/LCSwitcherKit.joined.m \
-    Sources/Updater/*.m -o "$OUTPUT"
+    Sources/Updater/*.m Sources/LCAT*.m -o "$OUTPUT"
   codesign --force --sign "${LCSTRENGTHEN_SIGN_IDENTITY:--}" --timestamp=none "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"
@@ -43,6 +47,7 @@ main() {
   shasum -a 256 "$OUTPUT"
   cp "$OUTPUT" "dist/${NAME}.dylib"
   ln -sfn "${NAME}.dylib" dist/LCStrengthen-NoGrid.dylib
+  if [ -d assets/KanameRana_Default ]; then python3 scripts/pack_default_theme.py assets/KanameRana_Default dist/KanameRana_Default.lctheme; fi
   set +x
   echo "BUILD VERIFIED -> dist/${NAME}.dylib"
 }

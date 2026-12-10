@@ -2,7 +2,7 @@
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，并带应用更新与软件源管理。
 
-基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，只保留多任务切换器与更新模块。
+基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留多任务切换器与更新模块，并合并了 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
@@ -23,6 +23,7 @@ LiveContainer 里有两件事一直别扭：
 | --- | --- | --- |
 | **切换器模块**（`LC*`，来自 LCSwitcher 1.4.11） | 贴边微珠、切换抽屉、缩放/画中画/全屏、多任务侧边栏接管 | LC 宿主多任务模式 |
 | **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater 1.5.20） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
+| **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1） | 二次元液态玻璃主题启动器、九套内置主题、看板娘、背景音乐、`.lctheme` 主题包 | LC 宿主主进程 |
 
 ---
 
@@ -68,7 +69,18 @@ LiveContainer 里有两件事一直别扭：
 
 源页网格（把 LC 的「源」页换成 3/4 列网格）默认关闭，可在该管理器的设置里打开；它与 LC 共用同一份源缓存，15 分钟 TTL，不会重复拉取。
 
-### 三、更新说明
+### 三、桌面网格布局主题（来自 LCAnimeTheme）
+
+融合了 LCAnimeTheme 二次元液态玻璃美化模块，把「我的应用」页换成主题启动器：
+
+- **桌面网格布局**：iOS 桌面式网格，2–6 列、图标大小、间距、圆角、边框与发光可调，长按拖动排序；另有原版列表、游戏卡片、横向封面、大型海报、极简图标共六种布局可切换
+- **九套内置二次元主题**一键切换，默认要乐奈·抹茶主题；支持自定义背景、看板娘、背景音乐与 `.lctheme` 主题包导入
+- **每款应用独立外观**：自定义名称、图标、封面、主题色与简介，不修改原 IPA 与存档
+- iOS 26/27 原生液态玻璃，低版本自动回退毛玻璃材质
+
+详细说明见 `docs/LCAnimeTheme/`。
+
+### 四、更新说明
 
 本版**不走原版 LCStrengthen 更新通道**，避免更新把已去掉的图标网格装回来；检查更新时只会提示手动更新。到本仓库 Actions 页下载新 artifact，或手动触发工作流生成 Release。
 
@@ -76,7 +88,7 @@ LiveContainer 里有两件事一直别扭：
 
 ## 从旧插件迁移（重要）
 
-同时安装原版 LCStrengthen / LCSwitcher 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
+同时安装原版 LCStrengthen / LCSwitcher / LCAnimeTheme 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
 
 1.7.9 起有保护：检测到旧插件时，本版会停用全部功能并弹窗提示，弹窗里有「清理旧插件」按钮，可直接删掉旧 dylib（不动其它文件），删完到 Tweaks 点签名、完全退出重开即可。
 
@@ -126,7 +138,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 与原版的区别
 
-原版由图标网格、切换器、更新三个模块合并而成；本版只去掉图标网格模块（LCGridLayout，`Sources/LCGridKit.m` 不再编译），切换器与更新模块保持原样。「我的应用」页保持 LiveContainer 原生列表。
+原版由图标网格、切换器、更新三个模块合并而成；本版去掉图标网格模块（LCGridLayout，`Sources/LCGridKit.m` 不再编译），切换器与更新模块保持原样，并融合 LCAnimeTheme 桌面网格布局主题模块（`Sources/LCAT*.m`）。
 
 网格模块原先提供的冲突检测、版本号、检查更新三个接口，由 `Sources/LCNoGridCompat.m` 补齐：冲突检测保留，自更新改为手动提示，避免原版更新把网格装回来。
 

@@ -52,3 +52,13 @@ LCStrengthen 是下面三个项目的合并衍生作品。合并后的整体按 
 Foundation  UIKit  QuartzCore  CoreGraphics  PhotosUI  LocalAuthentication
 CoreHaptics  ImageIO  AVKit  AVFoundation  UniformTypeIdentifiers  libz
 ```
+
+## 美化模块 — LCAnimeTheme
+
+- 作品：LCAnimeTheme — LiveContainer 二次元液态玻璃美化模块
+- 作者：123huaiyy（<https://github.com/123huaiyy>）
+- 仓库：<https://github.com/123huaiyy/LCAnimeTheme>
+- 许可：MIT License（见 LICENSE-LCAnimeTheme）
+- 本仓库采用的版本：1.4.1
+
+对应源码：`Sources/LCAT*.h`、`Sources/LCAT*.m`，主题资源在 `assets/`，文档在 `docs/LCAnimeTheme/`。类名保留 `LCAT*` 前缀，未改名。
