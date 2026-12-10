@@ -75,7 +75,7 @@ void LCStrengthenCheckForUpdate(void) {
 
         UIAlertController *alert =
             [UIAlertController alertControllerWithTitle:@"无网格版"
-                                                message:@"这是去掉图标网格（LCGridLayout）的修改版，不走原版更新通道（更新会把网格装回来）。新版请到本修改版的 GitHub Releases 手动下载。"
+                                                message:@"更新源：boshao1996/LC-SanHeYi。有新版时在设置里点「检查 LC三合一 更新」即可下载。"
                                          preferredStyle:UIAlertControllerStyleAlert];
         [alert addAction:[UIAlertAction actionWithTitle:@"好"
                                                   style:UIAlertActionStyleDefault

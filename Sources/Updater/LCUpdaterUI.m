@@ -4011,7 +4011,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     name.font = LCScaledFont(17, UIFontWeightSemibold);
     name.textColor = [UIColor labelColor];
     name.adjustsFontForContentSizeCategory = YES;
-    name.text = @"LCStrengthen";
+    name.text = @"LC三合一";
     UILabel *version = [[UILabel alloc] init];
     version.translatesAutoresizingMaskIntoConstraints = NO;
     version.font = LCScaledMono(13, UIFontWeightMedium);
@@ -4023,7 +4023,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     state.font = LCScaledFont(13, UIFontWeightRegular);
     state.adjustsFontForContentSizeCategory = YES;
     state.numberOfLines = 1;
-    state.text = LCLocalized(@"更新由 LCStrengthen 统一检查");
+    state.text = LCLocalized(@"更新由 LC三合一 统一检查");
     state.textColor = [UIColor secondaryLabelColor];
     UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[name, version, state]];
     text.axis = UILayoutConstraintAxisVertical;
@@ -4321,7 +4321,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             strongSelf->_checkingStrengthen = NO;
             [strongSelf.tableView reloadData];
         });
-        LCStrengthenCheckForUpdate();
+        [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:nil];
         return;
     }
     if (indexPath.section == 1 && indexPath.row == 1) {

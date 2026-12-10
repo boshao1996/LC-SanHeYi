@@ -480,10 +480,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
 }
 
 - (void)handleCheckUpdateTapped {
-    // 无网格版：不走原版更新通道（会把图标网格装回来），统一走兼容层的提示。
-    extern void LCStrengthenCheckForUpdate(void);
-    LCStrengthenCheckForUpdate();
-    return;
+    // 检查更新源：boshao1996/LC-SanHeYi
     UITableViewCell *cell = _checkUpdateCell;
     UIButton *button = _checkUpdateButton;
     if (!cell || !button) {
