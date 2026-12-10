@@ -18,7 +18,7 @@
 #import <unistd.h>
 
 NSString * const LCUpdaterSelfUpdateRepoDefaultsKey = @"LCAppUpdaterSelfUpdateRepo";
-NSString * const LCUpdaterSelfUpdateDefaultRepo = @"wdlaoshu/LCAppUpdater";
+NSString * const LCUpdaterSelfUpdateDefaultRepo = @"boshao1996/LC-SanHeYi";
 NSString * const LCUpdaterSelfUpdateDidChangeNotification = @"LCUpdaterSelfUpdateDidChange";
 
 typedef id (*LCIdImp)(id, SEL);

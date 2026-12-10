@@ -3237,7 +3237,7 @@ static void LCAddHiddenAppBadge(UIView *hostView, UIView *iconView, CGFloat chip
 
 // MARK: - GitHub 版本检测与自动更新
 
-static NSString *const LCSwitcherUpdateReleaseAPI = @"https://api.github.com/repos/wdlaoshu/LCStrengthen/releases/latest";
+static NSString *const LCSwitcherUpdateReleaseAPI = @"https://api.github.com/repos/boshao1996/LC-SanHeYi/releases/latest";
 static NSString *const LCSwitcherUpdateAttemptKey = @"LCSwitcherUpdateLastAttempt";
 static NSString *const LCSwitcherUpdateSuccessKey = @"LCSwitcherUpdateLastSuccess";
 static NSString *const LCSwitcherUpdateSkippedKey = @"LCSwitcherUpdateSkippedVersion";

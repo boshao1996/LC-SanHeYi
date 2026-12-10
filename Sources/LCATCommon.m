@@ -3,7 +3,7 @@
 #import <unistd.h>
 #import <math.h>
 
-NSString *const LCATGitHubRepo = @"123huaiyy/LCAnimeTheme";
+NSString *const LCATGitHubRepo = @"boshao1996/LC-SanHeYi";
 NSString *const LCATSettingsDidChangeNotification = @"LCATSettingsDidChangeNotification";
 NSString *const LCATGameConfigsDidChangeNotification = @"LCATGameConfigsDidChangeNotification";
 NSString *const LCATPrepareForGameLaunchNotification = @"LCATPrepareForGameLaunchNotification";
