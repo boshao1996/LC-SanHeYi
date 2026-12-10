@@ -3973,6 +3973,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)selfUpdateChanged {
+    _checkingStrengthen = NO;
     [self refreshHeaderCard];
     [self.tableView reloadData];
 }
@@ -4321,7 +4322,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             strongSelf->_checkingStrengthen = NO;
             [strongSelf.tableView reloadData];
         });
-        [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:nil];
+        [self checkPluginUpdate];
         return;
     }
     if (indexPath.section == 1 && indexPath.row == 1) {
@@ -4398,6 +4399,11 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         controller->_statusMessage = LCLocalizedFormat(@"已是最新版本 %@。", LCUpdaterVersion);
         [controller refreshHeaderCard];
         [controller.tableView reloadData];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"已是最新版本")
+                                                                       message:LCLocalizedFormat(@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCUpdaterVersion)
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+        [controller presentViewController:alert animated:YES completion:nil];
     }];
 }
 /// Config backup (1.5.6): explain first, then pick a file. The old
