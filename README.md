@@ -1,6 +1,6 @@
 # LC三合一
 
-**给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，并带应用更新与软件源管理。
+**给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，带应用更新与软件源管理，并融合了桌面网格布局主题（二次元液态玻璃美化、九套内置主题、看板娘与背景音乐）。已去掉图标网格 LCGridLayout 及插件自身的检查更新入口。
 
 基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留多任务切换器与更新模块，并合并了 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
 
