@@ -63,10 +63,10 @@ jobs:
         run: |
           set -euo pipefail
           V="$(tr -d '[:space:]' < VERSION)"
-          [[ "$V" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::VERSION 必须是 主.次.修订，实际 '$V'"; exit 1; }
+          [[ "$V" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::VERSION 格式不对"; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
-          echo "dylib=LC三合一_v${V}.dylib" >> "$GITHUB_OUTPUT"
-          echo "构建目标：LC三合一_v${V}.dylib"
+          echo "dylib=LC-SanHeYi_v${V}.dylib" >> "$GITHUB_OUTPUT"
+          echo "构建目标：LC-SanHeYi_v${V}.dylib"
 
       - name: 计算发布标记
         id: rel
@@ -91,7 +91,7 @@ jobs:
             echo "is_beta=$IS_BETA"
             echo "label=$LABEL"
             echo "tag=$TAG"
-            echo "title=LC三合一 v${LABEL}"
+            echo "title=LC-SanHeYi v${LABEL}"
           } >> "$GITHUB_OUTPUT"
           echo "本次标记：${TAG}"
 
@@ -125,7 +125,7 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LC三合一_${{ steps.rel.outputs.tag }}_run${{ github.run_number }}
+          name: LC-SanHeYi_${{ steps.rel.outputs.tag }}_run${{ github.run_number }}
           path: |
             dist/${{ steps.ver.outputs.dylib }}
             dist/SHA256SUMS.txt
@@ -143,14 +143,14 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "# LC三合一 v${LABEL}"
+            echo "# LC-SanHeYi v${LABEL}"
             echo
             echo "LiveContainer 宿主增强插件（无网格版）：已去掉图标网格 LCGridLayout，保留多任务切换器与更新器，并合并 LCAnimeTheme 二次元液态玻璃美化模块。"
             echo "**未签名产物**，需在 LiveContainer 内用当前证书重签后使用。"
             echo
             echo "## 安装"
             echo
-            echo "1. LC → Tweaks → 全局根目录 → Import Tweak 导入 \`LC三合一_v${VERSION}.dylib\`"
+            echo "1. LC → Tweaks → 全局根目录 → Import Tweak 导入 \`LC-SanHeYi_v${VERSION}.dylib\`"
             echo "2. 点 Tweaks 页的签名按钮重签"
             echo "3. Settings 底部连点版本号 5 次 → Developer Settings → 打开 Load Tweaks to LiveContainer Itself"
             echo "4. 完全退出 LC 再打开"
@@ -160,7 +160,7 @@ jobs:
             echo "## 校验"
             echo
             echo '```'
-            echo "sha256sum LC三合一_v${VERSION}.dylib   # 见附件 SHA256SUMS.txt"
+            echo "sha256sum LC-SanHeYi_v${VERSION}.dylib   # 见附件 SHA256SUMS.txt"
             echo '```'
             echo
             echo "## 源码"
