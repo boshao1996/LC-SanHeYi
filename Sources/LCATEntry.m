@@ -139,7 +139,7 @@ static void LCATDiscoveryTick(BOOL forceSync) {
             }
             UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
             UIViewController *leaf = LCATActiveLeafController(window.rootViewController);
-            if (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState) {
+            if (!multitaskGuestOnScreen && (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState)) {
                 LCATLastObservedLeafVC = leaf;
                 LCATLastObservedBeautifyState = builtInEnabled;
                 // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
@@ -216,6 +216,10 @@ static void LCATDiscoveryTick(BOOL forceSync) {
             if ([visibleLaunchers containsObject:vc]) [vc resumeForForeground];
         }
     }
+
+    // LC三合一: guest multitask on screen -> theme stays fully suspended,
+    // skip launcher sync/refresh so it cannot fight the switcher module.
+    if (multitaskGuestOnScreen) return;
 
     for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
         if ([visibleLaunchers containsObject:vc]) {
