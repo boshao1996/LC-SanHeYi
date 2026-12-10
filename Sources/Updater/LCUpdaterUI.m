@@ -4067,14 +4067,14 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     // 1.5.0: three sections — Sources, Plugin update, GitHub auth. The
     // version and About rows moved into the header card above.
-    // 1.5.1: + Config backup (export / restore).
-    return 4;
+    // LC三合一: LCStrengthen update section removed.
+    return 3;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
         return 1;
     }
-    if (section == 1) {
+    if (section == 99) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         // 1.5.1: rows are check + "view full release notes" (when there
         // are notes to show). The repo is fixed to the default and is
@@ -4082,7 +4082,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         // in the header card.
         return (info.isNewer && info.notes.length) ? 2 : 1;
     }
-    if (section == 3) {
+    if (section == 2) {
         return 2; // Back up config, Restore config
     }
     return 6; // 1.5.9: 账号状态，Token 状态，编辑账号与 Token，验证连接，清除凭据，Token 说明
@@ -4091,19 +4091,19 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     if (section == 0) {
         return LCLocalized(@"软件源");
     }
-    if (section == 1) {
+    if (section == 99) {
         return LCLocalized(@"LCStrengthen 更新");
     }
-    if (section == 3) {
+    if (section == 2) {
         return LCLocalized(@"配置备份");
     }
     return LCLocalized(@"GitHub 授权");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0 || section == 3) {
+    if (section == 0 || section == 2) {
         return nil;
     }
-    if (section == 1) {
+    if (section == 99) {
         if (_statusMessage.length) {
             return _statusMessage;
         }
@@ -4154,7 +4154,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
                                                       (unsigned long)repoCount);
         return cell;
     }
-    if (indexPath.section == 1) {
+    if (indexPath.section == 99) {
         if (indexPath.row == 0) {
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chk"];
             if (!cell) {
@@ -4194,7 +4194,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
-    if (indexPath.section == 2) {
+    if (indexPath.section == 1) {
         // 1.5.9: GitHub Access redesigned after dompling/LC-SS-widget-export
         // (LCFloatingMenu GitHub page; AGPL — approach only, no code copied).
         // The inline Token input row is gone: three versions of alignment
@@ -4282,7 +4282,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
-    if (indexPath.section == 3) {
+    if (indexPath.section == 2) {
         // 1.5.6: no subtitles — the row titles are the actions. Tapping a
         // row shows a short explanation alert first, then the file picker
         // (see confirmExportConfigBackup / confirmImportConfigBackup).
@@ -4310,7 +4310,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         LCUpdaterOpenSourceManagement(self.tabBarController);
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 0 && !_checkingUpdate) {
+    if (indexPath.section == 99 && indexPath.row == 0 && !_checkingUpdate) {
         if (_checkingStrengthen) return;
         _checkingStrengthen = YES;
         [self.tableView reloadData];
@@ -4325,24 +4325,24 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         LCStrengthenCheckForUpdate();
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 1) {
+    if (indexPath.section == 99 && indexPath.row == 1) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         LCUpdaterPresentFullNotes(self, LCLocalizedFormat(@"更新说明 · %@", info.version ?: @""), info.notes, YES);
         return;
     }
-    if (indexPath.section == 2 && indexPath.row == 2) {
+    if (indexPath.section == 1 && indexPath.row == 2) {
         [self editGitHubCredentials];
         return;
     }
-    if (indexPath.section == 2 && indexPath.row == 3 && !_verifyingGitHub) {
+    if (indexPath.section == 1 && indexPath.row == 3 && !_verifyingGitHub) {
         [self verifyGitHubConnection];
         return;
     }
-    if (indexPath.section == 2 && indexPath.row == 4) {
+    if (indexPath.section == 1 && indexPath.row == 4) {
         [self clearGitHubCredentials];
         return;
     }
-    if (indexPath.section == 2 && indexPath.row == 5) {
+    if (indexPath.section == 1 && indexPath.row == 5) {
         // 1.5.1: the full Token explanation moved off the footer onto
         // this detail page; the footer stays one short line.
         // 1.5.9: + the account sentence — the account is optional and only
@@ -4351,11 +4351,11 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             LCLocalized(@"账号可选，用于核对 Token 对应的用户；留空也可以正常使用。未配置 Token 时，GitHub API 限制为每小时 60 次请求。若更新仓库是私有的，检查插件更新也会返回 404，必须填写具备 Contents: Read 权限的 Token。建议使用权限尽量小的 fine-grained token。Token 保存在 LiveContainer 的 UserDefaults（LCAppUpdaterGitHubToken）中，不是钥匙串。"), NO);
         return;
     }
-    if (indexPath.section == 3 && indexPath.row == 0) {
+    if (indexPath.section == 2 && indexPath.row == 0) {
         [self confirmExportConfigBackup];
         return;
     }
-    if (indexPath.section == 3 && indexPath.row == 1) {
+    if (indexPath.section == 2 && indexPath.row == 1) {
         [self confirmImportConfigBackup];
         return;
     }
@@ -4864,7 +4864,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     if (section == 0) {
         return 1;
     }
-    if (section == 1) {
+    if (section == 99) {
         NSUInteger count = _snapshot.jsonStatuses.count;
         return count > 0 ? (NSInteger)count : 1;
     }
@@ -4875,7 +4875,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     if (section == 0) {
         return LCLocalized(@"状态");
     }
-    if (section == 1) {
+    if (section == 99) {
         return LCLocalizedFormat(@"JSON 软件源 · %lu", (unsigned long)_snapshot.jsonStatuses.count);
     }
     return LCLocalizedFormat(@"GitHub 仓库 · %lu", (unsigned long)_snapshot.gitHubStatuses.count);
@@ -4886,7 +4886,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
         NSString *refresh = _snapshot.refreshedAt ? LCLocalizedFormat(@"上次刷新：%@", LCFormatRefreshText(_snapshot.refreshedAt)) : LCLocalized(@"尚未刷新");
         return LCLocalizedFormat(@"%@\nGitHub Token：%@", refresh, token.length ? LCLocalized(@"已配置") : LCLocalized(@"未配置（每小时限 60 次）"));
     }
-    if (section == 1 || section == 2) {
+    if (section == 99 || section == 1) {
         return LCLocalized(@"绿点正常，橙点使用缓存，红点加载失败。点按来源进入详情，可查看应用、绑定仓库或删除来源。");
     }
     return nil;
@@ -4905,10 +4905,10 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
                                                       (unsigned long)_snapshot.library.count, (unsigned long)_snapshot.updateCount);
         return cell;
     }
-    NSArray<LCSourceStatus *> *items = indexPath.section == 1 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
+    NSArray<LCSourceStatus *> *items = indexPath.section == 99 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
     if (items.count == 0) {
         LCUpdaterEmptyCell *empty = [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
-        BOOL json = indexPath.section == 1;
+        BOOL json = indexPath.section == 99;
         [empty configureSymbol:json ? @"doc.text" : @"chevron.left.forwardslash.chevron.right"
                          title:json ? LCLocalized(@"还没有 JSON 软件源") : LCLocalized(@"还没有 GitHub 仓库")
                         detail:LCLocalized(@"添加后即可浏览应用、检查更新。")
@@ -4922,7 +4922,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     LCUpdaterSourceCell *cell = [tableView dequeueReusableCellWithIdentifier:@"src" forIndexPath:indexPath];
     LCSourceStatus *status = items[indexPath.row];
     cell.titleLabel.text = status.name;
-    BOOL github = indexPath.section == 2;
+    BOOL github = indexPath.section == 1;
     [cell setGitHubBadge:github];
     [cell setHealth:LCUpdaterSourceHealthForStatus(status)];
     NSMutableArray *lines = [NSMutableArray array];
@@ -4954,12 +4954,12 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     if (indexPath.section == 0) {
         return NO;
     }
-    NSArray *items = indexPath.section == 1 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
+    NSArray *items = indexPath.section == 99 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
     return items.count > 0;
 }
 - (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 0) { return nil; }
-    NSArray<LCSourceStatus *> *items = indexPath.section == 1 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
+    NSArray<LCSourceStatus *> *items = indexPath.section == 99 ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
     if (indexPath.row >= (NSInteger)items.count) { return nil; }
     LCSourceStatus *status = items[indexPath.row];
     __weak typeof(self) weakSelf = self;

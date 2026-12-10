@@ -258,7 +258,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 5: return 11; // MascotToggle / ImportPNG / X / Y / Scale / Opacity / LayerAbove / DragEdit / Breathing / Voices+Dialogues / LocalLive2D
         case 6: return 8;  // BGMToggle / ImportAudio / Volume / SingleLoop / Shuffle / Fade / MiniBGMController / Next+Clear
         case 7: return 4;  // Import .lctheme / Export .lctheme / Export .lcbackup / Import .lcbackup
-        case 8: return 6;  // LowPower / UltraMinimal / GameController / ExportLog / CheckUpdates / ResetDefaults
+        case 8: return 4;  // LowPower / UltraMinimal / GameController / ResetDefaults
         default: return 0;
     }
 }
@@ -466,8 +466,6 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     if (row == 0) return [self switchCellTitle:@"低功耗模式（停用粒子/视差/动态壁纸）" value:s.lowPowerMode tag:126 action:@selector(switchChanged:)];
     if (row == 1) return [self switchCellTitle:@"极简零动画模式（关闭全部动态效果）" value:s.ultraMinimalMode tag:127 action:@selector(switchChanged:)];
     if (row == 2) return [self switchCellTitle:@"启用蓝牙手柄操控启动器 (GameController)" value:s.gameControllerEnabled tag:134 action:@selector(switchChanged:)];
-    if (row == 3) return [self valueCellTitle:@"导出诊断日志 (LCAnimeTheme.log)" detail:[NSString stringWithFormat:@"v%@", LCAT_VERSION] colorDot:nil];
-    if (row == 4) return [self valueCellTitle:@"检查 GitHub 模块更新" detail:LCAT_VERSION colorDot:nil];
     UITableViewCell *reset = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     reset.textLabel.text = @"恢复默认设置";
     reset.textLabel.textColor = UIColor.systemRedColor;
@@ -659,9 +657,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             [self openFilePickerForTarget:LCATPickerTargetGameBackup types:@[lcBackupType, UTTypeZIP, UTTypeData]];
         }
     } else if (sec == 8) {
-        if (row == 3) [self exportLogFile];
-        else if (row == 4) [self checkUpdates];
-        else if (row == 5) [self confirmResetAllDefaults];
+        if (row == 3) [self confirmResetAllDefaults];
     }
 }
 
