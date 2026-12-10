@@ -1,8 +1,8 @@
 # LC三合一
 
-**给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉。
+**给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，并带应用更新与软件源管理。
 
-基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留多任务切换器，并合并了 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
+基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留多任务切换器与更新模块，并合并了 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
@@ -12,13 +12,17 @@
 
 ## 它解决什么问题
 
-LiveContainer 的多任务侧边栏是系统给的固定样式，位置、大小、图标状态都不能调；单开应用想快速切走也没有入口。
+LiveContainer 里有两件事一直别扭：
 
-本版把切换器与美化主题编译进同一个 dylib：
+1. **多任务侧边栏是系统给的固定样式**，位置、大小、图标状态都不能调；单开应用想快速切走也没有入口。
+2. **应用更新与软件源管理**没有统一入口，要逐个应用手动核对版本。
+
+本版把这两块各自做成一个模块，编译进同一个 dylib：
 
 | 模块 | 负责 | 生效位置 |
 | --- | --- | --- |
 | **切换器模块**（`LC*`，来自 LCSwitcher 1.4.11） | 贴边微珠、切换抽屉、缩放/画中画/全屏、多任务侧边栏接管 | LC 宿主多任务模式 |
+| **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater 1.5.20） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
 | **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1） | 二次元液态玻璃主题启动器、九套内置主题、看板娘、背景音乐、`.lctheme` 主题包 | LC 宿主主进程 |
 
 ---
@@ -53,7 +57,19 @@ LiveContainer 的多任务侧边栏是系统给的固定样式，位置、大小
 - 不新建 `UIWindow`、不抢 `rootViewController`，挂在宿主 keyWindow 顶层
 - `.appex` 多任务子进程内绝不重复显示
 
-### 二、桌面网格布局主题（来自 LCAnimeTheme）
+### 二、管理与更新（来自 LCAppUpdater）
+
+五标签管理器：
+
+- **更新**：扫描已安装应用的源版本，列出可更新项，交给 LiveContainer 原生安装流程
+- **已安装**：按源分组查看本机应用与当前版本
+- **软件源**：添加 / 删除 JSON 源与 GitHub 仓库源，查看每个源的刷新状态并单独重试
+- **插件**：导入 / 更新 dylib 与 deb，可选「从 GitHub 仓库导入」，导入后自动绑定更新源
+- **设置**：缓存与 TTL、GitHub Token、配置备份
+
+源页网格（把 LC 的「源」页换成 3/4 列网格）默认关闭，可在该管理器的设置里打开；它与 LC 共用同一份源缓存，15 分钟 TTL，不会重复拉取。
+
+### 三、桌面网格布局主题（来自 LCAnimeTheme）
 
 融合了 LCAnimeTheme 二次元液态玻璃美化模块，把「我的应用」页换成主题启动器：
 
@@ -64,9 +80,9 @@ LiveContainer 的多任务侧边栏是系统给的固定样式，位置、大小
 
 详细说明见 `docs/LCAnimeTheme/`。
 
-### 三、更新说明
+### 四、更新说明
 
-本版已去掉更新模块，不检查更新。到本仓库 Actions 页下载新 artifact，或手动触发工作流生成 Release。
+本版已去掉插件去 GitHub 自动检查/更新自身的功能。到本仓库 Actions 页下载新 artifact，或手动触发工作流生成 Release。
 
 ---
 
@@ -110,6 +126,7 @@ bash scripts/build.sh
 Sources/LCNoGridCompat.m   冲突检测 / 版本号 / 手动更新提示
 Sources/LCSwitcherKit.m   切换器模块（LC*）
 Sources/LCSwitcherKit.tail.m 切换器设置与入口
+Sources/Updater/*.m       更新模块（LCUpdater* / LCS*，23 个文件）
 Sources/LCSwitcher.h      切换器对外声明
 scripts/build.sh          编译成一个 dylib
 scripts/verify_macho.py   Mach-O 平台/架构/依赖/签名校验
@@ -121,9 +138,9 @@ VERSION                   版本号（决定产物文件名）
 
 ## 与原版的区别
 
-原版由图标网格、切换器、更新三个模块合并而成；本版去掉图标网格模块（LCGridLayout，`Sources/LCGridKit.m` 不再编译）与更新模块（`Sources/Updater/*.m` 不再编译），切换器保持原样，并融合 LCAnimeTheme 桌面网格布局主题模块（`Sources/LCAT*.m`）。
+原版由图标网格、切换器、更新三个模块合并而成；本版去掉图标网格模块（LCGridLayout，`Sources/LCGridKit.m` 不再编译），切换器与更新模块保持原样，并融合 LCAnimeTheme 桌面网格布局主题模块（`Sources/LCAT*.m`）。
 
-网格模块原先提供的冲突检测、版本号接口，由 `Sources/LCNoGridCompat.m` 补齐。
+网格模块原先提供的冲突检测、版本号接口，由 `Sources/LCNoGridCompat.m` 补齐；插件去 GitHub 自动更新自身的功能已去掉。
 
 ---
 
@@ -156,5 +173,7 @@ VERSION                   版本号（决定产物文件名）
 本仓库是下列两个项目的合并衍生作品，按 **AGPL-3.0** 分发（AGPL 的 copyleft 要求覆盖整体）：
 
 - **LCSwitcher** — 切换器模块。作者 Oily / Gnoix（[wdlaoshu/lcswitcher](https://github.com/wdlaoshu/lcswitcher)），MIT；MIT 与 AGPL 兼容，合并后整体按 AGPL-3.0 分发，原作者署名保留。
+
+- **LCAppUpdater** — 更新与源管理模块（[wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 1.5.20），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 完整署名与改动记录见 [NOTICE.md](NOTICE.md)。`LICENSE` 为 AGPL-3.0 原文，未做修改。

@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds one dylib WITHOUT the icon grid and WITHOUT the updater module: switcher (LC*),
+# Builds one dylib WITHOUT the icon grid: switcher (LC*), updater (LCUpdater*/LCS*),
 # LCNoGridCompat.m providing the symbols the grid module used to export, and the
 # LCAnimeTheme module (LCAT*, from 123huaiyy/LCAnimeTheme v1.4.1, MIT).
 # Prefixes do not overlap, so no symbols collide.
@@ -32,11 +32,11 @@ main() {
     -framework CoreText -framework CoreMedia -framework CoreMotion \
     -framework WebKit -framework GameController \
     -framework UniformTypeIdentifiers -lz \
-    -I Sources \
+    -I Sources -I Sources/Updater \
     -install_name "@rpath/${NAME}.dylib" \
     -Wl,-undefined,error \
     Sources/LCNoGridCompat.m build/LCSwitcherKit.joined.m \
-    Sources/LCAT*.m -o "$OUTPUT"
+    Sources/Updater/*.m Sources/LCAT*.m -o "$OUTPUT"
   codesign --force --sign "${LCSTRENGTHEN_SIGN_IDENTITY:--}" --timestamp=none "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"
