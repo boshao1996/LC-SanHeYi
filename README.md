@@ -170,10 +170,12 @@ VERSION                   版本号（决定产物文件名）
 
 ## 许可与来源
 
-本仓库是下列两个项目的合并衍生作品，按 **AGPL-3.0** 分发（AGPL 的 copyleft 要求覆盖整体）：
+本仓库是下列三个项目的合并衍生作品，按 **AGPL-3.0** 分发（AGPL 的 copyleft 要求覆盖整体）：
 
 - **LCSwitcher** — 切换器模块。作者 Oily / Gnoix（[wdlaoshu/lcswitcher](https://github.com/wdlaoshu/lcswitcher)），MIT；MIT 与 AGPL 兼容，合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 - **LCAppUpdater** — 更新与源管理模块（[wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 1.5.20），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
+
+- **LCAnimeTheme** — 桌面网格布局主题（美化）模块。作者 123huaiyy（[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1），MIT（见 `LICENSE-LCAnimeTheme`）；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 完整署名与改动记录见 [NOTICE.md](NOTICE.md)。`LICENSE` 为 AGPL-3.0 原文，未做修改。
