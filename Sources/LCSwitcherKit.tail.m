@@ -421,10 +421,10 @@ static void LCReleaseModalHostWindowIfUnused(void);
     } else if (indexPath.row == 0) {
         cell.textLabel.text = [NSString stringWithFormat:@"当前版本 v%@", LCSwitcherVersionString];
     } else {
-        cell.textLabel.text = @"更新链接";
+        cell.textLabel.text = @"检查 LC三合一 更新";
         cell.textLabel.textColor = [UIColor systemBlueColor];
         UIButton *linkButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [linkButton setTitle:@"GitHub" forState:UIControlStateNormal];
+        [linkButton setTitle:@"检查" forState:UIControlStateNormal];
         linkButton.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
         [linkButton addTarget:self action:@selector(handleUpdateLinkTapped) forControlEvents:UIControlEventTouchUpInside];
         [linkButton sizeToFit];
@@ -435,8 +435,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
 }
 
 - (void)handleUpdateLinkTapped {
-    NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi/releases/latest"];
-    [[UIApplication sharedApplication] openURL:url options:@{} completionHandler:nil];
+    [[LCSwitcherUpdateChecker sharedChecker] checkForUpdatesUserInitiated:YES completion:nil];
 }
 
 - (void)handleManageBlocklistTapped {
