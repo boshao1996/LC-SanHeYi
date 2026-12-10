@@ -3287,6 +3287,43 @@ static void LCHookedLaunchMultitaskGuestApp(id self, SEL _cmd, NSString *display
     });
 }
 
+// LC三合一 fix: LCUtils passes the switcher overlay as rootVC when launching
+// a second multitask app, and DecoratedAppSceneViewController then throws
+// "should have parent ... but requested parent is LCSwitcherOverlayController".
+// Substitute the real host (SwiftUI hosting) controller in that case.
+static IMP gLCOriginalDecoratedInitIMP = NULL;
+static id LCHookedDecoratedInit(id self, SEL _cmd, NSString *windowName, NSString *bundleId, NSString *dataUUID, UIViewController *rootVC) {
+    if (rootVC && [NSStringFromClass(rootVC.class) containsString:@"LCSwitcherOverlay"]) {
+        UIViewController *host = nil;
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *win in ((UIWindowScene *)scene).windows) {
+                UIViewController *r = win.rootViewController;
+                if (!r || r == rootVC) continue;
+                if ([NSStringFromClass(r.class) containsString:@"HostingController"]) { host = r; break; }
+                if (!host && win.windowLevel == UIWindowLevelNormal) host = r;
+            }
+            if (host && [NSStringFromClass(host.class) containsString:@"HostingController"]) break;
+        }
+        if (host) rootVC = host;
+    }
+    if (gLCOriginalDecoratedInitIMP) {
+        return ((id (*)(id, SEL, NSString *, NSString *, NSString *, UIViewController *))gLCOriginalDecoratedInitIMP)(self, _cmd, windowName, bundleId, dataUUID, rootVC);
+    }
+    return self;
+}
+static BOOL gLCDecoratedInitHookInstalled = NO;
+static void LCInstallDecoratedInitHookIfNeeded(void) {
+    if (gLCDecoratedInitHookInstalled) return;
+    Class cls = LCFindHostClass(@"DecoratedAppSceneViewController");
+    SEL sel = NSSelectorFromString(@"initWindowName:bundleId:dataUUID:rootVC:");
+    Method m = cls ? class_getInstanceMethod(cls, sel) : NULL;
+    if (m) {
+        gLCOriginalDecoratedInitIMP = method_setImplementation(m, (IMP)LCHookedDecoratedInit);
+        gLCDecoratedInitHookInstalled = YES;
+    }
+}
+
 static void LCInstallMultitaskBlocklistHooksIfNeeded(void) {
     if (!gLCBlocklistAppInfoHookInstalled) {
         Class cls = LCFindHostClass(@"LCAppInfo");
@@ -3314,6 +3351,7 @@ static void LCInstallMultitaskSidebarReplacementHooksIfNeeded(void) {
     if (!LCIsLiveContainerHostProcess()) return;
     if (gMultitaskHooksInstalled) return;
     LCInstallMultitaskBlocklistHooksIfNeeded();
+    LCInstallDecoratedInitHookIfNeeded();
     gMultitaskHooksInstalled = YES;
 
     // 仅给 UIWindow 自身添加 didAddSubview:，第一时间拦截原版 Dock 浮层（不修改 UIView 基类）
