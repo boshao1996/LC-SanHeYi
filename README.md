@@ -1,4 +1,4 @@
-# LCStrengthen-NoGrid（无网格版）
+# LC三合一
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，并带应用更新与软件源管理。
 
@@ -6,7 +6,7 @@
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
-许可：[AGPL-3.0](LICENSE) · 当前版本 **1.8.5** · 产物 `LCStrengthen-NoGrid_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+许可：[AGPL-3.0](LICENSE) · 当前版本 **1.8.5** · 产物 `LC三合一_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
@@ -98,7 +98,7 @@ LiveContainer 里有两件事一直别扭：
 
 要求：**LiveContainer 3.8.0+**、**iOS 16.0+**、arm64。
 
-1. Actions 页下载 artifact，取出 `LCStrengthen-NoGrid_v<版本>.dylib`
+1. Actions 页下载 artifact，取出 `LC三合一_v<版本>.dylib`
 2. LC → **Tweaks** → 全局根目录 → **Import Tweak** 导入
 3. 点 Tweaks 页的**签名按钮**，用当前证书重签
 4. **Settings** 拉到最底部连点版本号 5 次 → **Developer Settings** → 打开 **Load Tweaks to LiveContainer Itself**
@@ -115,7 +115,7 @@ LiveContainer 里有两件事一直别扭：
 
 ```bash
 bash scripts/build.sh
-# 产物 dist/LCStrengthen-NoGrid_v<版本>.dylib，完整日志 logs/build.log
+# 产物 dist/LC三合一_v<版本>.dylib，完整日志 logs/build.log
 ```
 
 脚本要求完整 Xcode 及其 iPhoneOS SDK，并且只在编译、签名校验、Mach-O 平台/架构/依赖检查全部通过后才复制产物；任一步失败即退出。CI 用 `.github/workflows/build.yml`（`macos-26-intel`）自动构建，推送到 `main` 产出 artifact，手动运行可选择同时创建 Release。
