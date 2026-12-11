@@ -3247,7 +3247,7 @@ static NSTimeInterval const LCSwitcherUpdateRetryInterval = 15.0 * 60.0;
 static BOOL LCSwitcherVersionIsValid(NSString *version) {
     if (![version isKindOfClass:[NSString class]] || !version.length) return NO;
     NSArray<NSString *> *parts = [version componentsSeparatedByString:@"."];
-    if (parts.count != 3) return NO;
+    if (parts.count < 1 || parts.count > 3) return NO;
     for (NSString *part in parts) {
         if (!part.length || part.length > 9) return NO;
         for (NSUInteger i = 0; i < part.length; i++) {
@@ -3263,8 +3263,8 @@ static BOOL LCSwitcherVersionIsNewer(NSString *candidate, NSString *current) {
     NSArray<NSString *> *a = [candidate componentsSeparatedByString:@"."];
     NSArray<NSString *> *b = [current componentsSeparatedByString:@"."];
     for (NSUInteger i = 0; i < 3; i++) {
-        NSInteger x = a[i].integerValue;
-        NSInteger y = b[i].integerValue;
+        NSInteger x = i < a.count ? a[i].integerValue : 0;
+        NSInteger y = i < b.count ? b[i].integerValue : 0;
         if (x != y) return x > y;
     }
     return NO;
