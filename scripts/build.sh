@@ -24,7 +24,7 @@ main() {
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
-    -dynamiclib -fobjc-arc -fblocks -O2 -g -Wall -Wextra \
+    -dynamiclib -fobjc-arc -fblocks -Os -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
     -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \
@@ -37,6 +37,7 @@ main() {
     -Wl,-undefined,error \
     Sources/LCNoGridCompat.m build/LCSwitcherKit.joined.m \
     Sources/Updater/*.m Sources/LCAT*.m -o "$OUTPUT"
+  strip -x "$OUTPUT" || true
   codesign --force --sign "${LCSTRENGTHEN_SIGN_IDENTITY:--}" --timestamp=none "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"
