@@ -3538,7 +3538,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         if (!LCSwitcherVersionIsNewer(release[@"version"], LCSwitcherVersionString)) {
             if (userInitiated) {
                 LCSwitcherPresentUpdateAlert(@"已是最新版本",
-                                             [NSString stringWithFormat:@"当前 v%@ 已是最新版本。", LCSwitcherVersionString],
+                                             [NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCSwitcherVersionString],
                                              @[LCSwitcherUpdateOKAction()]);
             }
             return;
