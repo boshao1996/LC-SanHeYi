@@ -3442,6 +3442,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
 
 @interface LCSwitcherUpdateChecker ()
 - (nullable NSDictionary<NSString *, NSString *> *)releaseFromJSON:(id)json;
+- (void)fetchLatestReleaseFallback:(void (^)(NSDictionary<NSString *, NSString *> * _Nullable release, NSString * _Nullable failure))completion;
 - (void)promptForRelease:(NSDictionary<NSString *, NSString *> *)release;
 - (void)downloadAndInstallRelease:(NSDictionary<NSString *, NSString *> *)release;
 - (UIAlertController *)presentProgressAlertWithMessage:(NSString *)message;
@@ -3485,6 +3486,44 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         // LC三合一: every LC launch checks whether current version is latest.
         [[self sharedChecker] checkForUpdatesUserInitiated:NO completion:nil];
     });
+}
+
+
+// GitHub API 未登录限流（403/429）时的备用通道：走 github.com 网页，不占 API 额度。
+- (void)fetchLatestReleaseFallback:(void (^)(NSDictionary<NSString *, NSString *> * _Nullable, NSString * _Nullable))completion {
+    NSString *latest = [NSString stringWithFormat:@"https://github.com/boshao1996/LC-SanHeYi/releases/latest?t=%lld", (long long)[NSDate date].timeIntervalSince1970];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:latest] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25.0];
+    [req setValue:@"LC-SanHeYi" forHTTPHeaderField:@"User-Agent"];
+    __weak typeof(self) weakSelf = self;
+    [[_session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        NSString *tag = response.URL.lastPathComponent;
+        NSString *version = ([tag hasPrefix:@"v"] || [tag hasPrefix:@"V"]) ? [tag substringFromIndex:1] : tag;
+        if (!strongSelf || error || !tag.length || [tag isEqualToString:@"latest"] || !LCSwitcherVersionIsValid(version)) {
+            completion(nil, @"GitHub 接口限流，备用通道也未取到版本，请稍后重试。");
+            return;
+        }
+        NSString *assetsURL = [NSString stringWithFormat:@"https://github.com/boshao1996/LC-SanHeYi/releases/expanded_assets/%@", tag];
+        NSMutableURLRequest *areq = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:assetsURL] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25.0];
+        [areq setValue:@"LC-SanHeYi" forHTTPHeaderField:@"User-Agent"];
+        [[strongSelf->_session dataTaskWithRequest:areq completionHandler:^(NSData *adata, NSURLResponse *aresp, NSError *aerror) {
+            NSString *html = adata.length ? [[NSString alloc] initWithData:adata encoding:NSUTF8StringEncoding] : nil;
+            NSString *download = nil; NSString *digest = nil;
+            if (html.length) {
+                NSRegularExpression *linkRe = [NSRegularExpression regularExpressionWithPattern:@"href=\"(/boshao1996/LC-SanHeYi/releases/download/[^\"]+\\.dylib)\"" options:0 error:nil];
+                NSTextCheckingResult *m = [linkRe firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+                if (m.numberOfRanges > 1) download = [@"https://github.com" stringByAppendingString:[html substringWithRange:[m rangeAtIndex:1]]];
+                NSRegularExpression *shaRe = [NSRegularExpression regularExpressionWithPattern:@"sha256:[0-9a-fA-F]{64}" options:0 error:nil];
+                NSTextCheckingResult *sm = [shaRe firstMatchInString:html options:0 range:NSMakeRange(0, html.length)];
+                if (sm) digest = [[html substringWithRange:sm.range] lowercaseString];
+            }
+            if (aerror || !download.length || digest.length != 71) {
+                completion(nil, @"GitHub 接口限流，备用通道未取到安装包信息，请稍后重试。");
+                return;
+            }
+            completion(@{@"version": version, @"tag": tag, @"notes": @"（备用通道获取，未包含更新说明）", @"url": download, @"digest": digest}, nil);
+        }] resume];
+    }] resume];
 }
 
 - (void)checkForUpdatesUserInitiated:(BOOL)userInitiated completion:(nullable void (^)(void))completion {
@@ -3531,27 +3570,9 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
     [request setValue:@"LC-SanHeYi" forHTTPHeaderField:@"User-Agent"];
 
     __weak typeof(self) weakSelf = self;
-    [[_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+    void (^handleResult)(NSDictionary *, NSString *) = ^(NSDictionary *release, NSString *failure) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
-        if (!strongSelf) {
-            finishCheck();
-            return;
-        }
-
-        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
-        NSDictionary *release = nil;
-        NSString *failure = nil;
-
-        if (error) {
-            failure = error.localizedDescription;
-        } else if (status != 200) {
-            failure = [NSString stringWithFormat:@"GitHub 返回状态码 %ld", (long)status];
-        } else {
-            NSError *jsonError = nil;
-            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-            release = [strongSelf releaseFromJSON:json];
-            if (!release) failure = jsonError.localizedDescription ?: @"发布信息不完整或缺少有效资源。";
-        }
+        if (!strongSelf) { finishCheck(); return; }
 
         @synchronized (strongSelf) { strongSelf->_busy = NO; }
         finishCheck();
@@ -3579,6 +3600,30 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         if (!userInitiated && [skipped isEqualToString:release[@"version"]]) return;
 
         [strongSelf promptForRelease:release];
+    };
+    [[_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) { finishCheck(); return; }
+        NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
+        if (!error && (status == 403 || status == 429)) {
+            [strongSelf fetchLatestReleaseFallback:^(NSDictionary *release, NSString *failure) {
+                handleResult(release, failure);
+            }];
+            return;
+        }
+        NSDictionary *release = nil;
+        NSString *failure = nil;
+        if (error) {
+            failure = error.localizedDescription;
+        } else if (status != 200) {
+            failure = [NSString stringWithFormat:@"GitHub 返回状态码 %ld", (long)status];
+        } else {
+            NSError *jsonError = nil;
+            id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
+            release = [strongSelf releaseFromJSON:json];
+            if (!release) failure = jsonError.localizedDescription ?: @"发布信息不完整或缺少有效资源。";
+        }
+        handleResult(release, failure);
     }] resume];
 }
 
