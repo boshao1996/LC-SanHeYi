@@ -274,7 +274,7 @@ static NSString *LCStripTag(NSString *tag) {
         [candidates addObject:[[group stringByAppendingPathComponent:@"LiveContainer/Tweaks"] stringByAppendingPathComponent:@"LCAppUpdater.dylib"]];
     }
     for (NSString *path in candidates) {
-        if ([[path lastPathComponent] isEqualToString:@"LCAppUpdater.dylib"] &&
+        if (([[path lastPathComponent] hasPrefix:@"LC-SanHeYi"] || [[path lastPathComponent] isEqualToString:@"LCAppUpdater.dylib"]) &&
             [path.lowercaseString containsString:@"/tweaks/"] &&
             [fm fileExistsAtPath:path]) {
             return path;
@@ -308,7 +308,7 @@ static NSString *LCStripTag(NSString *tag) {
         return tokenPresent ? LCLocalized(@"GitHub Token 无效或权限不足。请在设置中更换一个具备 Contents: Read 权限的 Token。") : LCLocalized(@"该仓库可能是私有的，请在设置中填写 GitHub Token。");
     }
     if (status == 404) {
-        return tokenPresent ? LCLocalized(@"没有找到该仓库的 Release，或 Token 无权访问。请先推送 v* 标签以发布 LCAppUpdater.dylib，或检查仓库名。") : LCLocalized(@"未找到插件更新（私有仓库未登录时会返回 404）。请到设置中填写 GitHub Token，或将仓库设为公开并发布 Release。");
+        return tokenPresent ? LCLocalized(@"没有找到该仓库的 Release，或 Token 无权访问。请先推送 v* 标签以发布 LC-SanHeYi 插件，或检查仓库名。") : LCLocalized(@"未找到插件更新（私有仓库未登录时会返回 404）。请到设置中填写 GitHub Token，或将仓库设为公开并发布 Release。");
     }
     if (status == 429) {
         return LCLocalized(@"GitHub API 请求过于频繁，请稍后再试或填写 Token。");
@@ -499,7 +499,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             }
             LCUpdaterSelfUpdateInfo *info = [self infoFromReleaseJSON:json assetName:nil preferredAssetName:nil installedVersion:self.installedVersion];
             if (!info) {
-                finish(nil, LCUpdateError(LCLocalized(@"最新 Release 中没有 LCAppUpdater.dylib。请确认 GitHub Actions 已把产物挂到 Release 上。")));
+                finish(nil, LCUpdateError(LCLocalized(@"最新 Release 中没有 LC-SanHeYi 插件。请确认 GitHub Actions 已把产物挂到 Release 上。")));
                 return;
             }
             finish(info, nil);
@@ -836,7 +836,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     }
     NSString *destination = [self installedDylibPath];
     if (destination.length == 0) {
-        done(NO, LCLocalized(@"未在 Documents/Tweaks 中找到 LCAppUpdater.dylib。请先通过 Tweaks 页面导入一次。"), NO);
+        done(NO, LCLocalized(@"未在 Documents/Tweaks 中找到 LC-SanHeYi 插件。请先通过 Tweaks 页面导入一次。"), NO);
         return;
     }
     Class utils = NSClassFromString(@"LCUtils");

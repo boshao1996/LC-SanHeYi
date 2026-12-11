@@ -3494,7 +3494,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:api] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25.0];
     request.timeoutInterval = 25.0;
     [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    [request setValue:@"LCSwitcher" forHTTPHeaderField:@"User-Agent"];
+    [request setValue:@"LC-SanHeYi" forHTTPHeaderField:@"User-Agent"];
 
     __weak typeof(self) weakSelf = self;
     [[_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
@@ -3620,7 +3620,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:release[@"url"]]];
         request.timeoutInterval = 90.0;
         [request setValue:@"application/octet-stream" forHTTPHeaderField:@"Accept"];
-        [request setValue:@"LCSwitcher" forHTTPHeaderField:@"User-Agent"];
+        [request setValue:@"LC-SanHeYi" forHTTPHeaderField:@"User-Agent"];
 
         [[strongSelf->_session dataTaskWithRequest:request completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
         NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)response).statusCode : 0;
@@ -3653,7 +3653,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
 - (UIAlertController *)presentProgressAlertWithMessage:(NSString *)message {
     UIViewController *presenter = LCSwitcherUpdateTopViewController();
     if (!presenter) return nil;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"正在更新 LCSwitcher"
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"正在更新 LC三合一"
                                                                    message:message
                                                             preferredStyle:UIAlertControllerStyleAlert];
     [presenter presentViewController:alert animated:NO completion:nil];
@@ -3691,7 +3691,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         NSLog(@"[LCSwitcher] 自动更新找不到目标插件，TWEAKS=%@ LOADED=%@", folderText, loadedText);
         [self finishProgress:progress
                         title:@"无法自动替换"
-                      message:[NSString stringWithFormat:@"没有在 LC 的 Tweaks 目录找到 LCStrengthen.dylib。\nLC_GLOBAL_TWEAKS_FOLDER：%@\n当前加载路径：%@\n\n请确认插件是通过 LiveContainer Tweaks 页面导入并启用的；TrollFools/越狱注入方式请手动更新。", folderText, loadedText]];
+                      message:[NSString stringWithFormat:@"没有在 LC 的 Tweaks 目录找到 LC-SanHeYi 插件。\nLC_GLOBAL_TWEAKS_FOLDER：%@\n当前加载路径：%@\n\n请确认插件是通过 LiveContainer Tweaks 页面导入并启用的；TrollFools/越狱注入方式请手动更新。", folderText, loadedText]];
         return;
     }
 
@@ -3791,7 +3791,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
                     NSString *path = saved ?: @"（保存失败，请直接到 Releases 下载）";
                     [strongSelf finishProgress:progress
                                             title:@"替换失败，需要手动处理"
-                                          message:[NSString stringWithFormat:@"自动删除/替换旧插件失败：%@\n\n新版本已保存到：\n%@\n\n请到 LiveContainer → Tweaks 页面左滑删除旧的 LCStrengthen.dylib，再导入上面的文件并签名，然后完全退出重开 LC。", replaceError.localizedDescription ?: @"未知错误", path]];
+                                          message:[NSString stringWithFormat:@"自动删除/替换旧插件失败：%@\n\n新版本已保存到：\n%@\n\n请到 LiveContainer → Tweaks 页面左滑删除旧的 LC-SanHeYi 插件，再导入上面的文件并签名，然后完全退出重开 LC。", replaceError.localizedDescription ?: @"未知错误", path]];
                     return;
                 }
 
@@ -3800,6 +3800,6 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
                     : @"";
                 [strongSelf finishProgress:progress
                                         title:@"需要手动签名"
-                                      message:[NSString stringWithFormat:@"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n%@请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 LCStrengthen.dylib 完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。", backupText]];
+                                      message:[NSString stringWithFormat:@"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n%@请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 LC-SanHeYi 插件完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。", backupText]];
                 return;
             }

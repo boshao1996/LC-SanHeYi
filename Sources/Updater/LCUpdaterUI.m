@@ -3793,8 +3793,8 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
     if (!presenter) {
         return;
     }
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新插件")
-                                                                  message:LCLocalized(@"正在下载、校验并重新签名 LCAppUpdater.dylib…")
+    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
+                                                                  message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     __weak UIAlertController *weakWait = wait;
     [presenter presentViewController:wait animated:YES completion:^{
@@ -3809,12 +3809,12 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
             if (!alert) { return; }
             if (expected > 0 && received < expected) {
                 double pct = (double)received / (double)expected * 100.0;
-                alert.message = LCLocalizedFormat(@"正在下载 LCAppUpdater.dylib… %.0f%%", pct);
+                alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %.0f%%", pct);
             } else if (expected > 0) {
                 alert.message = LCLocalized(@"正在校验并签名…");
             } else {
                 // Size unknown (no Content-Length): show bytes, no percent.
-                alert.message = LCLocalizedFormat(@"正在下载 LCAppUpdater.dylib… %@", LCFormatSize(@(received)));
+                alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %@", LCFormatSize(@(received)));
             }
         } completion:^(BOOL success, NSString *message, BOOL needsRestart) {
             [wait dismissViewControllerAnimated:YES completion:^{
@@ -6124,7 +6124,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)startInstallForItem:(LCUpdaterTweakItem *)item info:(LCUpdaterTweakUpdateInfo *)info {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新插件")
+    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     __weak typeof(self) weakSelf = self;
@@ -7304,7 +7304,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
 }
 
 - (void)startInstallForItem:(LCUpdaterTweakItem *)item info:(LCUpdaterTweakUpdateInfo *)info {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新插件")
+    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
                                                            preferredStyle:UIAlertControllerStyleAlert];
     void (^onChange)(void) = _onChange;
