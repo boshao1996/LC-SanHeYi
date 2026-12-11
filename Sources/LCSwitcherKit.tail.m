@@ -2199,20 +2199,20 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
     if (self.shakeHidden) {
         if (self.hostOverlayView) self.hostOverlayView.hidden = YES;
         if (self.overlayWindow) self.overlayWindow.hidden = YES;
-        // 隐藏：一次中等强度震动，干脆明确。
-        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        // 隐藏：一次重震动，干脆明确。
+        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy];
         [feedback prepare];
-        [feedback impactOccurredWithIntensity:0.75];
+        [feedback impactOccurredWithIntensity:1.0];
     } else {
         [self ensureWindowAttached];
         // 显示：刚性震动 + 70ms 后轻震一下，和隐藏明显区分。
         UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
         [feedback prepare];
-        [feedback impactOccurredWithIntensity:0.9];
+        [feedback impactOccurredWithIntensity:1.0];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.07 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            UIImpactFeedbackGenerator *second = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            UIImpactFeedbackGenerator *second = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
             [second prepare];
-            [second impactOccurredWithIntensity:0.6];
+            [second impactOccurredWithIntensity:0.85];
         });
     }
 }
