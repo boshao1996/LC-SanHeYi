@@ -255,7 +255,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
-        return [_sidebarStyle isEqualToString:@"floatingBead"] ? 5 : 1;
+        return [_sidebarStyle isEqualToString:@"floatingBead"] ? 6 : 1;
     }
     if (section == 1) {
         return 3;
@@ -403,6 +403,12 @@ static void LCReleaseModalHostWindowIfUnused(void);
                 [vStack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
                 [vStack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16.0]
             ]];
+        } else if (indexPath.row == 5) {
+            cell.textLabel.text = @"摇一摇隐藏/显示";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"];
+            [sw addTarget:self action:@selector(handleShakeToggleChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
         } else {
             cell.textLabel.text = @"常驻显示";
             cell.detailTextLabel.text = @"开启后常驻显示的微珠是单应用";
@@ -470,6 +476,9 @@ static void LCReleaseModalHostWindowIfUnused(void);
     return cell;
 }
 
+- (void)handleShakeToggleChanged:(UISwitch *)sw {
+    [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:@"LCSanHeYiShakeToggleEnabled"];
+}
 - (void)handleKeepAliveChanged:(UISwitch *)sw { LCKeepAliveSetEnabled(sw.isOn); }
 - (void)handleUpdateLinkTapped {
     [[LCSwitcherUpdateChecker sharedChecker] checkForUpdatesUserInitiated:YES completion:nil];
@@ -1645,6 +1654,7 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
 @property (nonatomic, strong, nullable) LCSwitcherPassthroughView *hostOverlayView;
 @property (nonatomic, strong) LCSwitcherOverlayController *overlayController;
 @property (nonatomic, assign) BOOL isSetup;
+@property (nonatomic, assign) BOOL shakeHidden;
 @end
 
 @implementation LCSwitcher
@@ -1797,7 +1807,18 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
     NSLog(@"[LCSwitcher] ⚡ 单任务侧边快速切换微珠已就绪挂载 (Scene: %@)", scene);
 }
 
+- (void)toggleShakeHidden {
+    self.shakeHidden = !self.shakeHidden;
+    if (self.shakeHidden) {
+        if (self.hostOverlayView) self.hostOverlayView.hidden = YES;
+        if (self.overlayWindow) self.overlayWindow.hidden = YES;
+    } else {
+        [self ensureWindowAttached];
+    }
+}
+
 - (void)ensureWindowAttached {
+    if (self.shakeHidden) return;
     if (self.hostOverlayView) {
         UIWindow *targetWin = nil;
         for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
@@ -3532,6 +3553,21 @@ static void LCInstallMultitaskSidebarReplacementHooksIfNeeded(void) {
     });
 }
 
+static IMP LCOrigSendEventIMP = NULL;
+static void LCShakeSendEvent(id self, SEL _cmd, UIEvent *event) {
+    if (LCOrigSendEventIMP) ((void (*)(id, SEL, UIEvent *))LCOrigSendEventIMP)(self, _cmd, event);
+    if (event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake && [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"]) {
+        [[LCSwitcher sharedManager] toggleShakeHidden];
+    }
+}
+static void LCInstallShakeHookIfNeeded(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Method m = class_getInstanceMethod([UIApplication class], @selector(sendEvent:));
+        if (m) LCOrigSendEventIMP = method_setImplementation(m, (IMP)LCShakeSendEvent);
+    });
+}
+
 // MARK: - 动态库构造器入口 (自动监听生命周期 + dlopen 延迟注入立即挂载)
 
 __attribute__((constructor)) static void LCSwitcherInit(void) {
@@ -3540,6 +3576,7 @@ __attribute__((constructor)) static void LCSwitcherInit(void) {
         if (LCStrengthenConflictDetected()) return;
 
         dispatch_async(dispatch_get_main_queue(), ^{
+            LCInstallShakeHookIfNeeded();
             LCInstallMultitaskSidebarReplacementHooksIfNeeded();
             [LCSwitcher setupIfNeeded];
         });
