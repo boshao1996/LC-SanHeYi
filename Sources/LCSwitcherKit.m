@@ -1902,11 +1902,11 @@ static const NSInteger LCWheelNodeCount = 7;
         dot.hidden = YES;
         [node addSubview:dot];
 
-        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(-12, 60, 100, 34)];
+        UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(-12, 57, 100, 15)];
         label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
         label.textColor = UIColor.whiteColor;
         label.textAlignment = NSTextAlignmentCenter;
-        label.numberOfLines = 2;
+        label.numberOfLines = 1; label.lineBreakMode = NSLineBreakByTruncatingTail;
         label.hidden = YES;
         [node addSubview:label];
 
@@ -2874,7 +2874,12 @@ static void LCAddHiddenAppBadge(UIView *hostView, UIView *iconView, CGFloat chip
         _borderGradientLayer.hidden = YES;
         _contentContainerView.backgroundColor = [UIColor clearColor];
         self.layer.shadowOpacity = 0.0;
-        _controlsPanel.hidden = YES;
+        _controlsPanel.hidden = NO;
+        _bottomDockContainer.backgroundColor = [UIColor clearColor];
+        _bottomDockContainer.layer.borderColor = [UIColor clearColor].CGColor;
+        for (UIView *sub in _bottomDockContainer.subviews) {
+            if ([sub isKindOfClass:[UIVisualEffectView class]]) sub.hidden = YES;
+        }
         [_wheelView setItems:items];
         return;
     }
@@ -2893,6 +2898,11 @@ static void LCAddHiddenAppBadge(UIView *hostView, UIView *iconView, CGFloat chip
     }];
     self.layer.shadowOpacity = 0.42;
     _controlsPanel.hidden = NO;
+    _bottomDockContainer.backgroundColor = [UIColor colorWithRed:0.07 green:0.08 blue:0.12 alpha:0.62];
+    _bottomDockContainer.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    for (UIView *sub in _bottomDockContainer.subviews) {
+        if ([sub isKindOfClass:[UIVisualEffectView class]]) sub.hidden = NO;
+    }
     NSUInteger count = orderedApps.count;
 
     if (columns == 1) {
