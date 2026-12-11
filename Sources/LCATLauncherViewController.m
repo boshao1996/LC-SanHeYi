@@ -1149,9 +1149,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (UIEdgeInsets)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout insetForSectionAtIndex:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
     if (mode == LCATLayoutModeHorizontalCover) {
-        CGFloat cardW = [self horizontalCoverWidthForBounds:collectionView.bounds];
-        CGFloat insetX = MAX(16.0, (collectionView.bounds.size.width - cardW) * 0.5);
-        return UIEdgeInsetsMake(10, insetX, 10, insetX);
+        return UIEdgeInsetsMake(10, 16, 10, 16);
     }
     if (mode == LCATLayoutModeDesktopGrid) {
         return UIEdgeInsetsMake(12, 18, 22, 18);
@@ -1172,8 +1170,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (CGFloat)horizontalCoverWidthForBounds:(CGRect)b {
-    BOOL landscape = b.size.width > b.size.height;
-    return landscape ? MIN(380.0, b.size.width * 0.52) : MIN(320.0, b.size.width * 0.80);
+    CGFloat spacing = [LCATSettingsStore shared].itemSpacing;
+    return MAX(120.0, floor((b.size.width - 32.0 - spacing) * 0.5));
 }
 
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
