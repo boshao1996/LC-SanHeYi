@@ -3701,7 +3701,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
 - (nullable NSString *)saveDownloadedDataForManualInstall:(NSData *)data release:(NSDictionary<NSString *, NSString *> *)release {
     NSString *documents = [LCSwitcher realHostDocumentsDirectory];
     if (!documents.length) return nil;
-    NSString *filename = [NSString stringWithFormat:@"LCSwitcher-%@.dylib", release[@"version"] ?: @"update"];
+    NSString *filename = [NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", release[@"version"] ?: @"update"];
     NSString *path = [documents stringByAppendingPathComponent:filename];
     return [data writeToFile:path options:NSDataWritingAtomic error:nil] ? path : nil;
 }
@@ -3798,7 +3798,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
                     formatter.dateFormat = @"yyyyMMdd-HHmmss";
                     NSString *stamp = [formatter stringFromDate:[NSDate date]];
                     NSString *candidate = [documents stringByAppendingPathComponent:
-                        [NSString stringWithFormat:@"LCSwitcher_backup_%@.dylib", stamp]];
+                        [NSString stringWithFormat:@"LC-SanHeYi_backup_%@.dylib", stamp]];
                     if ([fm copyItemAtPath:destination toPath:candidate error:nil]) {
                         backupPath = candidate;
                     }
