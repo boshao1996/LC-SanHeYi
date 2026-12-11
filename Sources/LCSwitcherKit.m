@@ -3474,9 +3474,8 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
 + (void)scheduleAutomaticCheckIfNeeded {
     // 只允许 LC 宿主主进程做自动更新：客态进程替换共享 dylib 会造成签名/加载竞态。
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (LCIsMultitaskExtensionProcess() || ![LCSwitcher isContainerGuestRunning] || !LCIsLiveContainerHostProcess()) return;
+        if (LCIsMultitaskExtensionProcess() || [LCSwitcher isContainerGuestRunning] || !LCIsLiveContainerHostProcess()) return;
         // 多任务舞台已经铺开时，宿主窗口可能被客态窗口盖住；此时不弹自动更新提示，避免出现看不见却拦截触摸的弹窗。
-        if (gIsMultitaskHostMode) return;
 
         // LC三合一: every LC launch checks whether current version is latest.
         [[self sharedChecker] checkForUpdatesUserInitiated:NO completion:nil];
