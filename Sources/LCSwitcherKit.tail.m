@@ -67,7 +67,7 @@ static NSString *const LCKeepAliveLogKey = @"LCSanHeYiKeepAliveLogEnabled";
 static AVAudioPlayer *LCKeepAlivePlayer;
 static NSTimer *LCKeepAliveWatchdogTimer;
 static NSDate *LCKeepAliveStartDate;
-static UIBackgroundTaskIdentifier LCKeepAliveBGTask = UIBackgroundTaskInvalid;
+static UIBackgroundTaskIdentifier LCKeepAliveBGTask = (UIBackgroundTaskIdentifier)-1;
 static BOOL LCKeepAliveObserversInstalled = NO;
 static NSUInteger LCKeepAliveGeneration = 0;
 
