@@ -19,6 +19,7 @@ FOUNDATION_EXPORT void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor);
 @property (nonatomic, readonly) UIView *contentView;
 @property (nonatomic) CGFloat cornerRadius;
 @property (nonatomic) BOOL interactiveGlass;
+@property (nonatomic) BOOL borderless; // 去描边：无边框线、无高光 rim、底色更弱
 
 - (instancetype)initWithCornerRadius:(CGFloat)cornerRadius;
 - (void)applyThemeWithTint:(nullable UIColor *)tintColor

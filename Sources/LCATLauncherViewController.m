@@ -166,6 +166,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     // Top Minimal Header Bar
     self.headerGlassBar = [[LCATGlassView alloc] initWithCornerRadius:14.0];
     self.headerGlassBar.interactiveGlass = NO;
+    self.headerGlassBar.borderless = YES;
     [self.launcherPanel addSubview:self.headerGlassBar];
 
     self.nativeButton = [UIButton buttonWithType:UIButtonTypeSystem];
@@ -219,6 +220,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     // Search Bar wrapped in clean capsule
     self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:12.0];
+    self.searchGlassWrap.borderless = YES;
     [self.launcherPanel addSubview:self.searchGlassWrap];
     self.searchBar = [UISearchBar new];
     self.searchBar.searchBarStyle = UISearchBarStyleMinimal;
@@ -798,6 +800,22 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
+    // 顶部工具栏去描边：按钮只留弱底色，去边框线与阴影
+    for (UIButton *btn in @[self.nativeButton, self.layoutButton, self.sortButton,
+                            self.jitButton, self.sideStoreButton, self.settingsButton]) {
+        btn.layer.borderWidth = 0.0;
+        btn.layer.borderColor = nil;
+        btn.layer.shadowOpacity = 0.0;
+        if (btn.backgroundColor) {
+            CGFloat r, g, b, a;
+            if ([btn.backgroundColor getRed:&r green:&g blue:&b alpha:&a]) {
+                btn.backgroundColor = [UIColor colorWithRed:r green:g blue:b alpha:a * 0.55];
+            }
+        }
+    }
+    self.searchBar.backgroundImage = [UIImage new];
+    self.searchBar.layer.borderWidth = 0.0;
+    self.searchBar.layer.borderColor = nil;
     if (s.ranaDecorationsEnabled) {
         UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         if (pawImg) {

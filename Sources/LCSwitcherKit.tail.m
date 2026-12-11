@@ -56,33 +56,326 @@
 // MARK: - 原生微珠设置面板 (LCSwitcherSettingsViewController)
 
 
+// MARK: - 后台保活（无声音频 + 看门狗）
+// 旧版无效主因：播放/会话错误被全部忽略、被中断后无人恢复、进后台不确保播放。
+// 新版：宿主进程才启动；错误全记录；看门狗按 15/30/45/60 秒阶梯巡检恢复；
+// 中断/路由变化/媒体服务重置后（看门狗开启时）自动重建；进后台配合 beginBackgroundTask。
 static NSString *const LCKeepAliveKey = @"LCSanHeYiKeepAliveEnabled";
+static NSString *const LCKeepAliveWatchdogKey = @"LCSanHeYiKeepAliveWatchdog";
+static NSString *const LCKeepAliveDurationKey = @"LCSanHeYiKeepAliveDurationMinutes";
+static NSString *const LCKeepAliveLogKey = @"LCSanHeYiKeepAliveLogEnabled";
 static AVAudioPlayer *LCKeepAlivePlayer;
+static NSTimer *LCKeepAliveWatchdogTimer;
+static NSDate *LCKeepAliveStartDate;
+static UIBackgroundTaskIdentifier LCKeepAliveBGTask = UIBackgroundTaskInvalid;
+static BOOL LCKeepAliveObserversInstalled = NO;
+static NSUInteger LCKeepAliveGeneration = 0;
+
+static BOOL LCKeepAliveEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey];
+}
+static BOOL LCKeepAliveWatchdogEnabled(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveWatchdogKey];
+}
+static NSInteger LCKeepAliveDurationMinutes(void) {
+    return [[NSUserDefaults standardUserDefaults] integerForKey:LCKeepAliveDurationKey];
+}
+static NSString *LCKeepAliveLogPath(void) {
+    NSString *docs = [LCSwitcher realHostDocumentsDirectory];
+    if (!docs.length) docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    return [docs stringByAppendingPathComponent:@"LCSanHeYiKeepAlive.log"];
+}
+static void LCKeepAliveLog(NSString *message) {
+    NSLog(@"[LC-SanHeYi保活] %@", message);
+    if (![[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveLogKey]) return;
+    static NSDateFormatter *fmt;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        fmt = [[NSDateFormatter alloc] init];
+        fmt.dateFormat = @"MM-dd HH:mm:ss";
+    });
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [fmt stringFromDate:[NSDate date]], message];
+    NSString *path = LCKeepAliveLogPath();
+    NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:path];
+    if (!fh) {
+        [line writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        return;
+    }
+    [fh seekToEndOfFile];
+    [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+    [fh closeFile];
+    // 日志封顶约 256KB，超了截掉前半
+    NSDictionary *attrs = [[NSFileManager defaultManager] attributesOfItemAtPath:path error:nil];
+    if ([attrs fileSize] > 256 * 1024) {
+        NSString *all = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"";
+        if (all.length > 60000) {
+            [[all substringFromIndex:all.length - 60000] writeToFile:path atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }
+    }
+}
+static BOOL LCKeepAliveIsRunning(void) {
+    return LCKeepAliveEnabled() && LCKeepAlivePlayer.isPlaying;
+}
+static NSString *LCKeepAliveStatusText(void) {
+    if (!LCKeepAliveEnabled()) return @"待机";
+    if (!LCKeepAlivePlayer.isPlaying) return @"已开启，未在播放（看门狗恢复中）";
+    NSInteger mins = LCKeepAliveDurationMinutes();
+    if (mins > 0 && LCKeepAliveStartDate) {
+        NSTimeInterval remain = mins * 60 - [[NSDate date] timeIntervalSinceDate:LCKeepAliveStartDate];
+        if (remain > 0) return [NSString stringWithFormat:@"运行中，剩余约 %ld 分钟", (long)ceil(remain / 60.0)];
+    }
+    return @"运行中";
+}
+
+static NSData *LCKeepAliveWAVData(void) {
+    // 2 秒 22050Hz 单声道，30Hz 极低幅正弦：听不见，但不是全零数据，避免被当作无效播放
+    const uint32_t rate = 22050;
+    const uint32_t frames = rate * 2;
+    NSMutableData *wav = [NSMutableData dataWithLength:44 + frames * 2];
+    uint8_t *b = wav.mutableBytes;
+    memcpy(b, "RIFF", 4); *(uint32_t *)(b + 4) = (uint32_t)wav.length - 8;
+    memcpy(b + 8, "WAVEfmt ", 8); *(uint32_t *)(b + 16) = 16;
+    *(uint16_t *)(b + 20) = 1; *(uint16_t *)(b + 22) = 1;
+    *(uint32_t *)(b + 24) = rate; *(uint32_t *)(b + 28) = rate * 2;
+    *(uint16_t *)(b + 32) = 2; *(uint16_t *)(b + 34) = 16;
+    memcpy(b + 36, "data", 4); *(uint32_t *)(b + 40) = frames * 2;
+    int16_t *samples = (int16_t *)(b + 44);
+    for (uint32_t i = 0; i < frames; i++) {
+        samples[i] = (int16_t)(sin(2.0 * M_PI * 30.0 * i / rate) * 160.0);
+    }
+    return wav;
+}
+
+static BOOL LCKeepAliveStartPlayback(NSString *reason) {
+    if (!LCKeepAliveEnabled()) return NO;
+    if (!LCIsLiveContainerHostProcess()) {
+        LCKeepAliveLog([NSString stringWithFormat:@"非宿主进程，跳过启动（%@）", reason]);
+        return NO;
+    }
+    if (LCKeepAlivePlayer.isPlaying) return YES;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    NSError *error = nil;
+    if (![session setCategory:AVAudioSessionCategoryPlayback
+                  withOptions:AVAudioSessionCategoryOptionMixWithOthers
+                        error:&error]) {
+        LCKeepAliveLog([NSString stringWithFormat:@"设置音频类别失败（%@）：%@", reason, error.localizedDescription]);
+    }
+    error = nil;
+    if (![session setActive:YES error:&error]) {
+        LCKeepAliveLog([NSString stringWithFormat:@"激活音频会话失败（%@）：%@", reason, error.localizedDescription]);
+    }
+    if (!LCKeepAlivePlayer) {
+        error = nil;
+        LCKeepAlivePlayer = [[AVAudioPlayer alloc] initWithData:LCKeepAliveWAVData() error:&error];
+        if (!LCKeepAlivePlayer) {
+            LCKeepAliveLog([NSString stringWithFormat:@"创建播放器失败（%@）：%@", reason, error.localizedDescription]);
+            return NO;
+        }
+        LCKeepAlivePlayer.numberOfLoops = -1;
+        LCKeepAlivePlayer.volume = 0.05;
+        [LCKeepAlivePlayer prepareToPlay];
+    }
+    BOOL ok = [LCKeepAlivePlayer play];
+    LCKeepAliveLog([NSString stringWithFormat:@"启动播放（%@）：%@", reason, ok ? @"成功" : @"play 返回 NO"]);
+    return ok && LCKeepAlivePlayer.isPlaying;
+}
+
+static void LCKeepAliveEndBGTask(void) {
+    if (LCKeepAliveBGTask != UIBackgroundTaskInvalid) {
+        [[UIApplication sharedApplication] endBackgroundTask:LCKeepAliveBGTask];
+        LCKeepAliveBGTask = UIBackgroundTaskInvalid;
+    }
+}
+static void LCKeepAliveBeginBGTask(void) {
+    if (LCKeepAliveBGTask != UIBackgroundTaskInvalid) return;
+    LCKeepAliveBGTask = [[UIApplication sharedApplication] beginBackgroundTaskWithName:@"LC-SanHeYiKeepAlive"
+        expirationHandler:^{
+            LCKeepAliveLog(@"后台任务即将过期，尝试确保音频继续播放");
+            LCKeepAliveStartPlayback(@"后台任务过期");
+            LCKeepAliveEndBGTask();
+        }];
+    LCKeepAliveLog([NSString stringWithFormat:@"beginBackgroundTask：%@", LCKeepAliveBGTask == UIBackgroundTaskInvalid ? @"失败" : @"成功"]);
+}
+
+static void LCKeepAliveStopAll(NSString *reason);
+static NSTimeInterval LCKeepAliveWatchdogInterval(void) {
+    NSTimeInterval elapsed = LCKeepAliveStartDate ? [[NSDate date] timeIntervalSinceDate:LCKeepAliveStartDate] : 0;
+    if (elapsed < 120) return 15;
+    if (elapsed < 300) return 30;
+    if (elapsed < 600) return 45;
+    return 60;
+}
+static void LCKeepAliveScheduleWatchdog(void) {
+    [LCKeepAliveWatchdogTimer invalidate];
+    LCKeepAliveWatchdogTimer = nil;
+    if (!LCKeepAliveEnabled() || !LCKeepAliveWatchdogEnabled()) return;
+    NSUInteger gen = LCKeepAliveGeneration;
+    LCKeepAliveWatchdogTimer = [NSTimer scheduledTimerWithTimeInterval:LCKeepAliveWatchdogInterval()
+        repeats:NO block:^(NSTimer *timer) {
+            if (gen != LCKeepAliveGeneration) return;
+            if (!LCKeepAliveEnabled()) return;
+            NSInteger mins = LCKeepAliveDurationMinutes();
+            if (mins > 0 && LCKeepAliveStartDate &&
+                [[NSDate date] timeIntervalSinceDate:LCKeepAliveStartDate] >= mins * 60) {
+                LCKeepAliveLog(@"保活时长到期，自动停止");
+                LCKeepAliveStopAll(@"时长到期");
+                [[NSUserDefaults standardUserDefaults] setBool:NO forKey:LCKeepAliveKey];
+                return;
+            }
+            if (!LCKeepAlivePlayer.isPlaying) {
+                LCKeepAliveLog(@"看门狗巡检：未在播放，恢复");
+                [LCKeepAlivePlayer stop];
+                LCKeepAlivePlayer = nil;
+                LCKeepAliveStartPlayback(@"看门狗恢复");
+            }
+            LCKeepAliveScheduleWatchdog();
+        }];
+    // 后台也让定时器尽量跑（音频播放期间进程不会被挂起）
+    [[NSRunLoop mainRunLoop] addTimer:LCKeepAliveWatchdogTimer forMode:NSRunLoopCommonModes];
+}
+
+static void LCKeepAliveInstallObservers(void) {
+    if (LCKeepAliveObserversInstalled) return;
+    LCKeepAliveObserversInstalled = YES;
+    NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+    [nc addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            AVAudioSessionInterruptionType type = [note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue];
+            if (type == AVAudioSessionInterruptionTypeBegan) {
+                LCKeepAliveLog(@"音频被中断");
+            } else if (type == AVAudioSessionInterruptionTypeEnded) {
+                if (LCKeepAliveEnabled() && LCKeepAliveWatchdogEnabled()) {
+                    LCKeepAliveLog(@"中断结束，看门狗恢复播放");
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.5 * NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{ LCKeepAliveStartPlayback(@"中断结束"); });
+                } else {
+                    LCKeepAliveLog(@"中断结束，看门狗关闭，不自动恢复");
+                }
+            }
+        }];
+    [nc addObserverForName:AVAudioSessionRouteChangeNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            if (LCKeepAliveEnabled() && LCKeepAliveWatchdogEnabled() && !LCKeepAlivePlayer.isPlaying) {
+                LCKeepAliveLog(@"音频路由变化且未播放，恢复");
+                LCKeepAliveStartPlayback(@"路由变化");
+            }
+        }];
+    [nc addObserverForName:AVAudioSessionMediaServicesWereResetNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            LCKeepAliveLog(@"媒体服务重置，重建播放器");
+            [LCKeepAlivePlayer stop];
+            LCKeepAlivePlayer = nil;
+            if (LCKeepAliveEnabled() && LCKeepAliveWatchdogEnabled()) {
+                LCKeepAliveStartPlayback(@"媒体服务重置");
+            }
+        }];
+    [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            if (!LCKeepAliveEnabled()) return;
+            LCKeepAliveLog(@"进入后台，确保播放");
+            LCKeepAliveBeginBGTask();
+            LCKeepAliveStartPlayback(@"进入后台");
+            LCKeepAliveScheduleWatchdog();
+        }];
+    [nc addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            if (LCKeepAliveEnabled()) LCKeepAliveStartPlayback(@"即将失去焦点");
+        }];
+    [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(NSNotification *note) {
+            LCKeepAliveEndBGTask();
+            if (LCKeepAliveEnabled() && !LCKeepAlivePlayer.isPlaying && LCKeepAliveWatchdogEnabled()) {
+                LCKeepAliveStartPlayback(@"回到前台");
+            }
+        }];
+}
+
+static void LCKeepAliveStopAll(NSString *reason) {
+    LCKeepAliveGeneration++;
+    [LCKeepAliveWatchdogTimer invalidate];
+    LCKeepAliveWatchdogTimer = nil;
+    [LCKeepAlivePlayer stop];
+    LCKeepAlivePlayer = nil;
+    LCKeepAliveStartDate = nil;
+    LCKeepAliveEndBGTask();
+    LCKeepAliveLog([NSString stringWithFormat:@"保活停止（%@）", reason]);
+}
+
 static void LCKeepAliveSetEnabled(BOOL enabled) {
     [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:LCKeepAliveKey];
-    if (!enabled) { [LCKeepAlivePlayer stop]; LCKeepAlivePlayer = nil; return; }
-    if (LCKeepAlivePlayer.isPlaying) return;
-    NSMutableData *wav = [NSMutableData dataWithLength:44 + 44100 * 2];
-    uint8_t *b = wav.mutableBytes;
-    memcpy(b, "RIFF", 4); *(uint32_t *)(b+4) = (uint32_t)wav.length - 8;
-    memcpy(b+8, "WAVEfmt ", 8); *(uint32_t *)(b+16) = 16;
-    *(uint16_t *)(b+20) = 1; *(uint16_t *)(b+22) = 1;
-    *(uint32_t *)(b+24) = 44100; *(uint32_t *)(b+28) = 88200;
-    *(uint16_t *)(b+32) = 2; *(uint16_t *)(b+34) = 16;
-    memcpy(b+36, "data", 4); *(uint32_t *)(b+40) = 44100 * 2;
-    AVAudioSession *session = [AVAudioSession sharedInstance];
-    [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
-    [session setActive:YES error:nil];
-    LCKeepAlivePlayer = [[AVAudioPlayer alloc] initWithData:wav error:nil];
-    LCKeepAlivePlayer.numberOfLoops = -1;
-    LCKeepAlivePlayer.volume = 0.01;
-    [LCKeepAlivePlayer play];
+    if (!enabled) { LCKeepAliveStopAll(@"开关关闭"); return; }
+    LCKeepAliveInstallObservers();
+    LCKeepAliveGeneration++;
+    LCKeepAliveStartDate = [NSDate date];
+    if (!LCKeepAliveStartPlayback(@"开关开启")) {
+        // 失败重试两次（会话可能被主题 BGM 占用切换中）
+        NSUInteger gen = LCKeepAliveGeneration;
+        for (int i = 1; i <= 2; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(i * 1.5 * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               if (gen == LCKeepAliveGeneration && LCKeepAliveEnabled() && !LCKeepAlivePlayer.isPlaying) {
+                                   LCKeepAliveStartPlayback(@"开启重试");
+                               }
+                           });
+        }
+    }
+    LCKeepAliveScheduleWatchdog();
+    // 时长到期兜底（看门狗关时也要停）
+    NSInteger mins = LCKeepAliveDurationMinutes();
+    if (mins > 0) {
+        NSUInteger gen = LCKeepAliveGeneration;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(mins * 60 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+                           if (gen != LCKeepAliveGeneration || !LCKeepAliveEnabled()) return;
+                           LCKeepAliveLog(@"保活时长到期，自动停止");
+                           [[NSUserDefaults standardUserDefaults] setBool:NO forKey:LCKeepAliveKey];
+                           LCKeepAliveStopAll(@"时长到期");
+                       });
+    }
 }
 __attribute__((constructor)) static void LCKeepAliveRestore(void) {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if ([[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey]) LCKeepAliveSetEnabled(YES);
+        if (!LCKeepAliveEnabled()) return;
+        // 宿主类可能尚未加载，延迟重试几次再判定
+        __block int tries = 0;
+        __block void (^attempt)(void);
+        attempt = ^{
+            if (LCIsLiveContainerHostProcess()) {
+                LCKeepAliveLog(@"启动恢复保活");
+                LCKeepAliveSetEnabled(YES);
+            } else if (++tries < 5) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
+                               dispatch_get_main_queue(), attempt);
+            }
+        };
+        attempt();
     });
 }
+
+// 查看日志页
+@interface LCKeepAliveLogViewController : UIViewController
+@end
+@implementation LCKeepAliveLogViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"保活日志";
+    self.view.backgroundColor = [UIColor systemBackgroundColor];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"清空"
+        style:UIBarButtonItemStylePlain target:self action:@selector(handleClearLog)];
+    UITextView *tv = [[UITextView alloc] initWithFrame:self.view.bounds];
+    tv.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+    tv.editable = NO;
+    tv.font = [UIFont monospacedSystemFontOfSize:12 weight:UIFontWeightRegular];
+    NSString *text = [NSString stringWithContentsOfFile:LCKeepAliveLogPath() encoding:NSUTF8StringEncoding error:nil];
+    tv.text = text.length ? text : @"暂无日志。开启「记录日志」后，保活启动/中断/恢复都会记在这里。";
+    [self.view addSubview:tv];
+    if (tv.text.length) [tv scrollRangeToVisible:NSMakeRange(tv.text.length - 1, 1)];
+}
+- (void)handleClearLog {
+    [[NSFileManager defaultManager] removeItemAtPath:LCKeepAliveLogPath() error:nil];
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
 
 @interface LCSwitcherSettingsViewController : UITableViewController
 @end
@@ -261,6 +554,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
         return 3;
     }
     if (section == 2) return 2;
+    if (section == 4) return 6;
     if (section == 5) {
         return 2;
     }
@@ -288,6 +582,9 @@ static void LCReleaseModalHostWindowIfUnused(void);
     }
     if (section == 3) {
         return @"屏蔽的应用不会出现在多任务抽屉；从 LiveContainer 主列表启动会强制单任务，若当前有多任务窗口会先确认关闭。";
+    }
+    if (section == 4) {
+        return @"宿主在后台播放无声音频，避免被系统回收。看门狗巡检：前 2 分钟每 15 秒、2-5 分钟每 30 秒、5-10 分钟每 45 秒、10 分钟以上每分钟一次；关闭看门狗后被中断的保活不会自动恢复。";
     }
     return nil;
 }
@@ -456,11 +753,77 @@ static void LCReleaseModalHostWindowIfUnused(void);
         [manageButton sizeToFit];
         cell.accessoryView = manageButton;
     } else if (indexPath.section == 4) {
-        cell.textLabel.text = @"保活（无声音频）";
-        UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey];
-        [sw addTarget:self action:@selector(handleKeepAliveChanged:) forControlEvents:UIControlEventValueChanged];
-        cell.accessoryView = sw;
+        NSUserDefaults *defs = [NSUserDefaults standardUserDefaults];
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"保活（无声音频）";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [defs boolForKey:LCKeepAliveKey];
+            [sw addTarget:self action:@selector(handleKeepAliveChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (indexPath.row == 1) {
+            cell.textLabel.text = @"保活时间";
+            NSInteger mins = LCKeepAliveDurationMinutes();
+            NSString *title = mins <= 0 ? @"无限" : (mins >= 60 ? [NSString stringWithFormat:@"%ld 小时", (long)(mins / 60)]
+                                                                 : [NSString stringWithFormat:@"%ld 分钟", (long)mins]);
+            UIButton *menuBtn = [UIButton buttonWithType:UIButtonTypeSystem];
+            UIButtonConfiguration *cfg = [UIButtonConfiguration plainButtonConfiguration];
+            cfg.title = title;
+            cfg.image = [UIImage systemImageNamed:@"chevron.up.chevron.down"];
+            cfg.imagePlacement = NSDirectionalRectEdgeTrailing;
+            cfg.imagePadding = 4.0;
+            menuBtn.configuration = cfg;
+            menuBtn.showsMenuAsPrimaryAction = YES;
+            __weak typeof(self) weakSelf = self;
+            NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+            NSArray<NSArray *> *opts = @[@[@"无限", @0], @[@"30 分钟", @30], @[@"1 小时", @60],
+                                         @[@"2 小时", @120], @[@"4 小时", @240], @[@"8 小时", @480]];
+            for (NSArray *opt in opts) {
+                NSInteger v = [opt[1] integerValue];
+                UIAction *act = [UIAction actionWithTitle:opt[0] image:nil identifier:nil
+                    handler:^(__kindof UIAction * _Nonnull action) {
+                        [[NSUserDefaults standardUserDefaults] setInteger:v forKey:LCKeepAliveDurationKey];
+                        LCKeepAliveLog([NSString stringWithFormat:@"保活时间设为 %@", opt[0]]);
+                        if (LCKeepAliveEnabled()) LCKeepAliveSetEnabled(YES);
+                        __strong typeof(weakSelf) strongSelf = weakSelf;
+                        [strongSelf.tableView reloadSections:[NSIndexSet indexSetWithIndex:4]
+                                            withRowAnimation:UITableViewRowAnimationNone];
+                    }];
+                act.state = (mins == v) ? UIMenuElementStateOn : UIMenuElementStateOff;
+                [actions addObject:act];
+            }
+            menuBtn.menu = [UIMenu menuWithTitle:@"" children:actions];
+            [menuBtn sizeToFit];
+            cell.accessoryView = menuBtn;
+        } else if (indexPath.row == 2) {
+            cell.textLabel.text = @"看门狗";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [defs boolForKey:LCKeepAliveWatchdogKey];
+            [sw addTarget:self action:@selector(handleKeepAliveWatchdogChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else if (indexPath.row == 3) {
+            cell.textLabel.text = @"保活状态";
+            UILabel *lbl = [[UILabel alloc] init];
+            lbl.text = [NSString stringWithFormat:@"LiveContainer · %@", LCKeepAliveStatusText()];
+            lbl.font = [UIFont systemFontOfSize:14];
+            lbl.textColor = LCKeepAliveIsRunning() ? [UIColor systemGreenColor] : [UIColor secondaryLabelColor];
+            [lbl sizeToFit];
+            cell.accessoryView = lbl;
+        } else if (indexPath.row == 4) {
+            cell.textLabel.text = @"记录日志";
+            UISwitch *sw = [[UISwitch alloc] init];
+            sw.on = [defs boolForKey:LCKeepAliveLogKey];
+            [sw addTarget:self action:@selector(handleKeepAliveLogChanged:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = sw;
+        } else {
+            cell.textLabel.text = @"查看日志";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
+            [btn setTitle:@"查看" forState:UIControlStateNormal];
+            btn.titleLabel.font = [UIFont systemFontOfSize:14.0 weight:UIFontWeightSemibold];
+            [btn addTarget:self action:@selector(handleKeepAliveViewLog) forControlEvents:UIControlEventTouchUpInside];
+            [btn sizeToFit];
+            cell.accessoryView = btn;
+        }
     } else if (indexPath.row == 0) {
         cell.textLabel.text = [NSString stringWithFormat:@"当前版本 v%@", LCSwitcherVersionString];
     } else {
@@ -480,7 +843,32 @@ static void LCReleaseModalHostWindowIfUnused(void);
 - (void)handleShakeToggleChanged:(UISwitch *)sw {
     [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:@"LCSanHeYiShakeToggleEnabled"];
 }
-- (void)handleKeepAliveChanged:(UISwitch *)sw { LCKeepAliveSetEnabled(sw.isOn); }
+- (void)handleKeepAliveChanged:(UISwitch *)sw {
+    LCKeepAliveSetEnabled(sw.isOn);
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:4] withRowAnimation:UITableViewRowAnimationNone];
+}
+- (void)handleKeepAliveWatchdogChanged:(UISwitch *)sw {
+    [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:LCKeepAliveWatchdogKey];
+    LCKeepAliveLog(sw.isOn ? @"看门狗开启" : @"看门狗关闭");
+    if (sw.isOn && LCKeepAliveEnabled()) {
+        LCKeepAliveInstallObservers();
+        if (!LCKeepAlivePlayer.isPlaying) LCKeepAliveStartPlayback(@"看门狗开启");
+        LCKeepAliveScheduleWatchdog();
+    } else {
+        [LCKeepAliveWatchdogTimer invalidate];
+        LCKeepAliveWatchdogTimer = nil;
+    }
+}
+- (void)handleKeepAliveLogChanged:(UISwitch *)sw {
+    [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:LCKeepAliveLogKey];
+    if (sw.isOn) LCKeepAliveLog(@"日志记录开启");
+}
+- (void)handleKeepAliveViewLog {
+    LCKeepAliveLogViewController *vc = [[LCKeepAliveLogViewController alloc] init];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    [self presentViewController:nav animated:YES completion:nil];
+}
 - (void)handleUpdateLinkTapped {
     [[LCSwitcherUpdateChecker sharedChecker] checkForUpdatesUserInitiated:YES completion:nil];
 }

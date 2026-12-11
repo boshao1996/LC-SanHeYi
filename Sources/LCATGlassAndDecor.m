@@ -361,6 +361,15 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         self.specularRimLayer.hidden = YES;
     }
 
+    if (self.borderless) {
+        // 去描边优化：无边框线、无 specular 高光、底色再弱一档、去阴影
+        self.layer.borderWidth = 0.0;
+        self.layer.borderColor = nil;
+        self.layer.shadowOpacity = 0.0;
+        self.specularRimLayer.hidden = YES;
+        self.tintOverlayView.backgroundColor = [baseTint colorWithAlphaComponent:tintAlpha * 0.55];
+        return;
+    }
     // Crisp minimalist hairline border
     UIColor *rim = borderColor ?: (isDark ? [UIColor colorWithWhite:1.0 alpha:0.18] : [UIColor colorWithWhite:0.0 alpha:0.08]);
     self.layer.borderWidth = glassEnabled ? 0.75 : 0.5;
