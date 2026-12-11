@@ -3300,7 +3300,7 @@ static BOOL LCSwitcherDataIsDylib(NSData *data) {
             NSUInteger nameOffset = dylib->dylib.name.offset;
             if (nameOffset < command->cmdsize) {
                 const char *name = (const char *)command + nameOffset;
-                if (memchr(name, 0, command->cmdsize - nameOffset) && strstr(name, "LCStrengthen")) {
+                if (memchr(name, 0, command->cmdsize - nameOffset) && strstr(name, "LC-SanHeYi")) {
                     hasInstallName = YES;
                 }
             }
@@ -3337,7 +3337,7 @@ static NSString *LCSwitcherInstalledDylibPath(void) {
         loadedPath = LCUpdateRegularPath([NSString stringWithUTF8String:info.dli_fname]);
     }
     if (loadedPath &&
-        [loadedPath.lastPathComponent hasPrefix:@"LCStrengthen"] &&
+        [loadedPath.lastPathComponent hasPrefix:@"LC-SanHeYi"] &&
         [loadedPath.lastPathComponent hasSuffix:@".dylib"]) {
         NSString *loadedDirectory = loadedPath.stringByDeletingLastPathComponent;
         if (tweaksDirectory) {
@@ -3348,14 +3348,14 @@ static NSString *LCSwitcherInstalledDylibPath(void) {
     }
 
     if (tweaksDirectory) {
-        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LCStrengthen.dylib"]);
+        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LC-SanHeYi_v1.dylib"]);
         if (candidate) return candidate;
     }
 
     // 兼容没有 LC_GLOBAL_TWEAKS_FOLDER 的旧版 LC
     NSString *documents = [LCSwitcher realHostDocumentsDirectory];
     if (documents.length) {
-        NSString *candidate = LCUpdateRegularPath([[documents stringByAppendingPathComponent:@"Tweaks"] stringByAppendingPathComponent:@"LCStrengthen.dylib"]);
+        NSString *candidate = LCUpdateRegularPath([[documents stringByAppendingPathComponent:@"Tweaks"] stringByAppendingPathComponent:@"LC-SanHeYi_v1.dylib"]);
         if (candidate) return candidate;
     }
     return nil;
@@ -3573,7 +3573,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
     for (id asset in assets) {
         if (![asset isKindOfClass:[NSDictionary class]]) continue;
         NSString *name = asset[@"name"];
-        if (![name hasPrefix:@"LCStrengthen"] || ![name hasSuffix:@".dylib"]) continue;
+        if (![name hasPrefix:@"LC-SanHeYi"] || ![name hasSuffix:@".dylib"]) continue;
         NSString *downloadURL = asset[@"browser_download_url"];
         NSString *digest = asset[@"digest"];
         if (![downloadURL isKindOfClass:[NSString class]] || !downloadURL.length) continue;
@@ -3641,7 +3641,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
             return;
         }
         if (!LCSwitcherDataIsDylib(data)) {
-            [strongSelf finishProgress:progress title:@"更新失败" message:@"下载的文件不是有效的 arm64 LCStrengthen.dylib。"];
+            [strongSelf finishProgress:progress title:@"更新失败" message:@"下载的文件不是有效的 arm64 LC-SanHeYi.dylib。"];
             return;
         }
 
