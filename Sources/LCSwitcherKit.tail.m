@@ -2244,6 +2244,12 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
                         if (error) {
                             NSLog(@"[LCSwitcher] ⚠️ 多任务启动失败: %@", error.localizedDescription);
                         }
+                        dispatch_async(dispatch_get_main_queue(), ^{
+                            [[LCSwitcher sharedManager] ensureWindowAttached];
+                        });
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                            [[LCSwitcher sharedManager] ensureWindowAttached];
+                        });
                     };
                     ((void (*)(id, SEL, NSString *, id))objc_msgSend)(lcUtilsCls, launchSel, app.name ?: resolvedFolder, cb);
                     return;
