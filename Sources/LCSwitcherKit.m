@@ -7,6 +7,7 @@
 #import "LCSwitcher.h"
 #import <AVKit/AVKit.h>
 #import <AVFoundation/AVFoundation.h>
+#import <CoreMotion/CoreMotion.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <dlfcn.h>
