@@ -4403,47 +4403,19 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     LCUpdaterPresentPluginUpdate(self);
 }
 - (void)checkPluginUpdate {
-    _checkingUpdate = YES;
-    _statusMessage = LCLocalized(@"正在检查更新…");
-    [self refreshHeaderCard];
-    [self.tableView reloadData];
-    __weak typeof(self) weakSelf = self;
-    [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
-        LCUpdaterTokenViewController *controller = weakSelf;
-        if (!controller) {
-            return;
-        }
-        controller->_checkingUpdate = NO;
-        if (error) {
-            LCUpdaterNotifyHaptic(NO);
-            controller->_statusMessage = error.localizedDescription;
-            [controller refreshHeaderCard];
-            [controller.tableView reloadData];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"检查更新失败")
-                                                                           message:error.localizedDescription
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-            [controller presentViewController:alert animated:YES completion:nil];
-            return;
-        }
-        if (info.isNewer) {
-            LCUpdaterNotifyHaptic(YES);
-            controller->_statusMessage = LCLocalizedFormat(@"发现新版本 %@。", info.version);
-            [controller refreshHeaderCard];
-            [controller.tableView reloadData];
-            LCUpdaterPresentPluginUpdate(controller);
-            return;
-        }
-        LCUpdaterNotifyHaptic(YES);
-        controller->_statusMessage = LCLocalizedFormat(@"已是最新版本 %@。", LCUpdaterVersion);
-        [controller refreshHeaderCard];
-        [controller.tableView reloadData];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"已是最新版本")
-                                                                       message:LCLocalizedFormat(@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCUpdaterVersion)
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-        [controller presentViewController:alert animated:YES completion:nil];
-    }];
+    // 与微珠设置同一检查器、同一链接，避免两处结果不一致。
+    Class checkerClass = NSClassFromString(@"LCSwitcherUpdateChecker");
+    id checker = [checkerClass respondsToSelector:@selector(sharedChecker)] ? [checkerClass performSelector:@selector(sharedChecker)] : nil;
+    SEL sel = NSSelectorFromString(@"checkForUpdatesUserInitiated:completion:");
+    if (checker && [checker respondsToSelector:sel]) {
+        ((void (*)(id, SEL, BOOL, id))objc_msgSend)(checker, sel, YES, nil);
+        return;
+    }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"检查更新失败")
+                                                                   message:LCLocalized(@"更新检查器未加载，请重启 LiveContainer 后再试。")
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:alert animated:YES completion:nil];
 }
 /// Config backup (1.5.6): explain first, then pick a file. The old
 /// subtitles said the same thing on every visit; now the explanation
