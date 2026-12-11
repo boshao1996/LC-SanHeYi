@@ -3379,7 +3379,7 @@ static NSString *LCSwitcherInstalledDylibPath(void) {
     }
 
     if (tweaksDirectory) {
-        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LC-SanHeYi_v3.dylib"]);
+        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LC-SanHeYi_v2.dylib"]);
         if (candidate) return candidate;
     }
 
