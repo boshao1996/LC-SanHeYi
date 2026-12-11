@@ -318,7 +318,7 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     UIColor *baseTint = tintColor ?: (isDark ? [UIColor colorWithWhite:0.12 alpha:1.0] : UIColor.whiteColor);
 
     self.usingNativeGlass = NO;
-    if (glassEnabled && preferNativeGlass && LCATIsNativeLiquidGlassAvailable()) {
+    if (glassEnabled && preferNativeGlass && !self.borderless && LCATIsNativeLiquidGlassAvailable()) {
         UIColor *nativeTint = [baseTint colorWithAlphaComponent:MIN(0.32, clampedOpacity * 0.35)];
         UIVisualEffect *native = [self createNativeGlassEffectWithTint:nativeTint];
         if (native) {

@@ -816,6 +816,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.searchBar.backgroundImage = [UIImage new];
     self.searchBar.layer.borderWidth = 0.0;
     self.searchBar.layer.borderColor = nil;
+    self.searchBar.searchTextField.backgroundColor = UIColor.clearColor;
+    self.searchBar.searchTextField.background = nil;
+    self.searchBar.searchTextField.borderStyle = UITextBorderStyleNone;
+    self.searchBar.searchTextField.layer.borderWidth = 0.0;
+    self.searchBar.searchTextField.layer.borderColor = nil;
+    self.searchBar.searchTextField.layer.shadowOpacity = 0.0;
     if (s.ranaDecorationsEnabled) {
         UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         if (pawImg) {
