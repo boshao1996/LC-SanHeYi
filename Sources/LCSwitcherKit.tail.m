@@ -255,11 +255,12 @@ static void LCReleaseModalHostWindowIfUnused(void);
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
-        return [_sidebarStyle isEqualToString:@"floatingBead"] ? 6 : 1;
+        return [_sidebarStyle isEqualToString:@"floatingBead"] ? 5 : 1;
     }
     if (section == 1) {
         return 3;
     }
+    if (section == 2) return 2;
     if (section == 5) {
         return 2;
     }
@@ -403,13 +404,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
                 [vStack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
                 [vStack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16.0]
             ]];
-        } else if (indexPath.row == 5) {
-            cell.textLabel.text = @"摇一摇隐藏/显示";
-            UISwitch *sw = [[UISwitch alloc] init];
-            sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"];
-            [sw addTarget:self action:@selector(handleShakeToggleChanged:) forControlEvents:UIControlEventValueChanged];
-            cell.accessoryView = sw;
-        } else {
+        }        } else {
             cell.textLabel.text = @"常驻显示";
             cell.detailTextLabel.text = @"开启后常驻显示的微珠是单应用";
             UISwitch *sw = [[UISwitch alloc] init];
@@ -440,6 +435,12 @@ static void LCReleaseModalHostWindowIfUnused(void);
             [sw addTarget:self action:@selector(handleShowHiddenAppsChanged:) forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = sw;
         }
+    } else if (indexPath.section == 2 && indexPath.row == 1) {
+        cell.textLabel.text = @"摇一摇隐藏/显示";
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"];
+        [sw addTarget:self action:@selector(handleShakeToggleChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
     } else if (indexPath.section == 2) {
         cell.textLabel.text = @"单开默认随系统旋转";
         UISwitch *sw = [[UISwitch alloc] init];
@@ -1824,7 +1825,9 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
             LCSwitcher *m = [LCSwitcher sharedManager];
             if (!m.shakeHidden && (m.hostOverlayView || m.overlayWindow)) {
                 [m ensureWindowAttached];
-                if (m.overlayController && !m.overlayController.isDrawerOpen) {
+                if ([LCSharedSidebarStyle() isEqualToString:@"edgeSwipe"]) {
+                    if (m.overlayController) m.overlayController.beadView.hidden = YES;
+                } else if (m.overlayController && !m.overlayController.isDrawerOpen) {
                     m.overlayController.beadView.hidden = NO;
                     if (m.overlayController.beadView.alpha < 0.1) m.overlayController.beadView.alpha = 1.0;
                     m.overlayController.beadView.transform = CGAffineTransformIdentity;
