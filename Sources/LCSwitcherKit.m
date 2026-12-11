@@ -2868,11 +2868,29 @@ static void LCAddHiddenAppBadge(UIView *hostView, UIView *iconView, CGFloat chip
         }
         _scrollView.hidden = YES;
         _wheelView.hidden = NO;
+        // 轮盘模式去掉整块灰色底：无模糊、无底色、无高光边框、无阴影。
+        _blurView.hidden = YES;
+        _glassSheenLayer.hidden = YES;
+        _borderGradientLayer.hidden = YES;
+        _contentContainerView.backgroundColor = [UIColor clearColor];
+        self.layer.shadowOpacity = 0.0;
         [_wheelView setItems:items];
         return;
     }
     _scrollView.hidden = NO;
     _wheelView.hidden = YES;
+    _blurView.hidden = NO;
+    _glassSheenLayer.hidden = NO;
+    _borderGradientLayer.hidden = NO;
+    _contentContainerView.backgroundColor = [UIColor colorWithDynamicProvider:^UIColor *(UITraitCollection *traits) {
+        BOOL dark = traits.userInterfaceStyle == UIUserInterfaceStyleDark;
+        if (UIAccessibilityIsReduceTransparencyEnabled()) {
+            return dark ? [UIColor colorWithWhite:0.10 alpha:0.98] : [UIColor colorWithWhite:0.97 alpha:0.98];
+        }
+        return dark ? [UIColor colorWithRed:0.06 green:0.07 blue:0.11 alpha:0.24]
+                    : [UIColor colorWithWhite:1.0 alpha:0.42];
+    }];
+    self.layer.shadowOpacity = 0.42;
     NSUInteger count = orderedApps.count;
 
     if (columns == 1) {
