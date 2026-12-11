@@ -247,7 +247,7 @@ static void LCAppUpdaterEntry(void) {
         [[LCUpdaterCore sharedCore] start];
         // LC三合一: check own repo (boshao1996/LC-SanHeYi) for updates.
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:NO completion:nil];
+            [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:nil];
         });
     });
 }

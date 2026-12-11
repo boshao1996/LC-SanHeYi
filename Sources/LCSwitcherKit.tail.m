@@ -3639,6 +3639,6 @@ __attribute__((constructor)) static void LCSwitcherInit(void) {
 
         // 合并版：自动检查交给 LG* 网格模块的更新器统一处理（下载 → SHA-256 →
         // 替换 → 提示手动签名），这里不再重复请求 GitHub，避免两次弹窗。
-        // [LCSwitcherUpdateChecker scheduleAutomaticCheckIfNeeded];
+        [LCSwitcherUpdateChecker scheduleAutomaticCheckIfNeeded];
     }
 }

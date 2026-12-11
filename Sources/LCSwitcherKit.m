@@ -3349,14 +3349,14 @@ static NSString *LCSwitcherInstalledDylibPath(void) {
     }
 
     if (tweaksDirectory) {
-        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LC-SanHeYi_v2.dylib"]);
+        NSString *candidate = LCUpdateRegularPath([tweaksDirectory stringByAppendingPathComponent:@"LC-SanHeYi_v3.dylib"]);
         if (candidate) return candidate;
     }
 
     // 兼容没有 LC_GLOBAL_TWEAKS_FOLDER 的旧版 LC
     NSString *documents = [LCSwitcher realHostDocumentsDirectory];
     if (documents.length) {
-        NSString *candidate = LCUpdateRegularPath([[documents stringByAppendingPathComponent:@"Tweaks"] stringByAppendingPathComponent:@"LC-SanHeYi_v2.dylib"]);
+        NSString *candidate = LCUpdateRegularPath([[documents stringByAppendingPathComponent:@"Tweaks"] stringByAppendingPathComponent:@"LC-SanHeYi_v3.dylib"]);
         if (candidate) return candidate;
     }
     return nil;
@@ -3448,12 +3448,7 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
         // 多任务舞台已经铺开时，宿主窗口可能被客态窗口盖住；此时不弹自动更新提示，避免出现看不见却拦截触摸的弹窗。
         if (gIsMultitaskHostMode) return;
 
-        NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-        NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-        NSTimeInterval attempt = [defaults doubleForKey:LCSwitcherUpdateAttemptKey];
-        NSTimeInterval success = [defaults doubleForKey:LCSwitcherUpdateSuccessKey];
-        NSTimeInterval interval = (success >= attempt) ? LCSwitcherUpdateRefreshInterval : LCSwitcherUpdateRetryInterval;
-        if (attempt > 0 && now >= attempt && now - attempt < interval) return;
+        // LC三合一: every LC launch checks whether current version is latest.
         [[self sharedChecker] checkForUpdatesUserInitiated:NO completion:nil];
     });
 }
@@ -3495,7 +3490,8 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
     [defaults setDouble:[NSDate date].timeIntervalSince1970 forKey:LCSwitcherUpdateAttemptKey];
     [defaults synchronize];
 
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:LCSwitcherUpdateReleaseAPI]];
+    NSString *api = [NSString stringWithFormat:@"%@?t=%lld", LCSwitcherUpdateReleaseAPI, (long long)[NSDate date].timeIntervalSince1970];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:api] cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25.0];
     request.timeoutInterval = 25.0;
     [request setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [request setValue:@"LCSwitcher" forHTTPHeaderField:@"User-Agent"];

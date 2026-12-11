@@ -284,7 +284,7 @@ static NSString *LCStripTag(NSString *tag) {
 }
 
 - (NSMutableURLRequest *)requestForURL:(NSURL *)url accept:(NSString *)accept {
-    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
     request.HTTPMethod = @"GET";
     [request setValue:accept.length ? accept : @"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [request setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
@@ -443,7 +443,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         self->_checking = YES;
         self->_lastAttempt = [NSDate date];
         NSString *repo = self.repositoryFullName;
-        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", repo]];
+        NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest?t=%lld", repo, (long long)[NSDate date].timeIntervalSince1970]];
         [self fetchJSON:url completion:^(id json, NSInteger status, NSError *error) {
             void (^finish)(LCUpdaterSelfUpdateInfo *, NSError *) = ^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
                 dispatch_async(self->_queue, ^{
