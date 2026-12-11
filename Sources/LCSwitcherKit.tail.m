@@ -2199,8 +2199,21 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
     if (self.shakeHidden) {
         if (self.hostOverlayView) self.hostOverlayView.hidden = YES;
         if (self.overlayWindow) self.overlayWindow.hidden = YES;
+        // 隐藏：一次中等强度震动，干脆明确。
+        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [feedback prepare];
+        [feedback impactOccurredWithIntensity:0.75];
     } else {
         [self ensureWindowAttached];
+        // 显示：刚性震动 + 70ms 后轻震一下，和隐藏明显区分。
+        UIImpactFeedbackGenerator *feedback = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid];
+        [feedback prepare];
+        [feedback impactOccurredWithIntensity:0.9];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.07 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            UIImpactFeedbackGenerator *second = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+            [second prepare];
+            [second impactOccurredWithIntensity:0.6];
+        });
     }
 }
 
@@ -3965,10 +3978,51 @@ static void LCInstallMultitaskSidebarReplacementHooksIfNeeded(void) {
 }
 
 static IMP LCOrigSendEventIMP = NULL;
+// 摇一摇状态机：摇动中只记录，停稳后才切换一次，避免摇的过程中反复显隐。
+static BOOL LCShakeInProgress = NO;
+static NSTimeInterval LCShakeStartedAt = 0;
+static NSTimeInterval LCShakeLastActiveAt = 0;
+static NSTimeInterval LCShakeLastToggleAt = 0;
+static double LCShakePeak = 0;
+static NSUInteger LCShakeGeneration = 0;
+
+static void LCShakeFinishIfStopped(NSUInteger generation) {
+    if (generation != LCShakeGeneration || !LCShakeInProgress) return;
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (now - LCShakeLastActiveAt < 0.35) return; // 还没停稳，等下一次检查
+    LCShakeInProgress = NO;
+    LCShakeGeneration++;
+    if (!LCSharedShakeEnabled()) return;
+    if (now - LCShakeStartedAt < 0.15 || LCShakePeak < 0.55) return; // 太轻/太短不算
+    if (now - LCShakeLastToggleAt < 0.8) return; // 防连触
+    LCShakeLastToggleAt = now;
+    [[LCSwitcher sharedManager] toggleShakeHidden];
+}
+
+static void LCShakeNoteActivity(double strength) {
+    if (!LCSharedShakeEnabled()) { LCShakeInProgress = NO; return; }
+    NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+    if (!LCShakeInProgress) {
+        if (now - LCShakeLastToggleAt < 0.8) return;
+        LCShakeInProgress = YES;
+        LCShakeStartedAt = now;
+        LCShakePeak = strength;
+        // 识别到摇动先预热震动器，停稳切换时反馈更跟手。
+        UIImpactFeedbackGenerator *warm = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [warm prepare];
+    }
+    LCShakeLastActiveAt = now;
+    if (strength > LCShakePeak) LCShakePeak = strength;
+    NSUInteger generation = ++LCShakeGeneration;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.40 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        LCShakeFinishIfStopped(generation);
+    });
+}
+
 static void LCShakeSendEvent(id self, SEL _cmd, UIEvent *event) {
     if (LCOrigSendEventIMP) ((void (*)(id, SEL, UIEvent *))LCOrigSendEventIMP)(self, _cmd, event);
-    if (event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake && LCSharedShakeEnabled()) {
-        [[LCSwitcher sharedManager] toggleShakeHidden];
+    if (event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake) {
+        LCShakeNoteActivity(1.0); // 系统摇动事件只记为摇动中，不立即切换
     }
 }
 static void LCInstallShakeHookIfNeeded(void) {
@@ -3979,15 +4033,19 @@ static void LCInstallShakeHookIfNeeded(void) {
         static CMMotionManager *mm;
         mm = [[CMMotionManager alloc] init];
         mm.accelerometerUpdateInterval = 0.05;
-        __block NSTimeInterval lastShake = 0;
+        __block double lastMagnitude = 1.0;
         [mm startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *error) {
             if (!data) return;
-            if (!LCSharedShakeEnabled()) return;
-            double a = fabs(data.acceleration.x) + fabs(data.acceleration.y) + fabs(data.acceleration.z);
-            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-            if (a > 1.8 && now - lastShake > 1.0) {
-                lastShake = now;
-                [[LCSwitcher sharedManager] toggleShakeHidden];
+            double x = data.acceleration.x, y = data.acceleration.y, z = data.acceleration.z;
+            double magnitude = sqrt(x * x + y * y + z * z);
+            double deviation = fabs(magnitude - 1.0);       // 偏离静止 1g 的程度
+            double jerk = fabs(magnitude - lastMagnitude);  // 突变程度
+            lastMagnitude = magnitude;
+            double strength = MAX(deviation, jerk);
+            if (strength > 0.45) {
+                LCShakeNoteActivity(strength);
+            } else if (LCShakeInProgress && strength > 0.22) {
+                LCShakeNoteActivity(strength); // 还在动，刷新停稳计时
             }
         }];
     });
