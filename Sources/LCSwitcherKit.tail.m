@@ -404,7 +404,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
                 [vStack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16.0],
                 [vStack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16.0]
             ]];
-        }        } else {
+        } else {
             cell.textLabel.text = @"常驻显示";
             cell.detailTextLabel.text = @"开启后常驻显示的微珠是单应用";
             UISwitch *sw = [[UISwitch alloc] init];
