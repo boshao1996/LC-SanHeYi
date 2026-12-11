@@ -1856,7 +1856,7 @@ static const NSInteger LCWheelNodeCount = 7;
         self.isAccessibilityElement = YES;
         self.accessibilityTraits = UIAccessibilityTraitAdjustable;
         self.accessibilityLabel = @"应用轮盘";
-        _stepAngle = 0.26;   // ≈15°，抽屉窄，角度太大两端会顶出面板
+        _stepAngle = 0.34;   // ≈15°，抽屉窄，角度太大两端会顶出面板
         _selection = [UISelectionFeedbackGenerator new];
         [self buildNodes];
 
@@ -1903,7 +1903,7 @@ static const NSInteger LCWheelNodeCount = 7;
         [node addSubview:dot];
 
         UILabel *label = [[UILabel alloc] initWithFrame:CGRectMake(-12, 60, 100, 34)];
-        label.font = [UIFont systemFontOfSize:11.0 weight:UIFontWeightSemibold];
+        label.font = [UIFont systemFontOfSize:13.0 weight:UIFontWeightBold]; label.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45]; label.layer.cornerRadius = 9.0; label.clipsToBounds = YES;
         label.textColor = UIColor.whiteColor;
         label.textAlignment = NSTextAlignmentCenter;
         label.numberOfLines = 2;
@@ -1950,7 +1950,7 @@ static const NSInteger LCWheelNodeCount = 7;
     if (count <= 0 || w <= 1.0 || h <= 1.0) return;
 
     _radius = 260.0;
-    CGFloat centerX = w * 0.42 + _radius;
+    CGFloat centerX = w * 0.50 + _radius;
     CGFloat centerY = h * 0.42;
     NSInteger focus = (NSInteger)lround(_position);
     CGFloat fractional = _position - (CGFloat)focus;
@@ -1977,10 +1977,10 @@ static const NSInteger LCWheelNodeCount = 7;
         CGFloat y = centerY + _radius * sin(angle);
 
         CGFloat closeness = MAX(0.0, 1.0 - fabs(delta) / 3.4);
-        CGFloat scale = 0.60 + 0.40 * closeness * closeness;
+        CGFloat scale = 0.52 + 0.73 * closeness * closeness;
         node.center = CGPointMake(x, y);
         node.transform = CGAffineTransformMakeScale(scale, scale);
-        node.alpha = 0.16 + 0.84 * closeness;
+        node.alpha = 0.08 + 0.92 * closeness;
         node.layer.zPosition = 100.0 - fabs(delta);
 
         UIImage *image = item.app.icon ?: [UIImage systemImageNamed:@"app.fill"];
