@@ -1846,6 +1846,14 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
             }
             if (targetWin) break;
         }
+        if (!targetWin) {
+            for (UIScene *s in [UIApplication sharedApplication].connectedScenes) {
+                if (![s isKindOfClass:[UIWindowScene class]]) continue;
+                for (UIWindow *w in ((UIWindowScene *)s).windows) {
+                    if (!w.hidden && w.rootViewController && w.windowLevel == UIWindowLevelNormal) targetWin = w;
+                }
+            }
+        }
         if (targetWin && self.hostOverlayView.superview != targetWin) {
             [self.hostOverlayView removeFromSuperview];
             self.hostOverlayView.frame = targetWin.bounds;
