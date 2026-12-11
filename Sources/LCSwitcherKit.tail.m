@@ -3985,7 +3985,7 @@ static void LCInstallShakeHookIfNeeded(void) {
             if (!LCSharedShakeEnabled()) return;
             double a = fabs(data.acceleration.x) + fabs(data.acceleration.y) + fabs(data.acceleration.z);
             NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-            if (a > 2.2 && now - lastShake > 1.0) {
+            if (a > 1.8 && now - lastShake > 1.0) {
                 lastShake = now;
                 [[LCSwitcher sharedManager] toggleShakeHidden];
             }

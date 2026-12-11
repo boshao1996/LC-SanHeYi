@@ -322,7 +322,7 @@ static BOOL LCSharedBeadAlwaysVisible(void) {
 static BOOL LCSharedShakeEnabled(void) {
     NSNumber *n = LCLoadSharedConfig()[@"shakeToggleEnabled"];
     if ([n isKindOfClass:[NSNumber class]]) return n.boolValue;
-    return [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"];
+    id v=[[NSUserDefaults standardUserDefaults] objectForKey:@"LCSanHeYiShakeToggleEnabled"]; return v ? [v boolValue] : YES;
 }
 static BOOL LCSharedShowHiddenApps(void) {
     NSNumber *n = LCLoadSharedConfig()[@"showHiddenApps"];
