@@ -735,7 +735,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
     } else if (indexPath.section == 2 && indexPath.row == 1) {
         cell.textLabel.text = @"摇一摇隐藏/显示";
         UISwitch *sw = [[UISwitch alloc] init];
-        sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"];
+        sw.on = LCSharedShakeEnabled();
         [sw addTarget:self action:@selector(handleShakeToggleChanged:) forControlEvents:UIControlEventValueChanged];
         cell.accessoryView = sw;
     } else if (indexPath.section == 2) {
@@ -841,7 +841,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
 }
 
 - (void)handleShakeToggleChanged:(UISwitch *)sw {
-    [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:@"LCSanHeYiShakeToggleEnabled"];
+    LCSaveSharedConfigDict(@{@"shakeToggleEnabled": @(sw.isOn)}); [[NSUserDefaults standardUserDefaults] setBool:sw.isOn forKey:@"LCSanHeYiShakeToggleEnabled"];
 }
 - (void)handleKeepAliveChanged:(UISwitch *)sw {
     LCKeepAliveSetEnabled(sw.isOn);
@@ -2067,12 +2067,10 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
     // 门禁 1：绝不在多任务子进程扩展 (.appex) 中运行
     if (LCIsMultitaskExtensionProcess()) return;
 
-    // 单开模式完全交还给 LC 和 App：不挂微珠/抽屉，也不改旋转、缩放、全屏。
-    // 插件只在宿主多任务模式下接管。
-    if ([self isContainerGuestRunning]) return;
+    // 单开（多任务选否）也要挂微珠：客态进程内创建覆盖层。
     // 常驻显示打开时，即使还没进过多任务（gIsMultitaskHostMode == NO）也要挂载微珠，
     // 否则必须点开一个应用再关掉，覆盖层才会被创建。
-    if (!gIsMultitaskHostMode && !LCSharedBeadAlwaysVisible()) return;
+    if (!gIsMultitaskHostMode && !LCSharedBeadAlwaysVisible() && ![self isContainerGuestRunning]) return;
 
     // 门禁 3：遵循用户单任务快捷切换开关设置 (默认开启)
     id enabledVal = [[NSUserDefaults standardUserDefaults] objectForKey:@"GnoixContainer_SingleTaskQuickSwitcher"];
@@ -3969,7 +3967,7 @@ static void LCInstallMultitaskSidebarReplacementHooksIfNeeded(void) {
 static IMP LCOrigSendEventIMP = NULL;
 static void LCShakeSendEvent(id self, SEL _cmd, UIEvent *event) {
     if (LCOrigSendEventIMP) ((void (*)(id, SEL, UIEvent *))LCOrigSendEventIMP)(self, _cmd, event);
-    if (event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake && [[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"]) {
+    if (event.type == UIEventTypeMotion && event.subtype == UIEventSubtypeMotionShake && LCSharedShakeEnabled()) {
         [[LCSwitcher sharedManager] toggleShakeHidden];
     }
 }
@@ -3984,7 +3982,7 @@ static void LCInstallShakeHookIfNeeded(void) {
         __block NSTimeInterval lastShake = 0;
         [mm startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *error) {
             if (!data) return;
-            if (![[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"]) return;
+            if (!LCSharedShakeEnabled()) return;
             double a = fabs(data.acceleration.x) + fabs(data.acceleration.y) + fabs(data.acceleration.z);
             NSTimeInterval now = [NSDate date].timeIntervalSince1970;
             if (a > 2.2 && now - lastShake > 1.0) {
