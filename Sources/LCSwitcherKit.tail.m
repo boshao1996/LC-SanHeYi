@@ -55,6 +55,35 @@
 
 // MARK: - 原生微珠设置面板 (LCSwitcherSettingsViewController)
 
+
+static NSString *const LCKeepAliveKey = @"LCSanHeYiKeepAliveEnabled";
+static AVAudioPlayer *LCKeepAlivePlayer;
+static void LCKeepAliveSetEnabled(BOOL enabled) {
+    [[NSUserDefaults standardUserDefaults] setBool:enabled forKey:LCKeepAliveKey];
+    if (!enabled) { [LCKeepAlivePlayer stop]; LCKeepAlivePlayer = nil; return; }
+    if (LCKeepAlivePlayer.isPlaying) return;
+    NSMutableData *wav = [NSMutableData dataWithLength:44 + 44100 * 2];
+    uint8_t *b = wav.mutableBytes;
+    memcpy(b, "RIFF", 4); *(uint32_t *)(b+4) = (uint32_t)wav.length - 8;
+    memcpy(b+8, "WAVEfmt ", 8); *(uint32_t *)(b+16) = 16;
+    *(uint16_t *)(b+20) = 1; *(uint16_t *)(b+22) = 1;
+    *(uint32_t *)(b+24) = 44100; *(uint32_t *)(b+28) = 88200;
+    *(uint16_t *)(b+32) = 2; *(uint16_t *)(b+34) = 16;
+    memcpy(b+36, "data", 4); *(uint32_t *)(b+40) = 44100 * 2;
+    AVAudioSession *session = [AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    [session setActive:YES error:nil];
+    LCKeepAlivePlayer = [[AVAudioPlayer alloc] initWithData:wav error:nil];
+    LCKeepAlivePlayer.numberOfLoops = -1;
+    LCKeepAlivePlayer.volume = 0.01;
+    [LCKeepAlivePlayer play];
+}
+__attribute__((constructor)) static void LCKeepAliveRestore(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if ([[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey]) LCKeepAliveSetEnabled(YES);
+    });
+}
+
 @interface LCSwitcherSettingsViewController : UITableViewController
 @end
 
@@ -221,7 +250,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
 }
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 5;
+    return 6;
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
@@ -242,7 +271,8 @@ static void LCReleaseModalHostWindowIfUnused(void);
     if (section == 1) return @"抽屉网格布局";
     if (section == 2) return @"单开模式";
     if (section == 3) return @"多任务屏蔽";
-    return @"版本";
+    if (section == 4) return @"版本";
+    return @"后台保活";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -418,6 +448,12 @@ static void LCReleaseModalHostWindowIfUnused(void);
         [manageButton addTarget:self action:@selector(handleManageBlocklistTapped) forControlEvents:UIControlEventTouchUpInside];
         [manageButton sizeToFit];
         cell.accessoryView = manageButton;
+    } else if (indexPath.section == 5) {
+        cell.textLabel.text = @"保活（无声音频）";
+        UISwitch *sw = [[UISwitch alloc] init];
+        sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey];
+        [sw addTarget:self action:@selector(handleKeepAliveChanged:) forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = sw;
     } else if (indexPath.row == 0) {
         cell.textLabel.text = [NSString stringWithFormat:@"当前版本 v%@", LCSwitcherVersionString];
     } else {
@@ -434,6 +470,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
     return cell;
 }
 
+- (void)handleKeepAliveChanged:(UISwitch *)sw { LCKeepAliveSetEnabled(sw.isOn); }
 - (void)handleUpdateLinkTapped {
     [[LCSwitcherUpdateChecker sharedChecker] checkForUpdatesUserInitiated:YES completion:nil];
 }
