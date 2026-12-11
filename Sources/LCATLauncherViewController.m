@@ -1170,8 +1170,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (CGFloat)horizontalCoverWidthForBounds:(CGRect)b {
-    CGFloat spacing = [LCATSettingsStore shared].itemSpacing;
-    return MAX(120.0, floor((b.size.width - 32.0 - spacing) * 0.5));
+    return MAX(120.0, b.size.width - 32.0);
 }
 
 - (CGSize)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout sizeForItemAtIndexPath:(NSIndexPath *)indexPath {
@@ -1197,8 +1196,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         }
         case LCATLayoutModeHorizontalCover: {
             CGFloat w = [self horizontalCoverWidthForBounds:collectionView.bounds];
-            CGFloat maxH = MAX(140.0, collectionView.bounds.size.height - 24.0);
-            CGFloat h = MIN(maxH, w * 0.62);
+            CGFloat h = MAX(120.0, floor((collectionView.bounds.size.height - 20.0 - sp) * 0.5));
             return CGSizeMake(w, h);
         }
         case LCATLayoutModeLargePoster: {
