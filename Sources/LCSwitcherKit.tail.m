@@ -1822,7 +1822,14 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
     dispatch_once(&timerOnce, ^{
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(__unused NSTimer *t) {
             LCSwitcher *m = [LCSwitcher sharedManager];
-            if (!m.shakeHidden && (m.hostOverlayView || m.overlayWindow)) [m ensureWindowAttached];
+            if (!m.shakeHidden && (m.hostOverlayView || m.overlayWindow)) {
+                [m ensureWindowAttached];
+                if (m.overlayController && !m.overlayController.isDrawerOpen) {
+                    m.overlayController.beadView.hidden = NO;
+                    if (m.overlayController.beadView.alpha < 0.1) m.overlayController.beadView.alpha = 1.0;
+                    m.overlayController.beadView.transform = CGAffineTransformIdentity;
+                }
+            }
         }];
     });
     if (self.shakeHidden) return;
@@ -3574,14 +3581,14 @@ static void LCInstallShakeHookIfNeeded(void) {
         if (m) LCOrigSendEventIMP = method_setImplementation(m, (IMP)LCShakeSendEvent);
         static CMMotionManager *mm;
         mm = [[CMMotionManager alloc] init];
-        mm.accelerometerUpdateInterval = 0.1;
+        mm.accelerometerUpdateInterval = 0.05;
         __block NSTimeInterval lastShake = 0;
         [mm startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *error) {
             if (!data) return;
             if (![[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"]) return;
             double a = fabs(data.acceleration.x) + fabs(data.acceleration.y) + fabs(data.acceleration.z);
             NSTimeInterval now = [NSDate date].timeIntervalSince1970;
-            if (a > 3.2 && now - lastShake > 1.0) {
+            if (a > 2.2 && now - lastShake > 1.0) {
                 lastShake = now;
                 [[LCSwitcher sharedManager] toggleShakeHidden];
             }
