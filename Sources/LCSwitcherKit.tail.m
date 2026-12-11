@@ -260,7 +260,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
     if (section == 1) {
         return 3;
     }
-    if (section == 4) {
+    if (section == 5) {
         return 2;
     }
     return 1;
@@ -271,8 +271,8 @@ static void LCReleaseModalHostWindowIfUnused(void);
     if (section == 1) return @"抽屉网格布局";
     if (section == 2) return @"单开模式";
     if (section == 3) return @"多任务屏蔽";
-    if (section == 4) return @"版本";
-    return @"后台保活";
+    if (section == 4) return @"后台保活";
+    return @"版本";
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -448,7 +448,7 @@ static void LCReleaseModalHostWindowIfUnused(void);
         [manageButton addTarget:self action:@selector(handleManageBlocklistTapped) forControlEvents:UIControlEventTouchUpInside];
         [manageButton sizeToFit];
         cell.accessoryView = manageButton;
-    } else if (indexPath.section == 5) {
+    } else if (indexPath.section == 4) {
         cell.textLabel.text = @"保活（无声音频）";
         UISwitch *sw = [[UISwitch alloc] init];
         sw.on = [[NSUserDefaults standardUserDefaults] boolForKey:LCKeepAliveKey];
