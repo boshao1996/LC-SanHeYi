@@ -1875,6 +1875,19 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
     _snapshot = snapshot;
+    if (snapshot) {
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in LCUpdaterPendingInstallQueue()) {
+            for (LCAppUpdateMatch *match in snapshot.updates ?: @[]) {
+                if ([LCSafeString(entry[@"name"]) isEqualToString:match.installed.displayName ?: @""] &&
+                    [LCSafeString(entry[@"to"]) isEqualToString:match.sourceApp.latestVersion.displayVersion ?: @""]) {
+                    [kept addObject:entry];
+                    break;
+                }
+            }
+        }
+        LCUpdaterSavePendingInstallQueue(kept);
+    }
     [_refresh endRefreshing];
     [self refreshWarningHeader];
     [self.tableView reloadData];
@@ -2167,6 +2180,19 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
     _snapshot = snapshot;
+    if (snapshot) {
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in LCUpdaterPendingInstallQueue()) {
+            for (LCAppUpdateMatch *match in snapshot.updates ?: @[]) {
+                if ([LCSafeString(entry[@"name"]) isEqualToString:match.installed.displayName ?: @""] &&
+                    [LCSafeString(entry[@"to"]) isEqualToString:match.sourceApp.latestVersion.displayVersion ?: @""]) {
+                    [kept addObject:entry];
+                    break;
+                }
+            }
+        }
+        LCUpdaterSavePendingInstallQueue(kept);
+    }
     [_refresh endRefreshing];
     [self rebuildGroups];
     [self refreshWarningHeader];
@@ -3307,6 +3333,19 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
     _snapshot = snapshot;
+    if (snapshot) {
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in LCUpdaterPendingInstallQueue()) {
+            for (LCAppUpdateMatch *match in snapshot.updates ?: @[]) {
+                if ([LCSafeString(entry[@"name"]) isEqualToString:match.installed.displayName ?: @""] &&
+                    [LCSafeString(entry[@"to"]) isEqualToString:match.sourceApp.latestVersion.displayVersion ?: @""]) {
+                    [kept addObject:entry];
+                    break;
+                }
+            }
+        }
+        LCUpdaterSavePendingInstallQueue(kept);
+    }
     [_refresh endRefreshing];
     [self refreshWarningHeader];
     [self applyFilter];
@@ -4846,6 +4885,19 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
     _snapshot = snapshot;
+    if (snapshot) {
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in LCUpdaterPendingInstallQueue()) {
+            for (LCAppUpdateMatch *match in snapshot.updates ?: @[]) {
+                if ([LCSafeString(entry[@"name"]) isEqualToString:match.installed.displayName ?: @""] &&
+                    [LCSafeString(entry[@"to"]) isEqualToString:match.sourceApp.latestVersion.displayVersion ?: @""]) {
+                    [kept addObject:entry];
+                    break;
+                }
+            }
+        }
+        LCUpdaterSavePendingInstallQueue(kept);
+    }
     [_refresh endRefreshing];
     [self.tableView reloadData];
 }
@@ -5127,6 +5179,19 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
     _snapshot = snapshot;
+    if (snapshot) {
+        NSMutableArray *kept = [NSMutableArray array];
+        for (NSDictionary *entry in LCUpdaterPendingInstallQueue()) {
+            for (LCAppUpdateMatch *match in snapshot.updates ?: @[]) {
+                if ([LCSafeString(entry[@"name"]) isEqualToString:match.installed.displayName ?: @""] &&
+                    [LCSafeString(entry[@"to"]) isEqualToString:match.sourceApp.latestVersion.displayVersion ?: @""]) {
+                    [kept addObject:entry];
+                    break;
+                }
+            }
+        }
+        LCUpdaterSavePendingInstallQueue(kept);
+    }
     [_refresh endRefreshing];
     NSArray<LCSourceStatus *> *items = _status.isGitHub ? snapshot.gitHubStatuses : snapshot.jsonStatuses;
     for (LCSourceStatus *status in items) {
