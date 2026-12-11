@@ -1818,6 +1818,13 @@ static void LCAttachBeadSettingsButtonToMultitaskNavBarIfNeeded(void) {
 }
 
 - (void)ensureWindowAttached {
+    static dispatch_once_t timerOnce;
+    dispatch_once(&timerOnce, ^{
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(__unused NSTimer *t) {
+            LCSwitcher *m = [LCSwitcher sharedManager];
+            if (!m.shakeHidden && (m.hostOverlayView || m.overlayWindow)) [m ensureWindowAttached];
+        }];
+    });
     if (self.shakeHidden) return;
     if (self.hostOverlayView) {
         UIWindow *targetWin = nil;
@@ -3565,6 +3572,20 @@ static void LCInstallShakeHookIfNeeded(void) {
     dispatch_once(&once, ^{
         Method m = class_getInstanceMethod([UIApplication class], @selector(sendEvent:));
         if (m) LCOrigSendEventIMP = method_setImplementation(m, (IMP)LCShakeSendEvent);
+        static CMMotionManager *mm;
+        mm = [[CMMotionManager alloc] init];
+        mm.accelerometerUpdateInterval = 0.1;
+        __block NSTimeInterval lastShake = 0;
+        [mm startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *error) {
+            if (!data) return;
+            if (![[NSUserDefaults standardUserDefaults] boolForKey:@"LCSanHeYiShakeToggleEnabled"]) return;
+            double a = fabs(data.acceleration.x) + fabs(data.acceleration.y) + fabs(data.acceleration.z);
+            NSTimeInterval now = [NSDate date].timeIntervalSince1970;
+            if (a > 3.2 && now - lastShake > 1.0) {
+                lastShake = now;
+                [[LCSwitcher sharedManager] toggleShakeHidden];
+            }
+        }];
     });
 }
 
