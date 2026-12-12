@@ -147,20 +147,6 @@ static NSDictionary *FMCacheUpdateRelease(NSDictionary *candidate,NSUInteger seq
 }
 static NSTimeInterval const FMUpdateRefreshInterval=6*60*60;
 static NSTimeInterval const FMUpdateRetryInterval=15*60;
-static NSInteger FMVersionCompare(NSString *latest,NSString *installed) {
-    NSArray *a=[latest componentsSeparatedByString:@"."],*b=[installed componentsSeparatedByString:@"."];
-    if(!a.count || a.count>3 || !b.count || b.count>3) return NSNotFound;
-    for(NSUInteger i=0;i<MAX(a.count,b.count);i++) {
-        for(NSString *part in @[i<a.count?a[i]:@"0",i<b.count?b[i]:@"0"]) {
-            if(!part.length || [part rangeOfCharacterFromSet:[NSCharacterSet.decimalDigitCharacterSet invertedSet]].location!=NSNotFound)
-                return NSNotFound;
-        }
-        NSInteger x=i<a.count?[a[i] integerValue]:0,y=i<b.count?[b[i] integerValue]:0;
-        if(x>y) return NSOrderedDescending;
-        if(x<y) return NSOrderedAscending;
-    }
-    return NSOrderedSame;
-}
 static NSString *FMCommitSummary(void) {
     NSString *hash=FM_BUILD_COMMIT;
     if(hash.length!=40) return @"LC-SanHeYi";
@@ -374,6 +360,13 @@ static CGFloat HapticStrength(void) {
 // feel sat, so 50% always means "same as before" without extra words.
 static NSString *FMHapticPercent(CGFloat value) {
     return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
+}
+// Long-press duration steps by 0.05s; show it trimmed (0.5 秒 / 0.55 秒 / 1 秒).
+static NSString *FMLongPressSeconds(CGFloat value) {
+    NSString *text=[NSString stringWithFormat:@"%.2f",Clamp(value,.2,1.5)];
+    while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
+    if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
+    return [text stringByAppendingString:@" 秒"];
 }
 // Every tap-confirmation goes through here so one setting decides whether it
 // happens and how strong it feels. iOS 13 gained an intensity argument; older
@@ -639,17 +632,13 @@ static UIUserInterfaceStyle FMSystemAppearance(void) {
     if(FMValidStyle(style)) FMLastResolvedSystemStyle=style;
     return FMLastResolvedSystemStyle;
 }
-static UIUserInterfaceStyle FMMenuAppearance(void) {
-    NSInteger mode=[HostDefaults() integerForKey:Pref(@"appearanceMode")];
-    return mode==1?UIUserInterfaceStyleLight:mode==2?UIUserInterfaceStyleDark:FMSystemAppearance();
-}
 static UIUserInterfaceStyle FMMenuOverride(void) {
-    // Even Follow System needs an explicit style: Unspecified inherits the
+    // Fixed Follow System, but pin it explicitly: Unspecified inherits the
     // Guest's UIUserInterfaceStyle=Light / parent-window trait in some apps.
     // Override only our module view, never LCOrbit's shared UIWindow.
-    return FMMenuAppearance();
+    return FMSystemAppearance();
 }
-static BOOL FMMenuDark(void) { return FMMenuAppearance()==UIUserInterfaceStyleDark; }
+static BOOL FMMenuDark(void) { return FMSystemAppearance()==UIUserInterfaceStyleDark; }
 typedef NS_ENUM(NSUInteger, FMColorRole) {
     FMColorAccent, FMColorText, FMColorSecondary, FMColorBackground,
     FMColorSurface, FMColorGlass, FMColorRow, FMColorTool, FMColorBorder
@@ -1094,99 +1083,9 @@ static CGFloat FMReadableRowAlpha(void) {
     if(UIAccessibilityDarkerSystemColorsEnabled()) return FMClearGlassEnabled()?.72:.90;
     return FMClearGlassEnabled()?(FMMenuDark()?.55:.52):.84;
 }
-// The line down the middle of the handle, at rest. Its colour is the view's own fill, so
-// the red it turns while an update waits works the same on both styles.
-// The glow line colour: defaults to clean bright blue (#3899FF), or user custom color from orbGlowColor.
-static UIColor *FMOrbLineColor(void) {
-    NSString *hex=StringPref(@"orbGlowColor",@"#3899FF");
-    return FMFromHex(hex, 0x3899FF);
-}
-// Applies the one colour the line is allowed to have. With the glow setting on, the bar is
-// solid and a soft halo bleeds out of it; with it off, the bar keeps its colour and the halo
-// goes away entirely. Nothing here depends on light or dark mode: the line is blue at rest and
-// red while an update waits, in both.
-static void FMApplyOrbLineTint(UIView *line,UIColor *color) {
-    BOOL glow=BoolPref(@"glowLine",YES);
-    line.backgroundColor=color;
-    line.layer.shadowColor=color.CGColor;
-    line.layer.shadowOffset=CGSizeZero;
-    line.layer.shadowOpacity=glow?.55:0;
-    line.layer.shadowRadius=glow?MAX(4,CGRectGetWidth(line.bounds)*.9):0;
-    for(CALayer *layer in line.layer.sublayers) {
-        if([layer.name isEqualToString:@"fm.orb.line.spread"]) {
-            layer.backgroundColor=color.CGColor;
-            layer.shadowColor=color.CGColor;
-            layer.shadowOffset=CGSizeZero;
-            layer.shadowOpacity=glow?.55:0;
-            layer.shadowRadius=glow?MAX(8,CGRectGetWidth(line.bounds)*2.6):0;
-        } else if([layer.name isEqualToString:@"fm.orb.line.lit"] && [layer isKindOfClass:CAGradientLayer.class]) {
-            CAGradientLayer *lit=(CAGradientLayer *)layer;
-            lit.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.85].CGColor,
-                         (id)[color colorWithAlphaComponent:.55].CGColor,
-                         (id)[color colorWithAlphaComponent:.90].CGColor];
-        }
-    }
-}
-static void FMApplyOrbLineRest(UIView *line) {
-    FMApplyOrbLineTint(line,FMOrbLineColor());
-}
-static void FMApplyOrbLineAnimation(UIView *line, BOOL redBreathing, BOOL blueBreathing) {
-    if(!line) return;
-    [line.layer removeAnimationForKey:@"fm.update.red-breath"];
-    if(redBreathing) {
-        FMApplyOrbLineTint(line,[UIColor colorWithRed:1 green:.17 blue:.23 alpha:1]);
-    } else if(blueBreathing) {
-        FMApplyOrbLineTint(line,FMOrbLineColor());
-    } else {
-        FMApplyOrbLineRest(line);
-    }
-    line.alpha = 1;
-    if((redBreathing || blueBreathing) && !UIAccessibilityIsReduceMotionEnabled()) {
-        CABasicAnimation *pulse=[CABasicAnimation animationWithKeyPath:@"opacity"];
-        pulse.fromValue=@.38;
-        pulse.toValue=@1;
-        pulse.duration=1.15;
-        pulse.autoreverses=YES;
-        pulse.repeatCount=HUGE_VALF;
-        pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-        [line.layer addAnimation:pulse forKey:@"fm.update.red-breath"];
-    }
-}
-// Separator with centered highlight and tapering soft ends in both light and dark modes.
-static UIView *FMMakeGlowSeparator(CGRect frame) {
-    UIView *sep=[[UIView alloc] initWithFrame:frame];
-    sep.userInteractionEnabled=NO;
-    sep.backgroundColor=UIColor.clearColor;
-    CAGradientLayer *grad=[CAGradientLayer layer];
-    grad.frame=sep.bounds;
-    grad.startPoint=CGPointMake(0,0.5);
-    grad.endPoint=CGPointMake(1,0.5);
-    BOOL dark=FMMenuDark();
-    UIColor *centerGlow=dark ? [UIColor colorWithWhite:1.0 alpha:0.95] : [UIColor colorWithWhite:1.0 alpha:0.92];
-    UIColor *midTone=[FMThemeColor(FMColorBorder) colorWithAlphaComponent:dark?0.42:0.32];
-    UIColor *edge=[UIColor colorWithWhite:dark?1.0:0.0 alpha:0.0];
-    grad.colors=@[(id)edge.CGColor, (id)midTone.CGColor, (id)centerGlow.CGColor, (id)midTone.CGColor, (id)edge.CGColor];
-    grad.locations=@[@0.0, @0.22, @0.5, @0.78, @1.0];
-    [sep.layer addSublayer:grad];
-    return sep;
-}
-// Update indicator: a small dot on the ball's shoulder, red while an update
-// waits (blue only for the decorative breathing setting), hidden otherwise.
-static UIView *FMOrbUpdateDot(CGRect bounds) {
-    CGFloat size=11;
-    UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(CGRectGetWidth(bounds)-size-3,3,size,size)];
-    dot.layer.cornerRadius=size*.5;
-    dot.layer.cornerCurve=kCACornerCurveCircular;
-    dot.layer.borderWidth=1;
-    dot.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.85].CGColor;
-    dot.userInteractionEnabled=NO;
-    dot.hidden=YES;
-    dot.accessibilityIdentifier=@"fm.orb.update-indicator";
-    FMApplyOrbLineRest(dot);
-    return dot;
-}
 // AssistiveTouch-style liquid-glass ball drawn over the native glass material:
-// concentric inner disc and core with a top highlight, like the system ball.
+// concentric inner disc with a white ring (⭕) core and a top highlight,
+// like the system ball.
 static CGFloat FMOrbDiameter(void) { return 54*Clamp(FMOrbScale(),.8,1.25); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
@@ -1209,12 +1108,20 @@ static void FMAddOrbBall(UIView *glass) {
     inner.borderWidth=.6;
     inner.borderColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.35:.14].CGColor;
     [glass.layer addSublayer:inner];
-    CALayer *core=[CALayer layer];
+    // White ring core (⭕), like the iPhone AssistiveTouch ball: hollow
+    // centre, thick white stroke, no grey filled disc.
+    CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.core";
-    core.frame=CGRectInset(glass.bounds,d*.335,d*.335);
-    core.cornerRadius=core.bounds.size.width*.5;
-    core.cornerCurve=kCACornerCurveCircular;
-    core.backgroundColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.38:.20].CGColor;
+    core.frame=glass.bounds;
+    CGFloat ringInset=d*.30;
+    core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,ringInset,ringInset)].CGPath;
+    core.fillColor=[UIColor.whiteColor colorWithAlphaComponent:.06].CGColor;
+    core.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
+    core.lineWidth=MAX(2.5,d*.075);
+    core.shadowColor=UIColor.blackColor.CGColor;
+    core.shadowOffset=CGSizeMake(0,.5);
+    core.shadowOpacity=dark?.25:.18;
+    core.shadowRadius=1.5;
     [glass.layer addSublayer:core];
     CAGradientLayer *shine=[CAGradientLayer layer];
     shine.name=@"fm.orb.shine";
@@ -2036,8 +1943,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL orbFaded;
 @property(nonatomic,assign) CGFloat orbNormalAlpha;
 @property(nonatomic,strong) id screenTouchObserver;
-@property(nonatomic,weak) UIView *orbUpdateLine;
-@property(nonatomic,assign) BOOL orbUpdateAvailable;
 @property(nonatomic,assign) BOOL orbUpdateChecking;
 @property(nonatomic,strong) NSTimer *orbUpdateTimer;
 @property(nonatomic,strong) NSTimer *hostTabPollTimer;
@@ -2050,7 +1955,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)installIfPossible;
 - (void)checkOrbUpdateIfNeeded;
 - (void)syncAutomaticUpdateTimer;
-- (void)applyOrbUpdateIndicator;
 - (void)draw;
 - (void)startHostTabPollingIfNeeded;
 - (void)refreshSystemAppearance;
@@ -2199,7 +2103,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     if(!self.overlayView) return;
     self.window=self.orbitContext.overlays.window;
     self.lastSystemStyle=FMSystemAppearance();
-    self.lastMenuStyle=FMMenuAppearance();
+    self.lastMenuStyle=FMSystemAppearance();
     // Never style Core's shared UIWindow: each module owns only its own layer.
     self.overlayView.overrideUserInterfaceStyle=FMMenuOverride();
     self.orbY=Clamp(FloatPref(@"orbY",.50),.10,.90);
@@ -2482,35 +2386,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self.panel removeFromSuperview]; self.panel=nil;
     [self.dismissLayer removeFromSuperview]; self.dismissLayer=nil;
 }
-- (void)applyOrbUpdateIndicator {
-    UIView *line=self.orbUpdateLine;
-    if(!line) return;
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
-    BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
-    BOOL redPulse = redEnabled && self.orbUpdateAvailable;
-    BOOL bluePulse = blueEnabled && !redPulse;
-    line.hidden=!(redPulse || bluePulse);
-
-    [line.layer removeAnimationForKey:@"fm.update.red-breath"];
-    if(redPulse) {
-        [self cancelOrbFade];
-        self.orbFaded=NO;
-        if(self.orb && !self.isOpen) self.orb.alpha=1;
-        FMApplyOrbLineAnimation(line, YES, NO);
-    } else if(bluePulse) {
-        if(self.orbFaded) {
-            FMApplyOrbLineRest(line);
-            line.alpha=1;
-        } else {
-            FMApplyOrbLineAnimation(line, NO, YES);
-            if(!self.isOpen && BoolPref(@"idleFade",YES)) [self scheduleOrbFade];
-        }
-    } else {
-        FMApplyOrbLineRest(line);
-        line.alpha=1;
-        if(!self.isOpen && BoolPref(@"idleFade",YES)) [self scheduleOrbFade];
-    }
-}
 - (void)syncAutomaticUpdateTimer {
     if(!BoolPref(@"autoCheckUpdate",YES)) {
         [self.orbUpdateTimer invalidate];
@@ -2526,22 +2401,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 }
 - (void)checkOrbUpdateIfNeeded {
     [self syncAutomaticUpdateTimer];
-    if(!BoolPref(@"autoCheckUpdate",YES)) {
-        if(self.orbUpdateAvailable) {
-            self.orbUpdateAvailable=NO;
-            [self applyOrbUpdateIndicator];
-        }
-        return;
-    }
+    if(!BoolPref(@"autoCheckUpdate",YES)) return;
     if(self.orbUpdateChecking || !self.window || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)
         return;
     NSUserDefaults *defaults=NSUserDefaults.standardUserDefaults;
-    NSString *saved=[defaults stringForKey:FMUpdateCacheVersion];
-    BOOL wasAvailable=FMVersionCompare(saved?:@"",FM_MENU_VERSION)==NSOrderedDescending;
-    if(self.orbUpdateAvailable!=wasAvailable) {
-        self.orbUpdateAvailable=wasAvailable;
-        [self applyOrbUpdateIndicator];
-    }
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     NSTimeInterval last=[defaults doubleForKey:FMUpdateCacheTime];
     NSTimeInterval success=[defaults doubleForKey:FMUpdateCacheSuccess];
@@ -2555,22 +2418,16 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             owner.orbUpdateChecking=NO;
             if(!BoolPref(@"autoCheckUpdate",YES)) return;
             if(!release) return; // failures never clear a known update
-            NSDictionary *accepted=FMCacheUpdateRelease(release,sequence);
-            if(!owner) return;
-            BOOL available=[LCOrbitUpdateRelease isNewerRelease:accepted thanVersion:FM_MENU_VERSION];
-            if(owner.orbUpdateAvailable!=available) {
-                owner.orbUpdateAvailable=available;
-                [owner applyOrbUpdateIndicator];
-            }
+            // Cache only: the settings page offers the update; the ball
+            // itself carries no red-dot indicator.
+            FMCacheUpdateRelease(release,sequence);
         });
     });
 }
 
 - (void)scheduleOrbFade {
     [self.orbFadeTimer invalidate];
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
-    BOOL redPulse=redEnabled && self.orbUpdateAvailable;
-    if(!BoolPref(@"idleFade",YES) || redPulse) return;
+    if(!BoolPref(@"idleFade",YES)) return;
     if(self.isOpen || !self.orb) return;
     __weak typeof(self) weakSelf=self;
     self.orbFadeTimer=[NSTimer scheduledTimerWithTimeInterval:FMOrbStyleValue(@"fadeDelay") repeats:NO block:^(NSTimer * _Nonnull timer) {
@@ -2582,15 +2439,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.orbFadeTimer=nil;
 }
 - (void)fadeOrb {
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
-    BOOL redPulse=redEnabled && self.orbUpdateAvailable;
-    if(_morphActive || self.isOpen || !self.orb || self.orbFaded || redPulse) return;
+    if(_morphActive || self.isOpen || !self.orb || self.orbFaded) return;
     self.orbFaded=YES;
-    if(self.orbUpdateLine) {
-        [self.orbUpdateLine.layer removeAnimationForKey:@"fm.update.red-breath"];
-        FMApplyOrbLineRest(self.orbUpdateLine);
-        self.orbUpdateLine.alpha=1;
-    }
     [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:^{
         self.orb.alpha=FMOrbStyleValue(@"fadedOpacity");
     } completion:nil];
@@ -2604,7 +2454,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:^{
             self.orb.alpha=self.orbNormalAlpha?:0.72;
         } completion:nil];
-        [self applyOrbUpdateIndicator];
     }
     if(BoolPref(@"idleFade",YES)) {
         [self scheduleOrbFade];
@@ -2634,22 +2483,12 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     bead.userInteractionEnabled=NO;
     bead.tag=9202;
     [button addSubview:bead];
-    UIView *line=FMOrbUpdateDot(button.bounds);
-    [button addSubview:line];
-    self.orbUpdateLine=line;
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
-    BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
-    BOOL redPulse = redEnabled && self.orbUpdateAvailable;
-    BOOL bluePulse = blueEnabled && !redPulse;
-    if(redPulse || bluePulse) {
-        FMApplyOrbLineAnimation(line, redPulse, bluePulse);
-    }
     CGFloat alpha=BoolPref([@"override." stringByAppendingString:GuestID()],NO)?
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
     self.orbNormalAlpha=Clamp(alpha,.25,1);
     self.orbFaded=NO;
-    button.alpha=self.isOpen?0:(redPulse?1:self.orbNormalAlpha);
+    button.alpha=self.isOpen?0:self.orbNormalAlpha;
     button.userInteractionEnabled=!self.isOpen;
     button.accessibilityElementsHidden=self.isOpen;
     button.accessibilityLabel=@"LC 悬浮菜单";
@@ -2682,7 +2521,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [button addGestureRecognizer:pan];
     [self.overlayView addSubview:button];
     self.orb=button;
-    [self applyOrbUpdateIndicator];
 }
 // Layout is gesture-driven, not a settings entry: single tap always opens
 // the iPhone adaptive layout, double tap toggles iPad/iPhone and opens it.
@@ -2950,7 +2788,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     // The inner edge moves linearly between these two screen positions, so a
     // finger that travels this far has taken the drawer from bead to fully open.
     _morphTravel=MAX(1,self.left?CGRectGetMaxX(rest)-CGRectGetMaxX(bead):CGRectGetMinX(bead)-CGRectGetMinX(rest));
-    _morphBeadAlpha=self.orbUpdateAvailable?1:(self.orbNormalAlpha?:.72);
+    _morphBeadAlpha=self.orbNormalAlpha?:.72;
     _morphFrameAt=0;
     _morphShownT=-1;
     // One outline rebuild per display frame is all a drag can show; faster input than the
@@ -3831,6 +3669,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 // The strip of favorites and the row below it, from that same start.
 - (CGFloat)menuHeaderDepth { return 58; }
 - (void)buildPanel {
+    if(FMHostUI()) [LCOrbitMultitask recordExistingWindows];
     CGRect bounds=self.window.bounds;
     CGFloat safeTop=MAX(38,self.window.safeAreaInsets.top+6);
     CGFloat safeBottom=MAX(26,self.window.safeAreaInsets.bottom+10);
@@ -4145,6 +3984,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     return missing;
 }
 - (void)appPage:(UIStackView *)stack {
+    if(FMHostUI()) [LCOrbitMultitask recordExistingWindows];
     NSArray<NSDictionary*> *apps=[self orderedAppsForMenu];
     NSMutableArray<NSDictionary *> *normalApps=[NSMutableArray array];
     NSMutableArray<NSDictionary *> *hiddenApps=[NSMutableArray array];
@@ -4446,7 +4286,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if([LCOrbitMultitask isEnabled]) {
             [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 LC，保留运行任务"]];
             [items addObject:@[@"xmark.circle",NSStringFromSelector(@selector(closeMultitaskGuest)),@"关闭当前任务"]];
-            [items addObject:@[@"xmark.circle.fill",NSStringFromSelector(@selector(closeAllApps)),@"关闭全部 App"]];
             if([LCOrbitMultitask isPiPActive])
                 [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
         }
@@ -4690,12 +4529,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     body.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:body.bounds].CGPath;
     FMAddOrbBall(glass);
     [body addSubview:glass];
-    UIView *dot=FMOrbUpdateDot(body.bounds);
-    [body addSubview:dot];
-    BOOL redPulse=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES) && self.orbUpdateAvailable;
-    BOOL bluePulse=BoolPref(@"blueBreathingLight",NO) && !redPulse;
-    dot.hidden=!(redPulse || bluePulse);
-    if(redPulse || bluePulse) FMApplyOrbLineAnimation(dot,redPulse,bluePulse);
     CGFloat alpha=BoolPref([@"override." stringByAppendingString:GuestID()],NO)?
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
@@ -4735,10 +4568,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
 }
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
-    if([category isEqualToString:@"appearance"]) {
-        [self section:@"微珠：外观" sub:FMHostUI()?@"仅调整悬浮菜单，不影响 LC 主界面。":@"仅调整悬浮菜单，不影响 Guest App。" in:s];
-        [self appearanceModeControl:s];
-    } else if([category isEqualToString:@"behavior"]) {
+    if([category isEqualToString:@"behavior"]) {
         {
             [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回），长按悬浮球进设置。" in:s];
             [self settingSwitch:s title:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
@@ -4756,7 +4586,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self spacer:s size:14];
         [self section:@"微珠：切换手势" sub:nil in:s];
         [self settingHapticSlider:s];
-        [self settingSlider:s title:@"长按时长（秒）" key:@"fmLongPressDuration" min:.2 max:1.5 def:.55 tag:115];
+        [self settingLongPressSlider:s];
         [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:NO tag:41];
         [self spacer:s size:14];
         [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。" in:s];
@@ -4773,8 +4603,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *swShake=[self switchRowWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
         UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6,swShake],16);
         if(appCard) [s addArrangedSubview:appCard];
-        [self spacer:s size:10];
-        [self addRow:[self rowForTitle:@"关闭全部 App" icon:@"xmark.circle.fill" height:54 action:@selector(closeAllApps)] height:54 to:s];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
     } else if([category isEqualToString:@"apps"]) {
@@ -4821,14 +4649,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(!self.window) return;
     FMStyleScene=self.window.windowScene;
     UIUserInterfaceStyle style=FMSystemAppearance();
-    UIUserInterfaceStyle renderedStyle=FMMenuAppearance();
+    UIUserInterfaceStyle renderedStyle=FMSystemAppearance();
     UIUserInterfaceStyle override=FMMenuOverride();
     BOOL changed=style!=self.lastSystemStyle || renderedStyle!=self.lastMenuStyle ||
         self.overlayView.overrideUserInterfaceStyle!=override;
     self.lastSystemStyle=style;
     self.lastMenuStyle=renderedStyle;
     // Never allow the Guest's inherited scene trait to recolor the module.
-    // Follow System is also pinned explicitly and refreshed on appearance changes.
+    // Follow System is pinned explicitly and refreshed on appearance changes.
     self.overlayView.overrideUserInterfaceStyle=override;
     if(self.settingsWindow) {
         changed=changed || self.settingsWindow.overrideUserInterfaceStyle!=override;
@@ -4837,10 +4665,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(!changed) return;
     if(self.settingsWindow) [self updateSettingsContent];
     else [self draw];
-    FMLog(@"system-appearance",[NSString stringWithFormat:@"screen=%ld scene=%ld menu=%ld mode=%ld",
+    FMLog(@"system-appearance",[NSString stringWithFormat:@"screen=%ld scene=%ld menu=%ld",
         (long)UIScreen.mainScreen.traitCollection.userInterfaceStyle,
         (long)self.window.windowScene.traitCollection.userInterfaceStyle,
-        (long)renderedStyle,(long)[HostDefaults() integerForKey:Pref(@"appearanceMode")]]);
+        (long)renderedStyle]);
 }
 - (void)cancelAppearanceCheck {
     self.appearancePollGeneration++;
@@ -4871,7 +4699,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     _panOrb=nil;
     [self.orbUpdateTimer invalidate];
     self.orbUpdateTimer=nil;
-    self.orbUpdateLine=nil;
     [self invalidatePendingLaunch];
     [self cancelAppearanceCheck];
     if(@available(iOS 17.0,*)) {
@@ -4984,6 +4811,46 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [slider.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8]
     ]];
     pct.text=FMHapticPercent(slider.value);
+    UIView *card=FMCreateGroupedCard(@[row],16);
+    if(card) [s addArrangedSubview:card];
+}
+// Same card layout as the haptic slider: title left, current seconds right,
+// slider below; the seconds label follows the thumb while dragging.
+- (void)settingLongPressSlider:(UIStackView*)s {
+    UIView *row=[UIView new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    [row.heightAnchor constraintEqualToConstant:74].active=YES;
+    UILabel *title=[self label:@"长按时长" size:15 weight:UIFontWeightMedium];
+    title.translatesAutoresizingMaskIntoConstraints=NO;
+    [row addSubview:title];
+    UILabel *seconds=[self label:@"" size:12 weight:UIFontWeightMedium];
+    seconds.tag=1115;
+    seconds.textAlignment=NSTextAlignmentRight;
+    seconds.textColor=FMThemeColor(FMColorSecondary);
+    seconds.translatesAutoresizingMaskIntoConstraints=NO;
+    [seconds setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [seconds setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [row addSubview:seconds];
+    UISlider *slider=[UISlider new];
+    slider.minimumValue=.2;slider.maximumValue=1.5;
+    slider.value=FloatPref(@"fmLongPressDuration",.55);slider.tag=115;
+    slider.continuous=YES; // Seconds follow the thumb in sliderChanged:.
+    slider.tintColor=FMAccent();
+    slider.accessibilityLabel=@"长按时长";
+    slider.translatesAutoresizingMaskIntoConstraints=NO;
+    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [row addSubview:slider];
+    [NSLayoutConstraint activateConstraints:@[
+        [title.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [title.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [seconds.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [seconds.firstBaselineAnchor constraintEqualToAnchor:title.firstBaselineAnchor],
+        [seconds.leadingAnchor constraintGreaterThanOrEqualToAnchor:title.trailingAnchor constant:8],
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [slider.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8]
+    ]];
+    seconds.text=FMLongPressSeconds(slider.value);
     UIView *card=FMCreateGroupedCard(@[row],16);
     if(card) [s addArrangedSubview:card];
 }
@@ -5332,27 +5199,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
 }
 
-- (void)appearanceModeSegmentChanged:(UISegmentedControl *)control {
-    NSInteger mode=control.selectedSegmentIndex;
-    if(mode<0 || mode>2) return;
-    SetPref(@"appearanceMode",@(mode));
-    dispatch_async(dispatch_get_main_queue(), ^{
-        UIUserInterfaceStyle style=FMMenuOverride();
-        self.overlayView.overrideUserInterfaceStyle=style;
-        if(self.settingsWindow) self.settingsWindow.overrideUserInterfaceStyle=style;
-        [self draw];
-        [self updateSettingsContent];
-    });
-}
-- (void)appearanceModeControl:(UIStackView *)stack {
-    NSArray *titles=@[@"跟随系统",@"日间模式",@"夜间模式"];
-    UISegmentedControl *control=[[UISegmentedControl alloc] initWithItems:titles];
-    NSInteger selected=[HostDefaults() integerForKey:Pref(@"appearanceMode")];
-    control.selectedSegmentIndex=(selected>=0 && selected<=2)?selected:0;
-    control.accessibilityLabel=@"日间与夜间外观模式";
-    [control addTarget:self action:@selector(appearanceModeSegmentChanged:) forControlEvents:UIControlEventValueChanged];
-    [self addRow:control height:38 to:stack];
-}
 // Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
@@ -5360,9 +5206,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"orbScale",@(1.0));
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@NO);SetPref(@"panelScale",@(1.0));
-    SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);SetPref(@"glowLine",@YES);
-    SetPref(@"redBreathingLight",@YES);SetPref(@"blueBreathingLight",@NO);
-    SetPref(@"orbGlowColor",@"#3899FF");
+    SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
     SetPref(@"roundedTop",@YES);SetPref(@"previewFollowsMode",@YES);
     SetPref(@"glassTint",@(0));SetPref(@"clearGlass",@NO);
 }
@@ -5807,12 +5651,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(key,@(sw.isOn));
     if(sw.tag==25) {
         [self syncAutomaticUpdateTimer];
-        if(sw.isOn) {
-            [self checkOrbUpdateIfNeeded];
-        } else {
-            self.orbUpdateAvailable=NO;
-            [self applyOrbUpdateIndicator];
-        }
+        if(sw.isOn) [self checkOrbUpdateIfNeeded];
         [self refreshOrbPreview];
         FMLog(@"auto-check-update",sw.isOn?@"on":@"off");
     }
@@ -5850,6 +5689,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(slider.tag==115) {
         CGFloat duration=round(Clamp(slider.value,.2,1.5)*20)/20;
         slider.value=duration;
+        ((UILabel *)[slider.superview viewWithTag:1115]).text=FMLongPressSeconds(duration);
         SetPref(@"fmLongPressDuration",@(duration));
         [self draw]; // 重建微珠使长按时长立即生效
         return;
@@ -5968,7 +5808,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"悬浮微珠、展开栏布局、透明度及基础交互等所有设置都会恢复为初始默认值。"
+        message:@"触控球、多任务与 Dock、手势、保活及应用切换等现存设置都会恢复为初始默认值。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -5982,23 +5822,50 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
 }
 - (void)performResetAllSettings {
+    // Only features that still exist get their defaults written back:
+    // touch ball (snap/fade/shape/position), multitask + Dock, gestures,
+    // keep-alive, app switching and update checking.
     [self resetDockSettings];
-    SetPref(@"showRestart",@YES);
+    SetPref(@"onLeft",@NO);SetPref(@"orbY",@(.5));
+    self.left=NO;self.orbY=.5;
+    if(FMHostUI() && [LCOrbitMultitask isEnabled])
+        [LCOrbitMultitask setEnabled:NO error:nil];
+    // No stored presentation = device default (single tap iPhone layout,
+    // double tap toggles iPad), so clear the choice instead of pinning one.
+    [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
+    SetPref(@"fmShowDock",@YES);
+    SetPref(@"unlockOrientation",@NO);
+    SetPref(@"lockBanRightLandscape",@YES);
+    SetPref(@"keepScreenAwake",@NO);
     SetPref(@"haptic",@YES);
     FMStagePreference(@"hapticStrength",@(.5));
     FMCommitStagedPreferences();
+    SetPref(@"fmLongPressDuration",@(.55));
+    SetPref(@"fmHideInLandscape",@NO);
+    SetPref(@"fmShakeToggle",@YES);
+    SetPref(@"fmKeepAliveEnabled",@NO);
+    SetPref(@"fmKeepAliveMinutes",@0);
+    SetPref(@"fmKeepAlivePowerSave",@NO);
     SetPref(@"recentAppsFirst",@NO);
-    SetPref(@"appearanceMode",@(0));
-    SetPref(@"unlockOrientation",@NO);
-    SetPref(@"lockBanRightLandscape",@YES);
-    for(NSString *key in @[@"accentLight",@"accentDark",@"theme",@"preferDarkIcons",@"orbWidth",@"easterEggIOSTheme"]) {
+    SetPref(@"autoLaunchLastApp",@NO);
+    SetPref(@"confirm",@YES);
+    SetPref(@"showRestart",@YES);
+    SetPref(@"autoCheckUpdate",@YES);
+    // Removed features (handle/wheel, custom colors, appearance mode,
+    // close-all, update red dot/breathing light, switcher modes): their old
+    // keys are only cleaned up, never written back.
+    for(NSString *key in @[@"appearanceMode",@"accentLight",@"accentDark",@"theme",@"preferDarkIcons",@"orbWidth",@"easterEggIOSTheme",@"redBreathingLight",@"blueBreathingLight",@"glowLine",@"orbGlowColor",@"taskSwitcherMode",@"systemMultitaskMenu",@"adaptiveActivePreviewOnly",@"adaptiveDockBottomGap",@"adaptiveDockIconSize",@"closeAllApps",@"showCloseAll",@"updateRedDot",@"redDot",@"breathingLight"]) {
         [HostDefaults() removeObjectForKey:Pref(key)];
     }
+    [self syncScreenAwakeState];
+    FMKeepAliveSync();
+    [self syncAutomaticUpdateTimer];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIUserInterfaceStyle skin=FMMenuOverride();
         self.overlayView.overrideUserInterfaceStyle=skin;
         if(self.settingsWindow) self.settingsWindow.overrideUserInterfaceStyle=skin;
         [self refreshUI];
+        [self draw];
     });
 }
 - (void)invalidatePendingLaunch {
@@ -6326,51 +6193,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     FMLog(@"pip-close-requested",nil);
     self.isOpen=NO;
     [self draw];
-}
-- (void)closeAllApps {
-    [self confirmTitle:@"关闭全部 App？" action:^{
-        NSUInteger closed=0,failed=0;
-        // Record pre-existing LC multitask windows even if fullscreen
-        // takeover was never enabled, then scan a fresh app inventory.
-        NSError *hooksError=nil;
-        [LCOrbitMultitask installHooksWithError:&hooksError];
-        [LCOrbitMultitask refreshPresentation];
-        self.apps=InstalledApps();
-        NSMutableSet<NSString *> *handled=[NSMutableSet set];
-        for(NSDictionary *task in [LCOrbitMultitask runningTasks]) {
-            NSString *key=[NSString stringWithFormat:@"%@/%@",task[@"path"],task[@"uuid"]];
-            if([handled containsObject:key]) continue;
-            [handled addObject:key];
-            NSError *error=nil;
-            if([LCOrbitMultitask closeTask:task error:&error]) closed++; else failed++;
-        }
-        for(NSDictionary *app in self.apps) {
-            NSString *key=[NSString stringWithFormat:@"%@/%@",app[@"path"],app[@"uuid"]];
-            if([handled containsObject:key]) continue;
-            if(![LCOrbitMultitask isRunningGuest:app]) continue;
-            [handled addObject:key];
-            NSError *error=nil;
-            if([LCOrbitMultitask closeGuest:app error:&error]) closed++; else failed++;
-        }
-        if(closed==0 && failed==0 && !FMHostUI()) {
-            // Classic single-open guest runs in this process; returning to
-            // the LC home is what closes it.
-            for(NSDictionary *app in self.apps) {
-                if(![LCOrbitGuestService isCurrentGuest:app]) continue;
-                NSError *error=nil;
-                if([LCOrbitGuestService launchGuestPath:@"ui" uuid:nil error:&error]) closed++;
-                else failed++;
-                break;
-            }
-        }
-        FMLog(@"fm-close-all",[NSString stringWithFormat:@"closed=%lu failed=%lu",
-            (unsigned long)closed,(unsigned long)failed]);
-        self.isOpen=NO;[self draw];
-        if(closed==0 && failed==0) [self showMessage:@"没有运行中的 App" details:@"当前没有可关闭的任务。"];
-        else if(failed) [self showMessage:@"部分 App 未关闭"
-            details:[NSString stringWithFormat:@"已关闭 %lu 个，%lu 个关闭失败。",
-                (unsigned long)closed,(unsigned long)failed]];
-    }];
 }
 - (void)closeMultitaskGuest {
     if([LCOrbitMultitask usesNativeTaskWindows]) {
@@ -6946,11 +6768,8 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36]
     ]];
     FMManager *manager=[FMManager shared];
-    // Display/Appearance and Interaction are inline on the root settings
-    // page. Less frequently used management sections navigate.
-    [manager populateSettingsCategory:@"appearance" stack:stack];
-    UIView *gap=[UIView new];[gap.heightAnchor constraintEqualToConstant:12].active=YES;
-    [stack addArrangedSubview:gap];
+    // Interaction is inline on the root settings page. Less frequently
+    // used management sections navigate.
     [manager populateSettingsCategory:@"behavior" stack:stack];
     UIView *secondGap=[UIView new];
     [secondGap.heightAnchor constraintEqualToConstant:12].active=YES;
@@ -7090,7 +6909,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     if(@available(iOS 11.0, *)) {
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
-    NSDictionary *titles=@{@"appearance":@"微珠：外观",@"behavior":@"微珠：切换手势",
+    NSDictionary *titles=@{@"behavior":@"微珠：切换手势",
                            @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"diagnostics":@"诊断日志",@"github":@"GitHub 访问"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);

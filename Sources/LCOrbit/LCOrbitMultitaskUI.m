@@ -1095,6 +1095,17 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     installed=YES;
     return YES;
 }
++ (void)recordExistingWindows {
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
+    NSError *error=nil;
+    if(![self installHooksWithError:&error]) return;
+    NSMutableSet *found=[NSMutableSet set];
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class]) continue;
+        for(UIWindow *window in ((UIWindowScene *)scene).windows)
+            FindWindows(window.rootViewController,found);
+    }
+}
 + (void)refreshPresentation {
     if(!NSThread.isMainThread) { dispatch_async(dispatch_get_main_queue(),^{[self refreshPresentation];});return; }
     if(!WindowClass || ![LCOrbitHost isHostUI]) return;
