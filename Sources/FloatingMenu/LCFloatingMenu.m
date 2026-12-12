@@ -29,6 +29,12 @@
 #import <stdlib.h>
 #import <string.h>
 
+// Unified plugin-update alert from the Updater module (same dylib):
+// "发现插件更新" with 立即更新 (preferred/blue) / 稍后 / 跳过此版本 /
+// 查看完整说明; 立即更新 runs the online install (backup + manual-sign
+// fallback). Declared here to avoid importing the Updater headers.
+BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host);
+
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
@@ -7639,28 +7645,33 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         if([self.automaticallyOfferedVersions containsObject:version]) return;
         [self.automaticallyOfferedVersions addObject:version];
     }
-    NSString *message=[NSString stringWithFormat:@"%@\n\n下载后将校验、替换并自动签名微珠插件；若签名失败则恢复旧插件。签名成功后会提示并在约 3 秒后自动重启 LC，可选择稍后重启。",release[@"notes"]];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"发现微珠新版本 v%@",version]
-        message:message preferredStyle:UIAlertControllerStyleAlert];
+    id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+    if([skipped isKindOfClass:NSString.class] && [skipped isEqualToString:version]) return;
+    // Unified with module settings: refresh through the shared checker so
+    // latestInfo (notes/download/sha) is populated, then present the same
+    // "发现插件更新" alert; 立即更新 installs online (backup + manual-sign
+    // fallback) instead of the old bead-only download flow.
+    Class cls=NSClassFromString(@"LCUpdaterSelfUpdate");
+    id updater=cls?[cls performSelector:@selector(sharedUpdater)]:nil;
+    if(!updater) { [self.automaticallyOfferedVersions removeObject:version]; return; }
+    self.checkingUpdate=YES;
     __weak typeof(self) weakSelf=self;
-    __weak UIAlertController *weakAlert=alert;
-    __block BOOL handled=NO;
-    [alert addAction:[UIAlertAction actionWithTitle:@"跳过此版本" style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-        if(handled) return;handled=YES;
-        typeof(self) owner=weakSelf;
-        if(!owner || !FMHostUI()) return;
-        SetPref(@"skippedUpdateVersion",version); [NSUserDefaults.standardUserDefaults setObject:version forKey:@"LC-SanHeYi.skippedUpdateVersion"];
-        NSError *saveError=[LCOrbitStorage lastError];
-        if(saveError || ![[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] isEqual:version])
-            [owner afterUpdatePrompt:weakAlert perform:^{
-                [weakSelf presentUpdateResult:@"跳过未保存" message:@"无法保存跳过设置，请检查 LCOrbit 配置目录后重试。下次进入设置仍可能提示此版本。" showRepository:NO];
-            }];
-    }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"下载更新" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        if(handled) return;handled=YES;
-        [weakSelf downloadUpdateRelease:release prompt:weakAlert];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
+    void (^done)(id,NSError *)=^(id info,NSError *error){
+        dispatch_async(dispatch_get_main_queue(),^{
+            typeof(self) owner=weakSelf;
+            if(!owner) return;
+            owner.checkingUpdate=NO;
+            BOOL newer=info && [[info valueForKey:@"isNewer"] boolValue];
+            if(!newer || !BoolPref(@"autoCheckUpdate",YES) ||
+               ![owner isSettingsRootVisible] || owner.presentedViewController ||
+               !LCUpdaterPresentPluginUpdateAlert(owner)) {
+                // Not shown (check failed / settings closed / busy): allow a
+                // later appearance to offer this version again.
+                [owner.automaticallyOfferedVersions removeObject:version];
+            }
+        });
+    };
+    ((void (*)(id,SEL,BOOL,id))objc_msgSend)(updater,@selector(checkForUpdateForced:completion:),YES,done);
 }
 - (void)tryAutomaticUpdatePrompt {
     if(!BoolPref(@"autoCheckUpdate",YES)) return;
@@ -7699,7 +7710,15 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             if (!weakSelf) return;
             BOOL newer = info && [[info valueForKey:@"isNewer"] boolValue];
             if (newer) {
-                [weakSelf presentUpdateResult:@"发现新版本" message:[NSString stringWithFormat:@"仓库 boshao1996/LC-SanHeYi 有新版本 %@，请到 LC 主界面「模块」设置里安装。", [info valueForKey:@"version"] ?: @""] showRepository:NO];
+                // Same unified alert as module settings: 立即更新 installs
+                // online right here instead of sending the user elsewhere.
+                if (!LCUpdaterPresentPluginUpdateAlert(weakSelf)) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.6*NSEC_PER_SEC)),
+                                   dispatch_get_main_queue(), ^{
+                        if ([weakSelf isSettingsRootVisible] && !weakSelf.presentedViewController)
+                            LCUpdaterPresentPluginUpdateAlert(weakSelf);
+                    });
+                }
             } else if (error) {
                 [weakSelf presentUpdateResult:@"检查更新失败" message:[NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"] showRepository:NO];
             } else {
@@ -7844,30 +7863,8 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         symbol:@"arrow.triangle.2.circlepath.circle.fill"
         badgeColor:[UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0]
         action:@selector(checkForUpdates)];
-    // 右边箭头换成胶囊「检测」按钮，整行点击保留
-    for(UIView *view in checkRow.subviews)
-        if([view isKindOfClass:UIImageView.class]) view.hidden=YES;
-    UIButton *checkButton=[UIButton buttonWithType:UIButtonTypeSystem];
-    [checkButton setTitle:self.checkingUpdate?@"检测中":@"检测" forState:UIControlStateNormal];
-    checkButton.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-    [checkButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    checkButton.backgroundColor=[UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0];
-    checkButton.layer.cornerRadius=16;
-    checkButton.layer.masksToBounds=YES;
-    checkButton.accessibilityLabel=@"检测更新";
-    checkButton.translatesAutoresizingMaskIntoConstraints=NO;
-    [checkButton addTarget:self action:@selector(checkForUpdates) forControlEvents:UIControlEventTouchUpInside];
-    [checkRow addSubview:checkButton];
-    [NSLayoutConstraint activateConstraints:@[
-        [checkRow.heightAnchor constraintEqualToConstant:60],
-        [checkButton.trailingAnchor constraintEqualToAnchor:checkRow.trailingAnchor constant:-16],
-        [checkButton.centerYAnchor constraintEqualToAnchor:checkRow.centerYAnchor],
-        [checkButton.widthAnchor constraintEqualToConstant:64],
-        [checkButton.heightAnchor constraintEqualToConstant:32]
-    ]];
-    for(UIView *view in checkRow.subviews)
-        if([view isKindOfClass:UIStackView.class])
-            [view.trailingAnchor constraintLessThanOrEqualToAnchor:checkButton.leadingAnchor constant:-10].active=YES;
+    // 右边保持原来的箭头样式，整行点击检测更新
+    [checkRow.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *backupRow=[self navigationRow:@"备份配置"
         subtitle:@"导出并覆盖保存到 iCloud 云盘 (JSON)"
         symbol:@"icloud.and.arrow.up.fill"
