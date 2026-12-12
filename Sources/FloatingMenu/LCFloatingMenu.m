@@ -21,6 +21,7 @@
 #import "../LCOrbit/LCOrbitLogViewer.h"
 #import "../LCOrbit/LCOrbitGuestUIKitDiagnostics.h"
 #import <QuartzCore/QuartzCore.h>
+#import <AVFoundation/AVFoundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -239,6 +240,73 @@ static void FMHaptic(UIImpactFeedbackStyle style,CGFloat intensity) {
 static CGFloat FloatPref(NSString *key,CGFloat def) {
     id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
     return v?[v doubleValue]:def;
+}
+
+static void FMLog(NSString *event, NSString *detail);
+// ---- 后台保活（fm 前缀偏好）----
+// 无声音频循环：进后台才播、回前台停播；MixWithOthers 不打断正在播放的音乐，
+// 停播时 NotifyOthersOnDeactivation 让被压低的音乐恢复。
+static AVAudioPlayer *FMKeepAlivePlayer=nil;
+static NSTimer *FMKeepAliveTimer=nil;
+static NSDate *FMKeepAliveStartedAt=nil;
+static NSData *FMKeepAliveSilentWAV(void) {
+    const int rate=8000,seconds=1,bytes=rate*seconds*2;
+    NSMutableData *data=[NSMutableData dataWithLength:44+bytes];
+    unsigned char *b=data.mutableBytes;
+    memcpy(b,"RIFF",4); uint32_t riff=36+bytes; memcpy(b+4,&riff,4);
+    memcpy(b+8,"WAVEfmt ",8); uint32_t fmt=16; memcpy(b+16,&fmt,4);
+    uint16_t audioFmt=1,channels=1,bits=16; memcpy(b+20,&audioFmt,2); memcpy(b+22,&channels,2);
+    uint32_t r=rate,byteRate=rate*2; memcpy(b+24,&r,4); memcpy(b+28,&byteRate,4);
+    uint16_t blockAlign=2; memcpy(b+32,&blockAlign,2); memcpy(b+34,&bits,2);
+    memcpy(b+36,"data",4); uint32_t dataSize=bytes; memcpy(b+40,&dataSize,4);
+    int16_t *samples=(int16_t *)(b+44);
+    for(int i=0;i<rate*seconds;i++) samples[i]=(i%2)?1:-1; // 近乎无声，避免全零被系统判定无音频
+    return data;
+}
+static void FMKeepAliveStop(void) {
+    [FMKeepAliveTimer invalidate]; FMKeepAliveTimer=nil;
+    FMKeepAliveStartedAt=nil;
+    if(FMKeepAlivePlayer.isPlaying) [FMKeepAlivePlayer stop];
+    FMKeepAlivePlayer=nil;
+    [[AVAudioSession sharedInstance] setActive:NO
+        withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
+}
+static void FMKeepAliveStart(void) {
+    if(!BoolPref(@"fmKeepAliveEnabled",NO)) return;
+    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) return;
+    // 最小化省电保护：开着时没有运行任务就不保活，避免白耗电。
+    if(BoolPref(@"fmKeepAlivePowerSave",NO) && FMHostUI() &&
+       [LCOrbitMultitask runningTasks].count==0) return;
+    if(FMKeepAlivePlayer.isPlaying) return;
+    AVAudioSession *session=[AVAudioSession sharedInstance];
+    [session setCategory:AVAudioSessionCategoryPlayback
+             withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    [session setActive:YES error:nil];
+    NSError *error=nil;
+    FMKeepAlivePlayer=[[AVAudioPlayer alloc] initWithData:FMKeepAliveSilentWAV() error:&error];
+    if(!FMKeepAlivePlayer) { FMLog(@"fm-keepalive-failed",error.localizedDescription?:@"unknown"); return; }
+    FMKeepAlivePlayer.numberOfLoops=-1;
+    FMKeepAlivePlayer.volume=0.01;
+    [FMKeepAlivePlayer prepareToPlay];
+    if(![FMKeepAlivePlayer play]) { FMLog(@"fm-keepalive-failed",@"play"); FMKeepAlivePlayer=nil; return; }
+    FMKeepAliveStartedAt=[NSDate date];
+    [FMKeepAliveTimer invalidate];
+    FMKeepAliveTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) {
+        CGFloat minutes=FloatPref(@"fmKeepAliveMinutes",0);
+        if(minutes>0 && FMKeepAliveStartedAt &&
+           [[NSDate date] timeIntervalSinceDate:FMKeepAliveStartedAt]>=minutes*60) {
+            FMLog(@"fm-keepalive-expired",[NSString stringWithFormat:@"%.0fmin",minutes]);
+            FMKeepAliveStop();
+        } else if(!FMKeepAlivePlayer.isPlaying) {
+            FMKeepAlivePlayer=nil; FMKeepAliveStart();
+        }
+    }];
+    FMLog(@"fm-keepalive-start",nil);
+}
+static void FMKeepAliveSync(void) {
+    if(!BoolPref(@"fmKeepAliveEnabled",NO)) { FMKeepAliveStop(); return; }
+    if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) FMKeepAliveStop();
+    else FMKeepAliveStart();
 }
 static NSString *StringPref(NSString *key,NSString *def) {
     id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
@@ -2307,6 +2375,20 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             [weakSelf wakeOrb];
         }];
     }
+    static BOOL fmKeepAliveObserversInstalled=NO;
+    if(!fmKeepAliveObserversInstalled) {
+        fmKeepAliveObserversInstalled=YES;
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            FMKeepAliveStart();
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            FMKeepAliveStop(); // 回前台停播，不打断音乐
+        }];
+        [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            if([note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeEnded)
+                FMKeepAliveSync();
+        }];
+    }
     if(!FMOrientationObserver) {
         __weak typeof(self) weakSelf=self;
         FMOrientationObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
@@ -2746,7 +2828,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         tap.numberOfTapsRequired=2;[button addGestureRecognizer:tap];
     } else [button addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
-    hold.minimumPressDuration=.55;
+    hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.55),.2,1.5);
     [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delaysTouchesBegan = NO;
@@ -2780,6 +2862,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     if(_isPanning) return;
     if(self.settingsWindow) { [self updateSettingsContent]; return; }
     BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu];
+    if(visible && BoolPref(@"fmHideInLandscape",NO) &&
+       self.window.bounds.size.width>self.window.bounds.size.height) visible=NO; // 横屏自动隐藏悬浮控件
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
     if(!visible) {
         self.isOpen=NO;
@@ -4844,6 +4928,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if([LCOrbitMultitask isEnabled]) {
             [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 LC，保留运行任务"]];
             [items addObject:@[@"xmark.circle",NSStringFromSelector(@selector(closeMultitaskGuest)),@"关闭当前任务"]];
+            [items addObject:@[@"xmark.circle.fill",NSStringFromSelector(@selector(closeAllApps)),@"关闭全部 App"]];
             if([LCOrbitMultitask isPiPActive])
                 [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
         }
@@ -5143,11 +5228,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"appearance"]) {
-        [self section:@"日间与夜间" sub:FMHostUI()?@"仅调整悬浮菜单，不影响 LC 主界面。":@"仅调整悬浮菜单，不影响 Guest App。" in:s];
+        [self section:@"微珠：外观" sub:FMHostUI()?@"仅调整悬浮菜单，不影响 LC 主界面。":@"仅调整悬浮菜单，不影响 Guest App。" in:s];
         [self appearanceModeControl:s];
         [self spacer:s size:14];
-        [self section:@"显示方式" sub:nil in:s];
-        [self addRow:FMSettingsNavigationRow(@"侧边栏",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
+        [self section:@"微珠：把手与转盘" sub:nil in:s];
+        [self addRow:FMSettingsNavigationRow(@"把手与转盘",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
         [self spacer:s size:16];
         [self diyPage:s];
     } else if([category isEqualToString:@"behavior"]) {
@@ -5186,8 +5271,15 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if(rotCard) [s addArrangedSubview:rotCard];
         [self note:@"LiveContainer 右横屏有 BUG，默认禁止向右横屏，按需启用。" in:s];
         [self spacer:s size:14];
-        [self section:@"悬浮控件" sub:nil in:s];
+        [self section:@"微珠：切换手势" sub:nil in:s];
         [self settingHapticSlider:s];
+        [self settingSlider:s title:@"长按时长（秒）" key:@"fmLongPressDuration" min:.2 max:1.5 def:.55 tag:115];
+        [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:NO tag:41];
+        [self spacer:s size:14];
+        [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。" in:s];
+        [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:NO tag:42];
+        [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:0 tag:114];
+        [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:NO tag:43];
         [self spacer:s size:14];
         [self section:@"应用切换" sub:nil in:s];
         UIView *sw4=[self switchRowWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
@@ -5197,6 +5289,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *sw6=[self switchRowWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
         UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6],16);
         if(appCard) [s addArrangedSubview:appCard];
+        [self spacer:s size:10];
+        [self addRow:[self rowForTitle:@"关闭全部 App" icon:@"xmark.circle.fill" height:54 action:@selector(closeAllApps)] height:54 to:s];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
     } else if([category isEqualToString:@"apps"]) {
@@ -5432,10 +5526,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(sub.length) [self note:sub in:stack];
 }
 - (void)settingsPage:(UIStackView*)s {
-    [self section:@"显示布局" sub:nil in:s];
+    [self section:@"微珠：把手与转盘" sub:nil in:s];
     [self addRow:FMSettingsNavigationRow(@"侧边栏",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
     [self spacer:s size:8];
-    [self section:@"基础交互" sub:nil in:s];
+    [self section:@"微珠：切换手势" sub:nil in:s];
     [self settingSwitch:s title:@"最近打开的 App 置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
@@ -6318,6 +6412,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 25:key=@"autoCheckUpdate";break;
         case 26:key=@"autoLaunchLastApp";break;
         case 27:key=@"adaptiveActivePreviewOnly";break;
+        case 41:key=@"fmHideInLandscape";break;
+        case 42:key=@"fmKeepAliveEnabled";break;
+        case 43:key=@"fmKeepAlivePowerSave";break;
         case 4:key=AppPref();break;
         default:return;
     }
@@ -6350,7 +6447,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         if(sw.isOn) { self.appsScrollOffset=0; [self rememberCurrentApp]; }
         FMLog(@"recent-apps-first",sw.isOn?@"on":@"off");
     }
-    if(sw.tag==3||sw.tag==7||sw.tag==8) [self draw];
+    if(sw.tag==3||sw.tag==7||sw.tag==8||sw.tag==41) [self draw];
+    if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
 }
 // The per-app bead opacity slider.
 - (void)sliderChanged:(UISlider*)slider {
@@ -6365,6 +6463,19 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         slider.value=bottomGap;
         SetPref(@"adaptiveDockBottomGap",@(bottomGap));
         FMLog(@"adaptive-dock-position",[NSString stringWithFormat:@"bottom-gap=%.0f",bottomGap]);
+        return;
+    }
+    if(slider.tag==114) {
+        CGFloat minutes=round(Clamp(slider.value,0,480));
+        slider.value=minutes;
+        SetPref(@"fmKeepAliveMinutes",@(minutes));
+        return;
+    }
+    if(slider.tag==115) {
+        CGFloat duration=round(Clamp(slider.value,.2,1.5)*20)/20;
+        slider.value=duration;
+        SetPref(@"fmLongPressDuration",@(duration));
+        [self draw]; // 重建微珠使长按时长立即生效
         return;
     }
     if(slider.tag!=12) return;
@@ -6839,6 +6950,29 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     FMLog(@"pip-close-requested",nil);
     self.isOpen=NO;
     [self draw];
+}
+- (void)closeAllApps {
+    [self confirmTitle:@"关闭全部 App？" action:^{
+        NSUInteger closed=0,failed=0;
+        for(NSDictionary *task in [LCOrbitMultitask runningTasks]) {
+            NSError *error=nil;
+            if([LCOrbitMultitask closeTask:task error:&error]) closed++; else failed++;
+        }
+        if(closed==0) {
+            for(NSDictionary *app in self.apps) {
+                if(![LCOrbitMultitask isRunningGuest:app]) continue;
+                NSError *error=nil;
+                if([LCOrbitMultitask closeGuest:app error:&error]) closed++; else failed++;
+            }
+        }
+        FMLog(@"fm-close-all",[NSString stringWithFormat:@"closed=%lu failed=%lu",
+            (unsigned long)closed,(unsigned long)failed]);
+        self.isOpen=NO;[self draw];
+        if(closed==0 && failed==0) [self showMessage:@"没有运行中的 App" details:@"当前没有可关闭的任务。"];
+        else if(failed) [self showMessage:@"部分 App 未关闭"
+            details:[NSString stringWithFormat:@"已关闭 %lu 个，%lu 个关闭失败。",
+                (unsigned long)closed,(unsigned long)failed]];
+    }];
 }
 - (void)closeMultitaskGuest {
     if([LCOrbitMultitask usesNativeTaskWindows]) {
@@ -7393,7 +7527,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     UIView *secondGap=[UIView new];
     [secondGap.heightAnchor constraintEqualToConstant:12].active=YES;
     [stack addArrangedSubview:secondGap];
-    [manager section:@"管理与支持" sub:nil in:stack];
+    [manager section:@"插件管理中心" sub:nil in:stack];
     UIControl *apps=[self navigationRow:@"应用管理" subtitle:FMHostUI()?@"收藏、排序、自动画中画与独立设置":@"收藏、排序与独立设置"
                                symbol:@"square.stack.3d.up.fill"
                            badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
@@ -7406,7 +7540,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     [compatibility.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *shared=nil;
     if(FMHostUI()) {
-        shared=[self navigationRow:@"插件管理" subtitle:@"按 App 分配、启停和批量共享"
+        shared=[self navigationRow:@"插件管理中心" subtitle:@"按 App 分配、启停和批量共享"
                                    symbol:@"puzzlepiece.extension.fill"
                                badgeColor:[UIColor colorWithRed:88/255.0 green:86/255.0 blue:214/255.0 alpha:1.0]
                                    action:@selector(openSharedTweaks)];
@@ -7431,7 +7565,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     UIView *aboutGap=[UIView new];
     [aboutGap.heightAnchor constraintEqualToConstant:14].active=YES;
     [stack addArrangedSubview:aboutGap];
-    [manager section:@"配置与更新" sub:nil in:stack];
+    [manager section:@"配置与关于" sub:nil in:stack];
     NSString *version=[NSString stringWithFormat:@"v%@ · %@",FM_MENU_VERSION,FMCommitSummary()];
     UIControl *versionRow=[self navigationRow:@"当前版本" subtitle:version
         symbol:@"info.circle.fill"
@@ -7527,7 +7661,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     if(@available(iOS 11.0, *)) {
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
-    NSDictionary *titles=@{@"appearance":@"显示与外观",@"behavior":@"交互与切换",
+    NSDictionary *titles=@{@"appearance":@"微珠：外观",@"behavior":@"微珠：切换手势",
                            @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"diagnostics":@"诊断日志",@"github":@"GitHub 访问"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);
