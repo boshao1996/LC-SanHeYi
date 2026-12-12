@@ -1799,7 +1799,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
 @property (nonatomic, strong) UILabel *detailLabel;
 - (void)setGitHubBadge:(BOOL)github;
 - (void)setHealth:(LCUpdaterSourceHealth)health;
-- (void)setTypeBadge:(NSString *)text color:(UIColor *)color;
 @end
 
 @implementation LCUpdaterSourceCell
@@ -1854,11 +1853,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
 }
 - (void)setGitHubBadge:(BOOL)github {
     LCStyleTypeBadge(self.badgeLabel, github);
-}
-- (void)setTypeBadge:(NSString *)text color:(UIColor *)color {
-    BOOL github = [text.lowercaseString containsString:@"github"];
-    (void)color;
-    [self setGitHubBadge:github];
 }
 - (void)setHealth:(LCUpdaterSourceHealth)health {
     UIColor *color = [UIColor systemGreenColor];
@@ -5388,13 +5382,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     // LCStrengthen 合并：入口改为网格页「管理与更新」按钮，不再挂长按手势。
 }
 
-- (void)removeOverlay {
-    // Nothing to tear down: the grid overlay manages its own lifecycle.
-}
 
-- (void)reloadOverlayPreference {
-    [self installOverlay];
-}
 
 - (void)updateBadgeWithSnapshot:(LCUpdaterSnapshot *)snapshot {
     if (![NSThread isMainThread]) {

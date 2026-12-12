@@ -204,8 +204,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 // Computed resolved styling
 - (LCATThemePreset *)activePreset;
 - (UIColor *)resolvedPrimaryColor;
-- (UIColor *)resolvedSecondaryColor;
-- (UIColor *)resolvedAccentColor;
 - (UIColor *)resolvedTextColor;
 - (UIColor *)resolvedSecondaryTextColor;
 // APP 界面专用：设置了自定义图片背景（透明压图）时文字用白色；
@@ -226,7 +224,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (void)saveGameConfig:(LCATGameCustomConfig *)config;
 - (void)recordLaunchForStorageKey:(NSString *)storageKey;
 - (void)resetGameConfigForStorageKey:(NSString *)storageKey;
-- (void)invalidateGameConfigCache;
 - (NSString *)directoryForGameStorageKey:(NSString *)storageKey;
 
 // Utility

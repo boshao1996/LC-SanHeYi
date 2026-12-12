@@ -379,30 +379,6 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 }
 // Use LC's own PiPManager rather than creating another AVKit controller.
 // Only explicit user taps request PiP; switching apps never starts it silently.
-+ (BOOL)togglePiPForActiveWindow:(NSError **)error {
-    if(!NSThread.isMainThread || ![self isEnabled] || ![LCOrbitHost isHostUI])
-        return Fail(error,@"请在 LC 多任务界面使用画中画。");
-    if(@available(iOS 16.0,*)) {} else return Fail(error,@"此系统不支持 LC 画中画。");
-    DismissTaskOverview();
-    id window=[self activeWindow];
-    id scene=Call(window,@"appSceneVC");
-    SEL running=NSSelectorFromString(@"isAppRunning");
-    if(!window || ![scene respondsToSelector:running] ||
-       !((BOOL(*)(id,SEL))objc_msgSend)(scene,running))
-        return Fail(error,@"没有正在播放的前台任务，请先打开目标 App。");
-    Class manager=NSClassFromString(@"PiPManager");
-    id pip=Call(manager,@"shared");
-    SEL inspect=NSSelectorFromString(@"isPiPWithDecoratedVC:");
-    SEL begin=NSSelectorFromString(@"startPiPWithVC:");
-    SEL stop=NSSelectorFromString(@"stopPiP");
-    if(!pip || ![pip respondsToSelector:inspect] ||
-       ![pip respondsToSelector:begin] || ![pip respondsToSelector:stop])
-        return Fail(error,@"当前 LC 未提供兼容的画中画管理器。");
-    if(((BOOL(*)(id,SEL,id))objc_msgSend)(pip,inspect,window))
-        ((void(*)(id,SEL))objc_msgSend)(pip,stop);
-    else ((void(*)(id,SEL,id))objc_msgSend)(pip,begin,scene);
-    return YES;
-}
 + (BOOL)isPiPActive {
     if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return NO;
     id manager=Call(NSClassFromString(@"PiPManager"),@"shared");
@@ -506,12 +482,6 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
        ((BOOL(*)(id,SEL,id))objc_msgSend)(service,current,guest))
         return ((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(service,home,@"ui",nil,error);
     return Fail(error,@"该应用在其他 LiveContainer/任务中运行，请回 LC 主界面关闭。");
-}
-+ (BOOL)closeCurrentGuest {
-    id window=[self activeWindow];SEL close=NSSelectorFromString(@"closeWindow");
-    if(!window || ![window respondsToSelector:close]) return NO;
-    ((void(*)(id,SEL))objc_msgSend)(window,close);
-    return YES;
 }
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError **)error {
     if(!NSThread.isMainThread || ![self isEnabled]) return Fail(error,@"全屏多任务仅在已启用的 LC 宿主中可用。");

@@ -14,7 +14,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)registerModule:(id<LCOrbitModule>)module;
 - (BOOL)isModuleEnabled:(NSString *)identifier;
 - (void)setModule:(NSString *)identifier enabled:(BOOL)enabled;
-- (NSArray<NSString *> *)registeredModuleIdentifiers;
 - (void)start;
 @end
 NS_ASSUME_NONNULL_END

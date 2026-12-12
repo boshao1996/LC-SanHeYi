@@ -199,11 +199,6 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
 NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 @implementation LCOrbitGuestService
 + (NSArray<NSDictionary *> *)installedApps { return ScanInstalledApps(nil); }
-+ (NSArray<NSDictionary *> *)launchableApps {
-    NSMutableArray *result=[NSMutableArray array];
-    for(NSDictionary *app in ScanInstalledApps(nil)) if(Flag(app[@"launchable"])) [result addObject:app];
-    return result;
-}
 + (NSArray<NSString *> *)inventoryDiagnostics {
     NSMutableArray *lines=[NSMutableArray array];ScanInstalledApps(lines);return lines;
 }

@@ -533,9 +533,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     }] resume];
 }
 
-- (void)checkForUpdateWithCompletion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
-    [self checkForUpdateForced:YES completion:completion];
-}
 
 - (void)checkForUpdateForced:(BOOL)force
                   completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {

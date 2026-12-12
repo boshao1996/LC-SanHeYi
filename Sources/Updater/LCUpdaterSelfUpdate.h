@@ -78,7 +78,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
             needsRestart:(BOOL)needsRestart
               completion:(void (^)(BOOL success, NSString *message, BOOL needsRestart))completion;
 
-- (void)checkForUpdateWithCompletion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
 - (void)checkForUpdateForced:(BOOL)force
                   completion:(nullable void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
 

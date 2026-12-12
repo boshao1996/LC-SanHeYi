@@ -14,7 +14,6 @@
 #import "../LCOrbit/LCOrbitMultitask.h"
 #import "../LCOrbit/LCOrbitTaskSwitcher.h"
 #import "../LCOrbit/LCOrbitHostSettings.h"
-#import "../LCOrbit/LCOrbitPluginUpdater.h"
 #import "../LCOrbit/LCOrbitTweakAudit.h"
 #import "../LCOrbit/LCOrbitTweakSync.h"
 #import "../LCOrbit/LCOrbitSharedTweaksViewController.h"
@@ -530,7 +529,6 @@ static void FMStagePreference(NSString *key,id value) {
     FMStaged[Pref(key)]=value;
     FMStagedRev++;
 }
-static BOOL FMHasStagedPreferences(void) { return FMStaged.count>0; }
 static void FMCommitStagedPreferences(void) {
     if(!FMStaged.count) return;
     NSDictionary *pending=[FMStaged copy];
@@ -677,13 +675,6 @@ static UIColor *FMFromHex(NSString *hex, unsigned fallback) {
         if([scanner scanHexInt:&value] && scanner.isAtEnd) rgb=value;
     }
     return RGBA(((rgb>>16)&255)/255.,((rgb>>8)&255)/255.,(rgb&255)/255.,1);
-}
-static NSString *FMHex(UIColor *color) {
-    CGFloat r=0,g=0,b=0,a=0;
-    if(![color getRed:&r green:&g blue:&b alpha:&a]) return nil;
-    return [NSString stringWithFormat:@"#%02X%02X%02X",
-        (unsigned)round(Clamp(r,0,1)*255),(unsigned)round(Clamp(g,0,1)*255),
-        (unsigned)round(Clamp(b,0,1)*255)];
 }
 static UIColor *FMMix(UIColor *a,UIColor *b,CGFloat ratio) {
     CGFloat ar=0,ag=0,ab=0,alpha=0,br=0,bg=0,bb=0;
@@ -1796,16 +1787,12 @@ static UIControl *FMSettingsNavigationRow(NSString *name,NSString *subtitle,NSSt
     return row;
 }
 
-static UIControl *FMSettingsNavigationRowCustom(NSString *name,NSString *subtitle,NSString *symbol,UIColor *badgeColor,BOOL subtle,id target,SEL action) {
-    return FMSettingsNavigationRow(name,subtitle,symbol,badgeColor,target,action);
-}
 
 @interface FMSettingsRootController : UIViewController
 @property(nonatomic,strong) UIScrollView *contentScroll;
 @property(nonatomic,weak) UILabel *updateStatusLabel;
 @property(nonatomic,assign) BOOL checkingUpdate;
 @property(nonatomic,assign) BOOL requestedAutomaticUpdate;
-@property(nonatomic,strong) UIAlertController *updateDownloadAlert;
 @property(nonatomic,strong) NSMutableSet<NSString *> *automaticallyOfferedVersions;
 @property(nonatomic,strong) id updateReleaseObserver;
 @property(nonatomic,strong) id updateActivationObserver;
@@ -2739,11 +2726,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 // A pull that was let go far enough: the state flips now, the spring finishes.
 // The fading bead must not be grabbable again while the drawer comes out (the
 // gesture that pulled it has already ended, so this cannot cancel it).
-- (void)commitDrawerOpen {
-    self.isOpen=YES;
-    self.orb.userInteractionEnabled=NO;
-    [self announceDrawerState];
-}
 - (void)commitDrawerClose {
     [self persistAppsScroll];
     self.isOpen=NO;
@@ -4193,7 +4175,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (UIView *)compactHiddenAppsStackView:(NSArray<NSDictionary *> *)hiddenApps {
     CGFloat iconSize=FMMenuStyleValue(@"menuCompactIconSize");
     CGFloat step=14.0;
-    CGFloat totalHeight=(hiddenApps.count - 1) * step + iconSize;
     UIControl *stackControl=[UIControl new];
     stackControl.translatesAutoresizingMaskIntoConstraints=NO;
     stackControl.backgroundColor=UIColor.clearColor;
@@ -4242,7 +4223,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (UIView *)standardHiddenAppsStackView:(NSArray<NSDictionary *> *)hiddenApps {
     CGFloat rowHeight=[self appRowHeight];
     CGFloat step=22.0;
-    CGFloat totalHeight=(hiddenApps.count - 1) * step + rowHeight;
     UIControl *stackControl=[UIControl new];
     stackControl.translatesAutoresizingMaskIntoConstraints=NO;
     stackControl.backgroundColor=UIColor.clearColor;
@@ -4840,11 +4820,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     self.dismissLayer=nil;
     self.isOpen=NO;
 }
-- (void)openDIY { [self openSettings]; }
-- (void)openPerApp { [self openSettings]; }
-- (void)openManage { [self openSettings]; }
-- (void)backToSettings { [self openSettings]; }
-- (void)backToApps { [self closeSettings]; }
 - (UIView *)switchRowWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag {
     UIView *row=[UIView new];
     row.translatesAutoresizingMaskIntoConstraints=NO;
@@ -6374,12 +6349,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     if(action==@selector(checkForUpdates)) self.updateStatusLabel=(UILabel *)[row viewWithTag:9235];
     return row;
 }
-- (UIControl *)navigationRowSubtle:(NSString *)name subtitle:(NSString *)subtitle
-                           symbol:(NSString *)symbol badgeColor:(UIColor *)badgeColor action:(SEL)action {
-    UIControl *row=FMSettingsNavigationRowCustom(name,subtitle,symbol,badgeColor,YES,self,action);
-    if(action==@selector(checkForUpdates)) self.updateStatusLabel=(UILabel *)[row viewWithTag:9235];
-    return row;
-}
 - (void)openRepository {
     NSURL *url=[NSURL URLWithString:FMRepositoryURL];
     if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
@@ -6459,120 +6428,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             [self openRepository];
         }]];
     [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)afterUpdatePrompt:(UIAlertController *)prompt perform:(dispatch_block_t)completion {
-    if(prompt.presentingViewController) {
-        id<UIViewControllerTransitionCoordinator> transition=prompt.transitionCoordinator;
-        if(prompt.isBeingDismissed && transition) {
-            [transition animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
-                completion();
-            }];
-        } else [prompt dismissViewControllerAnimated:YES completion:completion];
-    } else completion();
-}
-// This is reached ONLY from the signed-and-verified update success callback.
-// Keep a short, cancellable window for reading the success message before
-// using LC's normal process relaunch path. The new dylib loads on cold start.
-- (void)offerRestartAfterVerifiedUpdate {
-    if(!FMHostUI() || ![self isSettingsRootVisible] || self.presentedViewController) {
-        [self presentUpdateResult:@"更新已完成"
-            message:@"插件已安装并签名。请退出并重新打开 LC 以加载新版本；运行中的 Guest 也需重启。"
-            showRepository:NO];
-        return;
-    }
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"更新成功"
-        message:@"插件已安装并自动签名，约 3 秒后将自动重启 LC。\n运行中的 Guest 需要重新打开才能加载新版插件。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    __weak typeof(self) weakSelf=self;
-    __weak UIAlertController *weakAlert=alert;
-    __block BOOL completed=NO;
-    void (^restartNow)(void)=^{
-        typeof(self) owner=weakSelf;
-        if(!owner || !FMHostUI()) return;
-        NSError *restartError=nil;
-        if(![LCOrbitPluginUpdater restartHostAfterSignedUpdate:&restartError]) {
-            [owner presentUpdateResult:@"请手动重启 LC"
-                message:restartError.localizedDescription?:@"自动重启未能启动。插件已签名，请手动关闭并重新打开 LC。"
-                showRepository:NO];
-        }
-    };
-    [alert addAction:[UIAlertAction actionWithTitle:@"稍后重启"
-        style:UIAlertActionStyleCancel handler:^(UIAlertAction *action) {
-            completed=YES;
-        }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"立即重启"
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-            if(completed) return;
-            completed=YES;
-            [weakSelf afterUpdatePrompt:weakAlert perform:restartNow];
-        }]];
-    [self presentViewController:alert animated:YES completion:^{
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(3.0*NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            typeof(self) owner=weakSelf;
-            if(completed || !owner || !FMHostUI() ||
-               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
-               owner.presentedViewController!=weakAlert) return;
-            completed=YES;
-            [owner afterUpdatePrompt:weakAlert perform:restartNow];
-        });
-    }];
-}
-- (void)downloadUpdateRelease:(NSDictionary *)candidate prompt:(UIAlertController *)prompt {
-    if(self.checkingUpdate || !FMHostUI() || ![self isSettingsRootVisible]) return;
-    NSDictionary *release=[LCOrbitUpdateRelease validatedRelease:candidate error:nil];
-    if(!release || ![LCOrbitUpdateRelease isNewerRelease:release thanVersion:FM_MENU_VERSION]) return;
-    self.checkingUpdate=YES;
-    self.updateStatusLabel.text=@"正在连接 GitHub…";
-    __weak typeof(self) weakSelf=self;
-    [self afterUpdatePrompt:prompt perform:^{
-        typeof(self) owner=weakSelf;
-        if(!owner) return;
-        UIAlertController *progressAlert=[UIAlertController alertControllerWithTitle:@"下载插件"
-            message:@"正在连接 GitHub…" preferredStyle:UIAlertControllerStyleAlert];
-        owner.updateDownloadAlert=progressAlert;
-        [owner presentViewController:progressAlert animated:YES completion:nil];
-        [LCOrbitGitHub downloadReleaseAsset:[NSURL URLWithString:release[@"downloadURL"]]
-            progress:^(int64_t received,int64_t expected) {
-                dispatch_async(dispatch_get_main_queue(),^{
-                    typeof(self) current=weakSelf;
-                    if(!current.checkingUpdate || current.updateDownloadAlert!=progressAlert) return;
-                    NSString *size=[NSByteCountFormatter stringFromByteCount:received countStyle:NSByteCountFormatterCountStyleFile];
-                    NSString *message=expected>0?[NSString stringWithFormat:@"正在下载 %.0f%%\n%@ / %@",
-                        MIN(100.,100.*received/expected),size,
-                        [NSByteCountFormatter stringFromByteCount:expected countStyle:NSByteCountFormatterCountStyleFile]]:
-                        [NSString stringWithFormat:@"正在下载\n已下载 %@",size];
-                    progressAlert.message=message;
-                    current.updateStatusLabel.text=message;
-                });
-            } completion:^(NSData *binary,NSHTTPURLResponse *response,NSError *error) {
-                dispatch_async(dispatch_get_main_queue(),^{
-                    if(!error && weakSelf.updateDownloadAlert==progressAlert) {
-                        progressAlert.message=@"下载完成，正在校验并自动签名…";
-                        weakSelf.updateStatusLabel.text=progressAlert.message;
-                    }
-                });
-                void (^finished)(BOOL,NSError *)=^(BOOL success,NSError *installError) {
-                    dispatch_async(dispatch_get_main_queue(),^{
-                        typeof(self) current=weakSelf;
-                        if(!current) return;
-                        current.checkingUpdate=NO;
-                        current.updateStatusLabel.text=@"检查 LC三合一 最新发布版";
-                        [current afterUpdatePrompt:progressAlert perform:^{
-                            weakSelf.updateDownloadAlert=nil;
-                            if(success) [weakSelf offerRestartAfterVerifiedUpdate];
-                            else [weakSelf presentUpdateResult:(installError.code==30?@"需要手动签名":@"更新未完成")
-                                message:installError.localizedDescription?:error.localizedDescription?:@"下载或签名失败，请检查证书和插件目录。"
-                                showRepository:YES];
-                        }];
-                    });
-                };
-                if(!error && response.statusCode==200 && binary.length>0 && FMHostUI())
-                    [LCOrbitPluginUpdater installDownloadedPluginAndSign:binary expectedSHA256:release[@"sha256"] completion:finished];
-                else finished(NO,error?:[NSError errorWithDomain:@"LCOrbit.PluginUpdate" code:19
-                    userInfo:@{NSLocalizedDescriptionKey:@"下载无效或当前不在 LC 主界面，未替换插件。"}]);
-            }];
-    }];
 }
 - (void)offerUpdateRelease:(NSDictionary *)release automatic:(BOOL)automatic {
     if(!FMHostUI() || ![self isSettingsRootVisible] || self.presentedViewController || self.checkingUpdate) return;

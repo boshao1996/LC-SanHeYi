@@ -72,13 +72,6 @@ static void LCTweakTryPatchRPath(NSString *path) {
 // ---------------------------------------------------------------------------
 
 @implementation LCUpdaterTweakSource
-+ (instancetype)sourceWithKind:(NSString *)kind {
-    LCUpdaterTweakSource *source = [[LCUpdaterTweakSource alloc] init];
-    source.kind = kind.length ? kind : @"github";
-    source.installedVersion = @"";
-    source.installedSHA256 = @"";
-    return source;
-}
 - (NSDictionary *)dictionaryValue {
     NSMutableDictionary *dict = [NSMutableDictionary dictionary];
     dict[@"kind"] = self.kind ?: @"github";
@@ -428,14 +421,6 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     [self saveRegistry:registry];
 }
 
-- (void)removeSourceForRelativePath:(NSString *)relativePath {
-    if (!relativePath.length) {
-        return;
-    }
-    NSMutableDictionary *registry = [[self loadRegistry] mutableCopy];
-    [registry removeObjectForKey:relativePath];
-    [self saveRegistry:registry];
-}
 
 - (void)migrateRegistryFromPrefix:(NSString *)oldPrefix toPrefix:(NSString *)newPrefix {
     if (!oldPrefix.length || [oldPrefix isEqualToString:newPrefix]) {

@@ -7,12 +7,6 @@
     if((self=[super init])) _center=[NSNotificationCenter new];
     return self;
 }
-- (nullable id)subscribe:(NSString *)event handler:(void (^)(NSDictionary *))handler {
-    if(!event.length || !handler) return nil;
-    return [_center addObserverForName:event object:nil queue:NSOperationQueue.mainQueue
-                          usingBlock:^(NSNotification *note) { handler(note.userInfo ?: @{}); }];
-}
-- (void)unsubscribe:(id)token { if(token) [_center removeObserver:token]; }
 - (void)publish:(NSString *)event payload:(NSDictionary *)payload {
     if(!event.length) return;
     void (^deliver)(void)=^{ [_center postNotificationName:event object:self userInfo:payload ?: @{}]; };

@@ -625,8 +625,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return self.activePreset.primaryColor;
 }
 
-- (UIColor *)resolvedSecondaryColor { return self.activePreset.secondaryColor; }
-- (UIColor *)resolvedAccentColor { return self.activePreset.accentColor; }
 
 - (UIColor *)resolvedTextColor {
     if (self.customTextColorHex.length) {
@@ -710,9 +708,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     [NSNotificationCenter.defaultCenter postNotificationName:LCATGameConfigsDidChangeNotification object:storageKey];
 }
 
-- (void)invalidateGameConfigCache {
-    [self.gameConfigCache removeAllObjects];
-}
 
 #pragma mark - Helpers
 

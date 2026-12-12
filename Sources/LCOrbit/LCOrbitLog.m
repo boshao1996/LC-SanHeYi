@@ -1,7 +1,6 @@
 #import "LCOrbitLog.h"
 #import "LCOrbitStorage.h"
 #import "LCOrbitHost.h"
-#import <objc/message.h>
 #import <sys/file.h>
 #import <sys/stat.h>
 #import <fcntl.h>
@@ -157,47 +156,5 @@ static NSMutableArray *CurrentEvents(NSString *path) {
             if(bytes.length<=LogLimit) [bytes writeToFile:path atomically:YES];
         } @finally { Unlock(descriptor); }
     } } @catch(NSException *exception) { /* Logging must never break the guest. */ }
-}
-+ (NSData *)dataForKind:(NSString *)kind {
-    @try { @synchronized(self) {
-        NSString *path=[self pathForKind:kind];if(!path) return Encode(@[]);
-        int descriptor=Lock(path);if(descriptor<0) return Encode(@[]);
-        @try {
-            ImportLegacy(path,kind);
-            NSMutableArray *events=[NSMutableArray arrayWithArray:ReadEvents(OldPath(path))?:@[]];
-            [events addObjectsFromArray:ReadEvents(path)?:@[]];
-            if([kind isEqualToString:@"runtime"] && [LCOrbitHost isHostUI]) {
-                // Merge read-only measurements recorded by LiveProcess into
-                // LC host export. Never assume a Guest log exists: many Apps
-                // do not load shared tweaks.
-                Class diagnostics=NSClassFromString(@"LCOrbitGuestUIKitDiagnostics");
-                SEL selector=NSSelectorFromString(@"events");
-                if(diagnostics && [diagnostics respondsToSelector:selector]) {
-                    id guestEvents=((id(*)(id,SEL))objc_msgSend)(diagnostics,selector);
-                    if([guestEvents isKindOfClass:NSArray.class])
-                        [events addObjectsFromArray:guestEvents];
-                }
-                [events sortUsingComparator:^NSComparisonResult(NSDictionary *left,NSDictionary *right) {
-                    NSString *a=left[@"timestamp"]?:@"";
-                    NSString *b=right[@"timestamp"]?:@"";
-                    return [a compare:b];
-                }];
-            }
-            return Encode(events)?:Encode(@[]);
-        } @finally { Unlock(descriptor); }
-    } } @catch(NSException *exception) { return Encode(@[]); }
-}
-+ (void)clearKind:(NSString *)kind {
-    @try { @synchronized(self) {
-        NSString *path=[self pathForKind:kind];if(!path) return;
-        int descriptor=Lock(path);if(descriptor<0) return;
-        @try {
-            if([Encode(@[]) writeToFile:path atomically:YES]) {
-                [NSData.data writeToFile:[path stringByAppendingString:@".migrated"] atomically:YES];
-                [NSFileManager.defaultManager removeItemAtPath:OldPath(path) error:nil];
-                [NSFileManager.defaultManager removeItemAtPath:[path.stringByDeletingPathExtension stringByAppendingString:@".corrupt.json"] error:nil];
-            }
-        } @finally { Unlock(descriptor); }
-    } } @catch(NSException *exception) { }
 }
 @end

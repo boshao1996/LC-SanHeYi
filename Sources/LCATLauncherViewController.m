@@ -2042,7 +2042,6 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedAppInterfaceTextColor];
     NSString *selected = s.selectedCategoryKey ?: @"__all__";
 
     NSArray<NSDictionary *> *items = [self categoryDescriptorList];
@@ -2761,23 +2760,6 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)switchContainerAndLaunchEntry:(LCATAppEntry *)entry {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择数据容器直接启动" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    __weak typeof(self) weakSelf = self;
-    for (NSDictionary *c in entry.containers) {
-        if (![c isKindOfClass:NSDictionary.class]) continue;
-        NSString *name = [c[@"name"] isKindOfClass:NSString.class] ? c[@"name"] : @"容器";
-        NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
-        if (folder.length == 0) continue;
-        NSString *label = [folder isEqualToString:entry.dataUUID] ? [name stringByAppendingString:@"（默认）"] : name;
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [weakSelf launchEntry:entry containerUUID:folder forceJIT:nil];
-        }]];
-    }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.view;
-    [self presentViewController:sheet animated:YES completion:nil];
-}
 
 #pragma mark - Quick Rename / Quick Icon Change / Open Data Folder
 

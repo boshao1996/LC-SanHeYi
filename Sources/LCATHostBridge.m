@@ -903,36 +903,5 @@ static BOOL LCATViewHasMultitaskGuest(UIView *view, NSUInteger depth) {
     return LCATViewHasMultitaskGuest(window.rootViewController.view, 0);
 }
 
-+ (void)checkForLatestReleaseWithCompletion:(void (^)(NSString * _Nullable, NSString * _Nullable, NSString * _Nullable, NSError * _Nullable))completion {
-    if (!completion) return;
-    NSString *urlStr = [NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest", LCATGitHubRepo];
-    NSURL *url = [NSURL URLWithString:urlStr];
-    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:10.0];
-    [req setValue:@"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
-    [req setValue:@"LCAnimeTheme" forHTTPHeaderField:@"User-Agent"];
-    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (err || !data) {
-                completion(nil, nil, nil, err);
-                return;
-            }
-            NSHTTPURLResponse *http = (NSHTTPURLResponse *)resp;
-            if (http.statusCode != 200) {
-                NSError *httpErr = [NSError errorWithDomain:@"LCATUpdate" code:http.statusCode userInfo:@{NSLocalizedDescriptionKey: [NSString stringWithFormat:@"GitHub API 返回状态 %ld", (long)http.statusCode]}];
-                completion(nil, nil, nil, httpErr);
-                return;
-            }
-            NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
-            if (![json isKindOfClass:NSDictionary.class]) {
-                completion(nil, nil, nil, nil);
-                return;
-            }
-            NSString *tag = LCATSafeString(json[@"tag_name"]);
-            NSString *htmlURL = LCATSafeString(json[@"html_url"]);
-            NSString *body = LCATSafeString(json[@"body"]);
-            completion(tag, htmlURL, body, nil);
-        });
-    }] resume];
-}
 
 @end

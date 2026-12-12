@@ -6,5 +6,4 @@
 + (nullable NSString *)logPath;
 + (nonnull NSString *)captureSnapshot;
 + (void)appendEvent:(nonnull NSString *)event;
-+ (void)clearLogs;
 @end

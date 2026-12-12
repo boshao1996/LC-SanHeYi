@@ -5,7 +5,5 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LCOrbitLog : NSObject
 + (nullable NSString *)pathForKind:(NSString *)kind;
 + (void)appendEvent:(NSString *)event details:(nullable id)details kind:(NSString *)kind;
-+ (NSData *)dataForKind:(NSString *)kind;
-+ (void)clearKind:(NSString *)kind;
 @end
 NS_ASSUME_NONNULL_END

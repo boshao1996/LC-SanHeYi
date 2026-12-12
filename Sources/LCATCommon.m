@@ -3,7 +3,6 @@
 #import <unistd.h>
 #import <math.h>
 
-NSString *const LCATGitHubRepo = @"boshao1996/LC-SanHeYi";
 NSString *const LCATSettingsDidChangeNotification = @"LCATSettingsDidChangeNotification";
 NSString *const LCATGameConfigsDidChangeNotification = @"LCATGameConfigsDidChangeNotification";
 NSString *const LCATPrepareForGameLaunchNotification = @"LCATPrepareForGameLaunchNotification";
@@ -153,9 +152,5 @@ NSString *LCATFormatHexRGB(double r, double g, double b) {
     return [NSString stringWithFormat:@"#%02X%02X%02X", ri, gi, bi];
 }
 
-static double LCATLinearizeChannel(double c) {
-    c = LCATClamp(c, 0.0, 1.0);
-    return c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
-}
 
 

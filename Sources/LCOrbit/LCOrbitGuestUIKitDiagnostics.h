@@ -13,7 +13,6 @@ NS_ASSUME_NONNULL_BEGIN
 + (void)startInLiveProcess;
 // Host-only: signal a particular running Guest after its view is reactivated.
 + (void)notifyGuestActivatedBundle:(NSString *)bundle container:(NSString *)container;
-+ (NSArray<NSDictionary *> *)events;
 @end
 
 NS_ASSUME_NONNULL_END

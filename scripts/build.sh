@@ -24,10 +24,10 @@ main() {
     -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -fvisibility-inlines-hidden -g0 -ffunction-sections -fdata-sections -Wl,-needed_framework,Security -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
-    -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \
-    -framework ImageIO -framework AVKit -framework AVFoundation -framework CoreMotion \
+    -framework PhotosUI -framework LocalAuthentication \
+    -framework ImageIO -framework AVFoundation -framework CoreMotion \
     -framework CoreText -framework CoreMedia \
-    -framework WebKit -framework GameController \
+    -framework GameController \
     -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${NAME}.dylib" \

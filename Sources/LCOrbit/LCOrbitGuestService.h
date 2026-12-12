@@ -12,8 +12,6 @@ typedef NS_ENUM(NSInteger, LCOrbitGuestError) {
 // Use this for listing, favorites and plugin assignments, not launch permission.
 // Each item carries a scope-aware identity, launchable flag and concise status.
 + (NSArray<NSDictionary*> *)installedApps;
-// Only for callers that specifically require a validated quick-launch target.
-+ (NSArray<NSDictionary*> *)launchableApps;
 + (NSArray<NSString*> *)inventoryDiagnostics;
 + (BOOL)isCurrentGuest:(NSDictionary *)app;
 + (BOOL)isBuiltInSideStoreAvailable;

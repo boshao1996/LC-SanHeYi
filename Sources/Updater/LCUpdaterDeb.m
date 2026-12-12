@@ -197,7 +197,6 @@ static long long LCDebOctal(const uint8_t *bytes, NSUInteger length) {
 static NSArray<NSString *> * _Nullable LCDebExtractTar(NSData *tarData,
                                                          NSString *directory,
                                                          NSError **error) {
-    NSFileManager *fm = [NSFileManager defaultManager];
     const uint8_t *bytes = tarData.bytes;
     NSUInteger length = tarData.length;
     NSMutableArray<NSString *> *extracted = [NSMutableArray array];

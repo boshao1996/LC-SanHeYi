@@ -10,8 +10,6 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LCUpdaterUI : NSObject <UITabBarControllerDelegate>
 + (instancetype)sharedUI;
 - (void)installOverlay;
-- (void)removeOverlay;
-- (void)reloadOverlayPreference;
 - (void)updateBadgeWithSnapshot:(nullable LCUpdaterSnapshot *)snapshot;
 - (void)presentManager;
 

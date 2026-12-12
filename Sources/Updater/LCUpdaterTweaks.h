@@ -40,7 +40,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterTweakSourcesDefaultsKey; // LCAppUpd
 @property (nonatomic, copy, nullable) NSString *assetName;  // github: .dylib asset, optional
 @property (nonatomic, copy) NSString *installedVersion;     // "" = unknown
 @property (nonatomic, copy) NSString *installedSHA256;      // "" = unknown
-+ (instancetype)sourceWithKind:(NSString *)kind;
 - (NSDictionary *)dictionaryValue;
 + (nullable instancetype)fromDictionary:(id)dict;
 @end
@@ -100,7 +99,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterTweakSourcesDefaultsKey; // LCAppUpd
 
 - (nullable LCUpdaterTweakSource *)sourceForRelativePath:(NSString *)relativePath;
 - (void)saveSource:(LCUpdaterTweakSource *)source forRelativePath:(NSString *)relativePath;
-- (void)removeSourceForRelativePath:(NSString *)relativePath;
 
 /// Enable/disable = rename adding/removing ".disabled". NO for TweakLoader.
 - (BOOL)setItem:(LCUpdaterTweakItem *)item enabled:(BOOL)enabled error:(NSError **)error;

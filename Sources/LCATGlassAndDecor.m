@@ -587,9 +587,6 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     return NO;
 }
 
-- (nullable NSString *)activeCustomFontPostScriptName {
-    return self.loadedFontName;
-}
 
 - (UIFont *)fontOfSize:(CGFloat)size weight:(UIFontWeight)weight {
     LCATSettingsStore *store = [LCATSettingsStore shared];

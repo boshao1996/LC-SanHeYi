@@ -213,6 +213,5 @@ static void AuditItem(NSURL *url, BOOL recursive, NSString *scope,
     [LCOrbitLog appendEvent:@"snapshot" details:@{@"context":context?:@"unknown",@"lines":lines} kind:@"tweaks"];
     return report;
 }
-+ (void)clearLogs { [LCOrbitLog clearKind:@"tweaks"]; }
 
 @end

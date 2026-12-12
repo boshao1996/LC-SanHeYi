@@ -42,13 +42,4 @@
     (void)[[self hostDefaults] boolForKey:@"LCLoadTweaksToSelf"];
     return YES;
 }
-+ (BOOL)isSupportedGuest {
-    if(![self activeScene] || ![self guestInfo]) return NO;
-    SEL side=NSSelectorFromString(@"isSideStore");
-    SEL process=NSSelectorFromString(@"isLiveProcess");
-    if(![NSUserDefaults respondsToSelector:side] ||
-       ![NSUserDefaults respondsToSelector:process]) return NO;
-    return !((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,side) &&
-           !((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,process);
-}
 @end

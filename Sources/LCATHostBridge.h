@@ -97,12 +97,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Multitask guest scene detection (pauses heavy animations when a LiveProcess guest is visible)
 + (BOOL)isMultitaskGuestVisibleInWindow:(nullable UIWindow *)window;
 
-// Optional GitHub release update check (manual trigger)
-+ (void)checkForLatestReleaseWithCompletion:(void (^)(NSString * _Nullable latestVersion,
-                                                      NSString * _Nullable releaseURL,
-                                                      NSString * _Nullable notes,
-                                                      NSError * _Nullable error))completion;
-
 @end
 
 NS_ASSUME_NONNULL_END

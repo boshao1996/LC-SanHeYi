@@ -1191,8 +1191,7 @@ static UIWindow *OverviewWindow;
         card.staticPoster=nil;
     }
     NSArray *ordered=[self.placements copy];
-    for(LCOrbitTaskPlacement *placement in ordered) [placement restore];
-    for(LCOrbitTaskPlacement *placement in ordered) [placement restoreConstraints];
+    [self restorePlacementsForClose];
     for(LCOrbitTaskPlacement *placement in ordered)if(placement.firstResponder && !placement.hidden) [placement.firstResponder becomeFirstResponder];
     // Keep every task guarded until visibility and input have been restored.
     [self.placements removeAllObjects];

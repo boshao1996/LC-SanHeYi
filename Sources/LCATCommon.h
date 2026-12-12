@@ -10,7 +10,6 @@ NS_ASSUME_NONNULL_BEGIN
 #define LCAT_BUILD_COMMIT @"dev"
 #endif
 
-FOUNDATION_EXPORT NSString *const LCATGitHubRepo;
 FOUNDATION_EXPORT NSString *const LCATSettingsDidChangeNotification;
 FOUNDATION_EXPORT NSString *const LCATGameConfigsDidChangeNotification;
 FOUNDATION_EXPORT NSString *const LCATPrepareForGameLaunchNotification;

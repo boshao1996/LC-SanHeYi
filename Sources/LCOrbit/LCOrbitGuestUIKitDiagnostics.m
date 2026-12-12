@@ -604,14 +604,6 @@ static void GuestTakeSnapshot(NSString *reason) {
         [NSFileManager.defaultManager removeItemAtPath:path error:nil];
     }
 }
-+ (NSArray<NSDictionary *> *)events {
-    int lock=GuestLockFile();
-    if(lock<0) return @[];
-    NSArray *result=nil;
-    @try {result=GuestReadEvents();}
-    @finally {GuestUnlockFile(lock);}
-    return result?:@[];
-}
 + (void)notifyGuestActivatedBundle:(NSString *)bundle container:(NSString *)container {
     if(![LCOrbitHost isHostUI]) return;
     NSString *name=GuestActivationNotificationName(bundle,container);

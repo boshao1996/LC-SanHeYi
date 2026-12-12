@@ -750,43 +750,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 }
 
-#pragma mark - Logs / Updates / Reset
+#pragma mark - Reset
 
-- (void)exportLogFile {
-    NSURL *url = [NSURL fileURLWithPath:LCATLogFilePath()];
-    if (![NSFileManager.defaultManager fileExistsAtPath:url.path]) {
-        [self showAlertTitle:@"暂无日志" message:@"尚未写入诊断日志。"];
-        return;
-    }
-    UIActivityViewController *share = [[UIActivityViewController alloc] initWithActivityItems:@[url] applicationActivities:nil];
-    share.popoverPresentationController.sourceView = self.view;
-    [self presentViewController:share animated:YES completion:nil];
-}
 
-- (void)checkUpdates {
-    // Route through the unified checker (403/429 web fallback, asset
-    // selection, version compare) instead of a bare API call.
-    Class cls = NSClassFromString(@"LCUpdaterSelfUpdate");
-    id updater = cls ? [cls performSelector:@selector(sharedUpdater)] : nil;
-    if (!updater) { [self showAlertTitle:@"检查更新失败" message:@"更新检查器未加载，请重启 LiveContainer 后再试。"]; return; }
-    __weak typeof(self) weakSelf = self;
-    void (^done)(id, NSError *) = ^(id info, NSError *error) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            typeof(self) self = weakSelf; if (!self) return;
-            BOOL hasUpdate = info && [[info valueForKey:@"isNewer"] boolValue];
-            NSString *latest = [info valueForKey:@"version"] ?: @"";
-            if (!info && error) { [self showAlertTitle:@"检查更新失败" message:error.localizedDescription ?: @"未能获取 GitHub Releases 信息"]; return; }
-            NSString *notes = [info valueForKey:@"notes"];
-            NSString *title = hasUpdate ? [NSString stringWithFormat:@"发现新版本 %@", latest] : @"已是最新版本";
-            NSString *msg = hasUpdate ? (notes.length ? notes : @"请前往 GitHub Releases 下载最新 LC-SanHeYi 插件 并重新导入签名。") : [NSString stringWithFormat:@"当前版本 %@ 与最新 Release %@ 一致。", LCAT_VERSION, latest];
-            UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
-            if (hasUpdate) [al addAction:[UIAlertAction actionWithTitle:@"前往 GitHub 下载" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){ [UIApplication.sharedApplication openURL:[NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi/releases/latest"] options:@{} completionHandler:nil]; }]];
-            [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
-            [self presentViewController:al animated:YES completion:nil];
-        });
-    };
-    ((void (*)(id, SEL, BOOL, id))objc_msgSend)(updater, @selector(checkForUpdateForced:completion:), YES, done);
-}
 
 - (void)confirmResetAllDefaults {
     UIAlertController *al = [UIAlertController alertControllerWithTitle:@"恢复默认设置？"

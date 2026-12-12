@@ -48,7 +48,6 @@
     if(_started) [self synchronizeModuleStates];
     return YES;
 }
-- (NSArray<NSString *> *)registeredModuleIdentifiers { return [_moduleOrder copy]; }
 - (BOOL)isModuleEnabled:(NSString *)identifier {
     id value=[LCOrbitStorage objectForKey:@"enabled" module:[@"LCOrbit.module" stringByAppendingFormat:@".%@",identifier]];
     return value?[value boolValue]:YES;

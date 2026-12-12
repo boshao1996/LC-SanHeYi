@@ -39,7 +39,6 @@ FOUNDATION_EXPORT BOOL LCATIsNativeLiquidGlassAvailable(void);
 + (instancetype)shared;
 - (BOOL)registerCustomFontAtRelativePath:(nullable NSString *)relativePath;
 - (UIFont *)fontOfSize:(CGFloat)size weight:(UIFontWeight)weight;
-- (nullable NSString *)activeCustomFontPostScriptName;
 @end
 
 

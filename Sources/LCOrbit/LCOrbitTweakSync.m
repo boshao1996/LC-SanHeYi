@@ -166,9 +166,6 @@ static BOOL SyncError(NSError **error,NSString *message) {
             [names addObject:item[@"name"]];
     return names;
 }
-+ (NSString *)copyLoadedTweaksToShared {
-    return [self applyShare:YES names:[self eligibleNames]];
-}
 + (NSString *)applyShare:(BOOL)share names:(NSArray<NSString *> *)requested {
     @synchronized(self) {
     if(![LCOrbitHost isHostUI]) return @"只能从 LiveContainer 主界面管理共享插件。";
