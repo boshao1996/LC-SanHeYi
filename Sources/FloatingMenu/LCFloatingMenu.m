@@ -69,7 +69,7 @@ static void FMFetchUpdateRelease(NSTimeInterval timeout,void (^completion)(NSDic
         if(![release[@"notes"] isEqualToString:@"此版本未提供更新说明。"])
             {completion(release,nil,sequence);return;}
         NSString *version=release[@"version"];
-        NSURL *notesURL=[NSURL URLWithString:[@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/tags/"
+        NSURL *notesURL=[NSURL URLWithString:[@"https://api.github.com/repos/boshao1996/LC-SanHeYi/releases/tags/v"
             stringByAppendingString:version]];
         NSURLRequest *notesRequest=[LCOrbitGitHub requestForURL:notesURL timeout:timeout error:nil];
         if(!notesRequest) {completion(release,nil,sequence);return;}
@@ -77,7 +77,8 @@ static void FMFetchUpdateRelease(NSTimeInterval timeout,void (^completion)(NSDic
             id detail=(!notesError && notesResponse.statusCode==200 && notesData.length)?
                 [NSJSONSerialization JSONObjectWithData:notesData options:0 error:nil]:nil;
             if([detail isKindOfClass:NSDictionary.class] && [detail[@"tag_name"] isKindOfClass:NSString.class] &&
-               [detail[@"tag_name"] isEqualToString:version]) {
+               ([detail[@"tag_name"] isEqualToString:version] ||
+                [detail[@"tag_name"] isEqualToString:[@"v" stringByAppendingString:version]])) {
                 NSMutableDictionary *enriched=[release mutableCopy];
                 enriched[@"notes"]=[LCOrbitUpdateRelease notesFromBody:detail[@"body"]];
                 completion([enriched copy],nil,sequence);
@@ -121,13 +122,13 @@ static NSTimeInterval const FMUpdateRefreshInterval=6*60*60;
 static NSTimeInterval const FMUpdateRetryInterval=15*60;
 static NSInteger FMVersionCompare(NSString *latest,NSString *installed) {
     NSArray *a=[latest componentsSeparatedByString:@"."],*b=[installed componentsSeparatedByString:@"."];
-    if(a.count!=3 || b.count!=3) return NSNotFound;
-    for(NSUInteger i=0;i<3;i++) {
-        for(NSString *part in @[a[i],b[i]]) {
+    if(!a.count || a.count>3 || !b.count || b.count>3) return NSNotFound;
+    for(NSUInteger i=0;i<MAX(a.count,b.count);i++) {
+        for(NSString *part in @[i<a.count?a[i]:@"0",i<b.count?b[i]:@"0"]) {
             if(!part.length || [part rangeOfCharacterFromSet:[NSCharacterSet.decimalDigitCharacterSet invertedSet]].location!=NSNotFound)
                 return NSNotFound;
         }
-        NSInteger x=[a[i] integerValue],y=[b[i] integerValue];
+        NSInteger x=i<a.count?[a[i] integerValue]:0,y=i<b.count?[b[i] integerValue]:0;
         if(x>y) return NSOrderedDescending;
         if(x<y) return NSOrderedAscending;
     }
@@ -2805,7 +2806,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 - (void)applyOrbUpdateIndicator {
     UIView *line=self.orbUpdateLine;
     if(!line) return;
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",NO) && BoolPref(@"redBreathingLight",YES);
+    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
     BOOL redPulse = redEnabled && self.orbUpdateAvailable;
     BOOL bluePulse = blueEnabled && !redPulse;
@@ -2831,7 +2832,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }
 }
 - (void)syncAutomaticUpdateTimer {
-    if(!BoolPref(@"autoCheckUpdate",NO)) {
+    if(!BoolPref(@"autoCheckUpdate",YES)) {
         [self.orbUpdateTimer invalidate];
         self.orbUpdateTimer=nil;
         return;
@@ -2845,7 +2846,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 }
 - (void)checkOrbUpdateIfNeeded {
     [self syncAutomaticUpdateTimer];
-    if(!BoolPref(@"autoCheckUpdate",NO)) {
+    if(!BoolPref(@"autoCheckUpdate",YES)) {
         if(self.orbUpdateAvailable) {
             self.orbUpdateAvailable=NO;
             [self applyOrbUpdateIndicator];
@@ -2872,7 +2873,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         dispatch_async(dispatch_get_main_queue(), ^{
             FMManager *owner=weakSelf;
             owner.orbUpdateChecking=NO;
-            if(!BoolPref(@"autoCheckUpdate",NO)) return;
+            if(!BoolPref(@"autoCheckUpdate",YES)) return;
             if(!release) return; // failures never clear a known update
             NSDictionary *accepted=FMCacheUpdateRelease(release,sequence);
             if(!owner) return;
@@ -2887,7 +2888,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 
 - (void)scheduleOrbFade {
     [self.orbFadeTimer invalidate];
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",NO) && BoolPref(@"redBreathingLight",YES);
+    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL redPulse=redEnabled && self.orbUpdateAvailable;
     if(!BoolPref(@"idleFade",YES) || redPulse) return;
     if(self.isOpen || !self.orb) return;
@@ -2901,7 +2902,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.orbFadeTimer=nil;
 }
 - (void)fadeOrb {
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",NO) && BoolPref(@"redBreathingLight",YES);
+    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL redPulse=redEnabled && self.orbUpdateAvailable;
     if(_morphActive || self.isOpen || !self.orb || self.orbFaded || redPulse) return;
     self.orbFaded=YES;
@@ -2959,7 +2960,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     UIView *line=FMOrbLine(button.bounds, self.left);
     [bead addSubview:line];
     self.orbUpdateLine=line;
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",NO) && BoolPref(@"redBreathingLight",YES);
+    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
     BOOL redPulse = redEnabled && self.orbUpdateAvailable;
     BOOL bluePulse = blueEnabled && !redPulse;
@@ -5354,7 +5355,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [body addSubview:glass];
     UIView *line=FMOrbLine(body.bounds, left);
     [glass addSubview:line];
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",NO) && BoolPref(@"redBreathingLight",YES);
+    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
     BOOL redPulse = redEnabled && self.orbUpdateAvailable;
     BOOL bluePulse = blueEnabled && !redPulse;
@@ -7610,7 +7611,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
 }
 - (void)offerUpdateRelease:(NSDictionary *)release automatic:(BOOL)automatic {
     if(!FMHostUI() || ![self isSettingsRootVisible] || self.presentedViewController || self.checkingUpdate) return;
-    if(automatic && !BoolPref(@"autoCheckUpdate",NO)) return;
+    if(automatic && !BoolPref(@"autoCheckUpdate",YES)) return;
     NSString *version=release[@"version"];
     if(automatic) {
         if(!self.automaticallyOfferedVersions) self.automaticallyOfferedVersions=[NSMutableSet set];
@@ -7641,7 +7642,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)tryAutomaticUpdatePrompt {
-    if(!BoolPref(@"autoCheckUpdate",NO)) return;
+    if(!BoolPref(@"autoCheckUpdate",YES)) return;
     if(!FMHostUI() || ![self isSettingsRootVisible] || self.presentedViewController || self.checkingUpdate) return;
     NSDictionary *release=[LCOrbitUpdateRelease validatedRelease:
         [NSUserDefaults.standardUserDefaults objectForKey:FMUpdateCacheRelease] error:nil];
@@ -7661,7 +7662,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             typeof(self) owner=weakSelf;
             // Cache even if Settings was closed; only a currently visible
             // root may offer it. Keep the checking guard during notification.
-            if(fetched && BoolPref(@"autoCheckUpdate",NO)) FMCacheUpdateRelease(fetched,sequence);
+            if(fetched && BoolPref(@"autoCheckUpdate",YES)) FMCacheUpdateRelease(fetched,sequence);
             owner.checkingUpdate=NO;
             [owner tryAutomaticUpdatePrompt];
         });
@@ -7802,7 +7803,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     autoUpdateRow.userInteractionEnabled=YES;
     autoUpdateRow.isAccessibilityElement=NO;
     UISwitch *autoUpdateSwitch=[UISwitch new];
-    autoUpdateSwitch.on=BoolPref(@"autoCheckUpdate",NO);
+    autoUpdateSwitch.on=BoolPref(@"autoCheckUpdate",YES);
     autoUpdateSwitch.tag=25;
     autoUpdateSwitch.onTintColor=FMSwitchGreen();
     autoUpdateSwitch.accessibilityLabel=@"自动检测更新";

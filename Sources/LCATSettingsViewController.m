@@ -1087,7 +1087,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         }
         BOOL hasUpdate = LCATCompareVersions(latest, LCAT_VERSION) == NSOrderedDescending;
         NSString *title = hasUpdate ? [NSString stringWithFormat:@"发现新版本 %@", latest] : @"已是最新版本";
-        NSString *msg = hasUpdate ? (notes.length ? notes : @"请前往 GitHub Releases 下载最新 LCAnimeTheme.dylib 并重新导入签名。") : [NSString stringWithFormat:@"当前版本 %@ 与最新 Release %@ 一致。", LCAT_VERSION, latest];
+        NSString *msg = hasUpdate ? (notes.length ? notes : @"请前往 GitHub Releases 下载最新 LC-SanHeYi 插件 并重新导入签名。") : [NSString stringWithFormat:@"当前版本 %@ 与最新 Release %@ 一致。", LCAT_VERSION, latest];
         UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
         if (hasUpdate && urlStr.length) {
             [al addAction:[UIAlertAction actionWithTitle:@"前往 GitHub 下载" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {

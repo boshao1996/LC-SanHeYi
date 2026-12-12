@@ -4,8 +4,9 @@
 #import <Foundation/Foundation.h>
 #import "LCUpdaterMachO.h"
 
-// LCStrengthen 合并：更新通道统一由 LGUpdateChecker 负责，这里整体停用。
-#define LCUPDATER_SELF_UPDATE_DISABLED 1
+// LC-SanHeYi: this is the unified update channel (module settings,
+// floating-bead manual check and the Tweaks-list self entry all use it).
+#define LCUPDATER_SELF_UPDATE_DISABLED 0
 
 NS_ASSUME_NONNULL_BEGIN
 

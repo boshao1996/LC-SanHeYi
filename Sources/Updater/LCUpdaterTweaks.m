@@ -764,6 +764,34 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     }
     if ([source.kind isEqualToString:@"github"]) {
         NSString *installed = source.installedVersion ?: @"";
+        BOOL isSelf = [item.displayName hasPrefix:@"LC-SanHeYi"] ||
+            [source.repo caseInsensitiveCompare:LCUpdaterSelfUpdateDefaultRepo] == NSOrderedSame;
+        if (isSelf) {
+            // Own plugin: main checker (Latest only, ignores installed
+            // file name, excludes test pre-release, 403/429 web fallback).
+            // Installed version is the running build's, not the registry's.
+            [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES
+                                                           completion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
+                if (error || !info) {
+                    done(nil, error ?: LCTweakError(LCLocalized(@"无法获取 GitHub Releases。")));
+                    return;
+                }
+                LCUpdaterTweakUpdateInfo *result = [[LCUpdaterTweakUpdateInfo alloc] init];
+                result.available = info.isNewer;
+                if (result.available && info.assetSHA256.length && source.installedSHA256.length &&
+                    [info.assetSHA256 isEqualToString:source.installedSHA256]) {
+                    result.available = NO;
+                }
+                result.unknownInstalled = NO;
+                result.version = info.version;
+                result.size = info.size;
+                result.downloadURL = info.apiAssetURL ?: info.browserDownloadURL;
+                result.notes = info.notes;
+                result.releaseInfo = info;
+                done(result, nil);
+            }];
+            return;
+        }
         [[LCUpdaterSelfUpdate sharedUpdater] fetchLatestReleaseForRepo:source.repo
                                                              assetName:source.assetName
                                                     preferredAssetName:item.displayName

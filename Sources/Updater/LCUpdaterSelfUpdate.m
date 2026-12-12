@@ -195,6 +195,9 @@ static NSString *LCStripTag(NSString *tag) {
                     completion:(LCUpdaterReleasePageCompletion)completion;
 - (LCUpdaterSelfUpdateInfo *)infoFromSelection:(LCUpdaterReleaseSelection *)selection
                               installedVersion:(NSString *)installedVersion;
+- (void)fetchWebFallbackForRepo:(NSString *)repo
+               installedVersion:(NSString *)installedVersion
+                     completion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
 @end
 
 @implementation LCUpdaterSelfUpdate {
@@ -280,7 +283,27 @@ static NSString *LCStripTag(NSString *tag) {
             return path;
         }
     }
-    return nil;
+    // Loaded-path lookup failed: scan the Tweaks folders for our file
+    // (LC-SanHeYi.dylib or LC-SanHeYi_v<ver>.dylib), newest first.
+    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:
+        [LCUpdaterHomePath() stringByAppendingPathComponent:@"Documents/Tweaks"]];
+    if (group.length) {
+        [dirs addObject:[group stringByAppendingPathComponent:@"LiveContainer/Tweaks"]];
+    }
+    NSString *best = nil;
+    NSDate *bestDate = nil;
+    for (NSString *dir in dirs) {
+        for (NSString *name in [fm contentsOfDirectoryAtPath:dir error:nil] ?: @[]) {
+            if (![name hasPrefix:@"LC-SanHeYi"] || ![name.lowercaseString hasSuffix:@".dylib"]) continue;
+            NSString *path = [dir stringByAppendingPathComponent:name];
+            NSDate *date = [fm attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+            if (!best || (date && (!bestDate || [date compare:bestDate] == NSOrderedDescending))) {
+                best = path;
+                bestDate = date;
+            }
+        }
+    }
+    return best;
 }
 
 - (NSMutableURLRequest *)requestForURL:(NSURL *)url accept:(NSString *)accept {
@@ -407,6 +430,86 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     return info;
 }
 
+
+// 403/429 fallback (ported from the removed LCSwitcher checker): the
+// github.com web pages do not consume the anonymous API quota.
+// releases/latest redirects to .../releases/tag/<tag>; expanded_assets
+// lists the asset download links and their sha256 digests. The digest is
+// carried into assetSHA256, and installLatest verifies the downloaded
+// bytes against it before replacing anything.
+- (void)fetchWebFallbackForRepo:(NSString *)repo
+               installedVersion:(NSString *)installedVersion
+                     completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
+    NSString *latest = [NSString stringWithFormat:@"https://github.com/%@/releases/latest?t=%lld",
+                        repo, (long long)[NSDate date].timeIntervalSince1970];
+    NSMutableURLRequest *req = [self requestForURL:[NSURL URLWithString:latest] accept:@"text/html"];
+    __weak typeof(self) weakSelf = self;
+    [[_session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        NSString *tag = response.URL.lastPathComponent;
+        NSString *version = LCStripTag(tag);
+        NSRegularExpression *verRe = [NSRegularExpression regularExpressionWithPattern:@"^[0-9]{1,9}(\\.[0-9]{1,9}){0,2}$" options:0 error:nil];
+        BOOL versionOK = version.length &&
+            [verRe numberOfMatchesInString:version options:0 range:NSMakeRange(0, version.length)] > 0;
+        if (!strongSelf || error || !tag.length || [tag isEqualToString:@"latest"] || !versionOK) {
+            completion(nil, error ?: LCUpdateError(LCLocalized(@"GitHub 接口限流，备用通道也未取到版本，请稍后重试。")));
+            return;
+        }
+        NSString *assetsURL = [NSString stringWithFormat:@"https://github.com/%@/releases/expanded_assets/%@",
+                               repo, [tag stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]]];
+        NSMutableURLRequest *areq = [strongSelf requestForURL:[NSURL URLWithString:assetsURL] accept:@"text/html"];
+        [[strongSelf->_session dataTaskWithRequest:areq completionHandler:^(NSData *adata, NSURLResponse *aresp, NSError *aerror) {
+            NSString *html = adata.length ? [[NSString alloc] initWithData:adata encoding:NSUTF8StringEncoding] : nil;
+            NSString *download = nil;
+            NSString *digest = nil;
+            if (html.length) {
+                NSString *escapedRepo = [NSRegularExpression escapedPatternForString:repo];
+                NSString *pattern = [NSString stringWithFormat:@"href=\"(/%@/releases/download/[^\"]+\\.dylib)\"", escapedRepo];
+                NSRegularExpression *linkRe = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+                NSArray<NSTextCheckingResult *> *matches = [linkRe matchesInString:html options:0 range:NSMakeRange(0, html.length)];
+                NSString *preferred = [NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", version];
+                NSRange chosenRange = NSMakeRange(NSNotFound, 0);
+                for (NSTextCheckingResult *m in matches) {
+                    if (m.numberOfRanges < 2) continue;
+                    NSString *path = [html substringWithRange:[m rangeAtIndex:1]];
+                    if (!download.length || [path.lastPathComponent isEqualToString:preferred] ||
+                        ([path.lastPathComponent hasPrefix:@"LC-SanHeYi"] &&
+                         ![download.lastPathComponent hasPrefix:@"LC-SanHeYi"])) {
+                        download = [@"https://github.com" stringByAppendingString:path];
+                        chosenRange = m.range;
+                        if ([path.lastPathComponent isEqualToString:preferred]) break;
+                    }
+                }
+                if (download.length) {
+                    // The digest printed next to the chosen asset, not just
+                    // the first sha256 on the page.
+                    NSUInteger from = chosenRange.location;
+                    NSUInteger length = MIN((NSUInteger)4000, html.length - from);
+                    NSRegularExpression *shaRe = [NSRegularExpression regularExpressionWithPattern:@"sha256:([0-9a-fA-F]{64})" options:0 error:nil];
+                    NSTextCheckingResult *sm = [shaRe firstMatchInString:html options:0 range:NSMakeRange(from, length)];
+                    if (sm && sm.numberOfRanges > 1) {
+                        digest = [[html substringWithRange:[sm rangeAtIndex:1]] lowercaseString];
+                    }
+                }
+            }
+            if (aerror || !download.length || digest.length != 64) {
+                completion(nil, aerror ?: LCUpdateError(LCLocalized(@"GitHub 接口限流，备用通道未取到安装包信息，请稍后重试。")));
+                return;
+            }
+            LCUpdaterSelfUpdateInfo *info = [[LCUpdaterSelfUpdateInfo alloc] init];
+            info.tagName = tag;
+            info.version = version;
+            info.notes = LCLocalized(@"（备用通道获取，未包含更新说明）");
+            info.browserDownloadURL = [NSURL URLWithString:download];
+            info.assetSHA256 = digest;
+            info.isNewer = installedVersion.length == 0
+                ? YES
+                : LCVersionIsOlder(installedVersion, nil, version, nil);
+            completion(info, nil);
+        }] resume];
+    }] resume];
+}
+
 - (void)checkForUpdateWithCompletion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
     [self checkForUpdateForced:YES completion:completion];
 }
@@ -471,6 +574,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             if (status == 404) {
                 NSURL *listURL = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases?per_page=8", repo]];
                 [self fetchJSON:listURL completion:^(id list, NSInteger listStatus, NSError *listError) {
+                    if (listStatus == 403 || listStatus == 429) {
+                        [self fetchWebFallbackForRepo:repo installedVersion:self.installedVersion
+                                           completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                            finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:listStatus tokenPresent:token])));
+                        }];
+                        return;
+                    }
                     if (listStatus >= 400 || ![list isKindOfClass:[NSArray class]]) {
                         finish(nil, listError ?: LCUpdateError([self messageForStatus:listStatus ?: status tokenPresent:token]));
                         return;
@@ -490,6 +600,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                         return;
                     }
                     finish(found, nil);
+                }];
+                return;
+            }
+            if (status == 403 || status == 429) {
+                [self fetchWebFallbackForRepo:repo installedVersion:self.installedVersion
+                                   completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                    finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:status tokenPresent:token])));
                 }];
                 return;
             }
@@ -753,8 +870,48 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             finishOnMain(nil, LCUpdateError(LCLocalized(@"更新失败")));
             return;
         }
+        BOOL isSelfRepo = [normalized caseInsensitiveCompare:LCUpdaterSelfUpdateDefaultRepo] == NSOrderedSame;
         if (error) {
-            finishOnMain(nil, error);
+            if (isSelfRepo) {
+                // API rate limit etc.: web fallback (Latest only, no test).
+                [strongSelf fetchWebFallbackForRepo:normalized installedVersion:installedVersion
+                                         completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                    finishOnMain(info, info ? nil : error);
+                }];
+            } else {
+                finishOnMain(nil, error);
+            }
+            return;
+        }
+        if (isSelfRepo) {
+            // Own plugin: ignore the installed file name (LC-SanHeYi.dylib
+            // would match the test pre-release, LC-SanHeYi_v1.2.dylib no
+            // longer exists), exclude pre-releases/test, take the newest
+            // stable Release's LC-SanHeYi*.dylib asset.
+            for (NSDictionary *release in releases ?: @[]) {
+                if (![release isKindOfClass:[NSDictionary class]]) continue;
+                if ([release[@"draft"] respondsToSelector:@selector(boolValue)] && [release[@"draft"] boolValue]) continue;
+                if ([release[@"prerelease"] respondsToSelector:@selector(boolValue)] && [release[@"prerelease"] boolValue]) continue;
+                NSString *tag = LCSafeString(release[@"tag_name"]);
+                if (!tag.length || [tag isEqualToString:@"test"]) continue;
+                NSString *preferred = [NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", LCStripTag(tag)];
+                NSString *assetName = nil;
+                for (NSDictionary *asset in LCUpdaterDylibAssetsInReleaseJSON(release)) {
+                    NSString *name = LCSafeString(asset[@"name"]);
+                    if ([name isEqualToString:preferred]) { assetName = name; break; }
+                    if (!assetName && [name hasPrefix:@"LC-SanHeYi"]) assetName = name;
+                }
+                if (!assetName) continue;
+                LCUpdaterSelfUpdateInfo *info = [strongSelf infoFromReleaseJSON:release
+                                                                      assetName:assetName
+                                                             preferredAssetName:nil
+                                                               installedVersion:installedVersion];
+                if (info) { finishOnMain(info, nil); return; }
+            }
+            [strongSelf fetchWebFallbackForRepo:normalized installedVersion:installedVersion
+                                     completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                finishOnMain(info, info ? nil : LCUpdateError(LCLocalized(@"没有找到可用的 .dylib Release。")));
+            }];
             return;
         }
         LCUpdaterReleaseSelection *selection = LCUpdaterSelectReleaseForDylib(

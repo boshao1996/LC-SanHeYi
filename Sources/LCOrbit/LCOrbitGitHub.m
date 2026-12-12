@@ -170,14 +170,14 @@ static const NSUInteger GHAssetLimit=32*1024*1024;
                   completion:(void (^)(NSData *,NSHTTPURLResponse *,NSError *))completion {
     NSError *error=nil;
     if(!GHHost(&error)) {completion(nil,nil,error);return;}
-    NSString *pattern=@"^https://github\\.com/dompling/LC-SS-widget-export/releases/download/[A-Za-z0-9_-][A-Za-z0-9._-]*/LCFloatingMenu\\.dylib$";
+    NSString *pattern=@"^https://github\\.com/boshao1996/LC-SanHeYi/releases/download/[A-Za-z0-9_-][A-Za-z0-9._-]*/LC-SanHeYi[A-Za-z0-9._-]*\\.dylib$";
     NSString *link=browserURL.absoluteString;
     NSRange match=[link rangeOfString:pattern options:NSRegularExpressionSearch];
     if(!link.length || match.location!=0 || match.length!=link.length) {
-        completion(nil,nil,GHError(6,@"仅允许下载官方发布的微珠插件。"));return;
+        completion(nil,nil,GHError(6,@"仅允许下载官方发布的 LC-SanHeYi 插件。"));return;
     }
     NSString *tag=browserURL.URLByDeletingLastPathComponent.lastPathComponent;
-    NSURL *metadataURL=[NSURL URLWithString:[@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/tags/" stringByAppendingString:tag]];
+    NSURL *metadataURL=[NSURL URLWithString:[@"https://api.github.com/repos/boshao1996/LC-SanHeYi/releases/tags/" stringByAppendingString:tag]];
     NSMutableURLRequest *metadata=[self requestForURL:metadataURL timeout:40 error:&error];
     if(!metadata) {completion(nil,nil,error);return;}
     [self performRequest:metadata completion:^(NSData *data,NSHTTPURLResponse *response,NSError *failure) {
@@ -188,7 +188,8 @@ static const NSUInteger GHAssetLimit=32*1024*1024;
         NSArray *assets=[json isKindOfClass:NSDictionary.class] && [json[@"assets"] isKindOfClass:NSArray.class]?json[@"assets"]:nil;
         NSNumber *identifier=nil;
         for(id asset in assets) {
-            if(![asset isKindOfClass:NSDictionary.class] || ![asset[@"name"] isEqual:@"LCFloatingMenu.dylib"] ||
+            if(![asset isKindOfClass:NSDictionary.class] ||
+               ![asset[@"name"] isEqual:browserURL.lastPathComponent] ||
                ![asset[@"browser_download_url"] isEqual:link]) continue;
             id value=asset[@"id"];
             NSString *digits=[value isKindOfClass:NSNumber.class]?[value stringValue]:@"";
@@ -197,7 +198,7 @@ static const NSUInteger GHAssetLimit=32*1024*1024;
             break;
         }
         if(!identifier) {completion(nil,response,GHError(11,@"未找到对应版本的插件资源，请重新检查更新。"));return;}
-        NSURL *assetURL=[NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/dompling/LC-SS-widget-export/releases/assets/%@",identifier]];
+        NSURL *assetURL=[NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/boshao1996/LC-SanHeYi/releases/assets/%@",identifier]];
         NSError *requestError=nil;
         NSMutableURLRequest *request=[self requestForURL:assetURL timeout:40 error:&requestError];
         if(!request) {completion(nil,nil,requestError);return;}

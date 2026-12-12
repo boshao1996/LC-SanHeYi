@@ -3859,6 +3859,12 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
                                                             preferredStyle:UIAlertControllerStyleAlert];
     if (excerpt.length) { LCUpdaterSetAlertFootnote(alert, @[versionLine], excerpt); }
     [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"稍后") style:UIAlertActionStyleCancel handler:nil]];
+    NSString *skipVersion = info.version;
+    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"跳过此版本") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        if (skipVersion.length) {
+            [[NSUserDefaults standardUserDefaults] setObject:skipVersion forKey:@"LC-SanHeYi.skippedUpdateVersion"];
+        }
+    }]];
     // The alert body is an excerpt; the full notes open scrollable, untruncated.
     if (info.notes.length) {
         NSString *fullNotes = info.notes;
@@ -3871,6 +3877,17 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
         LCUpdaterStartPluginInstall(presenter);
     }]];
     [presenter presentViewController:alert animated:YES completion:nil];
+}
+
+BOOL LCUpdaterPresentPluginUpdateIfAvailable(void) {
+    LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
+    if (!info.isNewer) return NO;
+    NSString *skipped = [[NSUserDefaults standardUserDefaults] stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+    if (skipped.length && [skipped isEqualToString:info.version]) return NO;
+    UIViewController *presenter = LCUpdaterHostTopViewController();
+    if (!presenter || presenter.presentedViewController) return NO;
+    LCUpdaterPresentPluginUpdate(presenter);
+    return YES;
 }
 
 static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat width) {
@@ -5403,6 +5420,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 
 - (void)removeOverlay {
     // Nothing to tear down: the grid overlay manages its own lifecycle.
+}
+
+- (BOOL)presentPluginUpdateIfAvailable {
+    return LCUpdaterPresentPluginUpdateIfAvailable();
 }
 
 - (void)reloadOverlayPreference {

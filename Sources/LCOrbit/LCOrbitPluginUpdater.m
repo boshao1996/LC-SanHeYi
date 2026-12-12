@@ -44,7 +44,8 @@ static BOOL UBinaryIsPlugin(NSData *binary) {
             const char *name=(const char *)command+pos;
             const char *end=memchr(name,0,command->cmdsize-pos);
             if(!end) return NO;
-            expectedInstallName=strcmp(name,"@rpath/LCFloatingMenu.dylib")==0;
+            expectedInstallName=strncmp(name,"@rpath/LC-SanHeYi",17)==0 &&
+                strstr(name,".dylib")!=NULL;
         }
         offset+=command->cmdsize;
     }
@@ -107,15 +108,34 @@ finish:
     close(fd);
     return valid;
 }
+
+static NSString *UInstalledDestination(NSString *directory) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    NSString *exact=[directory stringByAppendingPathComponent:@"LC-SanHeYi.dylib"];
+    if(URegular(exact)) return exact;
+    NSString *best=nil; NSDate *bestDate=nil;
+    for(NSString *name in [fm contentsOfDirectoryAtPath:directory error:nil]?:@[]) {
+        if(![name hasPrefix:@"LC-SanHeYi"] || ![name.lowercaseString hasSuffix:@".dylib"]) continue;
+        NSString *path=[directory stringByAppendingPathComponent:name];
+        if(!URegular(path)) continue;
+        NSDate *date=[fm attributesOfItemAtPath:path error:nil][NSFileModificationDate];
+        if(!best || (date && (!bestDate || [date compare:bestDate]==NSOrderedDescending))) {
+            best=path; bestDate=date;
+        }
+    }
+    return best;
+}
+
 // Accessed only on the main queue; signing has one completion owner.
 static BOOL UAutomaticSigningInProgress=NO;
 @implementation LCOrbitPluginUpdater
 + (BOOL)replacePluginData:(NSData *)binary expectedSHA256:(NSString *)digest
              destination:(NSString *)destination
                    error:(NSError **)error {
-    if(!UBinaryIsPlugin(binary)) return UFail(error,1,@"下载的文件不是有效的 arm64 LCFloatingMenu.dylib。");
+    if(!UBinaryIsPlugin(binary)) return UFail(error,1,@"下载的文件不是有效的 arm64 LC-SanHeYi 插件。");
     if(!UHasMatchingDigest(binary,digest)) return UFail(error,2,@"SHA-256 校验失败，已拒绝安装。");
-    if(![destination.lastPathComponent isEqualToString:@"LCFloatingMenu.dylib"] ||
+    if(![destination.lastPathComponent hasPrefix:@"LC-SanHeYi"] ||
+       ![destination.lastPathComponent.lowercaseString hasSuffix:@".dylib"] ||
        !URegular(destination)) return UFail(error,3,@"原插件不是预期的普通文件，未进行替换。");
     struct stat old;
     if(lstat(destination.fileSystemRepresentation,&old)!=0) return UFail(error,4,@"无法读取原插件信息。");
@@ -142,7 +162,7 @@ static BOOL UAutomaticSigningInProgress=NO;
     if(!root || !root[0]) return UFail(error,8,@"无法找到 LC 私有插件目录，未进行替换。");
     NSString *home=[NSString stringWithUTF8String:root];
     NSString *directory=[home stringByAppendingPathComponent:@"Documents/Tweaks"];
-    NSString *destination=[directory stringByAppendingPathComponent:@"LCFloatingMenu.dylib"];
+    NSString *destination=UInstalledDestination(directory);
     // Only replace a plugin actually loaded from LC's own private Tweaks root.
     // Never tamper with a bundle, an assigned guest folder, or shared LC root.
     if(!URegular(destination)) return UFail(error,9,@"未在 LC 私有插件目录找到微珠，请通过原生 Tweaks 页面安装一次。");
@@ -188,9 +208,8 @@ static BOOL UAutomaticSigningInProgress=NO;
             if(completion) completion(NO,UErr(8,@"无法找到 LC 私有插件目录。"));
             return;
         }
-        NSString *destination=[[[NSString stringWithUTF8String:root]
-            stringByAppendingPathComponent:@"Documents/Tweaks"]
-            stringByAppendingPathComponent:@"LCFloatingMenu.dylib"];
+        NSString *destination=UInstalledDestination([[NSString stringWithUTF8String:root]
+            stringByAppendingPathComponent:@"Documents/Tweaks"]);
         if(!URegular(destination) || !UBinaryIsPlugin(binary) ||
            !UHasMatchingDigest(binary,digest)) {
             if(completion) completion(NO,UErr(13,@"插件路径、二进制或 SHA-256 校验无效，旧插件未被修改。"));
