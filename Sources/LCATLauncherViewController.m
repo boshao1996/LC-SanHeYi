@@ -615,18 +615,24 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat hostTop = [self hostTopInset];
-    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 1.0 : 2.5); // 菜单胶囊上方间距减半
+    // 导航胶囊上方视觉间距再减半：宿主导航栏（含搜索预留区）会把胶囊顶到
+    // hostTop/nativeSearch 下方，只改小间距数值看不出效果，故按工具栏底边
+    // 到胶囊的实际距离减半（胶囊上移进导航栏下方的空白预留区）。
+    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 0.5 : 1.25);
+    CGFloat desiredTop = toolbarBottom + capsuleGap;
+    CGFloat constrainedTop = desiredTop;
     if (hostTop > winSafeTop + 10.0) {
-        top = MAX(top, hostTop + 2.0);
+        constrainedTop = MAX(constrainedTop, hostTop + 1.0);
     }
     if (hasNativeTopSearch) {
-        top = MAX(top, CGRectGetMaxY(nativeSearch) + 4.0);
+        constrainedTop = MAX(constrainedTop, CGRectGetMaxY(nativeSearch) + 2.0);
     }
+    CGFloat top = desiredTop + MAX(0.0, constrainedTop - desiredTop) * 0.5;
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
     CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
-    CGFloat minAllowedTop = toolbarBottom + 2.0;
+    CGFloat minAllowedTop = toolbarBottom + capsuleGap;
     if (isnan(top) || isinf(top) || top > maxAllowedTop || top < minAllowedTop) {
-        top = MIN(maxAllowedTop, toolbarBottom + 10.0);
+        top = MIN(maxAllowedTop, toolbarBottom + 5.0);
     }
 
     self.lastTopInset = hostTop;

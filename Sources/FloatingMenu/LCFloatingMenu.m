@@ -32,7 +32,7 @@
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2"
+#define LCSTRENGTHEN_VERSION "2.1"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -7844,7 +7844,30 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         symbol:@"arrow.triangle.2.circlepath.circle.fill"
         badgeColor:[UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0]
         action:@selector(checkForUpdates)];
-    [checkRow.heightAnchor constraintEqualToConstant:60].active=YES;
+    // 右边箭头换成胶囊「检测」按钮，整行点击保留
+    for(UIView *view in checkRow.subviews)
+        if([view isKindOfClass:UIImageView.class]) view.hidden=YES;
+    UIButton *checkButton=[UIButton buttonWithType:UIButtonTypeSystem];
+    [checkButton setTitle:self.checkingUpdate?@"检测中":@"检测" forState:UIControlStateNormal];
+    checkButton.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [checkButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    checkButton.backgroundColor=[UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0];
+    checkButton.layer.cornerRadius=16;
+    checkButton.layer.masksToBounds=YES;
+    checkButton.accessibilityLabel=@"检测更新";
+    checkButton.translatesAutoresizingMaskIntoConstraints=NO;
+    [checkButton addTarget:self action:@selector(checkForUpdates) forControlEvents:UIControlEventTouchUpInside];
+    [checkRow addSubview:checkButton];
+    [NSLayoutConstraint activateConstraints:@[
+        [checkRow.heightAnchor constraintEqualToConstant:60],
+        [checkButton.trailingAnchor constraintEqualToAnchor:checkRow.trailingAnchor constant:-16],
+        [checkButton.centerYAnchor constraintEqualToAnchor:checkRow.centerYAnchor],
+        [checkButton.widthAnchor constraintEqualToConstant:64],
+        [checkButton.heightAnchor constraintEqualToConstant:32]
+    ]];
+    for(UIView *view in checkRow.subviews)
+        if([view isKindOfClass:UIStackView.class])
+            [view.trailingAnchor constraintLessThanOrEqualToAnchor:checkButton.leadingAnchor constant:-10].active=YES;
     UIControl *backupRow=[self navigationRow:@"备份配置"
         subtitle:@"导出并覆盖保存到 iCloud 云盘 (JSON)"
         symbol:@"icloud.and.arrow.up.fill"
