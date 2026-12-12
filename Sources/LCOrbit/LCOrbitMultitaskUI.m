@@ -74,6 +74,7 @@ BOOL OrbitMethodMatches(Class cls, NSString *name, const char *result, NSArray<N
 @end
 
 static char SnapshotKey, ConstraintsKey, HostingPlacementKey, GeometryLogKey, ViewportReadyKey;
+static char BarArrangedIndexKey, BarRecomputePendingKey;
 static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
 static Class WindowClass, DockClass;
 static IMP OriginalInit, OriginalSetup, OriginalVertical, OriginalFrame;
@@ -180,6 +181,8 @@ static void RememberAppearance(UIViewController *window) {
         @"radius":@(view.layer.cornerRadius),@"border":@(view.layer.borderWidth),
         @"autoresizing":@(view.autoresizingMask),@"hidden":@(view.hidden),
         @"barHidden":@(bar.hidden),@"barAlpha":@(bar.alpha),
+        @"barArrangedIndex":@([view isKindOfClass:UIStackView.class]?
+            [((UIStackView *)view).arrangedSubviews indexOfObject:bar]:NSNotFound),
         @"handleHidden":@(handle.hidden),@"handleAlpha":@(handle.alpha),
         @"contentTransform":[NSValue valueWithCGAffineTransform:content?content.transform:CGAffineTransformIdentity],
         @"contentSublayer":[NSValue valueWithCATransform3D:content?content.layer.sublayerTransform:CATransform3DIdentity]};
@@ -199,24 +202,35 @@ static BOOL PhysicalTopAvoidanceEnabled(NSString *bundle) {
     return [value isKindOfClass:NSNumber.class] && [value boolValue];
 }
 // Top-blank isolation variants (2026-12-12 device: blank strip on top,
-// bottom menu pushed off; two prior fixes made it worse and were reverted).
+// bottom menu pushed off; B was device-tested ineffective -- and note the
+// B package never actually contained B: build.sh defaulted TOP_VARIANT=A
+// and passed -DLC_TOP_VARIANT=0, overriding the source #define. The
+// default below and in build.sh must stay in sync).
 // Build with -DLC_TOP_VARIANT=0/1/2 (scripts/build.sh TOP_VARIANT=A/B/C):
-//   A (0, default): original LCFloatingMenu geometry, per-App mode respected.
-//      Full frame + periphery/safe-area top = host safe top + status-bar
-//      height/avoidance copied from host.
+//   A (0): original LCFloatingMenu geometry, per-App mode respected.
 //   B (1): top delivered ONLY via status-bar height/avoidance; periphery/
-//      safe-area top forced 0, full frame. Fixes it iff the Guest was
-//      adding periphery top and status-bar height together.
-//   C (2): forced physical avoidance for every App: window/viewport shrunk
-//      below the top safe area, insets top 0. Fixes it iff the Guest
-//      ignores/misreads insets; may compress content (known physical cost).
-// B/C ignore the per-App top-inset mode so one package = one variable.
+//      safe-area top forced 0. Device: no effect (see build note above).
+//   C (2, current): the white block is LC's decorated window bar
+//      (44pt UINavigationBar in the UIStackView, traffic-light buttons).
+//      Upstream only hides it when the Dock is collapsed
+//      (hideWindowBar = isCollapsed && isMaximized), and its height
+//      constraint + stack slot keep occupying space at fullscreen, so
+//      the Guest surface starts below it and its bottom is clipped.
+//      C removes the bar from the stack, zeroes its height, pins the
+//      scene/content to the full decorated view, re-asserts this on
+//      every layout (LC reactivates its own 44pt constraints), and
+//      hides it before LC computes maximized geometry even on the
+//      native (non-plugin-managed) path, where upstream
+//      updateMaximizedSafeAreaWithSettings: already branches on
+//      navigationBar.hidden to give the Guest the full safe area.
+//      Guest geometry itself stays the normal fullscreen one: full
+//      frame + host safe-area top + status-bar metrics.
 #ifndef LC_TOP_VARIANT
-#define LC_TOP_VARIANT 1
+#define LC_TOP_VARIANT 2
 #endif
 static BOOL GuestOwnsTopInset(NSString *bundle) {
     if(LC_TOP_VARIANT==1) return YES;
-    if(LC_TOP_VARIANT==2) return NO;
+    if(LC_TOP_VARIANT==2) return YES; // C: full frame; bar removal is the fix
     return !PhysicalTopAvoidanceEnabled(bundle);
 }
 // An opt-in alternative to physical viewport shrinkage. The preference is
@@ -373,6 +387,9 @@ static void RecordGeometry(NSString *stage,UIViewController *window,id settings)
         @"viewportReady":@([objc_getAssociatedObject(window,&ViewportReadyKey) boolValue]),
         @"appOwnsTopInset":@(GuestOwnsTopInset([(id)scene bundleId])),
         @"decoratedFrame":NSStringFromCGRect(window.view.frame),
+        @"topVariant":@(LC_TOP_VARIANT),
+        @"windowBarHidden":@([(id)window navigationBar].hidden),
+        @"windowBarFrame":NSStringFromCGRect([(id)window navigationBar].frame),
         @"sceneViewFrame":NSStringFromCGRect(scene.view.frame),
         @"guestBundle":[(id)scene bundleId]?:@"unknown",
         @"guestContainer":[(id)scene dataUUID]?:@"unknown",
@@ -493,6 +510,79 @@ static void HideResizeHandle(UIViewController *window) {
     handle.hidden=YES;handle.alpha=0;handle.userInteractionEnabled=NO;
 }
 
+
+// C: take LC's decorated window bar completely out of the layout. Hiding
+// alone is not enough: it is an arranged subview of the decorated
+// UIStackView with an LC-owned 44pt height constraint, and LC reactivates
+// those constraints (updateVerticalConstraints) after our one-shot setup,
+// which is how the white block kept its slot at fullscreen.
+static BOOL WindowBarVariantC(void) { return LC_TOP_VARIANT==2; }
+static void HideWindowBar(UIViewController *window) {
+    if(!WindowBarVariantC() || !window.isViewLoaded) return;
+    UINavigationBar *bar=[(id)window navigationBar];
+    if(!bar) return;
+    UIView *view=window.view;
+    if([view isKindOfClass:UIStackView.class]) {
+        UIStackView *stack=(UIStackView *)view;
+        NSUInteger index=[stack.arrangedSubviews indexOfObject:bar];
+        if(index!=NSNotFound) {
+            if(!objc_getAssociatedObject(window,&BarArrangedIndexKey))
+                objc_setAssociatedObject(window,&BarArrangedIndexKey,@(index),
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [stack removeArrangedSubview:bar];
+        }
+    }
+    bar.hidden=YES;bar.alpha=0;bar.userInteractionEnabled=NO;
+    // Zero height even if something re-adds it to the stack.
+    BOOL hasZeroHeight=NO;
+    for(NSLayoutConstraint *constraint in bar.constraints)
+        if(constraint.firstAttribute==NSLayoutAttributeHeight &&
+           constraint.secondItem==nil) {
+            constraint.constant=0;hasZeroHeight=YES;
+        }
+    if(!hasZeroHeight) [bar.heightAnchor constraintEqualToConstant:0].active=YES;
+}
+// Pin scene + hosting content to the whole decorated view so no stack
+// slot (bar or wrapper) can offset/clip the Guest surface.
+static void PinGuestContent(UIViewController *window) {
+    UIView *view=window.view;
+    UIViewController *scene=SceneController(window);
+    if(scene.view.superview==view) scene.view.frame=view.bounds;
+    UIView *content=[(id)scene contentView];
+    UIView *wrapper=content.superview;
+    if(wrapper && wrapper!=view && [wrapper isDescendantOfView:view]) {
+        wrapper.frame=view.bounds;
+        wrapper.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    }
+    if(content && wrapper) {
+        content.frame=wrapper.bounds;
+        content.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    }
+}
+// Undo HideWindowBar when the window leaves maximized/fullscreen, so
+// windowed mode gets its traffic-light bar back.
+static void RestoreWindowBar(UIViewController *window) {
+    if(!WindowBarVariantC() || !window.isViewLoaded) return;
+    NSNumber *saved=objc_getAssociatedObject(window,&BarArrangedIndexKey);
+    if(!saved) return;
+    UINavigationBar *bar=[(id)window navigationBar];
+    if(bar && [window.view isKindOfClass:UIStackView.class]) {
+        UIStackView *stack=(UIStackView *)window.view;
+        if(![stack.arrangedSubviews containsObject:bar]) {
+            NSUInteger index=MIN(saved.unsignedIntegerValue,
+                                 stack.arrangedSubviews.count);
+            [stack insertArrangedSubview:bar atIndex:index];
+        }
+        bar.hidden=NO;bar.alpha=1;bar.userInteractionEnabled=YES;
+    }
+    objc_setAssociatedObject(window,&BarArrangedIndexKey,nil,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+}
+static BOOL NativeMaximizedWindow(UIViewController *window) {
+    return WindowBarVariantC() && !Fullscreen() && window.isViewLoaded &&
+        [(id)window isMaximized] && !OrbitPiPProtectedWindow(window);
+}
+
 static void LayoutFullscreen(UIViewController *window) {
     if(!NSThread.isMainThread || OrbitPiPProtectedWindow(window)) return;
     UIViewController *scene=SceneController(window);
@@ -525,18 +615,27 @@ static void LayoutFullscreen(UIViewController *window) {
     content.layer.sublayerTransform=CATransform3DIdentity;
     UINavigationBar *bar=[(id)window navigationBar];
     bar.hidden=YES;bar.alpha=0;
+    HideWindowBar(window);
     UIView *handle=[(id)window resizeHandle];
     handle.hidden=YES;handle.alpha=0;
-    if(!objc_getAssociatedObject(window,&ConstraintsKey)) {
-        [NSLayoutConstraint deactivateConstraints:[(id)window activatedVerticalConstraints]?:@[]];
-        NSArray *constraints=@[
+    // Re-assert on every layout, not once: LC can reactivate its own
+    // vertical constraints (44pt bar height) after our setup, and the
+    // old one-shot guard then never took them down again.
+    NSArray *constraints=objc_getAssociatedObject(window,&ConstraintsKey);
+    if(!constraints) {
+        constraints=@[
             [scene.view.topAnchor constraintEqualToAnchor:view.topAnchor],
             [scene.view.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
             [bar.heightAnchor constraintEqualToConstant:0]];
-        [(id)window setActivatedVerticalConstraints:constraints];
-        [NSLayoutConstraint activateConstraints:constraints];
-        objc_setAssociatedObject(window,&ConstraintsKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        objc_setAssociatedObject(window,&ConstraintsKey,constraints,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
+    NSArray *activated=[(id)window activatedVerticalConstraints]?:@[];
+    if(activated!=constraints)
+        [NSLayoutConstraint deactivateConstraints:activated];
+    [(id)window setActivatedVerticalConstraints:constraints];
+    [NSLayoutConstraint activateConstraints:constraints];
+    if(WindowBarVariantC()) PinGuestContent(window);
 }
 static NSString *UIKitGeometrySignature(UIViewController *window) {
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return nil;
@@ -720,6 +819,7 @@ static void RestoreAppearance(UIViewController *window) {
     [NSLayoutConstraint deactivateConstraints:[(id)window activatedVerticalConstraints]?:@[]];
     [(id)window setActivatedVerticalConstraints:@[]];
     objc_setAssociatedObject(window,&ConstraintsKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(window,&BarRecomputePendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.view.frame=[snapshot[@"frame"] CGRectValue];
     window.view.autoresizingMask=[snapshot[@"autoresizing"] unsignedIntegerValue];
     window.view.layer.cornerRadius=[snapshot[@"radius"] doubleValue];
@@ -733,7 +833,22 @@ static void RestoreAppearance(UIViewController *window) {
     content.transform=[snapshot[@"contentTransform"] CGAffineTransformValue];
     content.layer.sublayerTransform=[snapshot[@"contentSublayer"] CATransform3DValue];
     UINavigationBar *bar=[(id)window navigationBar];
+    // C removed the bar from the stack; put it back where LC had it
+    // before LC rebuilds its vertical constraints below.
+    if(WindowBarVariantC() && [window.view isKindOfClass:UIStackView.class]) {
+        UIStackView *stack=(UIStackView *)window.view;
+        if(![stack.arrangedSubviews containsObject:bar]) {
+            NSNumber *saved=objc_getAssociatedObject(window,&BarArrangedIndexKey);
+            NSUInteger index=saved?saved.unsignedIntegerValue:
+                [snapshot[@"barArrangedIndex"] unsignedIntegerValue];
+            if(index==NSNotFound || index>stack.arrangedSubviews.count)
+                index=stack.arrangedSubviews.count;
+            [stack insertArrangedSubview:bar atIndex:index];
+        }
+        objc_setAssociatedObject(window,&BarArrangedIndexKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     bar.hidden=[snapshot[@"barHidden"] boolValue];bar.alpha=[snapshot[@"barAlpha"] doubleValue];
+    bar.userInteractionEnabled=YES;
     HideResizeHandle(window); // never restore the native resize pill
     objc_setAssociatedObject(window,&SnapshotKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Fullscreen setup made LC skip its non-maximized geometry snapshot.
@@ -799,28 +914,75 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
     }
     return window;
 }
+// Native maximized path (plugin not managing windows): LC only hides the
+// window bar when its Dock is collapsed, so at fullscreen the 44pt bar
+// keeps its stack slot. Hide/remove it, then let LC recompute once --
+// upstream updateMaximizedSafeAreaWithSettings: branches on
+// navigationBar.hidden and then gives the Guest the full safe area and
+// a full-screen frame. Deferred: never inside a layout pass.
+static void ScheduleNativeBarRecompute(UIViewController *window) {
+    if(!NativeMaximizedWindow(window) ||
+       objc_getAssociatedObject(window,&BarRecomputePendingKey)) return;
+    objc_setAssociatedObject(window,&BarRecomputePendingKey,@YES,
+                             OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    __weak UIViewController *weakWindow=window;
+    dispatch_async(dispatch_get_main_queue(),^{
+        UIViewController *strongWindow=weakWindow;
+        if(!strongWindow) return;
+        objc_setAssociatedObject(strongWindow,&BarRecomputePendingKey,nil,
+                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        if(!NativeMaximizedWindow(strongWindow)) return;
+        HideWindowBar(strongWindow);
+        ((void(*)(id,SEL))OriginalVertical)(strongWindow,
+            NSSelectorFromString(@"updateVerticalConstraints"));
+        HideWindowBar(strongWindow);
+        PinGuestContent(strongWindow);
+        [strongWindow.view layoutIfNeeded];
+        HideWindowBar(strongWindow);
+        PinGuestContent(strongWindow);
+    });
+}
 static void Setup(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalSetup)(window,selector);
     HideResizeHandle(window);
     if(Fullscreen()) LayoutFullscreen(window);
+    else if(NativeMaximizedWindow(window)) {
+        HideWindowBar(window);PinGuestContent(window);
+        ScheduleNativeBarRecompute(window);
+    }
 }
 static void Vertical(UIViewController *window,SEL selector) {
+    if(NSThread.isMainThread && NativeMaximizedWindow(window)) {
+        // Hide before LC computes: its maximized safe-area/frame math
+        // keys off navigationBar.hidden. Re-hide after: LC reactivates
+        // its 44pt bar-height constraints inside the original.
+        HideWindowBar(window);
+        ((void(*)(id,SEL))OriginalVertical)(window,selector);
+        HideWindowBar(window);PinGuestContent(window);
+        return;
+    }
     if(!NSThread.isMainThread || !Fullscreen()) { ((void(*)(id,SEL))OriginalVertical)(window,selector);return; }
     LayoutFullscreen(window);
     UpdateScene(window,nil);
 }
 static void Frame(UIViewController *window,SEL selector,id settings) {
+    if(NSThread.isMainThread && NativeMaximizedWindow(window)) HideWindowBar(window);
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) { ((void(*)(id,SEL,id))OriginalFrame)(window,selector,settings);return; }
     LayoutFullscreen(window);ConfigureSafeArea(window,settings);
 }
 static UIEdgeInsets SafeArea(UIViewController *window,SEL selector,id settings) {
+    if(NSThread.isMainThread && NativeMaximizedWindow(window)) HideWindowBar(window);
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return ((UIEdgeInsets(*)(id,SEL,id))OriginalSafeArea)(window,selector,settings);
     ConfigureSafeArea(window,settings);
     return UIEdgeInsetsZero;
 }
 static void Settings(UIViewController *window,SEL selector,id scene,id settings,id context,uint32_t actionType) {
+    if(NSThread.isMainThread && NativeMaximizedWindow(window)) HideWindowBar(window);
     if(!NSThread.isMainThread || !Fullscreen()) {
         ((void(*)(id,SEL,id,id,id,uint32_t))OriginalSettings)(window,selector,scene,settings,context,actionType);
+        if(NSThread.isMainThread && NativeMaximizedWindow(window)) {
+            HideWindowBar(window);PinGuestContent(window);
+        }
         return;
     }
     UpdateScene(window,settings);
@@ -832,6 +994,30 @@ static void Layout(UIViewController *window,SEL selector) {
         LayoutFullscreen(window);
         // Never push FBScene settings synchronously from UIKit's layout pass.
         UIKitScheduleGeometryProbe(window,0,@"host-layout");
+    } else if(NativeMaximizedWindow(window)) {
+        // LC's own layout may re-show the bar (Dock not collapsed);
+        // take it back out and recompute geometry outside layout.
+        BOOL wasVisible=![(id)window navigationBar].hidden;
+        HideWindowBar(window);PinGuestContent(window);
+        if(wasVisible) ScheduleNativeBarRecompute(window);
+    } else if(WindowBarVariantC() && window.isViewLoaded &&
+              ![(id)window isMaximized] &&
+              objc_getAssociatedObject(window,&BarArrangedIndexKey)) {
+        RestoreWindowBar(window);
+        if(!objc_getAssociatedObject(window,&BarRecomputePendingKey)) {
+            objc_setAssociatedObject(window,&BarRecomputePendingKey,@YES,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            __weak UIViewController *weakWindow=window;
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIViewController *strongWindow=weakWindow;
+                if(!strongWindow) return;
+                objc_setAssociatedObject(strongWindow,&BarRecomputePendingKey,nil,
+                                         OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                if(![(id)strongWindow isMaximized])
+                    ((void(*)(id,SEL))OriginalVertical)(strongWindow,
+                        NSSelectorFromString(@"updateVerticalConstraints"));
+            });
+        }
     }
 }
 static void Exited(UIViewController *window,SEL selector,id scene) {

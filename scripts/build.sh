@@ -16,15 +16,15 @@ main() {
   VERSION="$(tr -d '[:space:]' < VERSION 2>/dev/null || true)"
   [[ -n "$VERSION" ]] || { echo "BLOCKED: VERSION file is missing or empty."; exit 2; }
   NAME="LC-SanHeYi_v${VERSION}"
-  # Top-blank isolation: TOP_VARIANT=A (default, original) / B / C.
+  # Top-blank isolation: TOP_VARIANT=A / B / C (default C, window-bar removal).
   # See LC_TOP_VARIANT in Sources/LCOrbit/LCOrbitMultitaskUI.m.
-  case "${TOP_VARIANT:-A}" in
+  case "${TOP_VARIANT:-C}" in
     A) TOP_VARIANT_NUM=0 ;;
     B) TOP_VARIANT_NUM=1 ;;
     C) TOP_VARIANT_NUM=2 ;;
     *) echo "BLOCKED: TOP_VARIANT must be A, B or C."; exit 2 ;;
   esac
-  echo "TOP_VARIANT=${TOP_VARIANT:-A} (${TOP_VARIANT_NUM})"
+  echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   OUTPUT="$PROJECT_DIR/build/${NAME}.dylib"
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
