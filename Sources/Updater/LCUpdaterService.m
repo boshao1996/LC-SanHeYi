@@ -1704,6 +1704,142 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     });
 }
 
+#pragma mark - Download bar app icon
+
+// LiveContainer's native download bar only shows a generic arrow on the
+// left. When an install is triggered from this plugin we know which app
+// it is (matched by download URL against the source library), so watch
+// for the bar and cover the arrow placeholder with that app's icon.
+static UIImage *LCDownloadBarIcon = nil;
+static NSTimer *LCDownloadBarTimer = nil;
+static NSDate *LCDownloadBarDeadline = nil;
+static NSDate *LCDownloadBarLastSeen = nil;
+static const NSInteger kLCDownloadBarIconTag = 0x4C434449; // 'LCDI'
+
+static void LCCollectLabels(UIView *view, NSMutableArray<UILabel *> *out) {
+    if ([view isKindOfClass:[UILabel class]]) { [out addObject:(UILabel *)view]; }
+    for (UIView *sub in view.subviews) { LCCollectLabels(sub, out); }
+}
+
+static UIView *LCDownloadBarAncestor(UILabel *label, UIWindow *window) {
+    UIView *best = nil;
+    for (UIView *v = label.superview; v && v != window; v = v.superview) {
+        CGRect r = [v convertRect:v.bounds toView:window];
+        if (r.size.width >= window.bounds.size.width * 0.8 &&
+            r.size.height >= 50 && r.size.height <= 120) {
+            best = v; // keep walking: outermost matching container is the bar
+        }
+    }
+    return best;
+}
+
+static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
+    // Leftmost small image view (the arrow) inside the bar.
+    NSMutableArray<UIImageView *> *images = [NSMutableArray array];
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
+    while (stack.count) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        if ([v isKindOfClass:[UIImageView class]] && v.tag != kLCDownloadBarIconTag) {
+            [images addObject:(UIImageView *)v];
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    CGRect best = CGRectNull;
+    for (UIImageView *iv in images) {
+        CGRect r = [iv convertRect:iv.bounds toView:bar];
+        if (r.origin.x < 80 && r.size.width >= 16 && r.size.width <= 64 &&
+            r.size.height >= 16 && r.size.height <= 64 &&
+            fabs(CGRectGetMidY(r) - bar.bounds.size.height / 2) < bar.bounds.size.height / 2) {
+            if (CGRectIsNull(best) || r.origin.x < best.origin.x) { best = r; }
+        }
+    }
+    if (CGRectIsNull(best)) {
+        CGFloat side = 40;
+        return CGRectMake(12, (bar.bounds.size.height - side) / 2, side, side);
+    }
+    // The arrow glyph sits in a rounded box a bit larger than itself.
+    CGFloat side = MAX(best.size.width, best.size.height);
+    if (side < 36) {
+        CGFloat grow = (40 - side) / 2;
+        best = CGRectInset(best, -grow, -grow);
+    }
+    return best;
+}
+
+static BOOL LCApplyDownloadBarIcon(void) {
+    if (!LCDownloadBarIcon) { return NO; }
+    BOOL seen = NO;
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) { continue; }
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.hidden) { continue; }
+            NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+            LCCollectLabels(window, labels);
+            for (UILabel *label in labels) {
+                NSString *text = label.text ?: @"";
+                if (![text containsString:@"下载中"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"downloading"]) {
+                    continue;
+                }
+                UIView *bar = LCDownloadBarAncestor(label, window);
+                if (!bar) { continue; }
+                seen = YES;
+                UIImageView *iconView = [bar viewWithTag:kLCDownloadBarIconTag];
+                if (![iconView isKindOfClass:[UIImageView class]]) {
+                    iconView = [[UIImageView alloc] init];
+                    iconView.tag = kLCDownloadBarIconTag;
+                    iconView.contentMode = UIViewContentModeScaleAspectFill;
+                    iconView.clipsToBounds = YES;
+                    iconView.backgroundColor = [UIColor tertiarySystemFillColor];
+                    iconView.layer.borderWidth = 0.5;
+                    iconView.layer.borderColor = [UIColor separatorColor].CGColor;
+                    iconView.userInteractionEnabled = NO;
+                    [bar addSubview:iconView];
+                }
+                iconView.frame = LCDownloadBarPlaceholderFrame(bar);
+                iconView.layer.cornerRadius = MIN(iconView.frame.size.width,
+                                                  iconView.frame.size.height) * 0.28;
+                iconView.layer.cornerCurve = kCACornerCurveContinuous;
+                iconView.image = LCDownloadBarIcon;
+                [bar bringSubviewToFront:iconView];
+            }
+        }
+    }
+    return seen;
+}
+
+static void LCStopDownloadBarWatch(void) {
+    [LCDownloadBarTimer invalidate];
+    LCDownloadBarTimer = nil;
+    LCDownloadBarIcon = nil;
+    LCDownloadBarDeadline = nil;
+    LCDownloadBarLastSeen = nil;
+}
+
+static void LCStartDownloadBarWatch(UIImage *icon) {
+    if (!icon) { return; }
+    LCDownloadBarIcon = icon;
+    LCDownloadBarDeadline = [NSDate dateWithTimeIntervalSinceNow:15 * 60];
+    LCDownloadBarLastSeen = nil;
+    if (LCDownloadBarTimer) { return; }
+    LCDownloadBarTimer = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES
+        block:^(__unused NSTimer *timer) {
+            if ([NSDate date].timeIntervalSince1970 >
+                LCDownloadBarDeadline.timeIntervalSince1970) {
+                LCStopDownloadBarWatch();
+                return;
+            }
+            if (LCApplyDownloadBarIcon()) {
+                LCDownloadBarLastSeen = [NSDate date];
+            } else if (LCDownloadBarLastSeen &&
+                       [NSDate date].timeIntervalSinceDate:LCDownloadBarLastSeen] > 5) {
+                // Bar was shown and is gone: download finished/cancelled.
+                LCStopDownloadBarWatch();
+            }
+        }];
+    LCDownloadBarTimer.tolerance = 0.1;
+}
+
 - (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme {
     if (![downloadURL isKindOfClass:[NSURL class]]) {
         return;
@@ -1736,6 +1872,39 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             [self triggerInstallOfURL:downloadURL preferURLScheme:preferURLScheme];
         });
         return;
+    }
+    // Show this app's icon on LiveContainer's download bar instead of
+    // the generic arrow: match the download URL against the library,
+    // prefer the installed app's icon, else fetch the source icon.
+    LCSourceApp *matched = nil;
+    for (LCSourceApp *app in self.latestSnapshot.library) {
+        for (LCSourceVersion *version in app.versions) {
+            if ([version.downloadURL isEqual:downloadURL]) { matched = app; break; }
+        }
+        if (matched) { break; }
+    }
+    UIImage *installedIcon = nil;
+    if (matched.bundleIdentifier.length) {
+        for (LCInstalledApp *app in self.latestSnapshot.installedApps) {
+            if ([app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
+                installedIcon = app.icon;
+                break;
+            }
+        }
+    }
+    if (installedIcon) {
+        LCStartDownloadBarWatch(installedIcon);
+    } else if (matched.iconURL) {
+        NSURL *iconURL = matched.iconURL;
+        [[_session dataTaskWithURL:iconURL
+                 completionHandler:^(NSData *data, __unused NSURLResponse *response,
+                                     NSError *error) {
+            UIImage *icon = (!error && data.length) ? [UIImage imageWithData:data] : nil;
+            if (!icon) { return; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LCStartDownloadBarWatch(icon);
+            });
+        }] resume];
     }
     if (preferURLScheme) {
         openScheme();

@@ -50,9 +50,9 @@ static BOOL PreferenceValue(NSString *key,id value) {
         if(![value isKindOfClass:NSArray.class]) return NO;
         for(id item in value) if(![item isKindOfClass:NSString.class]) return NO;
     } else if([key hasPrefix:@"LCOrbit.module."] ||
-              [@[@"fullscreenMultitask",@"autoSyncSharedTweaks",@"idleAlpha",@"menuExtension",@"menuCornerRadius",@"menuCurveSoftness",@"menuCompactIconSize",@"menuListIconSize",@"menuTopPadding",@"orbSnapDuration",@"orbSnapDamping",@"fadeDelay",@"fadedOpacity",@"popAnimation",@"iconFrame",@"roundedTop",@"previewFollowsMode",@"orbScale",@"fmOrbBlinkInterval",@"fmOrbColor",@"orbWidth",@"orbY",@"onLeft",@"autoFade",@"haptic",@"hapticStrength",@"confirm",@"showRestart",@"compactRestart",@"compactMode",@"panelScale",@"glassTint",@"clearGlass",@"preferDarkIcons",@"fmShowDock"] containsObject:name] ||
+              [@[@"fullscreenMultitask",@"autoSyncSharedTweaks",@"idleAlpha",@"menuExtension",@"menuCornerRadius",@"menuCurveSoftness",@"menuCompactIconSize",@"menuListIconSize",@"menuTopPadding",@"orbSnapDuration",@"orbSnapDamping",@"fadeDelay",@"fadedOpacity",@"popAnimation",@"iconFrame",@"roundedTop",@"previewFollowsMode",@"orbScale",@"fmOrbBlinkInterval",@"fmOrbColor",@"orbWidth",@"orbY",@"onLeft",@"autoFade",@"haptic",@"hapticStrength",@"showRestart",@"compactRestart",@"compactMode",@"panelScale",@"glassTint",@"clearGlass",@"preferDarkIcons",@"fmShowDock"] containsObject:name] ||
               [name hasPrefix:@"appAlpha."] || [name hasPrefix:@"override."] ||
-              [name hasPrefix:@"doubleTap."] || [name hasPrefix:@"stealth."] || [name hasPrefix:@"appEnabled."]) {
+              [name hasPrefix:@"doubleTap."] || [name hasPrefix:@"stealth."]) {
         return [value isKindOfClass:NSNumber.class];
     }
     return YES;

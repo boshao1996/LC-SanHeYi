@@ -354,7 +354,7 @@ BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
 static CGFloat HapticStrength(void) {
     id v=FMStaged[Pref(@"hapticStrength")] ?: [HostDefaults() objectForKey:Pref(@"hapticStrength")];
     if([v isKindOfClass:NSNumber.class]) return Clamp([v doubleValue],0,1);
-    return BoolPref(@"haptic",YES)?.5:0;
+    return BoolPref(@"haptic",NO)?.5:0;
 }
 // The row shows the raw percentage only; the midpoint is where the old fixed
 // feel sat, so 50% always means "same as before" without extra words.
@@ -538,7 +538,6 @@ static void FMCommitStagedPreferences(void) {
     if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
         object:nil userInfo:@{@"error":error}];
 }
-static NSString *AppPref(void) {return [NSString stringWithFormat:@"appEnabled.%@", GuestID()];}
 // Recency is independent of manual menu order and favorites. Store scoped
 // identities so private/shared apps with identical filenames stay distinct.
 static void FMRememberOpenedApp(NSDictionary *app) {
@@ -1212,11 +1211,11 @@ static void FMEnsureWindowOrientationLayout(void);
 @end
 
 static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewController *vc) {
-    if(!BoolPref(@"unlockOrientation", NO)) {
+    if(!BoolPref(@"unlockOrientation", YES)) {
         return [vc fm_supportedInterfaceOrientations];
     }
-    if(BoolPref(@"lockBanRightLandscape", YES)) {
-        // 默认锁定禁止右横屏（仅左横屏与竖屏）
+    if(BoolPref(@"lockBanRightLandscape", NO)) {
+        // 锁定禁右横屏开启时仅左横屏与竖屏
         return (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskLandscapeRight);
     }
     // 关闭锁定禁止右横屏后，支持左横屏、右横屏与竖屏
@@ -1244,12 +1243,12 @@ static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewControlle
     return FMCurrentSupportedOrientations(self);
 }
 - (UIInterfaceOrientation)fm_preferredInterfaceOrientationForPresentation {
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         UIDeviceOrientation dev = UIDevice.currentDevice.orientation;
         if(dev == UIDeviceOrientationLandscapeLeft) {
             return UIInterfaceOrientationLandscapeRight;
         }
-        if(!BoolPref(@"lockBanRightLandscape", YES) && dev == UIDeviceOrientationLandscapeRight) {
+        if(!BoolPref(@"lockBanRightLandscape", NO) && dev == UIDeviceOrientationLandscapeRight) {
             return UIInterfaceOrientationLandscapeLeft;
         }
         return UIInterfaceOrientationPortrait;
@@ -1257,17 +1256,17 @@ static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewControlle
     return [self fm_preferredInterfaceOrientationForPresentation];
 }
 - (BOOL)fm_shouldAutorotate {
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         return YES;
     }
     return [self fm_shouldAutorotate];
 }
 - (BOOL)fm_shouldAutorotateToInterfaceOrientation:(NSInteger)orientation {
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         if(orientation == UIInterfaceOrientationPortrait || orientation == UIInterfaceOrientationLandscapeRight) {
             return YES;
         }
-        if(!BoolPref(@"lockBanRightLandscape", YES) && orientation == UIInterfaceOrientationLandscapeLeft) {
+        if(!BoolPref(@"lockBanRightLandscape", NO) && orientation == UIInterfaceOrientationLandscapeLeft) {
             return YES;
         }
         return NO;
@@ -1276,7 +1275,7 @@ static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewControlle
 }
 - (void)fm_viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [self fm_viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         if(coordinator) {
             [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
                 FMEnsureWindowOrientationLayout();
@@ -1291,7 +1290,7 @@ static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewControlle
 @end
 
 static UIInterfaceOrientationMask FMHooked_appDelegate_supportedInterfaceOrientations(id self, SEL _cmd, UIApplication *application, UIWindow *window) {
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         return FMCurrentSupportedOrientations(nil);
     }
     SEL origSel = NSSelectorFromString(@"fm_orig_supportedInterfaceOrientationsForWindow:");
@@ -1327,7 +1326,7 @@ static void FMHookAppDelegate(id<UIApplicationDelegate> delegate) {
     [self fm_setDelegate:delegate];
 }
 - (UIInterfaceOrientationMask)fm_supportedInterfaceOrientationsForWindow:(UIWindow *)window {
-    if(BoolPref(@"unlockOrientation", NO)) {
+    if(BoolPref(@"unlockOrientation", YES)) {
         return FMCurrentSupportedOrientations(nil);
     }
     return [self fm_supportedInterfaceOrientationsForWindow:window];
@@ -1335,7 +1334,7 @@ static void FMHookAppDelegate(id<UIApplicationDelegate> delegate) {
 @end
 
 static void FMEnsureWindowOrientationLayout(void) {
-    if(!BoolPref(@"unlockOrientation", NO)) return;
+    if(!BoolPref(@"unlockOrientation", YES)) return;
     static BOOL isEnsuring = NO;
     if(isEnsuring) return;
     isEnsuring = YES;
@@ -1348,7 +1347,7 @@ static void FMEnsureWindowOrientationLayout(void) {
         CGFloat portraitH = MAX(screenSize.width, screenSize.height);
         
         BOOL isLandscape = NO;
-        BOOL allowRightLandscape = !BoolPref(@"lockBanRightLandscape", YES);
+        BOOL allowRightLandscape = !BoolPref(@"lockBanRightLandscape", NO);
         if(@available(iOS 13.0, *)) {
             for(UIScene *s in UIApplication.sharedApplication.connectedScenes) {
                 if([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive) {
@@ -1421,11 +1420,11 @@ static void FMEnsureWindowOrientationLayout(void) {
 @implementation UIWindow (FMOrientationLayout)
 - (void)fm_layoutSubviews {
     [self fm_layoutSubviews];
-    if(!BoolPref(@"unlockOrientation", NO) || self.windowLevel >= UIWindowLevelAlert) return;
+    if(!BoolPref(@"unlockOrientation", YES) || self.windowLevel >= UIWindowLevelAlert) return;
     if([self isKindOfClass:NSClassFromString(@"LCOrbitOverlayWindow")]) return;
     
     BOOL isLandscape = NO;
-    BOOL allowRightLandscape = !BoolPref(@"lockBanRightLandscape", YES);
+    BOOL allowRightLandscape = !BoolPref(@"lockBanRightLandscape", NO);
     if(@available(iOS 13.0, *)) {
         UIWindowScene *scene = self.windowScene;
         if(scene) {
@@ -2011,6 +2010,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)syncScreenAwakeState;
 - (void)checkAutoLaunchLastAppIfNeeded;
 - (UIView *)switchRowWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
+- (UIView *)switchColumnWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (void)settingHapticSlider:(UIStackView *)s;
 - (void)hapticSliderReleased:(UISlider *)slider;
 - (void)updateEasterEggSnowEffect;
@@ -2536,7 +2536,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [button addGestureRecognizer:singleTap];
     }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
-    hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.55),.2,1.5);
+    hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
     [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delaysTouchesBegan = NO;
@@ -2615,7 +2615,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     });
     BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden &&
                  FMHostTabAllowsBead(self.window.windowScene); // 宿主只在 App 标签显示
-    if(visible && BoolPref(@"fmHideInLandscape",NO) &&
+    if(visible && BoolPref(@"fmHideInLandscape",YES) &&
        self.window.bounds.size.width>self.window.bounds.size.height) visible=NO; // 横屏自动隐藏悬浮控件
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
     if(!visible) {
@@ -4597,23 +4597,70 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回），长按悬浮球进设置。" in:s];
-            [self settingSwitch:s title:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
-            [self settingSwitch:s title:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
+            UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
+            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:NO tag:45];
+            UIStackView *mtRow=[UIStackView new];
+            mtRow.translatesAutoresizingMaskIntoConstraints=NO;
+            mtRow.axis=UILayoutConstraintAxisHorizontal;
+            mtRow.alignment=UIStackViewAlignmentFill;
+            mtRow.distribution=UIStackViewDistributionFillEqually;
+            mtRow.spacing=0;
+            [mtRow addArrangedSubview:mt1];
+            [mtRow addArrangedSubview:mt2];
+            UIView *mtSep=[UIView new];
+            mtSep.translatesAutoresizingMaskIntoConstraints=NO;
+            mtSep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+            [mtRow addSubview:mtSep];
+            [NSLayoutConstraint activateConstraints:@[
+                [mtSep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+                [mtSep.centerXAnchor constraintEqualToAnchor:mtRow.centerXAnchor],
+                [mtSep.topAnchor constraintEqualToAnchor:mtRow.topAnchor constant:12],
+                [mtSep.bottomAnchor constraintEqualToAnchor:mtRow.bottomAnchor constant:-12]
+            ]];
+            UIView *mtCard=FMCreateGroupedCard(@[mtRow],16);
+            if(mtCard) [s addArrangedSubview:mtCard];
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
         [self section:@"屏幕与旋转" sub:@"开启后跟随设备自由进入横屏自适应，播放视频时可保持屏幕常亮防息屏。" in:s];
-        UIView *sw1=[self switchRowWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:NO tag:22];
-        UIView *sw2=[self switchRowWithTitle:@"锁定禁右横屏" key:@"lockBanRightLandscape" defaultValue:YES tag:24];
-        UIView *sw3=[self switchRowWithTitle:@"保持屏幕常亮" key:@"keepScreenAwake" defaultValue:NO tag:23];
-        UIView *rotCard=FMCreateGroupedCard(@[sw1,sw2,sw3],16);
+        UIView *sw1=[self switchColumnWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:YES tag:22];
+        UIView *sw2=[self switchColumnWithTitle:@"锁定禁右横屏" key:@"lockBanRightLandscape" defaultValue:NO tag:24];
+        UIView *sw3=[self switchColumnWithTitle:@"保持屏幕常亮" key:@"keepScreenAwake" defaultValue:NO tag:23];
+        UIStackView *rotRow=[UIStackView new];
+        rotRow.translatesAutoresizingMaskIntoConstraints=NO;
+        rotRow.axis=UILayoutConstraintAxisHorizontal;
+        rotRow.alignment=UIStackViewAlignmentFill;
+        rotRow.distribution=UIStackViewDistributionFillEqually;
+        rotRow.spacing=0;
+        [rotRow addArrangedSubview:sw1];
+        [rotRow addArrangedSubview:sw2];
+        [rotRow addArrangedSubview:sw3];
+        // Vertical hairlines between the three columns.
+        BOOL rotDark=FMMenuDark();
+        for(int i=1;i<3;i++) {
+            UIView *sep=[UIView new];
+            sep.translatesAutoresizingMaskIntoConstraints=NO;
+            sep.backgroundColor=rotDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+            [rotRow addSubview:sep];
+            [NSLayoutConstraint activateConstraints:@[
+                [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+                [sep.topAnchor constraintEqualToAnchor:rotRow.topAnchor constant:12],
+                [sep.bottomAnchor constraintEqualToAnchor:rotRow.bottomAnchor constant:-12]
+            ]];
+            // Proportional position: centerX at 1/3 and 2/3 of the row width.
+            [NSLayoutConstraint constraintWithItem:sep
+                attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
+                toItem:rotRow attribute:NSLayoutAttributeTrailing
+                multiplier:(CGFloat)i/3.0 constant:0].active=YES;
+        }
+        UIView *rotCard=FMCreateGroupedCard(@[rotRow],16);
         if(rotCard) [s addArrangedSubview:rotCard];
-        [self note:@"LiveContainer 右横屏有 BUG，默认禁止向右横屏，按需启用。" in:s];
+        [self note:@"LiveContainer 右横屏有 BUG，可按需开启锁定禁右横屏。" in:s];
         [self spacer:s size:14];
         [self section:@"微珠：切换手势" sub:nil in:s];
         [self settingHapticSlider:s];
         [self settingLongPressSlider:s];
-        [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:NO tag:41];
+        [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:YES tag:41];
         [self spacer:s size:14];
         [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。" in:s];
         [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:NO tag:42];
@@ -4621,13 +4668,35 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:NO tag:43];
         [self spacer:s size:14];
         [self section:@"应用切换" sub:nil in:s];
-        UIView *sw4=[self switchRowWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
+        // Two rows of two equal-width columns; FillEqually adapts to width.
+        UIView *sw4=[self switchColumnWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
-        UIView *sw7=[self switchRowWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
-        UIView *sw5=[self switchRowWithTitle:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
-        UIView *sw6=[self switchRowWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
-        UIView *swShake=[self switchRowWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6,swShake],16);
+        UIView *sw7=[self switchColumnWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
+        UIView *sw6=[self switchColumnWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
+        UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
+        NSMutableArray *appRows=[NSMutableArray array];
+        for(NSArray *pair in @[@[sw4,sw7],@[sw6,swShake]]) {
+            UIStackView *row=[UIStackView new];
+            row.translatesAutoresizingMaskIntoConstraints=NO;
+            row.axis=UILayoutConstraintAxisHorizontal;
+            row.alignment=UIStackViewAlignmentFill;
+            row.distribution=UIStackViewDistributionFillEqually;
+            row.spacing=0;
+            [row addArrangedSubview:pair[0]];
+            [row addArrangedSubview:pair[1]];
+            UIView *sep=[UIView new];
+            sep.translatesAutoresizingMaskIntoConstraints=NO;
+            sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+            [row addSubview:sep];
+            [NSLayoutConstraint activateConstraints:@[
+                [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+                [sep.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
+                [sep.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+                [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-12]
+            ]];
+            [appRows addObject:row];
+        }
+        UIView *appCard=FMCreateGroupedCard(appRows,16);
         if(appCard) [s addArrangedSubview:appCard];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -4782,6 +4851,32 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return row;
 }
+// Side-by-side switch column: title centered on top, switch below,
+// so several fit in a single row without squeezing the titles.
+- (UIView *)switchColumnWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag {
+    UIView *col=[UIView new];
+    col.translatesAutoresizingMaskIntoConstraints=NO;
+    [col.heightAnchor constraintEqualToConstant:84].active=YES;
+    UILabel *l=[self label:title size:14 weight:UIFontWeightMedium];
+    l.translatesAutoresizingMaskIntoConstraints=NO;
+    l.textAlignment=NSTextAlignmentCenter;
+    l.adjustsFontSizeToFitWidth=YES;
+    l.minimumScaleFactor=.75;
+    [col addSubview:l];
+    UISwitch *sw=[UISwitch new]; sw.on=BoolPref(key,def); sw.tag=tag;
+    sw.translatesAutoresizingMaskIntoConstraints=NO;
+    sw.onTintColor=FMSwitchGreen();
+    [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
+    [col addSubview:sw];
+    [NSLayoutConstraint activateConstraints:@[
+        [l.leadingAnchor constraintEqualToAnchor:col.leadingAnchor constant:6],
+        [l.trailingAnchor constraintEqualToAnchor:col.trailingAnchor constant:-6],
+        [l.topAnchor constraintEqualToAnchor:col.topAnchor constant:14],
+        [sw.centerXAnchor constraintEqualToAnchor:col.centerXAnchor],
+        [sw.topAnchor constraintEqualToAnchor:l.bottomAnchor constant:10]
+    ]];
+    return col;
+}
 - (void)settingSwitch:(UIStackView*)s title:(NSString*)title key:(NSString*)key defaultValue:(BOOL)def tag:(NSInteger)tag {
     UIView *row=[self switchRowWithTitle:title key:key defaultValue:def tag:tag];
     UIView *card=FMCreateGroupedCard(@[row],16);
@@ -4853,7 +4948,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [row addSubview:seconds];
     UISlider *slider=[UISlider new];
     slider.minimumValue=.2;slider.maximumValue=1.5;
-    slider.value=FloatPref(@"fmLongPressDuration",.55);slider.tag=115;
+    slider.value=FloatPref(@"fmLongPressDuration",.3);slider.tag=115;
     slider.continuous=YES; // Seconds follow the thumb in sliderChanged:.
     slider.tintColor=FMAccent();
     slider.accessibilityLabel=@"长按时长";
@@ -4900,7 +4995,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [self settingSwitch:s title:@"最近打开的 App 置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
-    [self settingSwitch:s title:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
     [self spacer:s size:10];
     [self managePage:s];
     [self spacer:s size:10];
@@ -5622,10 +5716,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self section:@"外观与位置" sub:nil in:s];
     [self settingSlider:s title:@"当前 App 微珠透明度" key:[@"appAlpha." stringByAppendingString:GuestID()] min:.20 max:1 def:FloatPref(@"idleAlpha",.72) tag:12];
     [self settingSwitch:s title:@"双击展开（游戏防误触）" key:[@"doubleTap." stringByAppendingString:GuestID()] defaultValue:NO tag:8];
-    [self spacer:s size:4];
-    [self section:@"单任务切换行为" sub:nil in:s];
-    [self settingSwitch:s title:@"当前 App 切换前确认" key:AppPref() defaultValue:BoolPref(@"confirm",YES) tag:4];
-
 }
 - (void)automaticPiPChanged:(UISwitch *)control {
     NSDictionary *app=objc_getAssociatedObject(control,@selector(automaticPiPChanged:));
@@ -5647,7 +5737,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSString *key=nil;
     switch(sw.tag) {
         case 1:key=@"haptic";break;
-        case 2:key=@"confirm";break;
         case 3:key=@"showRestart";break;
         case 7:key=[@"override." stringByAppendingString:GuestID()];break;
         case 8:key=[@"doubleTap." stringByAppendingString:GuestID()];break;
@@ -5662,7 +5751,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
-        case 4:key=AppPref();break;
         default:return;
     }
     SetPref(key,@(sw.isOn));
@@ -5806,33 +5894,35 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self resetDockSettings];
     SetPref(@"onLeft",@NO);SetPref(@"orbY",@(.5));
     self.left=NO;self.orbY=.5;
-    if(FMHostUI() && [LCOrbitMultitask isEnabled])
-        [LCOrbitMultitask setEnabled:NO error:nil];
+    if(FMHostUI()) {
+        NSError *multitaskError=nil;
+        if(![LCOrbitMultitask setEnabled:YES error:&multitaskError])
+            [LCOrbitMultitask setEnabled:NO error:nil];
+    } else SetPref(@"fullscreenMultitask",@YES);
     // No stored presentation = device default (single tap iPhone layout,
     // double tap toggles iPad), so clear the choice instead of pinning one.
     [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
-    SetPref(@"fmShowDock",@YES);
-    SetPref(@"unlockOrientation",@NO);
-    SetPref(@"lockBanRightLandscape",@YES);
+    SetPref(@"fmShowDock",@NO);
+    SetPref(@"unlockOrientation",@YES);
+    SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
-    SetPref(@"haptic",@YES);
-    FMStagePreference(@"hapticStrength",@(.5));
+    SetPref(@"haptic",@NO);
+    FMStagePreference(@"hapticStrength",@0);
     FMCommitStagedPreferences();
-    SetPref(@"fmLongPressDuration",@(.55));
-    SetPref(@"fmHideInLandscape",@NO);
+    SetPref(@"fmLongPressDuration",@(.3));
+    SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
     SetPref(@"fmKeepAliveEnabled",@NO);
     SetPref(@"fmKeepAliveMinutes",@0);
     SetPref(@"fmKeepAlivePowerSave",@NO);
     SetPref(@"recentAppsFirst",@NO);
     SetPref(@"autoLaunchLastApp",@NO);
-    SetPref(@"confirm",@YES);
     SetPref(@"showRestart",@YES);
     SetPref(@"autoCheckUpdate",@YES);
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
     // keys are only cleaned up, never written back.
-    for(NSString *key in @[@"appearanceMode",@"accentLight",@"accentDark",@"theme",@"preferDarkIcons",@"orbWidth",@"easterEggIOSTheme",@"redBreathingLight",@"blueBreathingLight",@"glowLine",@"orbGlowColor",@"taskSwitcherMode",@"systemMultitaskMenu",@"adaptiveActivePreviewOnly",@"adaptiveDockBottomGap",@"adaptiveDockIconSize",@"closeAllApps",@"showCloseAll",@"updateRedDot",@"redDot",@"breathingLight"]) {
+    for(NSString *key in @[@"appearanceMode",@"accentLight",@"accentDark",@"theme",@"preferDarkIcons",@"orbWidth",@"easterEggIOSTheme",@"redBreathingLight",@"blueBreathingLight",@"glowLine",@"orbGlowColor",@"taskSwitcherMode",@"systemMultitaskMenu",@"adaptiveActivePreviewOnly",@"adaptiveDockBottomGap",@"adaptiveDockIconSize",@"closeAllApps",@"showCloseAll",@"updateRedDot",@"redDot",@"breathingLight",@"confirm"]) {
         [HostDefaults() removeObjectForKey:Pref(key)];
     }
     [self syncScreenAwakeState];
@@ -6022,24 +6112,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [presenter presentViewController:alert animated:YES completion:nil];
     }
 }
-- (void)confirmTitle:(NSString*)title action:(void(^)(void))action {
-    [self confirmTitle:title action:action cancellation:nil];
-}
-- (void)confirmTitle:(NSString *)title action:(void (^)(void))action cancellation:(void (^)(void))cancel {
-    BOOL independent=BoolPref([@"override." stringByAppendingString:GuestID()],NO);
-    BOOL confirm=independent?BoolPref(AppPref(),BoolPref(@"confirm",YES)):BoolPref(@"confirm",YES);
-    if(!confirm) {action();return;}
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:title
-        message:([LCOrbitMultitask isEnabled] && ![title containsString:@"SideStore"])?
-            @"将打开或切回目标任务，其他任务继续保留。":@"经典单任务切换会结束当前 App 的内存状态；请先保存进度。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a){if(cancel)cancel();}]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"继续" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a){action();}]];
-    UIViewController *presenter=self.window.rootViewController;
-    if(presenter&&!presenter.presentedViewController)
-        [presenter presentViewController:alert animated:YES completion:nil];
-    else if(cancel)cancel();
-}
 - (void)openBuiltinSideStore {
     [self persistAppsScroll];
     NSError *error=nil;
@@ -6135,9 +6207,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [self toggle];
         return;
     }
-    [self confirmTitle:@"返回 LiveContainer？" action:^{
-        [self launchPath:@"ui" uuid:nil];
-    }];
+    [self launchPath:@"ui" uuid:nil];
 }
 - (void)closeApp:(NSDictionary *)app sender:(UIControl *)sender collapse:(BOOL)collapse {
     NSDictionary *target=[app copy];
@@ -6215,9 +6285,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     for(NSDictionary *app in self.apps) {
         if([LCOrbitGuestService isCurrentGuest:app]) {
             NSDictionary *target=app;
-            [self confirmTitle:@"重新启动当前 App？" action:^{
-                [self launchApp:target];
-            }];
+            [self launchApp:target];
             return;
         }
     }
@@ -6246,18 +6314,8 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [self showMessage:@"暂不可切换" details:detail];
         return;
     }
-    if(![LCOrbitMultitask isEnabled]) {
-        if([app[@"builtin"] boolValue]) [self openBuiltinSideStore];
-        else [self launchApp:app];
-        return;
-    }
-    if([app[@"builtin"] boolValue]) {
-        [self confirmTitle:@"切换到 SideStore？" action:^{ [self openBuiltinSideStore]; }];
-        return;
-    }
-    [self confirmTitle:[NSString stringWithFormat:@"切换到 %@？",app[@"title"]] action:^{
-        [self launchApp:app];
-    } cancellation:^{[LCOrbitTaskSwitcher cancelDockLaunch:dockToken];}];
+    if([app[@"builtin"] boolValue]) [self openBuiltinSideStore];
+    else [self launchApp:app];
 }
 @end
 

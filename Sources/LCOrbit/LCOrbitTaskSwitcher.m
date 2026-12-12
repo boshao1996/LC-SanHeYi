@@ -28,11 +28,11 @@ static void TaskFadeInLayer(CALayer *layer,CFTimeInterval delay) {
     fade.fillMode=kCAFillModeBackwards;
     [layer addAnimation:fade forKey:@"task.stagger.in"];
 }
-// 「显示 Dock 栏」开关（默认开）：关掉后自适应切换界面不建底部 Dock，
+// 「显示 Dock 栏」开关（默认关）：关掉后自适应切换界面不建底部 Dock，
 // 卡片区回收 Dock 预留的底部空间。
 static BOOL TaskShowDock(void) {
     id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmShowDock"];
-    return stored?[stored boolValue]:YES;
+    return stored?[stored boolValue]:NO;
 }
 static BOOL TaskUsesPiP(UIViewController *window) {
     id scene=TaskObject(window,NSSelectorFromString(@"appSceneVC"));

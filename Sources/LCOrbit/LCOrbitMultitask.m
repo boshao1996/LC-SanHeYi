@@ -114,7 +114,8 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 + (BOOL)isEnabled {
     LCOrbitPreferences *defaults=[LCOrbitStorage preferences];
     id module=[defaults objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
-    return [LCOrbitHost isHostUI] && (!module || [module boolValue]) && [defaults boolForKey:EnabledKey];
+    id enabled=[defaults objectForKey:EnabledKey];
+    return [LCOrbitHost isHostUI] && (!module || [module boolValue]) && (!enabled || [enabled boolValue]);
 }
 + (BOOL)isManagingWindows {
     return [self isEnabled] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
