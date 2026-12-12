@@ -1977,7 +1977,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
 @interface LCUpdaterAddSourceViewController : UITableViewController
 @end
 
-@interface LCUpdaterTokenViewController : UITableViewController <UIDocumentPickerDelegate>
+@interface LCUpdaterTokenViewController : UITableViewController
 @end
 
 @interface LCUpdaterBindViewController : UITableViewController
@@ -4406,33 +4406,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     return wrap;
 }
 
-/// Config backup whitelist (1.5.1): this plugin's own user configuration
-/// only, with the expected class for each key. The GitHub token is NEVER
-/// in this list — a credential must never land in an exported file.
-/// Transient state is excluded too: the pending install queue, the
-/// reopen-hint flag, the legacy floating-button flag, the fixed self-update
-/// repo (its setter is a no-op in 1.5.1), and the tweak original-payload
-/// hashes. Note the JSON sources live under LCAltStoreSourceURLs (not
-/// LCAppUpdater-prefixed) — included here by constant because it is the
-/// software-sources list.
-static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
-    static NSDictionary<NSString *, Class> *map;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        map = @{
-            LCUpdaterJSONSourceDefaultsKey: [NSArray class],
-            LCUpdaterGitHubReposDefaultsKey: [NSArray class],
-            LCUpdaterTweakSourcesDefaultsKey: [NSDictionary class],
-            LCUpdaterAppBindingsDefaultsKey: [NSDictionary class],
-            // 1.5.9: the GitHub account name is a public username, not a
-            // credential, so it may be backed up. The token stays out.
-            LCUpdaterGitHubAccountDefaultsKey: [NSString class],
-            LCUpdaterLanguageDefaultsKey: [NSString class],
-        };
-    });
-    return map;
-}
-
 @implementation LCUpdaterTokenViewController {
     NSString *_statusMessage;
     BOOL _checkingUpdate;
@@ -4442,10 +4415,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     NSString *_githubVerifyMessage;
     NSString *_rateLimitText;
     BOOL _verifyingGitHub;
-    // Config backup/restore (1.5.1): which document picker is showing —
-    // 1 = exporting a backup, 2 = importing one. Distinguishes the two
-    // flows in the shared UIDocumentPickerDelegate callbacks below.
-    NSInteger _configBackupMode;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -4577,7 +4546,7 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     // 1.5.0: three sections — Sources, Plugin update, GitHub auth. The
     // version and About rows moved into the header card above.
-    return 4;
+    return 3;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
@@ -4591,9 +4560,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         // version and install live in the header card.
         return (info.isNewer && info.notes.length) ? 3 : 2;
     }
-    if (section == 3) {
-        return 2; // Back up config, Restore config
-    }
     return 6; // 1.5.9: 账号状态，Token 状态，编辑账号与 Token，验证连接，清除凭据，Token 说明
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
@@ -4603,13 +4569,10 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     if (section == 1) {
         return LCLocalized(@"LC三合一 更新");
     }
-    if (section == 3) {
-        return LCLocalized(@"配置备份");
-    }
     return LCLocalized(@"GitHub 授权");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 0 || section == 3) {
+    if (section == 0) {
         return nil;
     }
     if (section == 1) {
@@ -4806,21 +4769,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
-    if (indexPath.section == 3) {
-        // 1.5.6: no subtitles — the row titles are the actions. Tapping a
-        // row shows a short explanation alert first, then the file picker
-        // (see confirmExportConfigBackup / confirmImportConfigBackup).
-        BOOL isBackup = (indexPath.row == 0);
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:isBackup ? @"cfgbackup" : @"cfgrestore"];
-        if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:isBackup ? @"cfgbackup" : @"cfgrestore"];
-        }
-        [self styleSettingsCell:cell];
-        [self setSettingsRowIcon:cell symbol:isBackup ? @"square.and.arrow.up" : @"square.and.arrow.down" tint:[UIColor systemBlueColor]];
-        cell.textLabel.text = LCLocalized(isBackup ? @"备份配置" : @"恢复配置");
-        cell.textLabel.textColor = [UIColor systemBlueColor];
-        return cell;
-    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"about"];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"about"];
@@ -4882,14 +4830,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             LCLocalized(@"账号可选，用于核对 Token 对应的用户；留空也可以正常使用。未配置 Token 时，GitHub API 限制为每小时 60 次请求。若更新仓库是私有的，检查插件更新也会返回 404，必须填写具备 Contents: Read 权限的 Token。建议使用权限尽量小的 fine-grained token。Token 保存在 LiveContainer 的 UserDefaults（LCAppUpdaterGitHubToken）中，不是钥匙串。"), NO);
         return;
     }
-    if (indexPath.section == 3 && indexPath.row == 0) {
-        [self confirmExportConfigBackup];
-        return;
-    }
-    if (indexPath.section == 3 && indexPath.row == 1) {
-        [self confirmImportConfigBackup];
-        return;
-    }
 }
 - (void)installPluginUpdate {
     LCUpdaterPresentPluginUpdate(self);
@@ -4910,172 +4850,6 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         });
     }];
 }
-/// Config backup (1.5.6): explain first, then pick a file. The old
-/// subtitles said the same thing on every visit; now the explanation
-/// only appears when the row is tapped, and the file picker follows
-/// the Export tap.
-- (void)confirmExportConfigBackup {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"备份配置")
-                                                                   message:LCLocalized(@"导出源、插件源与绑定到 JSON 文件。Token 不会包含在备份中。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    UIAlertAction *export = [UIAlertAction actionWithTitle:LCLocalized(@"导出") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [weakSelf exportConfigBackup];
-    }];
-    [alert addAction:export];
-    alert.preferredAction = export;
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)confirmImportConfigBackup {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"恢复配置")
-                                                                   message:LCLocalized(@"从备份 JSON 文件恢复源、插件源与绑定。备份中不含 Token，恢复后 Token 不变。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    UIAlertAction *choose = [UIAlertAction actionWithTitle:LCLocalized(@"选择文件") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        [weakSelf importConfigBackup];
-    }];
-    [alert addAction:choose];
-    alert.preferredAction = choose;
-    [self presentViewController:alert animated:YES completion:nil];
-}
-/// Config backup (1.5.1): collect the whitelisted preferences, write a
-/// {name, version, exportTime, preferences} JSON document to a temp file,
-/// and let the user pick where to save it with the Files picker. Same
-/// concept as the backup/restore in LCFloatingMenu (LC-SS-widget-export),
-/// implemented from scratch here — no code from that AGPL-3.0 repo.
-- (void)exportConfigBackup {
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSMutableDictionary *prefs = [NSMutableDictionary dictionary];
-    NSDictionary<NSString *, Class> *allowed = LCConfigBackupWhitelist();
-    for (NSString *key in allowed) {
-        id value = [defaults objectForKey:key];
-        if (!value || ![value isKindOfClass:allowed[key]]) { continue; }
-        // NSString/NSNumber are always JSON-safe; containers are checked.
-        if (([value isKindOfClass:[NSArray class]] || [value isKindOfClass:[NSDictionary class]]) &&
-            ![NSJSONSerialization isValidJSONObject:value]) { continue; }
-        prefs[key] = value;
-    }
-    NSISO8601DateFormatter *iso = [[NSISO8601DateFormatter alloc] init];
-    NSDictionary *doc = @{
-        @"name": @"LCAppUpdater",
-        @"version": LCUpdaterVersion ?: @"",
-        @"exportTime": [iso stringFromDate:[NSDate date]],
-        @"preferences": prefs,
-    };
-    NSError *error = nil;
-    NSData *data = [NSJSONSerialization dataWithJSONObject:doc options:NSJSONWritingPrettyPrinted error:&error];
-    NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:@"LCAppUpdater.json"];
-    if (!data || ![data writeToFile:path options:NSDataWritingAtomic error:&error]) {
-        [self showConfigBackupAlertWithTitle:LCLocalized(@"备份失败") message:LCLocalized(@"无法生成备份文件。") success:NO];
-        return;
-    }
-    NSURL *fileURL = [NSURL fileURLWithPath:path];
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
-    _configBackupMode = 1;
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-/// Config restore (1.5.1): pick a .json backup file and apply it.
-- (void)importConfigBackup {
-    UTType *jsonType = [UTType typeWithFilenameExtension:@"json"];
-    if (!jsonType) { jsonType = UTTypeJSON; }
-    UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[jsonType] asCopy:YES];
-    _configBackupMode = 2;
-    picker.delegate = self;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-
-- (void)restoreConfigFromURL:(NSURL *)url {
-    BOOL accessing = [url startAccessingSecurityScopedResource];
-    NSData *data = [NSData dataWithContentsOfURL:url];
-    if (accessing) { [url stopAccessingSecurityScopedResource]; }
-    if (!data) {
-        [self showConfigBackupAlertWithTitle:LCLocalized(@"恢复失败") message:LCLocalized(@"无法读取备份文件。") success:NO];
-        return;
-    }
-    NSError *error = nil;
-    id json = [NSJSONSerialization JSONObjectWithData:data options:0 error:&error];
-    NSDictionary *doc = [json isKindOfClass:[NSDictionary class]] ? json : nil;
-    NSDictionary *prefs = nil;
-    if (doc) {
-        id inner = doc[@"preferences"];
-        // Either the {preferences: {...}} document shape or a bare
-        // preferences dictionary is accepted.
-        prefs = [inner isKindOfClass:[NSDictionary class]] ? inner : doc;
-    }
-    if (!prefs) {
-        [self showConfigBackupAlertWithTitle:LCLocalized(@"恢复失败") message:LCLocalized(@"不是有效的 LCAppUpdater 备份文件") success:NO];
-        return;
-    }
-    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
-    NSDictionary<NSString *, Class> *allowed = LCConfigBackupWhitelist();
-    NSUInteger restored = 0;
-    BOOL needsRelaunchNote = NO;
-    for (NSString *key in prefs) {
-        Class expected = allowed[key];
-        if (!expected) { continue; } // never write arbitrary keys; the token is not whitelisted
-        id value = prefs[key];
-        if (![value isKindOfClass:expected]) { continue; }
-        [defaults setObject:value forKey:key];
-        restored++;
-        if ([key isEqualToString:LCUpdaterLanguageDefaultsKey]) {
-            needsRelaunchNote = YES;
-        }
-    }
-    if (restored == 0) {
-        [self showConfigBackupAlertWithTitle:LCLocalized(@"恢复失败") message:LCLocalized(@"不是有效的 LCAppUpdater 备份文件") success:NO];
-        return;
-    }
-    // Sources, tweak sources and bindings are read from defaults on
-    // demand, so they take effect as soon as the snapshot refreshes.
-    // Language is cached once per launch and the pill position is read
-    // when the overlay is installed — those two apply next launch.
-    [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSourcesDidChangeNotification object:nil];
-    __weak typeof(self) weakSelf = self;
-    [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
-        LCUpdaterTokenViewController *controller = weakSelf;
-        if (controller) { [controller.tableView reloadData]; }
-    }];
-    [self.tableView reloadData];
-    NSString *message = LCLocalizedFormat(@"已恢复 %lu 项配置。", (unsigned long)restored);
-    if (needsRelaunchNote) {
-        message = [message stringByAppendingString:LCLocalized(@"语言与悬浮按钮位置在下次打开插件时生效。")];
-    }
-    [self showConfigBackupAlertWithTitle:LCLocalized(@"已恢复配置") message:message success:YES];
-}
-
-- (void)showConfigBackupAlertWithTitle:(NSString *)title message:(NSString *)message success:(BOOL)success {
-    LCUpdaterNotifyHaptic(success);
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
-                                                                     message:message
-                                                              preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-
-#pragma mark - UIDocumentPickerDelegate (config backup / restore)
-
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    if (_configBackupMode == 1) {
-        _configBackupMode = 0;
-        [self showConfigBackupAlertWithTitle:LCLocalized(@"已导出配置") message:LCLocalized(@"备份文件已保存。") success:YES];
-        return;
-    }
-    if (_configBackupMode != 2 || urls.count == 0) {
-        _configBackupMode = 0;
-        return;
-    }
-    _configBackupMode = 0;
-    [self restoreConfigFromURL:urls.firstObject];
-}
-
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    _configBackupMode = 0;
-}
-
 /// GitHub Access (1.5.9): edit / verify / clear, after dompling's
 /// LCFloatingMenu GitHub page (AGPL — flow only, this code is our own).
 /// The token is never shown in the table any more; it lives only in the

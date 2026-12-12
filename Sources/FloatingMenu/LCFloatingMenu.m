@@ -397,30 +397,54 @@ static void FMShakeStart(void) {
     static dispatch_once_t once; dispatch_once(&once, ^{
         FMShakeMotion=[[CMMotionManager alloc] init];
         FMShakeMotion.accelerometerUpdateInterval=0.05;
-        __block NSTimeInterval lastActive=0, started=0, lastToggle=0; __block double peak=0, lastMag=1; __block BOOL shaking=NO;
+        // 真实大幅摇动才触发：先用低通估算重力并扣除，得到手部加速度；
+        // 小动静（拿起、走动、轻碰）通常不足 0.6g，单次颠簸也只有一两次
+        // 方向变化。要求 1.8 秒内出现 4 次 >=1.3g 且方向反转的摆动
+        // （来回约一个半周期），才算一次摇一摇。
+        __block double gx=0, gy=0, gz=0; __block BOOL gravityReady=NO;
+        __block double dirX=0, dirY=0, dirZ=0;
+        __block NSTimeInterval firstSwing=0, lastSwing=0, quietSince=0;
+        __block int swings=0; __block BOOL disarmed=NO;
         [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *err) {
             if(err || !data) return;
+            double ax=data.acceleration.x, ay=data.acceleration.y, az=data.acceleration.z;
+            if(!gravityReady) { gx=ax; gy=ay; gz=az; gravityReady=YES; }
+            double ux=ax-gx, uy=ay-gy, uz=az-gz;
+            // 即使开关关闭也持续更新重力估算，避免重新打开时因姿态变化误触发。
+            gx+=0.08*ux; gy+=0.08*uy; gz+=0.08*uz;
             extern BOOL FMBoolPrefForShake(void);
-            if(!FMBoolPrefForShake()) { shaking=NO; return; }
-            double m=sqrt(pow(data.acceleration.x,2)+pow(data.acceleration.y,2)+pow(data.acceleration.z,2));
-            double strength=MAX(fabs(m-1.0), fabs(m-lastMag)); lastMag=m;
+            if(!FMBoolPrefForShake()) { swings=0; disarmed=NO; return; }
+            double mag=sqrt(ux*ux+uy*uy+uz*uz);
             NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
-            if(strength>0.45 || (shaking && strength>0.22)) {
-                if(!shaking) { shaking=YES; started=now; peak=0; }
-                peak=MAX(peak,strength); lastActive=now;
-            } else if(shaking && now-lastActive>0.40) {
-                shaking=NO;
-                if(now-started>=0.15 && peak>=0.55 && now-lastToggle>=0.8) {
-                    lastToggle=now; FMShakeHidden=!FMShakeHidden;
-                    if(FMShakeHidden) {
-                        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy] impactOccurredWithIntensity:1.0];
-                    } else {
-                        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid] impactOccurredWithIntensity:1.0];
-                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.07*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurredWithIntensity:0.85];
-                        });
+            if(disarmed) {
+                // 触发后须先安静下来才重新武装，持续摇不会来回反复切换。
+                if(mag<0.45) {
+                    if(quietSince==0) quietSince=now;
+                    else if(now-quietSince>=0.35) { disarmed=NO; swings=0; quietSince=0; }
+                } else quietSince=0;
+                return;
+            }
+            if(swings>0 && now-lastSwing>0.9) swings=0;
+            if(mag>=1.3 && now-lastSwing>=0.08) {
+                double nx=ux/mag, ny=uy/mag, nz=uz/mag;
+                BOOL reversal=(swings==0 || nx*dirX+ny*dirY+nz*dirZ<=-0.3);
+                if(reversal) {
+                    if(swings==0 || now-firstSwing>1.8) { swings=1; firstSwing=now; }
+                    else swings++;
+                    dirX=nx; dirY=ny; dirZ=nz; lastSwing=now;
+                    if(swings>=4) {
+                        swings=0; disarmed=YES; quietSince=0;
+                        FMShakeHidden=!FMShakeHidden;
+                        if(FMShakeHidden) {
+                            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy] impactOccurredWithIntensity:1.0];
+                        } else {
+                            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid] impactOccurredWithIntensity:1.0];
+                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.07*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                                [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurredWithIntensity:0.85];
+                            });
+                        }
+                        [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
                     }
-                    [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
                 }
             }
         }];
@@ -718,6 +742,24 @@ static UIColor *FMSwitchGreen(void) {
 }
 static CGFloat FMOrbScale(void) {
     return Clamp(FloatPref(@"orbScale",Clamp(FloatPref(@"orbWidth",12)/12.,.70,1.90)),.70,1.90);
+}
+// Ball appearance (launcher bead capsule panel): size reuses orbScale
+// (54pt at 1.0), blink interval 0 = off, colour is an index into the palette.
+static NSArray<UIColor *> *FMOrbColors(void) {
+    return @[UIColor.whiteColor,
+             [UIColor colorWithRed:.10 green:.10 blue:.12 alpha:1],
+             [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],
+             [UIColor colorWithRed:.20 green:.78 blue:.35 alpha:1],
+             [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],
+             [UIColor colorWithRed:1 green:.30 blue:.55 alpha:1],
+             [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1]];
+}
+static NSInteger FMOrbColorIndex(void) {
+    return (NSInteger)Clamp(FloatPref(@"fmOrbColor",0),0,6);
+}
+static CGFloat FMOrbBlinkInterval(void) {
+    CGFloat value=FloatPref(@"fmOrbBlinkInterval",0);
+    return isfinite(value)?Clamp(value,0,3):0;
 }
 // The shape a drawer morph is built with, caught up with the staged values. Each key is
 // asked for again only after one of them changes: the geometry reads several, and the store
@@ -1087,18 +1129,19 @@ static CGFloat FMReadableRowAlpha(void) {
 // AssistiveTouch-style liquid-glass ball drawn over the native glass material:
 // one solid white circle in the centre and a top highlight, like the
 // system ball. No concentric inner disc: glass outer ball + solid core only.
-static CGFloat FMOrbDiameter(void) { return 54*Clamp(FMOrbScale(),.8,1.25); }
+static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
     if(d<=0) return;
     BOOL dark=FMMenuDark();
-    // Solid white circle core, like the iPhone AssistiveTouch ball.
+    // Solid circle core, like the iPhone AssistiveTouch ball; colour and
+    // blink come from the long-press settings (white / no blink by default).
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.core";
     core.frame=glass.bounds;
     CGFloat coreInset=d*.30;
     core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,coreInset,coreInset)].CGPath;
-    core.fillColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
+    core.fillColor=[FMOrbColors()[FMOrbColorIndex()] colorWithAlphaComponent:.95].CGColor;
     core.strokeColor=UIColor.clearColor.CGColor;
     core.lineWidth=0;
     core.shadowColor=UIColor.blackColor.CGColor;
@@ -1106,6 +1149,15 @@ static void FMAddOrbBall(UIView *glass) {
     core.shadowOpacity=dark?.25:.18;
     core.shadowRadius=1.5;
     [glass.layer addSublayer:core];
+    CGFloat blink=FMOrbBlinkInterval();
+    if(blink>=.1) {
+        CABasicAnimation *pulse=[CABasicAnimation animationWithKeyPath:@"opacity"];
+        pulse.fromValue=@1; pulse.toValue=@.18;
+        pulse.duration=blink*.5; pulse.autoreverses=YES;
+        pulse.repeatCount=HUGE_VALF;
+        pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [core addAnimation:pulse forKey:@"fm.orb.blink"];
+    }
     CAGradientLayer *shine=[CAGradientLayer layer];
     shine.name=@"fm.orb.shine";
     shine.frame=CGRectMake(d*.20,d*.09,d*.42,d*.24);
@@ -1752,7 +1804,7 @@ static UIControl *FMSettingsNavigationRowCustom(NSString *name,NSString *subtitl
     return FMSettingsNavigationRow(name,subtitle,symbol,badgeColor,target,action);
 }
 
-@interface FMSettingsRootController : UIViewController <UIDocumentPickerDelegate>
+@interface FMSettingsRootController : UIViewController
 @property(nonatomic,strong) UIScrollView *contentScroll;
 @property(nonatomic,weak) UILabel *updateStatusLabel;
 @property(nonatomic,assign) BOOL checkingUpdate;
@@ -1761,7 +1813,6 @@ static UIControl *FMSettingsNavigationRowCustom(NSString *name,NSString *subtitl
 @property(nonatomic,strong) NSMutableSet<NSString *> *automaticallyOfferedVersions;
 @property(nonatomic,strong) id updateReleaseObserver;
 @property(nonatomic,strong) id updateActivationObserver;
-@property(nonatomic,assign) BOOL isImportingConfig;
 @property(nonatomic,assign) NSInteger easterEggTapCount;
 @property(nonatomic,assign) NSTimeInterval lastEasterEggTapTime;
 - (void)tryAutomaticUpdatePrompt;
@@ -2569,6 +2620,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     FMShakeStart();
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
+        // 顶部「微珠」胶囊面板改了大小/闪烁/颜色后实时刷新悬浮球
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"LCBeadAppearanceChanged" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self refreshUI]; }];
     });
     BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden &&
                  FMHostTabAllowsBead(self.window.windowScene); // 宿主只在 App 标签显示
@@ -4797,6 +4850,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     UIView *card=FMCreateGroupedCard(@[row],16);
     if(card) [s addArrangedSubview:card];
 }
+
 // Same card layout as the haptic slider: title left, current seconds right,
 // slider below; the seconds label follows the thumb while dragging.
 - (void)settingLongPressSlider:(UIStackView*)s {
@@ -5187,6 +5241,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     for(NSDictionary *option in FMMenuStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     SetPref(@"orbScale",@(1.0));
+    SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@0);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@NO);SetPref(@"panelScale",@(1.0));
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
@@ -6152,6 +6207,21 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         return;
     }
     [self persistAppsScroll];
+    BOOL current=[LCOrbitGuestService isCurrentGuest:target];
+    if(current && !FMHostUI()) {
+        // Classic single-task: closing the current guest is returning to
+        // LC home, exactly like the drawer's Home action. Use that proven
+        // path directly (no confirmation, drawer collapsed first) instead
+        // of the generic closeGuest route, which left the drawer open and
+        // never marked home as the last page.
+        sender.enabled=NO;
+        FMLog(@"task-close-requested",FMAppKey(target));
+        SetPref(@"lastActiveAppKey",@"ui");
+        sHasAttemptedAutoLaunch=YES;
+        self.isOpen=NO;[self draw];
+        [self launchPath:@"ui" uuid:nil];
+        return;
+    }
     NSError *error=nil;
     if(![LCOrbitMultitask closeGuest:target error:&error]) {
         FMLog(@"task-close-rejected",error.localizedDescription?:@"unknown");
@@ -6160,7 +6230,12 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     }
     sender.enabled=NO;
     FMLog(@"task-close-requested",FMAppKey(target));
-    if(collapse) { self.isOpen=NO;[self draw]; }
+    if(current) {
+        // Multitask host: after closing the active task, land on LC home
+        // the same way tapping blank space in the switcher does.
+        [LCOrbitMultitask showHome];
+        self.isOpen=NO;[self draw];
+    } else if(collapse) { self.isOpen=NO;[self draw]; }
 }
 - (void)closeTaskFromButton:(UIControl *)sender {
     NSDictionary *app=objc_getAssociatedObject(sender,@selector(closeTaskFromButton:));
@@ -6229,6 +6304,11 @@ static BOOL sHasAttemptedAutoLaunch=NO;
             detail=@"已开启 JIT，请在 LiveContainer 主页启用";
         }
         [self showMessage:@"暂不可切换" details:detail];
+        return;
+    }
+    if(![LCOrbitMultitask isEnabled]) {
+        if([app[@"builtin"] boolValue]) [self openBuiltinSideStore];
+        else [self launchApp:app];
         return;
     }
     if([app[@"builtin"] boolValue]) {
@@ -6352,138 +6432,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         message:message preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)backupConfigToiCloud {
-    if(self.presentedViewController) return;
-    NSDictionary *prefs=[[LCOrbitStorage preferences] dictionaryRepresentation];
-    NSMutableDictionary *doc=[NSMutableDictionary dictionary];
-    doc[@"name"]=@"LCFloatingMenu";
-    doc[@"version"]=FM_MENU_VERSION;
-    doc[@"exportTime"]=[NSDateFormatter localizedStringFromDate:[NSDate date]
-                                                    dateStyle:NSDateFormatterMediumStyle
-                                                    timeStyle:NSDateFormatterMediumStyle];
-    doc[@"preferences"]=prefs?:@{};
-
-    NSError *error=nil;
-    NSData *data=[NSJSONSerialization dataWithJSONObject:doc
-        options:NSJSONWritingPrettyPrinted|NSJSONWritingSortedKeys error:&error];
-    if(!data || error) {
-        [self presentAlertTitle:@"备份失败" message:error.localizedDescription?:@"JSON 序列化失败。"];
-        return;
-    }
-    NSString *tempDir=NSTemporaryDirectory();
-    NSString *file=[tempDir stringByAppendingPathComponent:@"LCFloatingMenu.json"];
-    if(![data writeToFile:file options:NSDataWritingAtomic error:&error]) {
-        [self presentAlertTitle:@"备份失败" message:error.localizedDescription?:@"写入临时文件失败。"];
-        return;
-    }
-    self.isImportingConfig=NO;
-    [[FMManager shared] stopEasterEggSnowEffect];
-    NSURL *fileURL=[NSURL fileURLWithPath:file];
-    UIDocumentPickerViewController *picker=nil;
-    if(@available(iOS 14.0, *)) {
-        picker=[[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
-    } else {
-        picker=[[UIDocumentPickerViewController alloc] initWithURL:fileURL inMode:UIDocumentPickerModeExportToService];
-    }
-    picker.delegate=self;
-    picker.modalPresentationStyle=UIModalPresentationFormSheet;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)restoreConfigFromiCloud {
-    if(self.presentedViewController) return;
-    self.isImportingConfig=YES;
-    [[FMManager shared] stopEasterEggSnowEffect];
-    UIDocumentPickerViewController *picker=nil;
-    if(@available(iOS 14.0, *)) {
-        id jsonType=[NSClassFromString(@"UTType") performSelector:@selector(typeWithIdentifier:) withObject:@"public.json"];
-        if(jsonType) {
-            picker=[[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[jsonType] asCopy:YES];
-        } else {
-            picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.json"] inMode:UIDocumentPickerModeImport];
-        }
-    } else {
-        picker=[[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.json"] inMode:UIDocumentPickerModeImport];
-    }
-    picker.delegate=self;
-    picker.modalPresentationStyle=UIModalPresentationFormSheet;
-    [self presentViewController:picker animated:YES completion:nil];
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    [[FMManager shared] updateEasterEggSnowEffect];
-    if(!self.isImportingConfig) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            [self presentAlertTitle:@"备份完成" message:@"配置已成功导出并保存到云端文件（覆盖为最新备份）。"];
-        });
-        return;
-    }
-    self.isImportingConfig=NO;
-    NSURL *url=urls.firstObject;
-    if(!url) return;
-    BOOL security=[url startAccessingSecurityScopedResource];
-    NSError *readError=nil;
-    NSData *data=[NSData dataWithContentsOfURL:url options:0 error:&readError];
-    if(security) [url stopAccessingSecurityScopedResource];
-
-    if(!data || readError) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            [self presentAlertTitle:@"恢复失败" message:readError.localizedDescription?:@"无法读取所选备份文件。"];
-        });
-        return;
-    }
-
-    NSError *jsonError=nil;
-    id parsed=[NSJSONSerialization JSONObjectWithData:data options:0 error:&jsonError];
-    if(![parsed isKindOfClass:NSDictionary.class] || jsonError) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            [self presentAlertTitle:@"恢复失败" message:@"备份文件内容损坏或不是有效的 JSON 配置。"];
-        });
-        return;
-    }
-
-    NSDictionary *doc=(NSDictionary *)parsed;
-    NSDictionary *prefs=[doc[@"preferences"] isKindOfClass:NSDictionary.class]?doc[@"preferences"]:doc;
-    BOOL hasValidKey=NO;
-    for(id k in prefs) {
-        if([k isKindOfClass:NSString.class] &&
-           ([(NSString *)k hasPrefix:@"LCFloatingMenu."] || [(NSString *)k hasPrefix:@"LCOrbit."])) {
-            hasValidKey=YES;break;
-        }
-    }
-    if(!hasValidKey) {
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            [self presentAlertTitle:@"恢复失败" message:@"备份文件中未发现有效的 LCFloatingMenu 配置项。"];
-        });
-        return;
-    }
-
-    LCOrbitPreferences *storage=[LCOrbitStorage preferences];
-    NSUInteger importedCount=0;
-    for(id key in prefs) {
-        if(![key isKindOfClass:NSString.class]) continue;
-        id val=prefs[key];
-        [storage setObject:val forKey:(NSString *)key];
-        importedCount++;
-    }
-    [storage synchronize];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        UIUserInterfaceStyle skin=FMMenuOverride();
-        FMManager *mgr=[FMManager shared];
-        mgr.overlayView.overrideUserInterfaceStyle=skin;
-        if(mgr.settingsWindow) mgr.settingsWindow.overrideUserInterfaceStyle=skin;
-        [mgr refreshUI];
-        [self rebuild];
-        [self presentAlertTitle:@"配置恢复成功"
-            message:[NSString stringWithFormat:@"已成功从云端备份恢复 %lu 项自定义设置，并已即时生效！",(unsigned long)importedCount]];
-    });
-}
-- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentAtURL:(NSURL *)url {
-    if(url) [self documentPicker:controller didPickDocumentsAtURLs:@[url]];
-}
-- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
-    self.isImportingConfig=NO;
-    [[FMManager shared] updateEasterEggSnowEffect];
 }
 - (void)presentUpdateResult:(NSString *)title message:(NSString *)message showRepository:(BOOL)showRepository {
     if(![self isSettingsRootVisible] || self.presentedViewController) return;
@@ -6836,18 +6784,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         action:@selector(checkForUpdates)];
     // 右边保持原来的箭头样式，整行点击检测更新
     [checkRow.heightAnchor constraintEqualToConstant:60].active=YES;
-    UIControl *backupRow=[self navigationRow:@"备份配置"
-        subtitle:@"导出并覆盖保存到 iCloud 云盘 (JSON)"
-        symbol:@"icloud.and.arrow.up.fill"
-        badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
-        action:@selector(backupConfigToiCloud)];
-    [backupRow.heightAnchor constraintEqualToConstant:60].active=YES;
-    UIControl *restoreRow=[self navigationRow:@"恢复配置"
-        subtitle:@"从 iCloud 云盘备份中选择并导入设置"
-        symbol:@"icloud.and.arrow.down.fill"
-        badgeColor:[UIColor colorWithRed:255/255.0 green:149/255.0 blue:0/255.0 alpha:1.0]
-        action:@selector(restoreConfigFromiCloud)];
-    [restoreRow.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *access=nil;
     if(FMHostUI()) {
         access=[self navigationRow:@"GitHub 访问" subtitle:@"账号、Token 与连接验证"
@@ -6866,8 +6802,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     if(versionRow) [configRows addObject:versionRow];
     if(autoUpdateRow) [configRows addObject:autoUpdateRow];
     if(checkRow) [configRows addObject:checkRow];
-    if(backupRow) [configRows addObject:backupRow];
-    if(restoreRow) [configRows addObject:restoreRow];
     if(access) [configRows addObject:access];
     if(repository) [configRows addObject:repository];
     UIView *configCard=FMCreateGroupedCard(configRows,58);

@@ -12,6 +12,7 @@
 #import "LCATSettingsViewController.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATEmbeddedAssets.h"
+#import "LCOrbit/LCOrbitStorage.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -80,11 +81,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) UIScrollView *headerScrollView;
 @property (nonatomic, strong) UIButton *nativeButton;
 @property (nonatomic, strong) UIButton *layoutButton;
-@property (nonatomic, strong) UIButton *sortButton;
+@property (nonatomic, strong) UIButton *beadButton;
 @property (nonatomic, strong) UIButton *jitButton;
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
+// 微珠胶囊弹出面板（悬浮球大小/闪烁间隔/颜色 + 设置入口）
+@property (nonatomic, strong) UIControl *beadPanelBackdrop;
+@property (nonatomic, strong) LCATGlassView *beadPanel;
+@property (nonatomic) NSTimeInterval beadPanelLastWrite;
 
 @property (nonatomic, strong) LCATGlassView *searchGlassWrap;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -201,12 +206,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.layoutButton.showsMenuAsPrimaryAction = YES;
     [self.headerScrollView addSubview:self.layoutButton];
 
-    self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.sortButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
-    [self.sortButton setTitle:@" 排序" forState:UIControlStateNormal];
-    self.sortButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    self.sortButton.showsMenuAsPrimaryAction = YES;
-    [self.headerScrollView addSubview:self.sortButton];
+    // 排序胶囊先隐藏，此位置换「微珠」：齿轮图标在文字前面，
+    // 样式跟随其他胶囊（液态玻璃底在下方统一设置）。
+    self.beadButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    [self.beadButton setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
+    [self.beadButton setTitle:@" 微珠" forState:UIControlStateNormal];
+    self.beadButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.beadButton.accessibilityLabel = @"微珠";
+    [self.beadButton addTarget:self action:@selector(toggleBeadPanel) forControlEvents:UIControlEventTouchUpInside];
+    [self.headerScrollView addSubview:self.beadButton];
 
     self.jitButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.jitButton setImage:[UIImage systemImageNamed:@"bolt.fill"] forState:UIControlStateNormal];
@@ -233,7 +241,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     // 导航四胶囊：液态玻璃按钮（Liquid Glass），底色跟随主题，样式在主题刷新时统一设置
     NSMutableArray<LCATGlassView *> *capsuleGlasses = [NSMutableArray array];
-    for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
+    for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton]) {
         btn.clipsToBounds = YES;
         btn.backgroundColor = UIColor.clearColor;
         btn.layer.cornerRadius = 22.0;
@@ -296,15 +304,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [NSLayoutConstraint activateConstraints:@[
         [self.categoryStack.topAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.topAnchor],
         [self.categoryStack.bottomAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.bottomAnchor],
-        [self.categoryStack.leadingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.leadingAnchor constant:12],
-        [self.categoryStack.trailingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.trailingAnchor constant:-12],
+        [self.categoryStack.leadingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.leadingAnchor constant:0],
+        [self.categoryStack.trailingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.trailingAnchor constant:0],
         [self.categoryStack.heightAnchor constraintEqualToAnchor:self.categoryScrollView.frameLayoutGuide.heightAnchor],
         // 内容至少占满可视宽度（左右各留 12），更宽时按内容宽度滚动
-        [self.categoryStack.widthAnchor constraintGreaterThanOrEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor constant:-24]
+        [self.categoryStack.widthAnchor constraintGreaterThanOrEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor]
     ]];
     // 装得下时恰好填满可视宽度（间距自动均分）；装不下时此约束
     // 被胶囊的抗压缩优先级顶开，内容变宽改为横向滑动。
-    NSLayoutConstraint *categoryFillWidth = [self.categoryStack.widthAnchor constraintEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor constant:-24];
+    NSLayoutConstraint *categoryFillWidth = [self.categoryStack.widthAnchor constraintEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor];
     categoryFillWidth.priority = UILayoutPriorityRequired - 1;
     categoryFillWidth.active = YES;
 
@@ -657,13 +665,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     CGFloat barH = 52.0;
     self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
     [self layoutHeaderButtons];
+    if (self.beadPanelBackdrop) [self layoutBeadPanel];
 
     CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     self.searchGlassWrap.frame = CGRectZero;
 
     self.categoryScrollView.hidden = !s.showCategoryBar;
     if (!self.categoryScrollView.hidden) {
-        self.categoryScrollView.frame = CGRectMake(0, contentTop, w, 32.0);
+        self.categoryScrollView.frame = CGRectMake(12, contentTop, MAX(0, w - 24), 32.0); // 固定区域：左右各留12，滑动内容在此裁剪不贴屏边
         contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 6.0;
     }
 
@@ -721,7 +730,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
     [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
     NSMutableArray<UIButton *> *btns = [NSMutableArray array];
-    [btns addObjectsFromArray:@[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]];
+    [btns addObjectsFromArray:@[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton]];
     CGFloat gap = 10.0;
     CGFloat btnW = floor((w - gap * 3.0) / 4.0);
     CGFloat btnH = h - 8.0;
@@ -786,7 +795,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)headerCapsuleTouchDown:(UIButton *)sender {
-    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
     NSUInteger i = [btns indexOfObject:sender];
     if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
         [self.headerCapsuleGlasses[i] setGlassPressed:YES animated:YES];
@@ -797,7 +806,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)headerCapsuleTouchEnd:(UIButton *)sender {
-    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
     NSUInteger i = [btns indexOfObject:sender];
     if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
         [self.headerCapsuleGlasses[i] setGlassPressed:NO animated:YES];
@@ -879,7 +888,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     LCATStyleButton(self.nativeButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.layoutButton, s.buttonStyle, primary, textColor, preset.isDark);
-    LCATStyleButton(self.sortButton, s.buttonStyle, primary, textColor, preset.isDark);
+    LCATStyleButton(self.beadButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.jitButton, s.buttonStyle, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0], textColor, preset.isDark);
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
@@ -909,7 +918,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                            alpha:1.0];
         }
     }
-    NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
     for (NSUInteger i = 0; i < capsuleButtons.count; i++) {
         UIButton *btn = capsuleButtons[i];
         btn.backgroundColor = UIColor.clearColor;
@@ -961,7 +970,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.layoutButton.menu = [self buildLayoutMenu];
-    self.sortButton.menu = [self buildSortMenu];
     [self updateHeaderEditingButtonsVisibility];
 
     [self.statusPillGlass applyThemeWithTint:preset.cardTintColor borderColor:border opacity:MIN(0.88, s.cardOpacity + 0.08)
@@ -1500,29 +1508,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return [UIMenu menuWithTitle:@"启动器布局" children:actions];
 }
 
-- (UIMenu *)buildSortMenu {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    NSArray<NSString *> *icons = @[@"hand.draw", @"clock.fill", @"flame.fill", @"textformat.abc"];
-    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
-    __weak typeof(self) weakSelf = self;
-    for (NSInteger i = 0; i <= 3; i++) {
-        NSString *title = [LCATSettingsStore nameForSortMode:(LCATSortMode)i];
-        UIAction *act = [UIAction actionWithTitle:title
-                                            image:[UIImage systemImageNamed:icons[(NSUInteger)i]]
-                                       identifier:nil
-                                          handler:^(UIAction *a) {
-            LCATSettingsStore *st = [LCATSettingsStore shared];
-            st.sortMode = (LCATSortMode)i;
-            [st saveAndNotify];
-            [weakSelf filterApps];
-            [LCATToastBannerView showInView:weakSelf.view symbolName:icons[(NSUInteger)i] message:[NSString stringWithFormat:@"排序：%@", title]];
-        }];
-        act.state = (i == s.sortMode) ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:act];
-    }
-    return [UIMenu menuWithTitle:@"应用排序（置顶优先）" children:actions];
-}
-
 - (UIMenu *)buildCategoryManageMenu {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     __weak typeof(self) weakSelf = self;
@@ -1584,6 +1569,305 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }]];
     [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
+}
+
+
+#pragma mark - 微珠胶囊弹出面板
+
+// 悬浮球大小/闪烁间隔/颜色与微珠模块共用同一份偏好
+// （LCFloatingMenu.*，经 LCOrbitStorage 读写），改完发通知让微珠实时刷新。
+// 这三项只放在这里，微珠设置里不再重复。
+static CGFloat LCATBeadPref(NSString *key, CGFloat def) {
+    id v = [LCOrbitStorage objectForKey:key module:@"LCFloatingMenu"];
+    return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : def;
+}
+static void LCATBeadSetPref(NSString *key, CGFloat value) {
+    [LCOrbitStorage setObject:@(value) forKey:key module:@"LCFloatingMenu"];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCBeadAppearanceChanged" object:nil];
+}
+static CGFloat LCATBeadDiameter(void) {
+    CGFloat fallback = MIN(1.90, MAX(0.70, LCATBeadPref(@"orbWidth", 12) / 12.0));
+    CGFloat scale = MIN(1.90, MAX(0.70, LCATBeadPref(@"orbScale", fallback)));
+    return MIN(72.0, MAX(40.0, 54.0 * scale));
+}
+static NSString *LCATBeadBlinkText(CGFloat value) {
+    if (value < 0.1) return @"关闭";
+    NSString *text = [NSString stringWithFormat:@"%.2f", value];
+    while ([text hasSuffix:@"0"]) text = [text substringToIndex:text.length - 1];
+    if ([text hasSuffix:@"."]) text = [text substringToIndex:text.length - 1];
+    return [text stringByAppendingString:@"s"];
+}
+static NSArray<UIColor *> *LCATBeadColors(void) {
+    return @[UIColor.whiteColor,
+             [UIColor colorWithRed:.10 green:.10 blue:.12 alpha:1],
+             [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],
+             [UIColor colorWithRed:.20 green:.78 blue:.35 alpha:1],
+             [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],
+             [UIColor colorWithRed:1 green:.30 blue:.55 alpha:1],
+             [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1]];
+}
+
+- (void)toggleBeadPanel {
+    if (self.beadPanel) { [self dismissBeadPanel]; return; }
+    [self showBeadPanel];
+}
+
+- (UIView *)beadPanelSliderRow:(NSString *)title value:(NSString *)value tag:(NSInteger)tag
+                           min:(float)min max:(float)max current:(float)current
+                     textColor:(UIColor *)textColor secondary:(UIColor *)secondary
+                       primary:(UIColor *)primary {
+    UIView *row = [UIView new];
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [row.heightAnchor constraintEqualToConstant:66].active = YES;
+    UILabel *name = [UILabel new];
+    name.text = title;
+    name.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    name.textColor = textColor;
+    name.translatesAutoresizingMaskIntoConstraints = NO;
+    [row addSubview:name];
+    UILabel *val = [UILabel new];
+    val.text = value;
+    val.tag = tag + 1000;
+    val.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    val.textAlignment = NSTextAlignmentRight;
+    val.textColor = secondary;
+    val.translatesAutoresizingMaskIntoConstraints = NO;
+    [val setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [val setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [row addSubview:val];
+    UISlider *slider = [UISlider new];
+    slider.minimumValue = min; slider.maximumValue = max; slider.value = current;
+    slider.tag = tag; slider.continuous = YES;
+    slider.tintColor = primary;
+    slider.maximumTrackTintColor = [secondary colorWithAlphaComponent:.35];
+    slider.accessibilityLabel = title;
+    slider.translatesAutoresizingMaskIntoConstraints = NO;
+    [slider addTarget:self action:@selector(beadPanelSliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [slider addTarget:self action:@selector(beadPanelSliderReleased:)
+     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+    [row addSubview:slider];
+    [NSLayoutConstraint activateConstraints:@[
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
+        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [val.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
+        [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:name.trailingAnchor constant:8],
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:6]
+    ]];
+    return row;
+}
+
+- (void)showBeadPanel {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *preset = [s activePreset];
+    UIColor *primary = [s resolvedPrimaryColor];
+    UIColor *textColor = [s resolvedTextColor];
+    UIColor *secondary = [s resolvedSecondaryTextColor];
+
+    UIControl *backdrop = [UIControl new];
+    backdrop.backgroundColor = UIColor.clearColor;
+    [backdrop addTarget:self action:@selector(dismissBeadPanel) forControlEvents:UIControlEventTouchUpInside];
+    [self.launcherPanel addSubview:backdrop];
+    self.beadPanelBackdrop = backdrop;
+
+    // 液态玻璃面板，底色与上方四胶囊同算法跟随主题
+    LCATGlassView *panel = [[LCATGlassView alloc] initWithCornerRadius:24.0];
+    panel.interactiveGlass = YES;
+    panel.enhancedRim = YES;
+    panel.specularBoost = 1.25;
+    UIColor *capsuleColor = primary;
+    CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
+    if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
+        [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
+        capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
+                                       green:bg * 0.45 + pg * 0.55
+                                        blue:bb * 0.45 + pb * 0.55 alpha:1.0];
+    }
+    [panel applyThemeWithTint:capsuleColor borderColor:primary opacity:0.72
+                       isDark:preset.isDark glassEnabled:YES
+            preferNativeGlass:s.preferNativeLiquidGlass
+               glassIntensity:MAX(0.8, s.glassIntensity)];
+    [self.launcherPanel addSubview:panel];
+    self.beadPanel = panel;
+
+    UIStackView *stack = [UIStackView new];
+    stack.translatesAutoresizingMaskIntoConstraints = NO;
+    stack.axis = UILayoutConstraintAxisVertical;
+    stack.alignment = UIStackViewAlignmentFill;
+    stack.spacing = 2;
+    [panel.contentView addSubview:stack];
+    [NSLayoutConstraint activateConstraints:@[
+        [stack.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor],
+        [stack.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor],
+        [stack.topAnchor constraintEqualToAnchor:panel.contentView.topAnchor constant:6],
+        [stack.bottomAnchor constraintEqualToAnchor:panel.contentView.bottomAnchor constant:-12]
+    ]];
+
+    CGFloat diameter = LCATBeadDiameter();
+    [stack addArrangedSubview:[self beadPanelSliderRow:@"悬浮球大小"
+        value:[NSString stringWithFormat:@"%d", (int)lround(diameter)]
+        tag:116 min:40 max:72 current:diameter
+        textColor:textColor secondary:secondary primary:primary]];
+    CGFloat blink = MIN(3.0, MAX(0.0, LCATBeadPref(@"fmOrbBlinkInterval", 0)));
+    [stack addArrangedSubview:[self beadPanelSliderRow:@"闪烁间隔"
+        value:LCATBeadBlinkText(blink) tag:117 min:0 max:3 current:blink
+        textColor:textColor secondary:secondary primary:primary]];
+
+    UIView *colorRow = [UIView new];
+    colorRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [colorRow.heightAnchor constraintEqualToConstant:76].active = YES;
+    UILabel *colorName = [UILabel new];
+    colorName.text = @"悬浮球颜色";
+    colorName.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    colorName.textColor = textColor;
+    colorName.translatesAutoresizingMaskIntoConstraints = NO;
+    [colorRow addSubview:colorName];
+    UIStackView *dots = [UIStackView new];
+    dots.translatesAutoresizingMaskIntoConstraints = NO;
+    dots.axis = UILayoutConstraintAxisHorizontal;
+    dots.alignment = UIStackViewAlignmentCenter;
+    dots.distribution = UIStackViewDistributionEqualSpacing;
+    [colorRow addSubview:dots];
+    NSArray<NSString *> *names = @[@"白色", @"黑色", @"蓝色", @"绿色", @"橙色", @"粉色", @"紫色"];
+    NSInteger selected = (NSInteger)MIN(6, MAX(0, LCATBeadPref(@"fmOrbColor", 0)));
+    for (NSInteger i = 0; i < 7; i++) {
+        UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
+        dot.tag = 2100 + i;
+        dot.backgroundColor = LCATBeadColors()[i];
+        dot.layer.cornerRadius = 17;
+        dot.layer.borderWidth = i == selected ? 3 : .8;
+        dot.layer.borderColor = (i == selected ? textColor
+            : [secondary colorWithAlphaComponent:.45]).CGColor;
+        dot.accessibilityLabel = names[i];
+        dot.translatesAutoresizingMaskIntoConstraints = NO;
+        [dot.widthAnchor constraintEqualToConstant:34].active = YES;
+        [dot.heightAnchor constraintEqualToConstant:34].active = YES;
+        [dot addTarget:self action:@selector(beadPanelColorTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [dots addArrangedSubview:dot];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [colorName.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
+        [colorName.topAnchor constraintEqualToAnchor:colorRow.topAnchor constant:10],
+        [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
+        [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-16],
+        [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:8],
+        [dots.heightAnchor constraintEqualToConstant:34]
+    ]];
+    [stack addArrangedSubview:colorRow];
+
+    // 三个功能下面再加「设置」按钮，点击进入微珠设置
+    UIView *settingsRow = [UIView new];
+    settingsRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [settingsRow.heightAnchor constraintEqualToConstant:56].active = YES;
+    UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
+    [settings setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
+    [settings setTitle:@" 设置" forState:UIControlStateNormal];
+    settings.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    settings.backgroundColor = [primary colorWithAlphaComponent:.92];
+    settings.tintColor = UIColor.whiteColor;
+    [settings setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    settings.layer.cornerRadius = 14;
+    settings.layer.cornerCurve = kCACornerCurveContinuous;
+    settings.accessibilityLabel = @"设置";
+    settings.translatesAutoresizingMaskIntoConstraints = NO;
+    [settings addTarget:self action:@selector(beadPanelOpenSettings) forControlEvents:UIControlEventTouchUpInside];
+    [settingsRow addSubview:settings];
+    [NSLayoutConstraint activateConstraints:@[
+        [settings.leadingAnchor constraintEqualToAnchor:settingsRow.leadingAnchor constant:16],
+        [settings.trailingAnchor constraintEqualToAnchor:settingsRow.trailingAnchor constant:-16],
+        [settings.topAnchor constraintEqualToAnchor:settingsRow.topAnchor constant:6],
+        [settings.heightAnchor constraintEqualToConstant:44]
+    ]];
+    [stack addArrangedSubview:settingsRow];
+
+    [self layoutBeadPanel];
+    panel.alpha = 0;
+    panel.transform = CGAffineTransformMakeScale(.92, .92);
+    [UIView animateWithDuration:.28 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:0
+                        options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        panel.alpha = 1;
+        panel.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
+- (void)layoutBeadPanel {
+    if (!self.beadPanel) return;
+    CGRect b = self.launcherPanel.bounds;
+    self.beadPanelBackdrop.frame = b;
+    CGFloat panelW = MIN(340.0, MAX(260.0, b.size.width - 24.0));
+    CGFloat panelH = 288.0;
+    CGRect bead = [self.beadButton convertRect:self.beadButton.bounds toView:self.launcherPanel];
+    CGFloat x = CGRectGetMidX(bead) - panelW * .5;
+    x = MIN(MAX(12.0, x), MAX(12.0, b.size.width - panelW - 12.0));
+    CGFloat y = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
+    y = MIN(y, MAX(12.0, b.size.height - panelH - 12.0));
+    self.beadPanel.frame = CGRectMake(x, y, panelW, panelH);
+}
+
+- (void)dismissBeadPanel {
+    if (!self.beadPanel) return;
+    UIView *panel = self.beadPanel;
+    UIControl *backdrop = self.beadPanelBackdrop;
+    self.beadPanel = nil;
+    self.beadPanelBackdrop = nil;
+    [UIView animateWithDuration:.18 animations:^{
+        panel.alpha = 0;
+        panel.transform = CGAffineTransformMakeScale(.95, .95);
+    } completion:^(BOOL done) {
+        [panel removeFromSuperview];
+        [backdrop removeFromSuperview];
+    }];
+}
+
+- (void)beadPanelSliderChanged:(UISlider *)slider {
+    // 拖动时节流写配置（每写一次都是整份配置的加锁读改写），松手必写
+    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
+    BOOL due = now - self.beadPanelLastWrite >= .12;
+    if (slider.tag == 116) {
+        CGFloat diameter = round(MIN(72.0, MAX(40.0, slider.value)));
+        slider.value = diameter;
+        ((UILabel *)[slider.superview viewWithTag:1116]).text =
+            [NSString stringWithFormat:@"%d", (int)diameter];
+        if (due) { self.beadPanelLastWrite = now; LCATBeadSetPref(@"orbScale", diameter / 54.0); }
+    } else if (slider.tag == 117) {
+        CGFloat blink = round(MIN(3.0, MAX(0.0, slider.value)) * 20) / 20;
+        if (blink < .1) blink = 0;
+        slider.value = blink;
+        ((UILabel *)[slider.superview viewWithTag:1117]).text = LCATBeadBlinkText(blink);
+        if (due) { self.beadPanelLastWrite = now; LCATBeadSetPref(@"fmOrbBlinkInterval", blink); }
+    }
+}
+- (void)beadPanelSliderReleased:(UISlider *)slider {
+    self.beadPanelLastWrite = NSDate.timeIntervalSinceReferenceDate;
+    if (slider.tag == 116) LCATBeadSetPref(@"orbScale", slider.value / 54.0);
+    else if (slider.tag == 117) LCATBeadSetPref(@"fmOrbBlinkInterval", slider.value);
+}
+- (void)beadPanelColorTapped:(UIButton *)dot {
+    NSInteger index = dot.tag - 2100;
+    if (index < 0 || index > 6) return;
+    LCATBeadSetPref(@"fmOrbColor", index);
+    UIColor *textColor = [[LCATSettingsStore shared] resolvedTextColor];
+    UIColor *secondary = [[LCATSettingsStore shared] resolvedSecondaryTextColor];
+    for (UIView *view in dot.superview.subviews) {
+        if (![view isKindOfClass:UIButton.class]) continue;
+        BOOL selected = view.tag == dot.tag;
+        view.layer.borderWidth = selected ? 3 : .8;
+        view.layer.borderColor = (selected ? textColor
+            : [secondary colorWithAlphaComponent:.45]).CGColor;
+    }
+}
+- (void)beadPanelOpenSettings {
+    [self dismissBeadPanel];
+    // 走微珠模块已装好的宿主设置入口（与长按悬浮球进设置同一条路）
+    NSMutableDictionary *reply = [NSMutableDictionary dictionary];
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOpenHostSettings"
+                                                      object:nil userInfo:@{@"reply": reply}];
+    if (![reply[@"handled"] boolValue]) {
+        [LCATToastBannerView showInView:self.view symbolName:@"gearshape.fill"
+                                message:@"微珠设置未就绪"];
+    }
 }
 
 - (void)openJITManager {
@@ -1694,7 +1978,39 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.24 : 0.16];
+            // 选中胶囊与上方导航四胶囊同款液态玻璃，底色跟随主题
+            // （canvasTop 与 primary 同比例混合），无灰底无阴影
+            pill.backgroundColor = UIColor.clearColor;
+            pill.clipsToBounds = YES;
+            pill.layer.shadowOpacity = 0;
+            UIColor *capsuleColor = primary;
+            CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
+            if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
+                [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
+                capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
+                                               green:bg * 0.45 + pg * 0.55
+                                                blue:bb * 0.45 + pb * 0.55
+                                               alpha:1.0];
+            }
+            LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:13.0];
+            glass.interactiveGlass = YES;
+            glass.enhancedRim = YES;
+            glass.specularBoost = 1.25;
+            glass.userInteractionEnabled = NO;
+            glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+            [glass applyThemeWithTint:capsuleColor borderColor:primary
+                              opacity:0.55 isDark:preset.isDark
+                         glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
+                       glassIntensity:MAX(0.8, s.glassIntensity)];
+            [pill insertSubview:glass atIndex:0];
+            glass.translatesAutoresizingMaskIntoConstraints = NO;
+            [NSLayoutConstraint activateConstraints:@[
+                [glass.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor],
+                [glass.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor],
+                [glass.topAnchor constraintEqualToAnchor:pill.topAnchor],
+                [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
+            ]];
+            [pill bringSubviewToFront:pill.titleLabel];
             [pill setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {

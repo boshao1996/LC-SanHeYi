@@ -463,6 +463,16 @@ static void ConfigureSafeArea(UIViewController *window,id settings) {
     if(FullscreenGeometry(window,&frame,&orientation,&insets)) ApplyGeometry(window,settings,frame,orientation,insets);
 }
 
+// LC's native window resize handle is the long pill with blue dashes on the
+// right edge, just above the floating bead. It is not part of the bead and
+// the user does not want it: keep it hidden in every mode, not only while
+// fullscreen layout is managing the window.
+static void HideResizeHandle(UIViewController *window) {
+    if(!window || ![window respondsToSelector:@selector(resizeHandle)]) return;
+    UIView *handle=[(id)window resizeHandle];
+    handle.hidden=YES;handle.alpha=0;handle.userInteractionEnabled=NO;
+}
+
 static void LayoutFullscreen(UIViewController *window) {
     if(!NSThread.isMainThread || OrbitPiPProtectedWindow(window)) return;
     UIViewController *scene=SceneController(window);
@@ -704,8 +714,7 @@ static void RestoreAppearance(UIViewController *window) {
     content.layer.sublayerTransform=[snapshot[@"contentSublayer"] CATransform3DValue];
     UINavigationBar *bar=[(id)window navigationBar];
     bar.hidden=[snapshot[@"barHidden"] boolValue];bar.alpha=[snapshot[@"barAlpha"] doubleValue];
-    UIView *handle=[(id)window resizeHandle];
-    handle.hidden=[snapshot[@"handleHidden"] boolValue];handle.alpha=[snapshot[@"handleAlpha"] doubleValue];
+    HideResizeHandle(window); // never restore the native resize pill
     objc_setAssociatedObject(window,&SnapshotKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     // Fullscreen setup made LC skip its non-maximized geometry snapshot.
     // Rebuild it before native resizing/rotation can use the saved frame.
@@ -772,6 +781,7 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
 }
 static void Setup(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalSetup)(window,selector);
+    HideResizeHandle(window);
     if(Fullscreen()) LayoutFullscreen(window);
 }
 static void Vertical(UIViewController *window,SEL selector) {
@@ -797,6 +807,7 @@ static void Settings(UIViewController *window,SEL selector,id scene,id settings,
 }
 static void Layout(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalLayout)(window,selector);
+    HideResizeHandle(window); // LC re-shows it on layout; keep it gone
     if(Fullscreen()) {
         LayoutFullscreen(window);
         // Never push FBScene settings synchronously from UIKit's layout pass.
