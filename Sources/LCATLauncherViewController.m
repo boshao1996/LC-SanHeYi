@@ -840,7 +840,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATStyleButton(self.layoutButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.sortButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.jitButton, s.buttonStyle, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0], textColor, preset.isDark);
-    self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
     // 顶部按钮彩色胶囊样式，整条灰色底色去掉
@@ -866,9 +865,10 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         btn.layer.cornerCurve = kCACornerCurveContinuous;
         btn.layer.borderWidth = 0;
         btn.layer.shadowOpacity = 0;
-        UIColor *glyph = preset.isDark ? UIColor.whiteColor : [UIColor colorWithWhite:0.08 alpha:0.92];
-        [btn setTitleColor:glyph forState:UIControlStateNormal];
-        if (btn != self.jitButton) btn.tintColor = glyph;
+        // 四胶囊图标与文字浅深色都白色（含 JIT，原橙色图标改白）
+        [btn setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        [btn setTitleColor:UIColor.whiteColor forState:UIControlStateHighlighted];
+        btn.tintColor = UIColor.whiteColor;
         if (i < self.headerCapsuleGlasses.count) {
             [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleBlue
                                                  borderColor:[UIColor colorWithWhite:1.0 alpha:0.6]
@@ -889,12 +889,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.searchBar.searchTextField.layer.borderColor = nil;
     self.searchBar.searchTextField.layer.shadowOpacity = 0.0;
     if (s.ranaDecorationsEnabled) {
-        UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+        UIImage *pawImg = [LCATRanaPawIcon() imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         if (pawImg) {
             UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(18, 18)];
             pawImg = [[r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
                 [pawImg drawInRect:CGRectMake(0, 0, 18, 18)];
-            }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+            }] imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
         }
         [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
         [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];

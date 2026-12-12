@@ -18,6 +18,7 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
+#import "LCATSpringBoardUI.h"
 
 #pragma mark - Constants & Keys
 
@@ -829,7 +830,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
         _duplicateButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_duplicateButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-        _duplicateButton.accessibilityLabel = @"复制包名";
+        _duplicateButton.accessibilityLabel = @"复制 IPA 直链";
         _duplicateButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_duplicateButton addTarget:self action:@selector(handleCopyTap) forControlEvents:UIControlEventTouchUpInside];
 
@@ -902,6 +903,21 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (self.duplicateText.length) {
         [UIPasteboard generalPasteboard].string = self.duplicateText;
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
+        // 反馈：顶部弹出玻璃胶囊「✓ 已复制」，约 1.5 秒后消失
+        if (self.window) {
+            [LCATToastBannerView showCopiedInView:self.window];
+        }
+        // 反馈：图标变勾，1.2 秒后恢复
+        [_duplicateButton setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
+        _duplicateButton.accessibilityLabel = @"已复制 IPA 直链";
+        NSString *copied = self.duplicateText;
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if ([weakSelf.duplicateText isEqualToString:copied]) {
+                [weakSelf.duplicateButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+                weakSelf.duplicateButton.accessibilityLabel = @"复制 IPA 直链";
+            }
+        });
     }
 }
 
@@ -918,7 +934,10 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     _descLabel.text = app.subtitle.length ? app.subtitle
         : (app.localizedDescription.length ? app.localizedDescription : app.developerName);
     _versionLabel.text = app.version;
-    self.duplicateText = app.bundleIdentifier.length ? app.bundleIdentifier : app.downloadURL;
+    self.duplicateText = app.downloadURL;
+    [_duplicateButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+    _duplicateButton.accessibilityLabel = @"复制 IPA 直链";
+    _duplicateButton.hidden = app.downloadURL.length == 0;
 
     BOOL hasUpdate = installedVersion.length && app.version.length &&
         LCVersionIsOlder(installedVersion, nil, app.version, nil);
