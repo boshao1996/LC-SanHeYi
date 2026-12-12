@@ -17,7 +17,6 @@ ASSETS = [
     ("kLCATEmbeddedRanaPawPNG", "rana_paw_96.png"),
     ("kLCATEmbeddedRanaMatchaPNG", "rana_matcha_96.png"),
     ("kLCATEmbeddedRanaPickPNG", "rana_pick_96.png"),
-    ("kLCATEmbeddedRanaAvatarPNG", "rana_char_icon.png"),
 ]
 
 lines = [
@@ -75,12 +74,6 @@ lines.extend([
     "    dispatch_once(&once, ^{ img = LCATEmbeddedImage(kLCATEmbeddedRanaPickPNG, kLCATEmbeddedRanaPickPNGLen); });",
     "    return img;",
     "}",
-    "UIImage *LCATRanaAvatarIcon(void) {",
-    "    static UIImage *img = nil;",
-    "    static dispatch_once_t once;",
-    "    dispatch_once(&once, ^{ img = LCATEmbeddedImage(kLCATEmbeddedRanaAvatarPNG, kLCATEmbeddedRanaAvatarPNGLen); });",
-    "    return img;",
-    "}",
     "",
 ])
 
@@ -101,7 +94,6 @@ header.extend([
     "UIImage *LCATRanaPawIcon(void);",
     "UIImage *LCATRanaMatchaIcon(void);",
     "UIImage *LCATRanaPickIcon(void);",
-    "UIImage *LCATRanaAvatarIcon(void);",
     "",
 ])
 HEADER_FILE.write_text("\n".join(header), encoding="utf-8")

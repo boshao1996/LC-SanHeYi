@@ -89,19 +89,6 @@ BOOL LCATIsSafeRelativePath(NSString *path) {
     return YES;
 }
 
-BOOL LCATIsAllowedThemePackExtension(NSString *ext) {
-    if (![ext isKindOfClass:NSString.class] || ext.length == 0) return NO;
-    static NSSet<NSString *> *allowed;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        allowed = [NSSet setWithArray:@[
-            @"json", @"png", @"jpg", @"jpeg", @"heic", @"gif",
-            @"mp4", @"mov", @"ttf", @"otf", @"mp3", @"aac", @"wav", @"m4a"
-        ]];
-    });
-    return [allowed containsObject:ext.lowercaseString];
-}
-
 NSString *LCATSanitizeFolderKey(NSString *rawKey) {
     if (![rawKey isKindOfClass:NSString.class] || rawKey.length == 0) return @"unknown";
     NSMutableString *out = [NSMutableString stringWithCapacity:rawKey.length];

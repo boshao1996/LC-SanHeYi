@@ -86,7 +86,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 }
 
 - (void)filterChanged:(UISegmentedControl *)seg {
-    LCATHapticSelection();
     self.filterScope = (LCATJITFilterScope)seg.selectedSegmentIndex;
     [self applyFilter];
 }
@@ -274,7 +273,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     BOOL nextJIT = sw.on;
     NSError *err = nil;
     if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:&err]) {
-        LCATHapticSelection();
         [self notifyChanged];
         if (self.filterScope != LCATJITFilterScopeAll) {
             [self applyFilter];
@@ -323,7 +321,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                 if ([LCATHostBridge setEntry:e jitNeeded:NO error:nil]) changed++;
             }
         }
-        LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.7);
         [weakSelf notifyChanged];
         [weakSelf applyFilter];
         [LCATToastBannerView showInView:weakSelf.navigationController.view ?: weakSelf.view
@@ -349,7 +346,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                                                   style:UIAlertActionStyleDefault
                                                 handler:^(UIAlertAction *a) {
             if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:nil]) {
-                LCATHapticSelection();
                 [weakSelf notifyChanged];
                 [weakSelf applyFilter];
             }
@@ -389,7 +385,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {
         NSError *err = nil;
         if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:val error:&err]) {
-            LCATHapticSelection();
             [weakSelf notifyChanged];
             [weakSelf.tableView reloadData];
             [LCATToastBannerView showInView:weakSelf.navigationController.view ?: weakSelf.view
@@ -431,7 +426,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     NSString *noneTitle = (entry.tweakFolder.length == 0) ? @"✓ None（不使用单游戏模块）" : @"None（不使用单游戏模块）";
     [sheet addAction:[UIAlertAction actionWithTitle:noneTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         if ([LCATHostBridge setEntry:entry tweakFolder:nil error:nil]) {
-            LCATHapticSelection();
             [weakSelf notifyChanged];
             [weakSelf.tableView reloadData];
             [LCATToastBannerView showInView:weakSelf.navigationController.view ?: weakSelf.view symbolName:@"wrench" message:@"已设为不使用模块文件夹"];
@@ -441,7 +435,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
         NSString *t = [tf isEqualToString:entry.tweakFolder] ? [@"✓ " stringByAppendingString:tf] : tf;
         [sheet addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             if ([LCATHostBridge setEntry:entry tweakFolder:tf error:nil]) {
-                LCATHapticSelection();
                 [weakSelf notifyChanged];
                 [weakSelf.tableView reloadData];
                 [LCATToastBannerView showInView:weakSelf.navigationController.view ?: weakSelf.view symbolName:@"wrench.and.screwdriver.fill" message:[NSString stringWithFormat:@"模块文件夹已设为「%@」", tf]];
@@ -470,7 +463,6 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     }
     NSString *b64 = [data base64EncodedStringWithOptions:0];
     if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:b64 error:&err]) {
-        LCATHapticSelection();
         [self notifyChanged];
         [self.tableView reloadData];
         [LCATToastBannerView showInView:self.navigationController.view ?: self.view

@@ -455,7 +455,6 @@
 }
 
 - (void)togglePin {
-    LCATHapticSelection();
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:self.entry.storageKey];
     cfg.isPinned = !cfg.isPinned;
@@ -495,7 +494,6 @@
     BOOL nextJIT = sw.on;
     NSError *err = nil;
     if ([LCATHostBridge setEntry:self.entry jitNeeded:nextJIT error:&err]) {
-        LCATHapticSelection();
         [self refreshRuntimeStatusUI];
         if (self.onStateChanged) self.onStateChanged();
         [LCATToastBannerView showInView:self.view
@@ -512,7 +510,6 @@
 }
 
 - (void)pickJITScript {
-    LCATHapticSelection();
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
                                                                    message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
                                                             preferredStyle:UIAlertControllerStyleActionSheet];
@@ -549,7 +546,6 @@
 }
 
 - (void)pickTweakFolder {
-    LCATHapticSelection();
     NSArray<NSString *> *folders = [LCATHostBridge availableTweakFolders];
     UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
                                                                    message:nil
@@ -610,7 +606,6 @@
 }
 
 - (void)utilityActionTapped:(UIButton *)btn {
-    LCATHapticSelection();
     switch (btn.tag) {
         case 1: {
             [self dismissViewControllerAnimated:YES completion:^{ if (self.onQuickIcon) self.onQuickIcon(); }];

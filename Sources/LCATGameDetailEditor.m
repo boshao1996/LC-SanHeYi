@@ -142,7 +142,6 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    LCATHapticSelection();
 
     if (indexPath.section == 0) {
         if (indexPath.row == 0) {
@@ -195,7 +194,6 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
     BOOL nextJIT = sw.on;
     NSError *err = nil;
     if ([LCATHostBridge setEntry:self.entry jitNeeded:nextJIT error:&err]) {
-        LCATHapticSelection();
         if (self.onStateChanged) self.onStateChanged();
         [self.tableView reloadData];
     } else {

@@ -13,15 +13,14 @@
                                  NSString *, NSString *,
                                  NSString *, NSString *,
                                  LCATNavBarStyle, LCATButtonStyle, LCATPopupStyle,
-                                 LCATParticleType, LCATDecorMotif, CGFloat, CGFloat, CGFloat) =
+                                 LCATDecorMotif, CGFloat) =
         ^LCATThemePreset *(NSString *pid, NSString *name, NSString *sub, BOOL dark,
                            NSString *pri, NSString *sec, NSString *acc,
                            NSString *txt, NSString *subTxt,
                            NSString *cTop, NSString *cBot,
                            NSString *cardTint, NSString *border,
                            LCATNavBarStyle nav, LCATButtonStyle btn, LCATPopupStyle pop,
-                           LCATParticleType pt, LCATDecorMotif motif,
-                           CGFloat damp, CGFloat dur, CGFloat glow) {
+                           LCATDecorMotif motif, CGFloat glow) {
             LCATThemePreset *p = [LCATThemePreset new];
             p.presetId = pid;
             p.displayName = name;
@@ -39,10 +38,7 @@
             p.defaultNavStyle = nav;
             p.defaultButtonStyle = btn;
             p.defaultPopupStyle = pop;
-            p.defaultParticle = pt;
             p.decorMotif = motif;
-            p.defaultSpringDamping = damp;
-            p.defaultAnimDuration = dur;
             p.defaultGlowRadius = glow;
             return p;
         };
@@ -55,7 +51,7 @@
                  @"#E8FFF4", @"#B5EED4",
                  @"#F6FFFA", @"#8EE5B8",
                  LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATParticleTypeRanaMatcha, LCATDecorMotifRanaCat, 0.72, 0.34, 10.0),
+                 LCATDecorMotifRanaCat, 10.0),
 
             // 1. 樱梦
             make(@"sakura_dream", @"樱梦", @"粉白色 · 樱花飘落 · 浅色液态玻璃", NO,
@@ -64,16 +60,16 @@
                  @"#FFF6F9", @"#FFE2EC",
                  @"#FFFBFD", @"#FFC4D8",
                  LCATNavBarStyleGlass, LCATButtonStyleSoftPastel, LCATPopupStyleLiquidGlass,
-                 LCATParticleTypeSakura, LCATDecorMotifSakura, 0.76, 0.36, 9.0),
+                 LCATDecorMotifSakura, 9.0),
 
             // 2. 星海
-            make(@"star_sea", @"星海", @"深邃夜蓝 · 浩瀚星空 · 星光粒子", YES,
+            make(@"star_sea", @"星海", @"深邃夜蓝 · 浩瀚星空 · 星光", YES,
                  @"#5AA9FF", @"#7C8CFF", @"#A6DCFF",
                  @"#EEF5FF", @"#A9C0E2",
                  @"#091026", @"#142447",
                  @"#12203E", @"#5DA9FF",
                  LCATNavBarStyleFloatingPill, LCATButtonStyleAnimeRim, LCATPopupStyleFrostedDark,
-                 LCATParticleTypeStarlight, LCATDecorMotifStar, 0.68, 0.30, 14.0),
+                 LCATDecorMotifStar, 14.0),
 
             // 3. 月辉
             make(@"moon_glow", @"月辉", @"银白与淡紫 · 弯月流光 · 梦幻风格", NO,
@@ -82,7 +78,7 @@
                  @"#F5F3FF", @"#E1DBFA",
                  @"#FAF9FF", @"#CFC4FF",
                  LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATParticleTypeMoonMist, LCATDecorMotifMoon, 0.78, 0.38, 12.0),
+                 LCATDecorMotifMoon, 12.0),
 
             // 4. 冰璃
             make(@"ice_crystal", @"冰璃", @"冰晶澄蓝 · 通透玻璃 · 飘雪特效", NO,
@@ -91,7 +87,7 @@
                  @"#EDF9FF", @"#CBEBFF",
                  @"#F5FCFF", @"#9AE0FF",
                  LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATParticleTypeSnowflake, LCATDecorMotifCrystal, 0.74, 0.34, 11.0),
+                 LCATDecorMotifCrystal, 11.0),
 
             // 5. 绯夜
             make(@"crimson_night", @"绯夜", @"曜黑猩红 · 彼岸花瓣 · 暗黑二次元", YES,
@@ -100,7 +96,7 @@
                  @"#12080D", @"#280E18",
                  @"#220E16", @"#E83A59",
                  LCATNavBarStyleCompact, LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
-                 LCATParticleTypeSpiderLily, LCATDecorMotifSpiderLily, 0.64, 0.28, 15.0),
+                 LCATDecorMotifSpiderLily, 15.0),
 
             // 6. 翡翠
             make(@"emerald_forest", @"翡翠", @"青翠林海 · 荧光流萤 · 清雅质感", YES,
@@ -109,7 +105,7 @@
                  @"#0A1F1C", @"#143832",
                  @"#112E29", @"#45D9A8",
                  LCATNavBarStyleFloatingPill, LCATButtonStyleLiquidPill, LCATPopupStyleFrostedDark,
-                 LCATParticleTypeEmeraldFirefly, LCATDecorMotifLeaf, 0.72, 0.35, 12.0),
+                 LCATDecorMotifLeaf, 12.0),
 
             // 7. 晨曦
             make(@"morning_dawn", @"晨曦", @"金白暖阳 · 柔和光晕 · 治愈系风格", NO,
@@ -118,7 +114,7 @@
                  @"#FFFDF5", @"#FCECD1",
                  @"#FFFCF4", @"#F5D28E",
                  LCATNavBarStyleGlass, LCATButtonStyleSoftPastel, LCATPopupStyleCleanLight,
-                 LCATParticleTypeDawnMotes, LCATDecorMotifSunHalo, 0.78, 0.36, 10.0),
+                 LCATDecorMotifSunHalo, 10.0),
 
             // 8. 幻蝶
             make(@"phantom_butterfly", @"幻蝶", @"紫蓝霓光 · 灵蝶漫舞 · 幻梦微光", YES,
@@ -127,7 +123,7 @@
                  @"#16102B", @"#241C47",
                  @"#211940", @"#9B72FF",
                  LCATNavBarStyleFloatingPill, LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
-                 LCATParticleTypeButterfly, LCATDecorMotifButterfly, 0.68, 0.32, 14.0),
+                 LCATDecorMotifButterfly, 14.0),
         ];
     });
     return presets;
@@ -199,8 +195,92 @@
 
 @end
 
+
+#pragma mark - LCATLayoutConfig (per layout mode)
+
+@implementation LCATLayoutConfig
+
++ (instancetype)defaultConfigForMode:(LCATLayoutMode)mode {
+    LCATLayoutConfig *c = [LCATLayoutConfig new];
+    // Defaults preserve each mode's previous hardcoded look.
+    c.columnsPerRow = 2;
+    c.iconSize = 58.0;
+    c.itemSpacing = 14.0;
+    c.iconCornerRadius = 0.0;
+    c.iconBorderEnabled = NO;
+    c.iconGlowEnabled = NO;
+    c.cardOpacity = 0.78;
+    c.showAppNames = YES;
+    c.fontSize = 13.0;
+    c.showJITBadge = YES;
+    switch (mode) {
+        case LCATLayoutModeDesktopGrid:
+            c.columnsPerRow = 2; c.iconSize = 58.0; c.cardOpacity = 0.50;
+            break;
+        case LCATLayoutModeAnimeCard:
+            c.columnsPerRow = 2; c.iconSize = 48.0;
+            break;
+        case LCATLayoutModeHorizontalCover:
+            c.columnsPerRow = 1; c.iconSize = 52.0;
+            break;
+        case LCATLayoutModeLargePoster:
+            c.columnsPerRow = 2; c.iconSize = 40.0;
+            break;
+        case LCATLayoutModeMinimalIcon:
+            c.columnsPerRow = 4; c.iconSize = 58.0;
+            break;
+        case LCATLayoutModeNativeList:
+        default:
+            break;
+    }
+    return c;
+}
+
+- (NSDictionary *)toDictionary {
+    return @{
+        @"columnsPerRow": @(self.columnsPerRow),
+        @"iconSize": @(self.iconSize),
+        @"itemSpacing": @(self.itemSpacing),
+        @"iconCornerRadius": @(self.iconCornerRadius),
+        @"iconBorderEnabled": @(self.iconBorderEnabled),
+        @"iconGlowEnabled": @(self.iconGlowEnabled),
+        @"cardOpacity": @(self.cardOpacity),
+        @"showAppNames": @(self.showAppNames),
+        @"fontSize": @(self.fontSize),
+        @"showJITBadge": @(self.showJITBadge),
+    };
+}
+
+- (void)applyDictionary:(NSDictionary *)d {
+    if (![d isKindOfClass:NSDictionary.class]) return;
+    id v;
+    if ((v = d[@"columnsPerRow"]) && [v respondsToSelector:@selector(integerValue)])
+        self.columnsPerRow = (NSInteger)LCATClamp([v integerValue], 1, 6);
+    if ((v = d[@"iconSize"]) && [v respondsToSelector:@selector(doubleValue)])
+        self.iconSize = (CGFloat)LCATClamp([v doubleValue], 40.0, 96.0);
+    if ((v = d[@"itemSpacing"]) && [v respondsToSelector:@selector(doubleValue)])
+        self.itemSpacing = (CGFloat)LCATClamp([v doubleValue], 4.0, 28.0);
+    if ((v = d[@"iconCornerRadius"]) && [v respondsToSelector:@selector(doubleValue)])
+        self.iconCornerRadius = (CGFloat)LCATClamp([v doubleValue], 0.0, 48.0);
+    if ((v = d[@"iconBorderEnabled"]) && [v respondsToSelector:@selector(boolValue)])
+        self.iconBorderEnabled = [v boolValue];
+    if ((v = d[@"iconGlowEnabled"]) && [v respondsToSelector:@selector(boolValue)])
+        self.iconGlowEnabled = [v boolValue];
+    if ((v = d[@"cardOpacity"]) && [v respondsToSelector:@selector(doubleValue)])
+        self.cardOpacity = (CGFloat)LCATClamp([v doubleValue], 0.12, 1.0);
+    if ((v = d[@"showAppNames"]) && [v respondsToSelector:@selector(boolValue)])
+        self.showAppNames = [v boolValue];
+    if ((v = d[@"fontSize"]) && [v respondsToSelector:@selector(doubleValue)])
+        self.fontSize = (CGFloat)LCATClamp([v doubleValue], 10.0, 20.0);
+    if ((v = d[@"showJITBadge"]) && [v respondsToSelector:@selector(boolValue)])
+        self.showJITBadge = [v boolValue];
+}
+
+@end
+
 @interface LCATSettingsStore ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, LCATGameCustomConfig *> *gameConfigCache;
+@property (nonatomic, strong) NSMutableDictionary<NSNumber *, LCATLayoutConfig *> *layoutConfigs;
 @end
 
 @implementation LCATSettingsStore
@@ -213,6 +293,41 @@
     });
     return instance;
 }
+
+
+- (LCATLayoutConfig *)layoutConfigForMode:(LCATLayoutMode)mode {
+    if (mode < LCATLayoutModeNativeList || mode > LCATLayoutModeMinimalIcon) mode = LCATLayoutModeDesktopGrid;
+    if (!_layoutConfigs) _layoutConfigs = [NSMutableDictionary dictionary];
+    LCATLayoutConfig *c = _layoutConfigs[@(mode)];
+    if (!c) {
+        c = [LCATLayoutConfig defaultConfigForMode:mode];
+        _layoutConfigs[@(mode)] = c;
+    }
+    return c;
+}
+- (LCATLayoutConfig *)currentLayoutConfig { return [self layoutConfigForMode:self.layoutMode]; }
+
+// Current-mode delegating accessors (settings UI edits the selected mode only)
+- (NSInteger)columnsPerRow { return self.currentLayoutConfig.columnsPerRow; }
+- (void)setColumnsPerRow:(NSInteger)v { self.currentLayoutConfig.columnsPerRow = v; }
+- (CGFloat)iconSize { return self.currentLayoutConfig.iconSize; }
+- (void)setIconSize:(CGFloat)v { self.currentLayoutConfig.iconSize = v; }
+- (CGFloat)itemSpacing { return self.currentLayoutConfig.itemSpacing; }
+- (void)setItemSpacing:(CGFloat)v { self.currentLayoutConfig.itemSpacing = v; }
+- (CGFloat)iconCornerRadius { return self.currentLayoutConfig.iconCornerRadius; }
+- (void)setIconCornerRadius:(CGFloat)v { self.currentLayoutConfig.iconCornerRadius = v; }
+- (BOOL)iconBorderEnabled { return self.currentLayoutConfig.iconBorderEnabled; }
+- (void)setIconBorderEnabled:(BOOL)v { self.currentLayoutConfig.iconBorderEnabled = v; }
+- (BOOL)iconGlowEnabled { return self.currentLayoutConfig.iconGlowEnabled; }
+- (void)setIconGlowEnabled:(BOOL)v { self.currentLayoutConfig.iconGlowEnabled = v; }
+- (CGFloat)cardOpacity { return self.currentLayoutConfig.cardOpacity; }
+- (void)setCardOpacity:(CGFloat)v { self.currentLayoutConfig.cardOpacity = v; }
+- (BOOL)showAppNames { return self.currentLayoutConfig.showAppNames; }
+- (void)setShowAppNames:(BOOL)v { self.currentLayoutConfig.showAppNames = v; }
+- (CGFloat)fontSize { return self.currentLayoutConfig.fontSize; }
+- (void)setFontSize:(CGFloat)v { self.currentLayoutConfig.fontSize = v; }
+- (BOOL)showJITBadge { return self.currentLayoutConfig.showJITBadge; }
+- (void)setShowJITBadge:(BOOL)v { self.currentLayoutConfig.showJITBadge = v; }
 
 - (instancetype)init {
     if ((self = [super init])) {
@@ -230,16 +345,10 @@
     self.customCardBorderColorHex = nil;
 
     self.layoutMode = LCATLayoutModeDesktopGrid;
-    self.columnsPerRow = 4;
-    self.iconSize = 58.0;
-    self.itemSpacing = 14.0;
-    self.iconCornerRadius = 0.0; // 0 = adaptive squircle
-    self.iconBorderEnabled = NO;
-    self.iconGlowEnabled = NO;
-    self.cardOpacity = 0.78;
-    self.showAppNames = YES;
-    self.fontSize = 13.0;
-    self.showJITBadge = YES;
+    self.layoutConfigs = [NSMutableDictionary dictionary];
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+        self.layoutConfigs[@(m)] = [LCATLayoutConfig defaultConfigForMode:(LCATLayoutMode)m];
+    }
     self.autoSwitchThemePerGame = NO;
     self.autoLandscapeConsoleMode = YES;
 
@@ -266,53 +375,6 @@
     self.backgroundCropMode = LCATCropModeAspectFill;
     self.parallaxEnabled = NO;
 
-    self.particlesEnabled = NO;
-    self.particleType = LCATParticleTypeNone;
-    self.particleDensity = 14;
-    self.particleSpeed = 0.75;
-
-    self.animationsEnabled = YES;
-    self.animationSpeed = 1.0;
-    self.animCardScaleEnabled = NO;
-    self.animIconBounceEnabled = NO;
-    self.animBgCrossfadeEnabled = NO;
-    self.animLaunchFlashEnabled = NO;
-    self.animMenuGlassEnabled = NO;
-    self.animButtonGlowEnabled = NO;
-    self.hapticStrength = 0.55;
-
-    self.mascotEnabled = NO;
-    self.mascotImagePath = nil;
-    self.mascotLive2DHTMLPath = nil;
-    self.mascotPosX = 0.82;
-    self.mascotPosY = 0.76;
-    self.mascotScale = 0.90;
-    self.mascotOpacity = 0.95;
-    self.mascotAboveApps = NO;
-    self.mascotBreathingEnabled = NO;
-    self.mascotVoiceFiles = @[];
-    self.mascotDialogues = @[
-        @"抹茶芭菲……还有吗？",
-        @"おもしれーやつ，今天想玩哪款游戏？",
-        @"喵～吉他已经调好音了，随时出发！",
-        @"长按游戏卡片可以单独设置专属封面与主题色哦～",
-        @"可以在「主题美化」里导入 .lctheme 主题包！"
-    ];
-    self.mascotTimeGreetings = @{
-        @"dawn": @"清晨的薄荷露珠……早安，今天也要元气满满！",
-        @"morning": @"上午好！吉他练完了，现在轮到玩游戏啦～",
-        @"afternoon": @"午后时光，最适合来一份冰凉的抹茶芭菲！",
-        @"evening": @"傍晚的风很舒服，去 RiNG 还是开一局游戏？",
-        @"night": @"夜深了喵，别太熬夜，记得早点休息哦～"
-    };
-
-    self.bgmEnabled = NO;
-    self.bgmVolume = 0.45;
-    self.bgmShuffle = NO;
-    self.bgmSingleLoop = YES;
-    self.bgmFadeEnabled = YES;
-    self.bgmTrackFiles = @[];
-
     self.lowPowerMode = NO;
     self.ultraMinimalMode = NO;
     self.ranaDecorationsEnabled = NO;
@@ -326,7 +388,6 @@
     self.autoGameAccentColor = NO;
     self.openDetailOnTap = NO;
     self.gameControllerEnabled = YES;
-    self.showMiniBGMController = NO;
 }
 
 - (NSString *)settingsFilePath {
@@ -365,16 +426,16 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.customCardBorderColorHex = LCATOptStr(d, @"customCardBorderColorHex", nil);
 
     self.layoutMode = (LCATLayoutMode)LCATOptInt(d, @"layoutMode", self.layoutMode, 0, 5);
-    self.columnsPerRow = LCATOptInt(d, @"columnsPerRow", self.columnsPerRow, 2, 6);
-    self.iconSize = LCATOptFloat(d, @"iconSize", self.iconSize, 40.0, 96.0);
-    self.itemSpacing = LCATOptFloat(d, @"itemSpacing", self.itemSpacing, 4.0, 28.0);
-    self.iconCornerRadius = LCATOptFloat(d, @"iconCornerRadius", self.iconCornerRadius, 0.0, 48.0);
-    self.iconBorderEnabled = LCATOptBool(d, @"iconBorderEnabled", self.iconBorderEnabled);
-    self.iconGlowEnabled = LCATOptBool(d, @"iconGlowEnabled", self.iconGlowEnabled);
-    self.cardOpacity = LCATOptFloat(d, @"cardOpacity", self.cardOpacity, 0.12, 1.0);
-    self.showAppNames = LCATOptBool(d, @"showAppNames", self.showAppNames);
-    self.fontSize = LCATOptFloat(d, @"fontSize", self.fontSize, 10.0, 20.0);
-    self.showJITBadge = LCATOptBool(d, @"showJITBadge", self.showJITBadge);
+    if ([d[@"layoutConfigs"] isKindOfClass:NSDictionary.class]) {
+        NSDictionary *all = d[@"layoutConfigs"];
+        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+            [[self layoutConfigForMode:(LCATLayoutMode)m] applyDictionary:all[[NSString stringWithFormat:@"%ld", (long)m]]];
+        }
+    } else {
+        // Legacy shared config: migrate it into the currently selected mode;
+        // the other five modes start from their own defaults.
+        [[self layoutConfigForMode:self.layoutMode] applyDictionary:d];
+    }
     self.autoSwitchThemePerGame = LCATOptBool(d, @"autoSwitchThemePerGame", self.autoSwitchThemePerGame);
     self.autoLandscapeConsoleMode = LCATOptBool(d, @"autoLandscapeConsoleMode", self.autoLandscapeConsoleMode);
 
@@ -401,41 +462,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.backgroundCropMode = (LCATCropMode)LCATOptInt(d, @"backgroundCropMode", self.backgroundCropMode, 0, 2);
     self.parallaxEnabled = LCATOptBool(d, @"parallaxEnabled", self.parallaxEnabled);
 
-    self.particlesEnabled = LCATOptBool(d, @"particlesEnabled", self.particlesEnabled);
-    self.particleType = (LCATParticleType)LCATOptInt(d, @"particleType", self.particleType, 0, 9);
-    self.particleDensity = LCATOptInt(d, @"particleDensity", self.particleDensity, 4, 80);
-    self.particleSpeed = LCATOptFloat(d, @"particleSpeed", self.particleSpeed, 0.3, 2.0);
-
-    self.animationsEnabled = LCATOptBool(d, @"animationsEnabled", self.animationsEnabled);
-    self.animationSpeed = LCATOptFloat(d, @"animationSpeed", self.animationSpeed, 0.5, 2.0);
-    self.animCardScaleEnabled = LCATOptBool(d, @"animCardScaleEnabled", self.animCardScaleEnabled);
-    self.animIconBounceEnabled = LCATOptBool(d, @"animIconBounceEnabled", self.animIconBounceEnabled);
-    self.animBgCrossfadeEnabled = LCATOptBool(d, @"animBgCrossfadeEnabled", self.animBgCrossfadeEnabled);
-    self.animLaunchFlashEnabled = LCATOptBool(d, @"animLaunchFlashEnabled", self.animLaunchFlashEnabled);
-    self.animMenuGlassEnabled = LCATOptBool(d, @"animMenuGlassEnabled", self.animMenuGlassEnabled);
-    self.animButtonGlowEnabled = LCATOptBool(d, @"animButtonGlowEnabled", self.animButtonGlowEnabled);
-    self.hapticStrength = LCATOptFloat(d, @"hapticStrength", self.hapticStrength, 0.0, 1.0);
-
-    self.mascotEnabled = LCATOptBool(d, @"mascotEnabled", self.mascotEnabled);
-    self.mascotImagePath = LCATOptStr(d, @"mascotImagePath", nil);
-    self.mascotLive2DHTMLPath = LCATOptStr(d, @"mascotLive2DHTMLPath", nil);
-    self.mascotPosX = LCATOptFloat(d, @"mascotPosX", self.mascotPosX, 0.0, 1.0);
-    self.mascotPosY = LCATOptFloat(d, @"mascotPosY", self.mascotPosY, 0.0, 1.0);
-    self.mascotScale = LCATOptFloat(d, @"mascotScale", self.mascotScale, 0.35, 1.8);
-    self.mascotOpacity = LCATOptFloat(d, @"mascotOpacity", self.mascotOpacity, 0.1, 1.0);
-    self.mascotAboveApps = LCATOptBool(d, @"mascotAboveApps", self.mascotAboveApps);
-    self.mascotBreathingEnabled = LCATOptBool(d, @"mascotBreathingEnabled", self.mascotBreathingEnabled);
-    if ([d[@"mascotVoiceFiles"] isKindOfClass:NSArray.class]) self.mascotVoiceFiles = d[@"mascotVoiceFiles"];
-    if ([d[@"mascotDialogues"] isKindOfClass:NSArray.class] && [d[@"mascotDialogues"] count] > 0) self.mascotDialogues = d[@"mascotDialogues"];
-    if ([d[@"mascotTimeGreetings"] isKindOfClass:NSDictionary.class] && [d[@"mascotTimeGreetings"] count] > 0) self.mascotTimeGreetings = d[@"mascotTimeGreetings"];
-
-    self.bgmEnabled = LCATOptBool(d, @"bgmEnabled", self.bgmEnabled);
-    self.bgmVolume = LCATOptFloat(d, @"bgmVolume", self.bgmVolume, 0.0, 1.0);
-    self.bgmShuffle = LCATOptBool(d, @"bgmShuffle", self.bgmShuffle);
-    self.bgmSingleLoop = LCATOptBool(d, @"bgmSingleLoop", self.bgmSingleLoop);
-    self.bgmFadeEnabled = LCATOptBool(d, @"bgmFadeEnabled", self.bgmFadeEnabled);
-    if ([d[@"bgmTrackFiles"] isKindOfClass:NSArray.class]) self.bgmTrackFiles = d[@"bgmTrackFiles"];
-
     self.lowPowerMode = LCATOptBool(d, @"lowPowerMode", self.lowPowerMode);
     self.ultraMinimalMode = LCATOptBool(d, @"ultraMinimalMode", self.ultraMinimalMode);
     self.ranaDecorationsEnabled = LCATOptBool(d, @"ranaDecorationsEnabled", self.ranaDecorationsEnabled);
@@ -450,15 +476,23 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.autoGameAccentColor = LCATOptBool(d, @"autoGameAccentColor", self.autoGameAccentColor);
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
     self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
-    self.showMiniBGMController = LCATOptBool(d, @"showMiniBGMController", self.showMiniBGMController);
 
     // One-time migration from v1/v2 heavy-FX defaults to cool minimalist defaults
     if (cfgRev < 3) {
         if (self.layoutMode == LCATLayoutModeAnimeCard) {
+            // Legacy config was migrated into AnimeCard above; carry it to
+            // the mode the user actually lands on.
+            if (![d[@"layoutConfigs"] isKindOfClass:NSDictionary.class]) {
+                [[self layoutConfigForMode:LCATLayoutModeDesktopGrid]
+                    applyDictionary:[[self layoutConfigForMode:LCATLayoutModeAnimeCard] toDictionary]];
+            }
             self.layoutMode = LCATLayoutModeDesktopGrid;
         }
-        self.iconBorderEnabled = NO;
-        self.iconGlowEnabled = NO;
+        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+            LCATLayoutConfig *lc = [self layoutConfigForMode:(LCATLayoutMode)m];
+            lc.iconBorderEnabled = NO;
+            lc.iconGlowEnabled = NO;
+        }
         self.autoGameAccentColor = NO;
         self.autoSwitchThemePerGame = NO;
         self.liquidGlassEnabled = NO;
@@ -470,18 +504,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         self.backgroundBlur = 0.0;
         self.backgroundOpacity = MIN(self.backgroundOpacity, 0.88);
         self.parallaxEnabled = NO;
-        self.particlesEnabled = NO;
-        self.particleType = LCATParticleTypeNone;
-        self.animCardScaleEnabled = NO;
-        self.animIconBounceEnabled = NO;
-        self.animBgCrossfadeEnabled = NO;
-        self.animLaunchFlashEnabled = NO;
-        self.animMenuGlassEnabled = NO;
-        self.animButtonGlowEnabled = NO;
-        self.mascotEnabled = NO;
-        self.mascotBreathingEnabled = NO;
         self.ranaDecorationsEnabled = NO;
-        self.showMiniBGMController = NO;
         NSData *migrated = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
                                                            options:NSJSONWritingPrettyPrinted
                                                              error:nil];
@@ -509,6 +532,12 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showAppNames"] = @(self.showAppNames);
     d[@"fontSize"] = @(self.fontSize);
     d[@"showJITBadge"] = @(self.showJITBadge);
+    NSMutableDictionary *layoutConfigs = [NSMutableDictionary dictionary];
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+        layoutConfigs[[NSString stringWithFormat:@"%ld", (long)m]] =
+            [[self layoutConfigForMode:(LCATLayoutMode)m] toDictionary];
+    }
+    d[@"layoutConfigs"] = layoutConfigs;
     d[@"autoSwitchThemePerGame"] = @(self.autoSwitchThemePerGame);
     d[@"autoLandscapeConsoleMode"] = @(self.autoLandscapeConsoleMode);
 
@@ -535,41 +564,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"backgroundCropMode"] = @(self.backgroundCropMode);
     d[@"parallaxEnabled"] = @(self.parallaxEnabled);
 
-    d[@"particlesEnabled"] = @(self.particlesEnabled);
-    d[@"particleType"] = @(self.particleType);
-    d[@"particleDensity"] = @(self.particleDensity);
-    d[@"particleSpeed"] = @(self.particleSpeed);
-
-    d[@"animationsEnabled"] = @(self.animationsEnabled);
-    d[@"animationSpeed"] = @(self.animationSpeed);
-    d[@"animCardScaleEnabled"] = @(self.animCardScaleEnabled);
-    d[@"animIconBounceEnabled"] = @(self.animIconBounceEnabled);
-    d[@"animBgCrossfadeEnabled"] = @(self.animBgCrossfadeEnabled);
-    d[@"animLaunchFlashEnabled"] = @(self.animLaunchFlashEnabled);
-    d[@"animMenuGlassEnabled"] = @(self.animMenuGlassEnabled);
-    d[@"animButtonGlowEnabled"] = @(self.animButtonGlowEnabled);
-    d[@"hapticStrength"] = @(self.hapticStrength);
-
-    d[@"mascotEnabled"] = @(self.mascotEnabled);
-    if (self.mascotImagePath.length) d[@"mascotImagePath"] = self.mascotImagePath;
-    if (self.mascotLive2DHTMLPath.length) d[@"mascotLive2DHTMLPath"] = self.mascotLive2DHTMLPath;
-    d[@"mascotPosX"] = @(self.mascotPosX);
-    d[@"mascotPosY"] = @(self.mascotPosY);
-    d[@"mascotScale"] = @(self.mascotScale);
-    d[@"mascotOpacity"] = @(self.mascotOpacity);
-    d[@"mascotAboveApps"] = @(self.mascotAboveApps);
-    d[@"mascotBreathingEnabled"] = @(self.mascotBreathingEnabled);
-    d[@"mascotVoiceFiles"] = self.mascotVoiceFiles ?: @[];
-    d[@"mascotDialogues"] = self.mascotDialogues ?: @[];
-    d[@"mascotTimeGreetings"] = self.mascotTimeGreetings ?: @{};
-
-    d[@"bgmEnabled"] = @(self.bgmEnabled);
-    d[@"bgmVolume"] = @(self.bgmVolume);
-    d[@"bgmShuffle"] = @(self.bgmShuffle);
-    d[@"bgmSingleLoop"] = @(self.bgmSingleLoop);
-    d[@"bgmFadeEnabled"] = @(self.bgmFadeEnabled);
-    d[@"bgmTrackFiles"] = self.bgmTrackFiles ?: @[];
-
     d[@"lowPowerMode"] = @(self.lowPowerMode);
     d[@"ultraMinimalMode"] = @(self.ultraMinimalMode);
     d[@"ranaDecorationsEnabled"] = @(self.ranaDecorationsEnabled);
@@ -584,7 +578,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
     d[@"configRevision"] = @3;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
-    d[@"showMiniBGMController"] = @(self.showMiniBGMController);
     return d;
 }
 
@@ -612,9 +605,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
-    if (self.particlesEnabled) {
-        self.particleType = p.defaultParticle;
-    }
     [self saveAndNotify];
 }
 
@@ -646,22 +636,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         return [LCATSettingsStore colorFromHex:self.customCardBorderColorHex fallback:self.activePreset.cardBorderColor];
     }
     return self.activePreset.cardBorderColor;
-}
-
-- (BOOL)effectiveAnimationsEnabled {
-    if (self.ultraMinimalMode) return NO;
-    return self.animationsEnabled;
-}
-
-- (BOOL)effectiveParticlesEnabled {
-    if (self.ultraMinimalMode || self.lowPowerMode || NSProcessInfo.processInfo.isLowPowerModeEnabled) return NO;
-    return self.particlesEnabled && self.particleType != LCATParticleTypeNone;
-}
-
-- (CGFloat)effectiveDuration:(CGFloat)baseDuration {
-    if (![self effectiveAnimationsEnabled]) return 0.0;
-    CGFloat speed = (CGFloat)LCATClamp(self.animationSpeed, 0.5, 2.0);
-    return baseDuration / speed;
 }
 
 #pragma mark - Per-Game Config
@@ -757,22 +731,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         case LCATSortModeName: return @"名称排序";
     }
     return @"自定义排序";
-}
-
-+ (NSString *)nameForParticleType:(LCATParticleType)type {
-    switch (type) {
-        case LCATParticleTypeNone: return @"关闭粒子";
-        case LCATParticleTypeRanaMatcha: return @"乐奈·抹茶星光";
-        case LCATParticleTypeSakura: return @"樱花花瓣";
-        case LCATParticleTypeStarlight: return @"星海微光";
-        case LCATParticleTypeMoonMist: return @"月辉流萤";
-        case LCATParticleTypeSnowflake: return @"冰璃雪花";
-        case LCATParticleTypeSpiderLily: return @"绯夜彼岸花";
-        case LCATParticleTypeEmeraldFirefly: return @"翡翠萤火";
-        case LCATParticleTypeDawnMotes: return @"晨曦光尘";
-        case LCATParticleTypeButterfly: return @"幻蝶翩跹";
-    }
-    return @"关闭粒子";
 }
 
 @end

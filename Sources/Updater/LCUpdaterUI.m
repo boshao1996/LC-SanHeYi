@@ -4343,17 +4343,6 @@ BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host) {
     return YES;
 }
 
-BOOL LCUpdaterPresentPluginUpdateIfAvailable(void) {
-    LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
-    if (!info.isNewer) return NO;
-    NSString *skipped = [[NSUserDefaults standardUserDefaults] stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
-    if (skipped.length && [skipped isEqualToString:info.version]) return NO;
-    UIViewController *presenter = LCUpdaterHostTopViewController();
-    if (!presenter || presenter.presentedViewController) return NO;
-    LCUpdaterPresentPluginUpdate(presenter);
-    return YES;
-}
-
 static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat width) {
     LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
     if (!info.isNewer) {
@@ -5886,10 +5875,6 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 
 - (void)removeOverlay {
     // Nothing to tear down: the grid overlay manages its own lifecycle.
-}
-
-- (BOOL)presentPluginUpdateIfAvailable {
-    return LCUpdaterPresentPluginUpdateIfAvailable();
 }
 
 - (void)reloadOverlayPreference {

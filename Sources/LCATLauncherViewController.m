@@ -4,7 +4,6 @@
 #import "LCATThemeModel.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
-#import "LCATAudioAndMascot.h"
 #import "LCATAppCells.h"
 #import "LCATGameDetailEditor.h"
 #import "LCATGameDetailSheet.h"
@@ -74,7 +73,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UICollectionViewDragDelegate, UICollectionViewDropDelegate, UISearchBarDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
 @property (nonatomic, strong) UIView *launcherPanel;
 @property (nonatomic, strong) LCATBackgroundEngineView *backgroundEngine;
-@property (nonatomic, strong) LCATMascotView *mascotView;
 
 @property (nonatomic, strong) UILabel *appTitleLabel;
 @property (nonatomic, strong) NSArray<LCATGlassView *> *headerCapsuleGlasses;
@@ -95,10 +93,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) UIScrollView *categoryScrollView;
 @property (nonatomic, strong) UIStackView *categoryStack;
 
-// Status & Gamepad HUD Pill + Floating Mini BGM Pill
+// Status & Gamepad HUD Pill
 @property (nonatomic, strong) LCATGlassView *statusPillGlass;
 @property (nonatomic, strong) UILabel *statusPillLabel;
-@property (nonatomic, strong) LCATMiniBGMPillView *miniBGMPill;
 @property (nonatomic, strong) LCATGameControllerNavigator *gamepadNavigator;
 
 @property (nonatomic, strong) UICollectionView *collectionView;
@@ -168,13 +165,11 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.backgroundEngine = [LCATBackgroundEngineView new];
     [self.launcherPanel addSubview:self.backgroundEngine];
 
-    self.mascotView = [LCATMascotView new];
-    [self.launcherPanel addSubview:self.mascotView];
 
-    // 桌面页顶部标题：APP（黑色、横向居中，安全区顶部下 20，导航胶囊上方）
+    // 桌面页顶部标题：APP（白色、横向居中，安全区顶部下 20，导航胶囊上方）
     self.appTitleLabel = [UILabel new];
     self.appTitleLabel.text = @"APP";
-    self.appTitleLabel.textColor = UIColor.blackColor;
+    self.appTitleLabel.textColor = UIColor.whiteColor;
     self.appTitleLabel.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
     self.appTitleLabel.textAlignment = NSTextAlignmentCenter;
     self.appTitleLabel.backgroundColor = UIColor.clearColor;
@@ -283,22 +278,35 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.categoryScrollView.clipsToBounds = YES;
     self.categoryScrollView.showsHorizontalScrollIndicator = NO;
     self.categoryScrollView.alwaysBounceHorizontal = YES;
+    self.categoryScrollView.directionalLockEnabled = YES;
+    self.categoryScrollView.decelerationRate = UIScrollViewDecelerationRateNormal;
     self.categoryScrollView.backgroundColor = UIColor.clearColor;
     [self.launcherPanel addSubview:self.categoryScrollView];
 
     self.categoryStack = [UIStackView new];
     self.categoryStack.axis = UILayoutConstraintAxisHorizontal;
-    self.categoryStack.spacing = 8.0;
+    // FillSpacing：装得下时自动拉开间距填满整行，首尾与左右边缘
+    // 都是同样的 12pt；分类加多装不下时保持最小间距横向滑动，
+    // 滑到末尾「+ 分类」距右边仍是 12pt，不贴边。
+    self.categoryStack.distribution = UIStackViewDistributionFillSpacing;
+    self.categoryStack.spacing = 2.0;
     self.categoryStack.alignment = UIStackViewAlignmentCenter;
     self.categoryStack.translatesAutoresizingMaskIntoConstraints = NO;
     [self.categoryScrollView addSubview:self.categoryStack];
     [NSLayoutConstraint activateConstraints:@[
-        [self.categoryStack.topAnchor constraintEqualToAnchor:self.categoryScrollView.topAnchor],
-        [self.categoryStack.bottomAnchor constraintEqualToAnchor:self.categoryScrollView.bottomAnchor],
-        [self.categoryStack.leadingAnchor constraintEqualToAnchor:self.categoryScrollView.leadingAnchor constant:12],
-        [self.categoryStack.trailingAnchor constraintEqualToAnchor:self.categoryScrollView.trailingAnchor constant:-12],
-        [self.categoryStack.heightAnchor constraintEqualToAnchor:self.categoryScrollView.heightAnchor]
+        [self.categoryStack.topAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.topAnchor],
+        [self.categoryStack.bottomAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.bottomAnchor],
+        [self.categoryStack.leadingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.leadingAnchor constant:12],
+        [self.categoryStack.trailingAnchor constraintEqualToAnchor:self.categoryScrollView.contentLayoutGuide.trailingAnchor constant:-12],
+        [self.categoryStack.heightAnchor constraintEqualToAnchor:self.categoryScrollView.frameLayoutGuide.heightAnchor],
+        // 内容至少占满可视宽度（左右各留 12），更宽时按内容宽度滚动
+        [self.categoryStack.widthAnchor constraintGreaterThanOrEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor constant:-24]
     ]];
+    // 装得下时恰好填满可视宽度（间距自动均分）；装不下时此约束
+    // 被胶囊的抗压缩优先级顶开，内容变宽改为横向滑动。
+    NSLayoutConstraint *categoryFillWidth = [self.categoryStack.widthAnchor constraintEqualToAnchor:self.categoryScrollView.frameLayoutGuide.widthAnchor constant:-24];
+    categoryFillWidth.priority = UILayoutPriorityRequired - 1;
+    categoryFillWidth.active = YES;
 
     // Collection View
     UICollectionViewFlowLayout *layout = [UICollectionViewFlowLayout new];
@@ -383,10 +391,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.statusPillLabel.textAlignment = NSTextAlignmentCenter;
     self.statusPillLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [self.statusPillGlass.contentView addSubview:self.statusPillLabel];
-
-    // Floating Mini BGM Pill Controller
-    self.miniBGMPill = [LCATMiniBGMPillView new];
-    [self.launcherPanel addSubview:self.miniBGMPill];
 
     // Bluetooth / USB-C GameController Navigator
     self.gamepadNavigator = [LCATGameControllerNavigator new];
@@ -642,7 +646,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     self.launcherPanel.frame = b;
     self.backgroundEngine.frame = b;
-    self.mascotView.frame = b;
 
     if (!self.launcherPanel.hidden) [self updateHostNavTitleHidden:YES];
     // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距
@@ -681,14 +684,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         self.statusPillGlass.frame = CGRectMake((w - pw) * 0.5, MAX(contentTop, bottomCursorY - ph), pw, ph);
         self.statusPillLabel.frame = CGRectInset(self.statusPillGlass.bounds, 10, 2);
         bottomCursorY = CGRectGetMinY(self.statusPillGlass.frame) - 6.0;
-    }
-
-    // Floating Mini BGM Pill (bottom-left above status/dock strip)
-    if (!self.miniBGMPill.hidden) {
-        CGFloat bgmW = MIN(184.0, w * 0.48);
-        CGFloat bgmH = 34.0;
-        CGFloat bgmY = bottomCursorY - bgmH;
-        self.miniBGMPill.frame = CGRectMake(12.0, MAX(contentTop, bgmY), bgmW, bgmH);
     }
 
     BOOL isHorizontalCover = (effLayout == LCATLayoutModeHorizontalCover);
@@ -854,7 +849,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedTextColor];
     UIColor *border = [s resolvedCardBorderColor];
 
     BOOL hostManaged = LCATIsBuiltInHostManagedMode();
@@ -866,26 +860,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.returnPillGlass.hidden = !native;
     [self updateHostNavTitleHidden:!native];
 
-    // Mascot Z-order (behind apps vs above apps; never occluding interactive bars or HUD pills!)
-    if (s.mascotAboveApps) {
-        [self.launcherPanel bringSubviewToFront:self.mascotView];
-        [self.launcherPanel bringSubviewToFront:self.appTitleLabel];
-        [self.launcherPanel bringSubviewToFront:self.headerGlassBar];
-        [self.launcherPanel bringSubviewToFront:self.searchGlassWrap];
-        [self.launcherPanel bringSubviewToFront:self.categoryScrollView];
-        [self.launcherPanel bringSubviewToFront:self.consoleActionDock];
-        [self.launcherPanel bringSubviewToFront:self.statusPillGlass];
-        [self.launcherPanel bringSubviewToFront:self.miniBGMPill];
-    } else {
-        [self.launcherPanel insertSubview:self.mascotView aboveSubview:self.backgroundEngine];
-    }
-
     [self.backgroundEngine reloadFromSettings];
-    [self.mascotView reloadFromSettings];
-    if (!native) {
-        [self.mascotView showTimeOfDayGreetingIfAppropriate];
-        [[LCATBGMManager shared] reloadFromSettingsAndPlayIfForeground];
-    }
 
     // Header & Search & Dock & Return Pill Liquid Glass
     [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
@@ -994,7 +969,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.statusPillLabel.font = [[LCATFontManager shared] fontOfSize:11.0 weight:UIFontWeightMedium];
     self.statusPillLabel.textColor = textColor;
     [self refreshStatusPillText];
-    [self.miniBGMPill refreshAppearanceAndState];
     [self rebuildCategoryPills];
 
     if (!native && s.gameControllerEnabled) {
@@ -1302,15 +1276,13 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
-    LCATLayoutMode mode = [self effectiveLayoutMode];
-    if (mode == LCATLayoutModeDesktopGrid) return 14.0;
-    return [LCATSettingsStore shared].itemSpacing;
+    return [[LCATSettingsStore shared] layoutConfigForMode:[self effectiveLayoutMode]].itemSpacing;
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
-    if (mode == LCATLayoutModeDesktopGrid) return 16.0;
-    return [LCATSettingsStore shared].itemSpacing;
+    CGFloat sp = [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
+    return mode == LCATLayoutModeDesktopGrid ? sp + 2.0 : sp;
 }
 
 - (CGFloat)horizontalCoverWidthForBounds:(CGRect)b {
@@ -1321,18 +1293,19 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATLayoutMode mode = [self effectiveLayoutMode];
     CGFloat availW = MAX(100.0, collectionView.bounds.size.width - 24.0);
-    CGFloat sp = s.itemSpacing;
+    LCATLayoutConfig *cfg = [s layoutConfigForMode:mode];
+    CGFloat sp = cfg.itemSpacing;
     BOOL landscape = collectionView.bounds.size.width > collectionView.bounds.size.height;
 
     switch (mode) {
         case LCATLayoutModeDesktopGrid: {
             CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
-            NSInteger cols = landscape ? 3 : 2;
-            CGFloat w = floor((deskW - 14.0 * (cols - 1)) / cols);
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
+            CGFloat w = floor((deskW - sp * (cols - 1)) / cols);
             return CGSizeMake(w, 92.0);
         }
         case LCATLayoutModeAnimeCard: {
-            NSInteger cols = landscape ? 3 : (availW > 500 ? 3 : 2);
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             return CGSizeMake(MAX(140.0, w), 144.0);
         }
@@ -1342,14 +1315,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             return CGSizeMake(w, h);
         }
         case LCATLayoutModeLargePoster: {
-            NSInteger cols = landscape ? 3 : (s.columnsPerRow <= 2 ? 1 : 2);
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             return CGSizeMake(MAX(140.0, w), MIN(360.0, w * 1.38));
         }
         case LCATLayoutModeMinimalIcon: {
-            NSInteger cols = MAX(3, MIN(6, s.columnsPerRow + (landscape ? 2 : 0)));
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 2 : 0)));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
-            return CGSizeMake(MAX(50.0, w), MAX(52.0, MIN(w, s.iconSize + 10.0)));
+            return CGSizeMake(MAX(50.0, w), MAX(52.0, MIN(w, cfg.iconSize + 10.0)));
         }
         case LCATLayoutModeNativeList:
         default:
@@ -1389,7 +1362,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     if (ip && ip.item != self.focusedIndex && ip.item < (NSInteger)self.filtered.count) {
         self.focusedIndex = ip.item;
-        LCATHapticSelection();
         [self updateConsoleDockForFocusedIndex];
         [self.collectionView reloadData];
     }
@@ -1456,26 +1428,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     if ([LCATSettingsStore shared].openDetailOnTap) {
         [self openGameDetailSheetForEntry:entry];
     } else {
-        [self launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
+        [self launchEntry:entry containerUUID:nil forceJIT:nil];
     }
 }
 
-- (void)launchEntryWithOptionalFlash:(LCATAppEntry *)entry
+- (void)launchEntry:(LCATAppEntry *)entry
                        containerUUID:(nullable NSString *)containerUUID
                             forceJIT:(nullable NSNumber *)forceJIT {
     [self.view endEditing:YES];
-    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.72);
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
-
-    // Non-blocking ultra-brief launch glow flash (NEVER delays openURL!)
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    if ([s effectiveAnimationsEnabled] && s.animLaunchFlashEnabled) {
-        UIView *flash = [[UIView alloc] initWithFrame:self.view.bounds];
-        flash.backgroundColor = [[s resolvedPrimaryColor] colorWithAlphaComponent:0.18];
-        flash.userInteractionEnabled = NO;
-        [self.view addSubview:flash];
-        [UIView animateWithDuration:0.12 animations:^{ flash.alpha = 0.0; } completion:^(BOOL f) { [flash removeFromSuperview]; }];
-    }
 
     // Immediate launch (LCATHostBridge posts LCATPrepareForGameLaunchNotification before openURL!)
     __weak typeof(self) weakSelf = self;
@@ -1490,7 +1451,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 #pragma mark - Header & Console Actions
 
 - (void)switchToNativeMode {
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
     [self.view endEditing:YES];
     if (LCATIsBuiltInHostManagedMode()) {
         [self suspendForBackgroundOrMultitask:NO];
@@ -1507,7 +1467,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)returnFromNativeMode {
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.layoutMode = LCATLayoutModeAnimeCard;
     [s saveAndNotify];
@@ -1527,7 +1486,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                             image:[UIImage systemImageNamed:icons[(NSUInteger)i]]
                                        identifier:nil
                                           handler:^(UIAction *a) {
-            LCATHapticSelection();
             LCATSettingsStore *st = [LCATSettingsStore shared];
             st.layoutMode = (LCATLayoutMode)i;
             [st saveAndNotify];
@@ -1552,7 +1510,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                             image:[UIImage systemImageNamed:icons[(NSUInteger)i]]
                                        identifier:nil
                                           handler:^(UIAction *a) {
-            LCATHapticSelection();
             LCATSettingsStore *st = [LCATSettingsStore shared];
             st.sortMode = (LCATSortMode)i;
             [st saveAndNotify];
@@ -1630,8 +1587,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)openJITManager {
     if (self.presentedViewController) return;
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.65);
-    LCATAnimateButtonGlow(self.jitButton, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0]);
     [self refreshApps];
 
     LCATJITManagerViewController *jitVC = [[LCATJITManagerViewController alloc] initWithEntries:self.entries];
@@ -1640,7 +1595,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [weakSelf refreshApps];
     };
     jitVC.onLaunchApp = ^(LCATAppEntry *entry, NSNumber * _Nullable forceJIT) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:forceJIT];
+        [weakSelf launchEntry:entry containerUUID:nil forceJIT:forceJIT];
     };
 
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:jitVC];
@@ -1657,8 +1612,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)openSideStore {
-    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.65);
-    LCATAnimateButtonGlow(self.sideStoreButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
     [LCATHostBridge launchBuiltInSideStoreWithCompletion:^(BOOL accepted, NSString * _Nullable errorMessage) {
         if (!accepted && errorMessage.length) {
             [self resumeForForeground];
@@ -1669,26 +1622,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)openThemeSettings {
     if (self.presentedViewController) return;
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.6);
-    LCATAnimateButtonGlow(self.settingsButton, [LCATSettingsStore.shared resolvedPrimaryColor]);
 
     LCATSettingsViewController *settingsVC = [LCATSettingsViewController new];
-    __weak typeof(self) weakSelf = self;
-    settingsVC.capturePreviewBlock = ^UIImage *{
-        UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:weakSelf.launcherPanel.bounds.size];
-        return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-            [weakSelf.launcherPanel drawViewHierarchyInRect:weakSelf.launcherPanel.bounds afterScreenUpdates:NO];
-        }];
-    };
-    settingsVC.toggleMascotDragBlock = ^(BOOL enabled) {
-        weakSelf.mascotView.dragEditModeEnabled = enabled;
-        if (enabled && weakSelf.presentedViewController) {
-            // Shrink sheet to medium detent so user can drag mascot directly on the launcher!
-            UISheetPresentationController *sheet = weakSelf.presentedViewController.sheetPresentationController;
-            if (sheet) [sheet animateChanges:^{ sheet.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierMedium; }];
-        }
-    };
-
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:settingsVC];
     nav.modalPresentationStyle = UIModalPresentationPageSheet;
     if (nav.sheetPresentationController) {
@@ -1706,7 +1641,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)launchFocusedConsoleApp {
     if (self.filtered.count == 0) return;
     NSUInteger idx = (NSUInteger)MAX(0, MIN(self.focusedIndex, (NSInteger)self.filtered.count - 1));
-    [self launchEntryWithOptionalFlash:self.filtered[idx] containerUUID:nil forceJIT:nil];
+    [self launchEntry:self.filtered[idx] containerUUID:nil forceJIT:nil];
 }
 
 - (void)editFocusedConsoleApp {
@@ -1747,7 +1682,11 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         NSDictionary *it = items[i];
         BOOL active = [it[@"key"] isEqualToString:selected];
         UIButton *pill = [UIButton buttonWithType:UIButtonTypeSystem];
-        [pill setTitle:[NSString stringWithFormat:@"  %@  ", it[@"title"]] forState:UIControlStateNormal];
+        [pill setTitle:it[@"title"] forState:UIControlStateNormal];
+        pill.contentEdgeInsets = UIEdgeInsetsMake(0, 7, 0, 7);
+        // 分类多了宁可横向滑动也不压缩胶囊，避免末尾被挤贴边
+        [pill setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        [pill setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         pill.titleLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:active ? UIFontWeightSemibold : UIFontWeightRegular];
         pill.layer.cornerRadius = 13.0;
         pill.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1755,11 +1694,11 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
             pill.backgroundColor = [primary colorWithAlphaComponent:preset.isDark ? 0.24 : 0.16];
-            [pill setTitleColor:primary forState:UIControlStateNormal];
+            [pill setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {
             pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[textColor colorWithAlphaComponent:0.75] forState:UIControlStateNormal];
+            [pill setTitleColor:[UIColor.whiteColor colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -1767,11 +1706,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
 
     UIButton *manage = [UIButton buttonWithType:UIButtonTypeSystem];
-    [manage setTitle:@" + 分类 " forState:UIControlStateNormal];
+    [manage setTitle:@"+ 分类" forState:UIControlStateNormal];
+    manage.contentEdgeInsets = UIEdgeInsetsMake(0, 7, 0, 7);
+    [manage setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [manage setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
     manage.backgroundColor = UIColor.clearColor;
-    [manage setTitleColor:[s resolvedSecondaryTextColor] forState:UIControlStateNormal];
+    [manage setTitleColor:[UIColor.whiteColor colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
     manage.menu = [self buildCategoryManageMenu];
@@ -1781,7 +1723,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)categoryPillTapped:(UIButton *)btn {
     NSArray<NSDictionary *> *items = [self categoryDescriptorList];
     if (btn.tag < 0 || btn.tag >= (NSInteger)items.count) return;
-    LCATHapticSelection();
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.selectedCategoryKey = items[(NSUInteger)btn.tag][@"key"];
     [s saveAndNotify];
@@ -1818,7 +1759,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (next > LCATLayoutModeMinimalIcon) next = LCATLayoutModeDesktopGrid;
         s.layoutMode = (LCATLayoutMode)next;
         [s saveAndNotify];
-        LCATHapticSelection();
         return;
     }
 
@@ -1833,28 +1773,26 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         s.selectedCategoryKey = items[(NSUInteger)next][@"key"];
         [s saveAndNotify];
         [self filterApps];
-        LCATHapticSelection();
         return;
     }
 
     if (self.filtered.count == 0) return;
     NSInteger count = (NSInteger)self.filtered.count;
-    NSInteger cols = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover) ? 1 : MAX(1, s.columnsPerRow);
-    if ([self effectiveLayoutMode] == LCATLayoutModeAnimeCard || [self effectiveLayoutMode] == LCATLayoutModeLargePoster) cols = 2;
+    NSInteger cols = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover)
+        ? 1 : MAX(1, [s layoutConfigForMode:[self effectiveLayoutMode]].columnsPerRow);
 
     if (action == LCATGamepadActionLeft) self.focusedIndex = MAX(0, self.focusedIndex - 1);
     else if (action == LCATGamepadActionRight) self.focusedIndex = MIN(count - 1, self.focusedIndex + 1);
     else if (action == LCATGamepadActionUp) self.focusedIndex = MAX(0, self.focusedIndex - cols);
     else if (action == LCATGamepadActionDown) self.focusedIndex = MIN(count - 1, self.focusedIndex + cols);
     else if (action == LCATGamepadActionConfirmA) {
-        [self launchEntryWithOptionalFlash:self.filtered[(NSUInteger)self.focusedIndex] containerUUID:nil forceJIT:nil];
+        [self launchEntry:self.filtered[(NSUInteger)self.focusedIndex] containerUUID:nil forceJIT:nil];
         return;
     } else if (action == LCATGamepadActionDetailX) {
         [self openGameDetailSheetForEntry:self.filtered[(NSUInteger)self.focusedIndex]];
         return;
     }
 
-    LCATHapticSelection();
     NSIndexPath *ip = [NSIndexPath indexPathForItem:self.focusedIndex inSection:0];
     UICollectionViewScrollPosition pos = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover)
         ? UICollectionViewScrollPositionCenteredHorizontally
@@ -1871,7 +1809,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATGameDetailSheetViewController *detail = [[LCATGameDetailSheetViewController alloc] initWithAppEntry:entry
                                                                                                  cachedIcon:icon
                                                                                                 onLaunchApp:^(NSString * _Nullable cUUID, NSNumber * _Nullable jit) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:cUUID forceJIT:jit];
+        [weakSelf launchEntry:entry containerUUID:cUUID forceJIT:jit];
     } onEditAppear:^{
         [weakSelf openGameDetailEditorForEntry:entry];
     } onQuickRename:^{
@@ -1904,7 +1842,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)enterJiggleEditMode {
     if (self.jiggleEditMode) return;
-    LCATHapticImpact(UIImpactFeedbackStyleMedium, 0.72);
     self.jiggleEditMode = YES;
     [self updateHeaderEditingButtonsVisibility];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
@@ -1925,7 +1862,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)exitJiggleEditMode {
     if (!self.jiggleEditMode) return;
-    LCATHapticSelection();
     self.jiggleEditMode = NO;
     [self updateHeaderEditingButtonsVisibility];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
@@ -2024,7 +1960,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                               image:[UIImage systemImageNamed:@"play.fill"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
+        [weakSelf launchEntry:entry containerUUID:nil forceJIT:nil];
     }];
     NSString *jitToggleTitle = entry.is32Bit
         ? @"默认 JIT：已开启（32位必需）"
@@ -2036,7 +1972,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         NSError *err = nil;
         BOOL nextJIT = !entry.isJITNeeded;
         if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:&err]) {
-            LCATHapticSelection();
             [weakSelf refreshApps];
             [LCATToastBannerView showInView:weakSelf.view
                                  symbolName:nextJIT ? @"bolt.fill" : @"bolt.slash"
@@ -2054,7 +1989,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                            image:[UIImage systemImageNamed:@"bolt.fill"]
                                       identifier:nil
                                          handler:^(UIAction *a) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:@YES];
+        [weakSelf launchEntry:entry containerUUID:nil forceJIT:@YES];
     }];
     UIAction *detailAct = [UIAction actionWithTitle:@"游戏详情与设置"
                                               image:[UIImage systemImageNamed:@"info.circle"]
@@ -2246,7 +2181,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
             if (folder.length == 0) continue;
             UIAction *ca = [UIAction actionWithTitle:cname image:[UIImage systemImageNamed:@"shippingbox"] identifier:nil handler:^(UIAction *a) {
-                [weakSelf launchEntryWithOptionalFlash:entry containerUUID:folder forceJIT:nil];
+                [weakSelf launchEntry:entry containerUUID:folder forceJIT:nil];
             }];
             ca.state = [folder isEqualToString:entry.dataUUID] ? UIMenuElementStateOn : UIMenuElementStateOff;
             [cActs addObject:ca];
@@ -2340,7 +2275,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     NSItemProvider *provider = [[NSItemProvider alloc] initWithObject:entry.storageKey];
     UIDragItem *item = [[UIDragItem alloc] initWithItemProvider:provider];
     item.localObject = entry;
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.65);
     return @[item];
 }
 
@@ -2391,7 +2325,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [self persistCurrentAppOrder];
     }];
     [coordinator dropItem:dropItem.dragItem toItemAtIndexPath:finalDst];
-    LCATHapticSelection();
 }
 
 - (void)persistCurrentAppOrder {
@@ -2438,7 +2371,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (folder.length == 0) continue;
         NSString *label = [folder isEqualToString:entry.dataUUID] ? [name stringByAppendingString:@"（默认）"] : name;
         [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [weakSelf launchEntryWithOptionalFlash:entry containerUUID:folder forceJIT:nil];
+            [weakSelf launchEntry:entry containerUUID:folder forceJIT:nil];
         }]];
     }
     [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
@@ -2610,7 +2543,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)openGameDetailEditorForEntry:(LCATAppEntry *)entry {
     __weak typeof(self) weakSelf = self;
     LCATGameDetailEditorViewController *ed = [[LCATGameDetailEditorViewController alloc] initWithAppEntry:entry onLaunchAction:^(NSString * _Nullable containerUUID, NSNumber * _Nullable forceJIT) {
-        [weakSelf launchEntryWithOptionalFlash:entry containerUUID:containerUUID forceJIT:forceJIT];
+        [weakSelf launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT];
     }];
     ed.onStateChanged = ^{
         [weakSelf refreshApps];
@@ -2675,25 +2608,17 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self exitJiggleEditMode];
     [self.gamepadNavigator stopListeningAndUnbindAll];
     [self.backgroundEngine suspendForBackgroundOrGameLaunch:purgeTextures];
-    [self.mascotView suspendForBackgroundOrGameLaunch:purgeTextures];
     if (purgeTextures) {
-        [[LCATBGMManager shared] stopImmediatelyForGameLaunch];
         [self.customAssetCache removeAllObjects];
         [LCATHostBridge purgeIconCache];
         LCATPurgeDominantColorCache();
-    } else {
-        [[LCATBGMManager shared] suspendForBackground];
     }
-    [self.miniBGMPill refreshAppearanceAndState];
 }
 
 - (void)resumeForForeground {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     if (!LCATIsBuiltInHostManagedMode() && s.layoutMode == LCATLayoutModeNativeList) return;
     [self.backgroundEngine resumeForForeground];
-    [self.mascotView resumeForForeground];
-    [[LCATBGMManager shared] resumeForForeground];
-    [self.miniBGMPill refreshAppearanceAndState];
     [self refreshStatusPillText];
     if (s.gameControllerEnabled) [self.gamepadNavigator startListening];
 }

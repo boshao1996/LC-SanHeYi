@@ -1,5 +1,5 @@
 // LCAnimeTheme entry point: strict host-only guard, zero method swizzling,
-// Frame-0 pre-commit synchronous mounting + dlopen-time wallpaper/mascot prewarm,
+// Frame-0 pre-commit synchronous mounting + dlopen-time wallpaper prewarm,
 // full compatibility with LiveContainer, Live2/3, SideStore, LCFloatingMenu, LCQuickLaunch, and iOS 15-27.
 #import <UIKit/UIKit.h>
 #import <CoreFoundation/CoreFoundation.h>
@@ -9,9 +9,7 @@
 #import "LCATThemeModel.h"
 #import "LCATBackgroundEngine.h"
 #import "LCATLauncherViewController.h"
-#import "LCATAudioAndMascot.h"
 #import "LCATPageBeautifier.h"
-#import "LCATThemePackManager.h"
 
 static BOOL LCATIsBuiltInHostManaged(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
@@ -21,25 +19,6 @@ static BOOL LCATIsBuiltInThemeEnabled(void) {
     NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
     if ([ud objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] == nil) return YES;
     return [ud boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
-}
-
-static void LCATAutoInstallBundledDefaultThemeIfNeeded(void) {
-    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-    if ([ud boolForKey:@"LCATBundledDefaultThemeInstalled"]) return;
-    NSString *packPath = [[NSBundle mainBundle] pathForResource:@"KanameRana_Default" ofType:@"lctheme"];
-    if (packPath.length == 0) return;
-    LCATSettingsStore *store = [LCATSettingsStore shared];
-    if (store.portraitBackgroundPath.length > 0 || store.landscapeBackgroundPath.length > 0) {
-        [ud setBool:YES forKey:@"LCATBundledDefaultThemeInstalled"];
-        return;
-    }
-    NSURL *packURL = [NSURL fileURLWithPath:packPath];
-    NSError *err = nil;
-    LCATThemePackInspection *inspection = [LCATThemePackManager inspectThemePackAtURL:packURL error:&err];
-    if (inspection && [LCATThemePackManager applyInspectedThemePack:inspection error:&err]) {
-        [ud setBool:YES forKey:@"LCATBundledDefaultThemeInstalled"];
-        LCATLog(@"Auto-installed bundled default theme pack: %@", inspection.packName);
-    }
 }
 
 static LCATLauncherViewController *LCATFindExistingLauncher(UIViewController *vc) {
@@ -200,10 +179,10 @@ static void LCATDiscoveryTick(BOOL forceSync) {
         }
     }
 
-    // Automatically suspend heavy particles / video / BGM whenever a LiveProcess multitask guest is open!
+    // Automatically suspend video whenever a LiveProcess multitask guest is open!
     if (multitaskGuestOnScreen && !LCATMultitaskSuspended) {
         LCATMultitaskSuspended = YES;
-        LCATLog(@"Multitask guest detected; suspending theme effects & BGM for full game performance");
+        LCATLog(@"Multitask guest detected; suspending theme effects for full game performance");
         for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
             [vc suspendForBackgroundOrMultitask:YES];
         }
@@ -265,7 +244,7 @@ static void LCATScheduleSettleBurst(void) {
 }
 
 static void LCATPrewarmColdLaunchMedia(void) {
-    // Runs concurrently right at dlopen time (BEFORE UIApplicationMain starts!) so wallpaper & mascot
+    // Runs concurrently right at dlopen time (BEFORE UIApplicationMain starts!) so wallpaper
     // finish decoding while LiveContainerSwiftUIApp.init() scans installed apps — ready synchronously on Frame 0!
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         @autoreleasepool {
@@ -279,10 +258,6 @@ static void LCATPrewarmColdLaunchMedia(void) {
             if (bgRel.length > 0 && LCATIsSafeRelativePath(bgRel)) {
                 NSString *bgFull = [LCATSubdirectory(@"Backgrounds") stringByAppendingPathComponent:bgRel];
                 LCATPrewarmImageAtPath(bgFull, 1920.0);
-            }
-            if (s.mascotEnabled && s.mascotImagePath.length > 0 && LCATIsSafeRelativePath(s.mascotImagePath)) {
-                NSString *mFull = [LCATSubdirectory(@"Mascot") stringByAppendingPathComponent:s.mascotImagePath];
-                LCATPrewarmImageAtPath(mFull, 900.0);
             }
         }
     });
@@ -299,8 +274,6 @@ static void LCAnimeThemeInitialize(void) {
         // so JIT / TweakFolder / Script toggles update LiveContainer's live in-memory LCAppInfo immediately!
         [LCATHostBridge installLiveAppInfoTrackerIfAvailable];
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
-        // Auto-install bundled default theme pack on first boot (if present in built-in edition)
-        LCATAutoInstallBundledDefaultThemeIfNeeded();
         // Auto-heal stale NativeList layout persisted from older builds in host-managed mode
         if (LCATIsBuiltInHostManaged()) {
             LCATSettingsStore *st = [LCATSettingsStore shared];
@@ -309,7 +282,7 @@ static void LCAnimeThemeInitialize(void) {
                 [st saveAndNotify];
             }
         }
-        // Start decoding wallpaper & mascot immediately while LiveContainer is booting!
+        // Start decoding wallpaper immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();
 
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -360,7 +333,7 @@ static void LCAnimeThemeInitialize(void) {
                 }
             }];
             [nc addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                // Stop timers & all animations, particles, video, gyro & BGM cleanly on background.
+                // Stop timers, video & gyro cleanly on background.
                 [LCATSteadyTimer invalidate];
                 LCATSteadyTimer = nil;
                 for (LCATLauncherViewController *vc in LCATActiveLaunchers) {

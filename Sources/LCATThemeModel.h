@@ -19,19 +19,6 @@ typedef NS_ENUM(NSInteger, LCATSortMode) {
     LCATSortModeName = 3                // 按名称排序
 };
 
-typedef NS_ENUM(NSInteger, LCATParticleType) {
-    LCATParticleTypeNone = 0,
-    LCATParticleTypeRanaMatcha = 1,     // 要乐奈·抹茶猫爪与异色星光
-    LCATParticleTypeSakura = 2,         // 樱花花瓣
-    LCATParticleTypeStarlight = 3,      // 星光闪烁
-    LCATParticleTypeMoonMist = 4,       // 月辉流光
-    LCATParticleTypeSnowflake = 5,      // 冰璃雪花
-    LCATParticleTypeSpiderLily = 6,     // 绯夜彼岸花瓣
-    LCATParticleTypeEmeraldFirefly = 7, // 翡翠光点
-    LCATParticleTypeDawnMotes = 8,      // 晨曦暖光
-    LCATParticleTypeButterfly = 9       // 幻蝶翩跹
-};
-
 typedef NS_ENUM(NSInteger, LCATNavBarStyle) {
     LCATNavBarStyleGlass = 0,
     LCATNavBarStyleFloatingPill = 1,
@@ -88,10 +75,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) LCATNavBarStyle defaultNavStyle;
 @property (nonatomic) LCATButtonStyle defaultButtonStyle;
 @property (nonatomic) LCATPopupStyle defaultPopupStyle;
-@property (nonatomic) LCATParticleType defaultParticle;
 @property (nonatomic) LCATDecorMotif decorMotif;
-@property (nonatomic) CGFloat defaultSpringDamping;
-@property (nonatomic) CGFloat defaultAnimDuration;
 @property (nonatomic) CGFloat defaultGlowRadius;
 
 + (NSArray<LCATThemePreset *> *)allPresets;
@@ -127,6 +111,24 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (nullable NSString *)fullPathForRelativeFile:(nullable NSString *)rel;
 @end
 
+// Per-layout-mode configuration: each of the 6 layout modes keeps its own
+// columns / icon size / spacing / corner radius / card opacity / font size etc.
+@interface LCATLayoutConfig : NSObject
+@property (nonatomic) NSInteger columnsPerRow;        // 1..6
+@property (nonatomic) CGFloat iconSize;               // 40..96
+@property (nonatomic) CGFloat itemSpacing;            // 4..28
+@property (nonatomic) CGFloat iconCornerRadius;       // 0..48 (0 = adaptive squircle)
+@property (nonatomic) BOOL iconBorderEnabled;
+@property (nonatomic) BOOL iconGlowEnabled;
+@property (nonatomic) CGFloat cardOpacity;            // 0.12..1.0
+@property (nonatomic) BOOL showAppNames;
+@property (nonatomic) CGFloat fontSize;               // 10..20
+@property (nonatomic) BOOL showJITBadge;
++ (instancetype)defaultConfigForMode:(LCATLayoutMode)mode;
+- (NSDictionary *)toDictionary;
+- (void)applyDictionary:(NSDictionary *)dict;
+@end
+
 @interface LCATSettingsStore : NSObject
 
 + (instancetype)shared;
@@ -137,8 +139,11 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy, nullable) NSString *customTextColorHex;
 @property (nonatomic, copy, nullable) NSString *customCardBorderColorHex;
 
-// Layout & Cards
+// Layout & Cards. The properties below delegate to the config of the
+// currently selected layoutMode; use layoutConfigForMode: for a specific mode.
 @property (nonatomic) LCATLayoutMode layoutMode;
+- (LCATLayoutConfig *)layoutConfigForMode:(LCATLayoutMode)mode;
+- (LCATLayoutConfig *)currentLayoutConfig;
 @property (nonatomic) NSInteger columnsPerRow;        // 2..6 (default 4 for grid, 2 for cards/posters)
 @property (nonatomic) CGFloat iconSize;               // 42..96
 @property (nonatomic) CGFloat itemSpacing;            // 4..28
@@ -178,48 +183,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) LCATCropMode backgroundCropMode;
 @property (nonatomic) BOOL parallaxEnabled;
 
-// Particles
-@property (nonatomic) BOOL particlesEnabled;
-@property (nonatomic) LCATParticleType particleType;
-@property (nonatomic) NSInteger particleDensity;      // 4..80
-@property (nonatomic) CGFloat particleSpeed;          // 0.3..2.0
-
-// Animations & Haptics
-@property (nonatomic) BOOL animationsEnabled;
-@property (nonatomic) CGFloat animationSpeed;         // 0.5..2.0
-@property (nonatomic) BOOL animCardScaleEnabled;
-@property (nonatomic) BOOL animIconBounceEnabled;
-@property (nonatomic) BOOL animBgCrossfadeEnabled;
-@property (nonatomic) BOOL animLaunchFlashEnabled;
-@property (nonatomic) BOOL animMenuGlassEnabled;
-@property (nonatomic) BOOL animButtonGlowEnabled;
-@property (nonatomic) CGFloat hapticStrength;         // 0.0..1.0
-
-// Mascot (看板娘)
-@property (nonatomic) BOOL mascotEnabled;
-@property (nonatomic, copy, nullable) NSString *mascotImagePath;     // relative inside Mascot/
-@property (nonatomic, copy, nullable) NSString *mascotLive2DHTMLPath;// optional local Live2D package
-@property (nonatomic) CGFloat mascotPosX;             // 0.0..1.0
-@property (nonatomic) CGFloat mascotPosY;             // 0.0..1.0
-@property (nonatomic) CGFloat mascotScale;            // 0.35..1.8
-@property (nonatomic) CGFloat mascotOpacity;          // 0.1..1.0
-@property (nonatomic) BOOL mascotAboveApps;
-@property (nonatomic) BOOL mascotBreathingEnabled;
-@property (nonatomic, copy) NSArray<NSString *> *mascotVoiceFiles;   // relative inside Mascot/Voices/
-@property (nonatomic, copy) NSArray<NSString *> *mascotDialogues;
-@property (nonatomic, copy) NSDictionary<NSString *, NSString *> *mascotTimeGreetings;
-
-// BGM
-@property (nonatomic) BOOL bgmEnabled;
-@property (nonatomic) CGFloat bgmVolume;              // 0.0..1.0
-@property (nonatomic) BOOL bgmShuffle;
-@property (nonatomic) BOOL bgmSingleLoop;
-@property (nonatomic) BOOL bgmFadeEnabled;
-@property (nonatomic, copy) NSArray<NSString *> *bgmTrackFiles;      // relative inside BGM/
-
 // Performance & Compatibility
 @property (nonatomic) BOOL lowPowerMode;
-@property (nonatomic) BOOL ultraMinimalMode;          // zero animations / particles / dynamic media
+@property (nonatomic) BOOL ultraMinimalMode;          // zero dynamic media
 @property (nonatomic) BOOL ranaDecorationsEnabled;    // 要乐奈装饰元素开关
 @property (nonatomic, copy) NSArray<NSString *> *appSortOrder;
 
@@ -232,7 +198,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL autoGameAccentColor;
 @property (nonatomic) BOOL openDetailOnTap;
 @property (nonatomic) BOOL gameControllerEnabled;
-@property (nonatomic) BOOL showMiniBGMController;
 
 // Computed resolved styling
 - (LCATThemePreset *)activePreset;
@@ -242,9 +207,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (UIColor *)resolvedTextColor;
 - (UIColor *)resolvedSecondaryTextColor;
 - (UIColor *)resolvedCardBorderColor;
-- (BOOL)effectiveAnimationsEnabled;
-- (BOOL)effectiveParticlesEnabled;
-- (CGFloat)effectiveDuration:(CGFloat)baseDuration;
 
 // Apply preset (keeps media unless overridden)
 - (void)applyPresetWithId:(NSString *)presetId;
@@ -264,7 +226,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
 + (NSString *)nameForSortMode:(LCATSortMode)mode;
-+ (NSString *)nameForParticleType:(LCATParticleType)type;
 
 @end
 

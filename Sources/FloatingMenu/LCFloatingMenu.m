@@ -1085,40 +1085,22 @@ static CGFloat FMReadableRowAlpha(void) {
     return FMClearGlassEnabled()?(FMMenuDark()?.55:.52):.84;
 }
 // AssistiveTouch-style liquid-glass ball drawn over the native glass material:
-// concentric inner disc with a white ring (⭕) core and a top highlight,
-// like the system ball.
+// one solid white circle in the centre and a top highlight, like the
+// system ball. No concentric inner disc: glass outer ball + solid core only.
 static CGFloat FMOrbDiameter(void) { return 54*Clamp(FMOrbScale(),.8,1.25); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
     if(d<=0) return;
     BOOL dark=FMMenuDark();
-    CAGradientLayer *inner=[CAGradientLayer layer];
-    inner.name=@"fm.orb.inner";
-    inner.frame=CGRectInset(glass.bounds,d*.15,d*.15);
-    inner.cornerRadius=inner.bounds.size.width*.5;
-    inner.cornerCurve=kCACornerCurveCircular;
-    inner.masksToBounds=YES;
-    inner.colors=dark?@[(id)[UIColor.whiteColor colorWithAlphaComponent:.30].CGColor,
-                        (id)[UIColor.whiteColor colorWithAlphaComponent:.10].CGColor,
-                        (id)[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor]
-                     :@[(id)[UIColor.whiteColor colorWithAlphaComponent:.55].CGColor,
-                        (id)[UIColor.whiteColor colorWithAlphaComponent:.22].CGColor,
-                        (id)[UIColor.blackColor colorWithAlphaComponent:.10].CGColor];
-    inner.locations=@[@0,@.55,@1];
-    inner.startPoint=CGPointMake(.2,0);inner.endPoint=CGPointMake(.8,1);
-    inner.borderWidth=.6;
-    inner.borderColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.35:.14].CGColor;
-    [glass.layer addSublayer:inner];
-    // White ring core (⭕), like the iPhone AssistiveTouch ball: hollow
-    // centre, thick white stroke, no grey filled disc.
+    // Solid white circle core, like the iPhone AssistiveTouch ball.
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.core";
     core.frame=glass.bounds;
-    CGFloat ringInset=d*.30;
-    core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,ringInset,ringInset)].CGPath;
-    core.fillColor=[UIColor.whiteColor colorWithAlphaComponent:.06].CGColor;
-    core.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
-    core.lineWidth=MAX(2.5,d*.075);
+    CGFloat coreInset=d*.30;
+    core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,coreInset,coreInset)].CGPath;
+    core.fillColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
+    core.strokeColor=UIColor.clearColor.CGColor;
+    core.lineWidth=0;
     core.shadowColor=UIColor.blackColor.CGColor;
     core.shadowOffset=CGSizeMake(0,.5);
     core.shadowOpacity=dark?.25:.18;
@@ -3670,7 +3652,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 // The strip of favorites and the row below it, from that same start.
 - (CGFloat)menuHeaderDepth { return 58; }
 - (void)buildPanel {
-    if(FMHostUI()) [LCOrbitMultitask recordExistingWindows];
+    [LCOrbitMultitask recordExistingWindows];
     CGRect bounds=self.window.bounds;
     CGFloat safeTop=MAX(38,self.window.safeAreaInsets.top+6);
     CGFloat safeBottom=MAX(26,self.window.safeAreaInsets.bottom+10);
@@ -3985,7 +3967,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     return missing;
 }
 - (void)appPage:(UIStackView *)stack {
-    if(FMHostUI()) [LCOrbitMultitask recordExistingWindows];
+    [LCOrbitMultitask recordExistingWindows];
     NSArray<NSDictionary*> *apps=[self orderedAppsForMenu];
     NSMutableArray<NSDictionary *> *normalApps=[NSMutableArray array];
     NSMutableArray<NSDictionary *> *hiddenApps=[NSMutableArray array];

@@ -940,6 +940,16 @@ static void InstallFinalSceneHook(void) {
     if(OrbitMethodMatches(cls,name,@encode(void),@[@"@?"]) || OrbitMethodMatches(cls,name,@encode(void),@[@"@"]))
         Replace(cls,name,(IMP)FinalSceneSettings,&OriginalFinalSettings);
 }
+static void FindWindows(UIViewController *controller,NSMutableSet *found);
+static void FindWindowsInView(UIView *view,NSMutableSet *found) {
+    if(!view) return;
+    // Decorated task windows live in VirtualWindowsHostView; they are not
+    // always child view controllers of the root, so walk the view tree too.
+    UIResponder *responder=view.nextResponder;
+    if([responder isKindOfClass:UIViewController.class])
+        FindWindows((UIViewController *)responder,found);
+    for(UIView *subview in view.subviews) FindWindowsInView(subview,found);
+}
 static void FindWindows(UIViewController *controller,NSMutableSet *found) {
     if(!controller || [found containsObject:controller]) return;
     if([controller isKindOfClass:WindowClass]) {
@@ -1096,14 +1106,22 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     return YES;
 }
 + (void)recordExistingWindows {
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
-    NSError *error=nil;
-    if(![self installHooksWithError:&error]) return;
+    if(!NSThread.isMainThread) return;
+    if(!WindowClass) WindowClass=HostClass(@"DecoratedAppSceneViewController");
+    // Hooks only in the host UI; scanning must also run from the classic
+    // single-task guest UI (same process, guestAppInfo set), otherwise
+    // windows opened before multitask was enabled are never recorded and
+    // the drawer's original red close buttons never appear. A hook
+    // compatibility failure must not abort the scan either.
+    if([LCOrbitHost isHostUI]) { NSError *error=nil; [self installHooksWithError:&error]; }
+    if(!WindowClass) return;
     NSMutableSet *found=[NSMutableSet set];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if(![scene isKindOfClass:UIWindowScene.class]) continue;
-        for(UIWindow *window in ((UIWindowScene *)scene).windows)
+        for(UIWindow *window in ((UIWindowScene *)scene).windows) {
             FindWindows(window.rootViewController,found);
+            FindWindowsInView(window,found);
+        }
     }
 }
 + (void)refreshPresentation {

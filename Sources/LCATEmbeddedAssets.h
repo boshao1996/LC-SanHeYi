@@ -10,10 +10,7 @@ extern const unsigned char kLCATEmbeddedRanaMatchaPNG[];
 extern const NSUInteger kLCATEmbeddedRanaMatchaPNGLen;
 extern const unsigned char kLCATEmbeddedRanaPickPNG[];
 extern const NSUInteger kLCATEmbeddedRanaPickPNGLen;
-extern const unsigned char kLCATEmbeddedRanaAvatarPNG[];
-extern const NSUInteger kLCATEmbeddedRanaAvatarPNGLen;
 
 UIImage *LCATRanaPawIcon(void);
 UIImage *LCATRanaMatchaIcon(void);
 UIImage *LCATRanaPickIcon(void);
-UIImage *LCATRanaAvatarIcon(void);

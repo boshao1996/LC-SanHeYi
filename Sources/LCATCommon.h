@@ -28,7 +28,6 @@ FOUNDATION_EXPORT NSString *LCATLoadedDylibName(void);
 
 // Strict path validation (blocks traversal, absolute paths, control chars)
 FOUNDATION_EXPORT BOOL LCATIsSafeRelativePath(NSString *path);
-FOUNDATION_EXPORT BOOL LCATIsAllowedThemePackExtension(NSString *ext);
 FOUNDATION_EXPORT NSString *LCATSanitizeFolderKey(NSString *rawKey);
 
 // Semantic version compare: returns NSOrderedAscending / Same / Descending

@@ -6,13 +6,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Checks runtime support for iOS 26/27 Liquid Glass (UIGlassEffect / _UISolariumEnabled).
 FOUNDATION_EXPORT BOOL LCATIsNativeLiquidGlassAvailable(void);
 
-// Unified haptic feedback honoring LCATSettingsStore.shared.hapticStrength.
-FOUNDATION_EXPORT void LCATHapticImpact(UIImpactFeedbackStyle style, CGFloat baseIntensity);
-FOUNDATION_EXPORT void LCATHapticSelection(void);
-
-// Soft luminous tap glow pulse for buttons (respects animationsEnabled & animButtonGlowEnabled).
-FOUNDATION_EXPORT void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor);
-
 // Liquid Glass surface view: uses real iOS 26/27 UIGlassEffect via dynamic reflection when enabled & available,
 // with a multi-layer specular translucent glass fallback on iOS 15-18.
 @interface LCATGlassView : UIView

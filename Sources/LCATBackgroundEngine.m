@@ -156,106 +156,6 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     });
 }
 
-#pragma mark - Procedural Crisp Particle Sprite Factory
-
-static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary, UIColor *accent) {
-    CGSize sz = CGSizeMake(36, 36);
-    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:sz];
-    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
-        CGContextRef c = ctx.CGContext;
-        CGFloat cx = 18, cy = 18;
-        switch (type) {
-            case LCATParticleTypeRanaMatcha: {
-                // Delicate 4-point star + tiny mint paw dot
-                UIBezierPath *star = [UIBezierPath bezierPath];
-                for (int i = 0; i < 8; i++) {
-                    CGFloat a = (CGFloat)(i * M_PI / 4.0);
-                    CGFloat rad = (i % 2 == 0) ? 13.0 : 3.2;
-                    CGPoint pt = CGPointMake(cx + cos(a) * rad, cy + sin(a) * rad);
-                    if (i == 0) [star moveToPoint:pt]; else [star addLineToPoint:pt];
-                }
-                [star closePath];
-                [[UIColor.whiteColor colorWithAlphaComponent:0.95] setFill];
-                [star fill];
-                break;
-            }
-            case LCATParticleTypeSakura: {
-                // Notched sakura petal
-                UIBezierPath *p = [UIBezierPath bezierPath];
-                [p moveToPoint:CGPointMake(cx, 31)];
-                [p addCurveToPoint:CGPointMake(7, 13) controlPoint1:CGPointMake(7, 25) controlPoint2:CGPointMake(5, 18)];
-                [p addQuadCurveToPoint:CGPointMake(cx - 2, 7) controlPoint:CGPointMake(11, 5)];
-                [p addLineToPoint:CGPointMake(cx, 11)];
-                [p addLineToPoint:CGPointMake(cx + 2, 7)];
-                [p addQuadCurveToPoint:CGPointMake(29, 13) controlPoint:CGPointMake(25, 5)];
-                [p addCurveToPoint:CGPointMake(cx, 31) controlPoint1:CGPointMake(31, 18) controlPoint2:CGPointMake(29, 25)];
-                [p closePath];
-                [[UIColor colorWithRed:1.0 green:0.84 blue:0.90 alpha:0.95] setFill];
-                [p fill];
-                break;
-            }
-            case LCATParticleTypeSpiderLily: {
-                UIBezierPath *p = [UIBezierPath bezierPath];
-                [p moveToPoint:CGPointMake(cx, 32)];
-                [p addCurveToPoint:CGPointMake(cx, 4) controlPoint1:CGPointMake(10, 22) controlPoint2:CGPointMake(12, 10)];
-                [p addCurveToPoint:CGPointMake(cx, 32) controlPoint1:CGPointMake(24, 10) controlPoint2:CGPointMake(26, 22)];
-                [p closePath];
-                [[UIColor colorWithRed:0.95 green:0.22 blue:0.35 alpha:0.92] setFill];
-                [p fill];
-                break;
-            }
-            case LCATParticleTypeSnowflake: {
-                [[UIColor.whiteColor colorWithAlphaComponent:0.92] setStroke];
-                CGContextSetLineWidth(c, 2.0);
-                CGContextSetLineCap(c, kCGLineCapRound);
-                for (int i = 0; i < 6; i++) {
-                    CGContextSaveGState(c);
-                    CGContextTranslateCTM(c, cx, cy);
-                    CGContextRotateCTM(c, (CGFloat)(i * M_PI / 3.0));
-                    CGContextMoveToPoint(c, 0, 0);
-                    CGContextAddLineToPoint(c, 0, -13);
-                    CGContextMoveToPoint(c, 0, -8);
-                    CGContextAddLineToPoint(c, -3.5, -10.5);
-                    CGContextMoveToPoint(c, 0, -8);
-                    CGContextAddLineToPoint(c, 3.5, -10.5);
-                    CGContextStrokePath(c);
-                    CGContextRestoreGState(c);
-                }
-                break;
-            }
-            case LCATParticleTypeButterfly: {
-                UIBezierPath *b = [UIBezierPath bezierPath];
-                [b appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(5, 7, 12, 11)]];
-                [b appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(19, 7, 12, 11)]];
-                [b appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(8, 17, 9, 10)]];
-                [b appendPath:[UIBezierPath bezierPathWithOvalInRect:CGRectMake(19, 17, 9, 10)]];
-                [[UIColor colorWithRed:0.86 green:0.78 blue:1.0 alpha:0.92] setFill];
-                [b fill];
-                break;
-            }
-            case LCATParticleTypeStarlight:
-            case LCATParticleTypeMoonMist:
-            case LCATParticleTypeEmeraldFirefly:
-            case LCATParticleTypeDawnMotes:
-            default: {
-                // Soft glowing orb
-                CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-                NSArray *colors = @[
-                    (id)[UIColor.whiteColor colorWithAlphaComponent:0.95].CGColor,
-                    (id)[UIColor.whiteColor colorWithAlphaComponent:0.45].CGColor,
-                    (id)[UIColor.whiteColor colorWithAlphaComponent:0.0].CGColor
-                ];
-                CGFloat locs[3] = {0.0, 0.38, 1.0};
-                CGGradientRef grad = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)colors, locs);
-                CGContextDrawRadialGradient(c, grad, CGPointMake(cx, cy), 0, CGPointMake(cx, cy), 16, 0);
-                CGGradientRelease(grad);
-                CGColorSpaceRelease(cs);
-                break;
-            }
-        }
-    }];
-}
-
 #pragma mark - LCATBackgroundEngineView
 
 @interface LCATBackgroundEngineView ()
@@ -271,7 +171,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 
 @property (nonatomic, strong) UIVisualEffectView *blurEffectView;
 @property (nonatomic, strong) UIView *brightnessOverlayView;
-@property (nonatomic, strong) CAEmitterLayer *particleEmitter;
 @property (nonatomic, strong) LCATDecorOverlayView *decorOverlay;
 
 @property (nonatomic, strong, nullable) CMMotionManager *motionManager;
@@ -321,9 +220,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
         _brightnessOverlayView.backgroundColor = UIColor.clearColor;
         [self addSubview:_brightnessOverlayView];
 
-        _particleEmitter = [CAEmitterLayer layer];
-        _particleEmitter.hidden = YES;
-        [self.layer addSublayer:_particleEmitter];
 
         _decorOverlay = [LCATDecorOverlayView new];
         _decorOverlay.hidden = YES;
@@ -352,10 +248,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     self.ambientHaloRight.frame = CGRectMake(b.size.width - haloSz * 0.65, haloSz * 0.08, haloSz, haloSz);
     self.ambientHaloRight.cornerRadius = haloSz * 0.5;
 
-    self.particleEmitter.frame = b;
-    self.particleEmitter.emitterPosition = CGPointMake(b.size.width * 0.5, -12.0);
-    self.particleEmitter.emitterSize = CGSizeMake(b.size.width * 1.15, 2.0);
-    self.particleEmitter.emitterShape = kCAEmitterLayerLine;
     [CATransaction commit];
 
     self.blurEffectView.frame = b;
@@ -479,7 +371,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     [self layoutMediaTransform];
     if (!self.isSuspended) {
         [self reloadMediaForCurrentOrientationAnimated:NO];
-        [self rebuildParticles];
         [self updateParallaxMotion];
     }
 }
@@ -503,13 +394,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     if (path == nil) {
         [self teardownVideoPlayer];
         self.activeMediaPath = nil;
-        if (animated && [store effectiveAnimationsEnabled] && store.animBgCrossfadeEnabled) {
-            [UIView transitionWithView:self.imageView duration:[store effectiveDuration:0.32] options:UIViewAnimationOptionTransitionCrossDissolve animations:^{
-                self.imageView.image = nil;
-            } completion:nil];
-        } else {
-            self.imageView.image = nil;
-        }
+        self.imageView.image = nil;
         return;
     }
 
@@ -559,15 +444,7 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     LCATLoadDownsampledImageAsync(path, capPx, ^(UIImage * _Nullable img) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf || strongSelf.decodeGeneration != gen || strongSelf.isSuspended) return;
-        if (animated && [store effectiveAnimationsEnabled] && store.animBgCrossfadeEnabled) {
-            [UIView transitionWithView:strongSelf.imageView
-                              duration:[store effectiveDuration:0.35]
-                               options:UIViewAnimationOptionTransitionCrossDissolve
-                            animations:^{ strongSelf.imageView.image = img; }
-                            completion:nil];
-        } else {
-            strongSelf.imageView.image = img;
-        }
+        strongSelf.imageView.image = img;
     });
 }
 
@@ -626,68 +503,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
     }
 }
 
-#pragma mark - Particles
-
-- (void)rebuildParticles {
-    LCATSettingsStore *store = [LCATSettingsStore shared];
-    if (self.isSuspended || ![store effectiveParticlesEnabled]) {
-        self.particleEmitter.birthRate = 0.0;
-        self.particleEmitter.emitterCells = nil;
-        self.particleEmitter.hidden = YES;
-        return;
-    }
-    self.particleEmitter.hidden = NO;
-
-    LCATThemePreset *preset = [store activePreset];
-    LCATParticleType type = store.particleType;
-    CGFloat speedMul = (CGFloat)LCATClamp(store.particleSpeed, 0.3, 2.0);
-    CGFloat birth = (CGFloat)LCATClamp(store.particleDensity / 10.0, 0.4, 8.0);
-
-    UIImage *sprite = LCATCreateParticleSprite(type, preset.primaryColor, preset.accentColor);
-    CAEmitterCell *cell = [CAEmitterCell emitterCell];
-    cell.contents = (__bridge id)sprite.CGImage;
-    cell.birthRate = birth;
-    cell.lifetime = (type == LCATParticleTypeStarlight || type == LCATParticleTypeEmeraldFirefly) ? 6.5 : 10.0;
-    cell.lifetimeRange = 2.5;
-    cell.velocity = 26.0 * speedMul;
-    cell.velocityRange = 18.0 * speedMul;
-    cell.yAcceleration = (type == LCATParticleTypeEmeraldFirefly || type == LCATParticleTypeDawnMotes) ? -4.0 : 8.0 * speedMul;
-    cell.xAcceleration = (type == LCATParticleTypeSakura || type == LCATParticleTypeButterfly) ? 6.0 : 0.0;
-    cell.emissionLongitude = (CGFloat)M_PI;
-    cell.emissionRange = (CGFloat)(M_PI * 0.45);
-    cell.scale = 0.28;
-    cell.scaleRange = 0.16;
-    cell.alphaSpeed = -0.09;
-    cell.spin = (type == LCATParticleTypeSakura || type == LCATParticleTypeSpiderLily || type == LCATParticleTypeSnowflake) ? 0.9 : 0.2;
-    cell.spinRange = 0.7;
-
-    if (type == LCATParticleTypeRanaMatcha) {
-        // Dual heterochromia amber & sapphire sparkles plus matcha glow
-        CAEmitterCell *amber = [cell copy];
-        amber.color = [UIColor colorWithRed:0.93 green:0.75 blue:0.28 alpha:0.85].CGColor;
-        amber.birthRate = birth * 0.45;
-        CAEmitterCell *blue = [cell copy];
-        blue.color = [UIColor colorWithRed:0.38 green:0.58 blue:0.96 alpha:0.85].CGColor;
-        blue.birthRate = birth * 0.45;
-        CAEmitterCell *mint = [cell copy];
-        mint.color = [UIColor colorWithRed:0.47 green:0.87 blue:0.55 alpha:0.85].CGColor;
-        mint.birthRate = birth * 0.55;
-        self.particleEmitter.emitterCells = @[mint, amber, blue];
-    } else {
-        if (type == LCATParticleTypeEmeraldFirefly) {
-            cell.color = [UIColor colorWithRed:0.45 green:0.96 blue:0.72 alpha:0.85].CGColor;
-        } else if (type == LCATParticleTypeDawnMotes) {
-            cell.color = [UIColor colorWithRed:1.0 green:0.84 blue:0.46 alpha:0.82].CGColor;
-        } else if (type == LCATParticleTypeStarlight) {
-            cell.color = [UIColor colorWithRed:0.72 green:0.88 blue:1.0 alpha:0.85].CGColor;
-        } else if (type == LCATParticleTypeMoonMist) {
-            cell.color = [UIColor colorWithRed:0.86 green:0.80 blue:1.0 alpha:0.78].CGColor;
-        }
-        self.particleEmitter.emitterCells = @[cell];
-    }
-    self.particleEmitter.birthRate = 1.0;
-}
-
 #pragma mark - Gyro Parallax
 
 - (void)updateParallaxMotion {
@@ -727,9 +542,6 @@ static UIImage *LCATCreateParticleSprite(LCATParticleType type, UIColor *primary
 - (void)suspendForBackgroundOrGameLaunch:(BOOL)purgeDecodedTextures {
     self.isSuspended = YES;
     self.decodeGeneration++;
-    self.particleEmitter.birthRate = 0.0;
-    self.particleEmitter.emitterCells = nil;
-    self.particleEmitter.hidden = YES;
     [self stopParallaxMotion];
     [self teardownVideoPlayer];
     if (purgeDecodedTextures) {

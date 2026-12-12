@@ -24,60 +24,6 @@ BOOL LCATIsNativeLiquidGlassAvailable(void) {
     return available;
 }
 
-void LCATHapticImpact(UIImpactFeedbackStyle style, CGFloat baseIntensity) {
-    CGFloat strength = [LCATSettingsStore shared].hapticStrength;
-    if (strength <= 0.01) return;
-    CGFloat scaled = (CGFloat)LCATClamp(baseIntensity * (strength / 0.65), 0.15, 1.0);
-    UIImpactFeedbackGenerator *gen = [[UIImpactFeedbackGenerator alloc] initWithStyle:style];
-    [gen prepare];
-    if (@available(iOS 13.0, *)) {
-        [gen impactOccurredWithIntensity:scaled];
-    } else {
-        [gen impactOccurred];
-    }
-}
-
-void LCATHapticSelection(void) {
-    if ([LCATSettingsStore shared].hapticStrength <= 0.01) return;
-    UISelectionFeedbackGenerator *gen = [UISelectionFeedbackGenerator new];
-    [gen prepare];
-    [gen selectionChanged];
-}
-
-void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor) {
-    LCATSettingsStore *store = [LCATSettingsStore shared];
-    if (!view || ![store effectiveAnimationsEnabled] || !store.animButtonGlowEnabled) return;
-    CGFloat dur = [store effectiveDuration:0.28];
-    if (dur <= 0.01) return;
-
-    CALayer *pulse = [CALayer layer];
-    pulse.frame = view.bounds;
-    pulse.cornerRadius = view.layer.cornerRadius;
-    pulse.borderWidth = 1.6;
-    pulse.borderColor = [glowColor colorWithAlphaComponent:0.85].CGColor;
-    pulse.backgroundColor = [glowColor colorWithAlphaComponent:0.16].CGColor;
-    [view.layer addSublayer:pulse];
-
-    CABasicAnimation *scale = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
-    scale.fromValue = @(0.96);
-    scale.toValue = @(1.10);
-    CABasicAnimation *fade = [CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue = @(0.95);
-    fade.toValue = @(0.0);
-    CAAnimationGroup *group = [CAAnimationGroup animation];
-    group.animations = @[scale, fade];
-    group.duration = dur;
-    group.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
-    group.removedOnCompletion = NO;
-    group.fillMode = kCAFillModeForwards;
-    [pulse addAnimation:group forKey:@"lcatGlowPulse"];
-
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((dur + 0.04) * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [pulse removeFromSuperlayer];
-    });
-}
-
-
 static NSCache<NSString *, UIColor *> *LCATDominantColorCache(void) {
     static NSCache *cache = nil;
     static dispatch_once_t once;

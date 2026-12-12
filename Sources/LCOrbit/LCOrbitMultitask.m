@@ -304,7 +304,16 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         else if(entry.window==window) return;
     }
     LCOrbitTaskWindow *entry=[LCOrbitTaskWindow new];entry.window=window;entry.token=NSUUID.UUID.UUIDString;
-    if([PendingGuest[@"path"] isEqual:bundle] && [PendingGuest[@"uuid"] isEqual:container])
+    // Identity folder must match the inventory folder isRunningGuest:
+    // compares against; findBundleWithBundleId: can resolve a different
+    // root (private vs shared), which silently hid the red close button.
+    NSArray *inventory=Call(NSClassFromString(@"LCOrbitGuestService"),@"installedApps");
+    for(NSDictionary *guest in inventory) {
+        if([guest[@"path"] isEqual:bundle] && [guest[@"uuid"] isEqual:container]) {
+            entry.folder=CanonicalFolder(guest[@"folder"]);break;
+        }
+    }
+    if(!entry.folder && [PendingGuest[@"path"] isEqual:bundle] && [PendingGuest[@"uuid"] isEqual:container])
         entry.folder=CanonicalFolder(PendingGuest[@"folder"]);
     if(!entry.folder) {
         Class utils=NSClassFromString(@"LCSharedUtils");
@@ -431,13 +440,30 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window;
         if(!window || ![entry.bundle isEqual:guest[@"path"]] ||
-           ![entry.container isEqual:guest[@"uuid"]] || ![entry.folder isEqual:folder]) continue;
+           ![entry.container isEqual:guest[@"uuid"]] ||
+           (entry.folder && ![entry.folder isEqual:folder])) continue;
         id scene=Call(window,@"appSceneVC");
         SEL isRunning=NSSelectorFromString(@"isAppRunning");
         if([scene respondsToSelector:isRunning] &&
            ((BOOL(*)(id,SEL))objc_msgSend)(scene,isRunning) &&
            [window respondsToSelector:NSSelectorFromString(@"closeWindow")]) return YES;
     }
+    // Classic single-task: the current guest has no Decorated window, and
+    // guests running in another LC/task have no window in this process.
+    // The current guest is running by definition (same identity check the
+    // drawer's green light uses); other containers use LC's own occupancy
+    // check, the one launchGuest: already trusts.
+    Class service=NSClassFromString(@"LCOrbitGuestService");
+    SEL current=NSSelectorFromString(@"isCurrentGuest:");
+    if([service respondsToSelector:current] &&
+       ((BOOL(*)(id,SEL,id))objc_msgSend)(service,current,guest)) return YES;
+    Class sharedUtils=NSClassFromString(@"LCSharedUtils");
+    SEL owner=NSSelectorFromString(@"getContainerUsingLCSchemeWithFolderName:");
+    // Host UI has the authoritative window scan above; occupancy is the
+    // guest-side fallback only, so a stale container lock cannot paint
+    // red close buttons all over the host drawer.
+    if(![LCOrbitHost isHostUI] && [sharedUtils respondsToSelector:owner] &&
+       [((id(*)(id,SEL,id))objc_msgSend)(sharedUtils,owner,guest[@"uuid"]) length]) return YES;
     return NO;
 }
 + (BOOL)closeGuest:(NSDictionary *)guest error:(NSError **)error {
@@ -455,7 +481,8 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window;
         if(!window || ![entry.bundle isEqual:guest[@"path"]] ||
-           ![entry.container isEqual:guest[@"uuid"]] || ![entry.folder isEqual:folder]) continue;
+           ![entry.container isEqual:guest[@"uuid"]] ||
+           (entry.folder && ![entry.folder isEqual:folder])) continue;
         // Never substitute the active task if this target has already exited.
         id scene=Call(window,@"appSceneVC");
         SEL isRunning=NSSelectorFromString(@"isAppRunning"), close=NSSelectorFromString(@"closeWindow");
@@ -467,7 +494,17 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         ((void(*)(id,SEL))objc_msgSend)(window,close);
         return YES;
     }
-    return Fail(error,@"目标任务已退出，未执行关闭操作。");
+    // No window in this process: closing the classic single-task current
+    // guest is LC's original return-home path. A guest only detected via
+    // container occupancy runs in another LC/task and cannot be closed
+    // from here; say so instead of touching another task.
+    Class service=NSClassFromString(@"LCOrbitGuestService");
+    SEL current=NSSelectorFromString(@"isCurrentGuest:");
+    SEL home=NSSelectorFromString(@"launchGuestPath:uuid:error:");
+    if([service respondsToSelector:current] && [service respondsToSelector:home] &&
+       ((BOOL(*)(id,SEL,id))objc_msgSend)(service,current,guest))
+        return ((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(service,home,@"ui",nil,error);
+    return Fail(error,@"该应用在其他 LiveContainer/任务中运行，请回 LC 主界面关闭。");
 }
 + (BOOL)closeCurrentGuest {
     id window=[self activeWindow];SEL close=NSSelectorFromString(@"closeWindow");

@@ -4,7 +4,6 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
-#import "LCUpdaterSelfUpdate.h"
 #import "LCUpdaterEntry.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -249,25 +248,5 @@ static void LCAppUpdaterEntry(void) {
             return;
         }
         [[LCUpdaterCore sharedCore] start];
-        // LC-SanHeYi: every LC launch checks own repo for a newer formal
-        // release and pops the update alert (banner/red dot update via
-        // the DidChange notification). Retry presenting while the host
-        // UI is still settling or another alert is up.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES
-                                                           completion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
-                if (!info.isNewer) return;
-                __block NSUInteger attempts = 0;
-                __block void (^tryPresent)(void) = nil;
-                void (^present)(void) = ^{
-                    if ([[LCUpdaterUI sharedUI] presentPluginUpdateIfAvailable]) return;
-                    if (++attempts >= 6 || !LCUpdaterIsHostUI()) return;
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)),
-                                   dispatch_get_main_queue(), tryPresent);
-                };
-                tryPresent = present;
-                present();
-            }];
-        });
     });
 }
