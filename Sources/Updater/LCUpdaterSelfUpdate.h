@@ -11,7 +11,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateRepoDefaultsKey; // LCAppUpdaterSelfUpdateRepo
-FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDefaultRepo;     // wdlaoshu/LCAppUpdater
+FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDefaultRepo;     // boshao1996/LC-SanHeYi
 FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 
 @interface LCUpdaterSelfUpdateInfo : NSObject

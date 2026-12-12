@@ -397,7 +397,9 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // own dylib, preserving the old behaviour for multi-asset repos.
     if (!chosen && !preferredAssetName.length) {
         for (NSDictionary *asset in dylibs) {
-            if ([LCSafeString(asset[@"name"]) isEqualToString:@"LCAppUpdater.dylib"]) {
+            NSString *n = LCSafeString(asset[@"name"]);
+            if ([n isEqualToString:[NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", LCStripTag(tag)]] ||
+                [n hasPrefix:@"LC-SanHeYi"]) {
                 chosen = asset;
                 break;
             }

@@ -58,6 +58,27 @@ static void FMFetchUpdateRelease(NSTimeInterval timeout,void (^completion)(NSDic
     if(!request) {completion(nil,requestError,sequence);return;}
     [LCOrbitGitHub performRequest:request completion:^(NSData *data,NSHTTPURLResponse *response,NSError *error) {
         if(error || response.statusCode!=200) {
+            // 403/429: reuse the unified checker's web fallback so the
+            // red dot / auto prompt still work under API rate limits.
+            if(response.statusCode==403 || response.statusCode==429) {
+                Class cls=NSClassFromString(@"LCUpdaterSelfUpdate");
+                id updater=cls?[cls performSelector:@selector(sharedUpdater)]:nil;
+                if(updater) {
+                    void (^done)(id,NSError *)=^(id info,NSError *err){
+                        NSString *ver=[info valueForKey:@"version"];
+                        NSURL *dl=[info valueForKey:@"browserDownloadURL"];
+                        NSString *sha=[info valueForKey:@"assetSHA256"];
+                        if(ver.length && dl && sha.length==64) {
+                            completion(@{@"version":ver,@"commit":@"",
+                              @"downloadURL":dl.absoluteString,
+                              @"sha256":[@"sha256:" stringByAppendingString:sha],
+                              @"notes":[info valueForKey:@"notes"]?:@"此版本未提供更新说明。"},nil,sequence);
+                        } else completion(nil,err,sequence);
+                    };
+                    ((void (*)(id,SEL,BOOL,id))objc_msgSend)(updater,@selector(checkForUpdateForced:completion:),YES,done);
+                    return;
+                }
+            }
             NSError *failure=error?:[NSError errorWithDomain:@"LCFloatingMenu.Update" code:response.statusCode
                 userInfo:@{NSLocalizedDescriptionKey:[LCOrbitGitHub messageForStatusCode:response.statusCode]}];
             completion(nil,failure,sequence);return;
@@ -7628,7 +7649,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         if(handled) return;handled=YES;
         typeof(self) owner=weakSelf;
         if(!owner || !FMHostUI()) return;
-        SetPref(@"skippedUpdateVersion",version);
+        SetPref(@"skippedUpdateVersion",version); [NSUserDefaults.standardUserDefaults setObject:version forKey:@"LC-SanHeYi.skippedUpdateVersion"];
         NSError *saveError=[LCOrbitStorage lastError];
         if(saveError || ![[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] isEqual:version])
             [owner afterUpdatePrompt:weakAlert perform:^{
@@ -7647,7 +7668,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     NSDictionary *release=[LCOrbitUpdateRelease validatedRelease:
         [NSUserDefaults.standardUserDefaults objectForKey:FMUpdateCacheRelease] error:nil];
     if(release) {
-        id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")];
+        id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
         if([LCOrbitUpdateRelease shouldOfferRelease:release installedVersion:FM_MENU_VERSION
             skippedVersion:[skipped isKindOfClass:NSString.class]?skipped:nil])
             [self offerUpdateRelease:release automatic:YES];
