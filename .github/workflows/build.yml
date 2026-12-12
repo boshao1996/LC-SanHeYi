@@ -130,6 +130,7 @@ jobs:
             dist/${{ steps.ver.outputs.dylib }}
             dist/SHA256SUMS.txt
             logs/build.log
+            dist/*.dylib
           if-no-files-found: error
 
       - name: 生成 Release 说明
