@@ -1127,20 +1127,28 @@ static CGFloat FMReadableRowAlpha(void) {
     if(UIAccessibilityDarkerSystemColorsEnabled()) return FMClearGlassEnabled()?.72:.90;
     return FMClearGlassEnabled()?(FMMenuDark()?.55:.52):.84;
 }
-// Transparent outer ball with one small dot nested in the centre. The
-// shell carries no fill/tint (see the transparent glass variant below);
-// only the dot takes the colour/blink settings. A prominent dual-tone
-// rim (dark outer ring + light inner ring) outlines the transparent
-// ball so its edge stays clearly visible on light and dark backgrounds
-// alike; the rim itself never takes the colour/blink settings.
+// Original glass outer ball. Inside it, the former solid white circle
+// keeps its original size (~40% of the ball diameter) but becomes a
+// transparent ring with a white outline; a smaller solid dot nested in
+// its centre is the only part that takes the colour/blink settings.
 static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
     if(d<=0) return;
     BOOL dark=FMMenuDark();
+    // Former white circle, same size, now transparent with a white rim.
+    CAShapeLayer *ring=[CAShapeLayer layer];
+    ring.name=@"fm.orb.ring";
+    ring.frame=glass.bounds;
+    CGFloat ringInset=d*.30;
+    ring.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,ringInset,ringInset)].CGPath;
+    ring.fillColor=UIColor.clearColor.CGColor;
+    ring.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
+    ring.lineWidth=MAX(1.2,d*.03);
+    [glass.layer addSublayer:ring];
     // Small centre dot (~20% of the ball diameter); colour and blink from
     // the bead capsule panel apply to this dot only (white / no blink by
-    // default), never to the transparent shell or its rim.
+    // default), never to the glass shell or the white ring.
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.dot";
     core.frame=glass.bounds;
@@ -1163,27 +1171,6 @@ static void FMAddOrbBall(UIView *glass) {
         pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [core addAnimation:pulse forKey:@"fm.orb.blink"];
     }
-    // Obvious outline for the transparent shell: a thick dark outer ring
-    // with a light ring just inside it. One tone alone disappears on a
-    // matching background (and the ball also idles at reduced alpha),
-    // so both rings are drawn regardless of the menu theme; whichever
-    // background the ball floats over, one ring contrasts with it.
-    CAShapeLayer *rim=[CAShapeLayer layer];
-    rim.name=@"fm.orb.rim";
-    rim.frame=glass.bounds;
-    rim.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,1.1,1.1)].CGPath;
-    rim.fillColor=UIColor.clearColor.CGColor;
-    rim.strokeColor=[UIColor.blackColor colorWithAlphaComponent:.55].CGColor;
-    rim.lineWidth=2.2;
-    [glass.layer addSublayer:rim];
-    CAShapeLayer *rimHighlight=[CAShapeLayer layer];
-    rimHighlight.name=@"fm.orb.rimHighlight";
-    rimHighlight.frame=glass.bounds;
-    rimHighlight.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,2.9,2.9)].CGPath;
-    rimHighlight.fillColor=UIColor.clearColor.CGColor;
-    rimHighlight.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.9].CGColor;
-    rimHighlight.lineWidth=1.4;
-    [glass.layer addSublayer:rimHighlight];
 }
 static void FMSwizzle(Class cls, SEL orig, SEL swiz) {
     Method origMethod = class_getInstanceMethod(cls, orig);
@@ -2267,12 +2254,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 // One native glass shell owns the foreground via contentView. Rows and tools
 // use ordinary fills, avoiding nested refraction behind small text and symbols.
 - (UIView *)glass:(CGRect)frame radius:(CGFloat)radius strong:(BOOL)strong {
-    return [self glass:frame radius:radius strong:strong transparent:NO];
-}
-// transparent=YES is the floating ball shell: clear glass with no tint,
-// backing or scrim, so the ball reads as transparent around its centre
-// dot. On iOS without native glass it is simply a clear view (rim only).
-- (UIView *)glass:(CGRect)frame radius:(CGFloat)radius strong:(BOOL)strong transparent:(BOOL)transparent {
     UIView *surface=[[UIView alloc] initWithFrame:frame];
     // A Guest can force Light globally. Pin the glass subtree's UIKit traits
     // to our selected theme instead of trusting the parent window or scene.
@@ -2282,7 +2263,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     surface.clipsToBounds=YES;
     UIVisualEffect *effect=nil;
     BOOL nativeGlass=NO;
-    BOOL clear=transparent || FMClearGlassEnabled();
+    BOOL clear=FMClearGlassEnabled();
     if(@available(iOS 26.0,*)) {
         // Resolve native UIKit glass at runtime: macOS 15 GitHub runners ship
         // an older iOS SDK without UIGlassEffect declarations. This retains
@@ -2299,9 +2280,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
                     ((void(*)(id,SEL,BOOL))objc_msgSend)(glassEffect,setInteractive,!strong);
                 SEL setTint=NSSelectorFromString(@"setTintColor:");
                 if([glassEffect respondsToSelector:setTint]) {
-                    BOOL easterEgg=!transparent && BoolPref(@"easterEggIOSTheme",NO);
+                    BOOL easterEgg=BoolPref(@"easterEggIOSTheme",NO);
                     UIColor *tintBase=(clear && !easterEgg)?FMAccent():FMThemeColor(FMColorGlass);
-                    CGFloat strength=transparent?0:((clear && !easterEgg)?FMClearGlassTintStrength():FMGlassTintStrength());
+                    CGFloat strength=(clear && !easterEgg)?FMClearGlassTintStrength():FMGlassTintStrength();
                     UIColor *tint=[tintBase colorWithAlphaComponent:strength];
                     ((void(*)(id,SEL,id))objc_msgSend)(glassEffect,setTint,tint);
                 }
@@ -2310,14 +2291,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             }
         }
     }
-    if(!effect && !transparent) {
+    if(!effect) {
         BOOL dark=FMMenuDark();
         UIBlurEffectStyle style=strong?
             (dark?UIBlurEffectStyleSystemMaterialDark:UIBlurEffectStyleSystemMaterialLight):
             (dark?UIBlurEffectStyleSystemThinMaterialDark:UIBlurEffectStyleSystemThinMaterialLight);
         effect=[UIBlurEffect effectWithStyle:style];
     }
-    if(!transparent && nativeGlass && clear && UIAccessibilityIsReduceTransparencyEnabled()) {
+    if(nativeGlass && clear && UIAccessibilityIsReduceTransparencyEnabled()) {
         // Accessibility is the only case for a whole-surface backing.
         // The normal Clear path must not sample a mostly opaque flat panel.
         UIView *backing=[[UIView alloc] initWithFrame:surface.bounds];
@@ -2335,7 +2316,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         material.userInteractionEnabled=YES;
         [surface addSubview:material];
     }
-    if(!transparent && nativeGlass && !strong && FMMenuDark()) {
+    if(nativeGlass && !strong && FMMenuDark()) {
         // iOS 26+ glass adapts optically to the background even when the
         // effect view has a Dark trait. In a forced-Light Guest its thin bead
         // consequently becomes nearly white while the expanded menu is dark.
@@ -2356,7 +2337,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     // 精简模式保持原样：窄抽屉里那层不透明的夜间底把磨砂压成了实心色块，
     // 拖拽时尤其明显。这一档只做宿主界面原有的轻微底衬。
     BOOL compactDrawer=BoolPref(@"compactMode",NO);
-    BOOL wantsBacking=!transparent && strong && (FMHostUI() || (nativeGlass && FMMenuDark() && !compactDrawer));
+    BOOL wantsBacking=strong && (FMHostUI() || (nativeGlass && FMMenuDark() && !compactDrawer));
     if(wantsBacking) {
         UIView *backing=[[UIView alloc] initWithFrame:material.contentView.bounds];
         backing.tag=9231; // Material backing, not content: the drawer morph leaves it alone.
@@ -2368,7 +2349,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         backing.userInteractionEnabled=NO;
         [material.contentView addSubview:backing];
     }
-    if(!transparent && !nativeGlass) {
+    if(!nativeGlass) {
         // Only older iOS receives the limited compatibility approximation.
         UIView *scrim=[[UIView alloc] initWithFrame:surface.bounds];
         scrim.tag=9231;
@@ -2535,10 +2516,11 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     button.tag=9200;
     button.docksLeft=self.left;
     button.frame=f;
-    // Transparent shell: no accent glow shadow, or the clear ball would
-    // still read as a coloured blob. The dot carries its own small shadow.
-    button.layer.shadowOpacity=0;
-    UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO transparent:YES];
+    button.layer.shadowColor=UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity=FMMenuDark()?.30:.18;
+    button.layer.shadowRadius=10;
+    button.layer.shadowOffset=CGSizeMake(0,3);
+    UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO];
     FMAddOrbBall(bead);
     button.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:button.bounds].CGPath;
     bead.userInteractionEnabled=NO;
@@ -4576,17 +4558,21 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         }
     }
     self.page=@"apps";
-    self.isOpen=visible;
-    self.apps=InstalledAppsCached();
-    if(visible) { [self rememberCurrentApp]; [self loadAppsScroll]; }
+    // Back returns to LC with just the orb; it must not reopen the
+    // drawer/switcher as if the orb had been single-tapped.
+    self.isOpen=NO;
+    if(visible) [self rememberCurrentApp];
     FMLog(@"settings-close",FMHostUI()?@"lc-host-foreground":@"guest-foreground");
     [self draw];
 }
 - (UIView *)orbPreviewWithFrame:(CGRect)frame left:(BOOL)left {
     UIView *body=[[UIView alloc] initWithFrame:frame];
     body.tag=9211;body.userInteractionEnabled=NO;
-    UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO transparent:YES];
-    body.layer.shadowOpacity=0;
+    UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO];
+    body.layer.shadowColor=UIColor.blackColor.CGColor;
+    body.layer.shadowOpacity=FMMenuDark()?.30:.18;
+    body.layer.shadowRadius=10;
+    body.layer.shadowOffset=CGSizeMake(0,3);
     body.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:body.bounds].CGPath;
     FMAddOrbBall(glass);
     [body addSubview:glass];

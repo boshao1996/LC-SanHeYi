@@ -1593,7 +1593,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 #pragma mark - 微珠胶囊弹出面板
 
 // 悬浮球大小/小圆点闪烁间隔/小圆点颜色与微珠模块共用同一份偏好
-// （外层球透明，颜色与闪烁只作用于中心小圆点）
+// （外层为原玻璃球，颜色与闪烁只作用于中心小圆点）
 // （LCFloatingMenu.*，经 LCOrbitStorage 读写），改完发通知让微珠实时刷新。
 // 这三项只放在这里，微珠设置里不再重复。
 static CGFloat LCATBeadPref(NSString *key, CGFloat def) {
