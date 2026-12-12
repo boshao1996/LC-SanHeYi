@@ -28,7 +28,7 @@ main() {
     -framework ImageIO -framework AVKit -framework AVFoundation \
     -framework CoreText -framework CoreMedia -framework CoreMotion \
     -framework WebKit -framework GameController \
-    -framework UniformTypeIdentifiers -framework Security -lz \
+    -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${NAME}.dylib" \
     -Wl,-undefined,error \
