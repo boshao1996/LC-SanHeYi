@@ -32,7 +32,7 @@
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "1.3"
+#define LCSTRENGTHEN_VERSION "1.2"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -189,53 +189,123 @@ static NSString *GuestID(void) { return [LCOrbitHost guestIdentifier]; }
 
 // LC 宿主底部导航（源/App/模块/设置）：微珠只在 App 界面显示。
 // guest 进程（单开应用内）不受此门控；宿主内多任务 guest 覆盖时也显示。
-static UITabBarController *FMFindHostTabBarController(UIViewController *vc) {
-    if(!vc) return nil;
-    // 我们自己的五标签管理页不是宿主导航。
-    if([vc.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) return nil;
-    if([vc isKindOfClass:UITabBarController.class]) return (UITabBarController *)vc;
-    for(UIViewController *child in vc.childViewControllers) {
-        UITabBarController *found=FMFindHostTabBarController(child);
-        if(found) return found;
+// 旧判定靠宿主 UITabBarController 的标题/下标，真机未生效：LC 是 SwiftUI
+// TabView，tab 控制器未必能从 root 的 childViewControllers 找到、tabBarItem
+// 标题也未必是界面上看到的文字，找不到时旧代码走「结构未知不误藏」放行，
+// 于是源/模块/设置都显示。改按「当前可见页面」判定，宿主内默认不显示，
+// 只有确认 App 界面可见才显示：
+// - LCATLauncherViewController（主题桌面）只挂在 App 页宿主下且真实可见；
+// - 或 LC 原生应用列表（单页导航 + HostingController + My Apps 标题）；
+// - 我们自己的五标签管理页（LCUpdaterRoot）/源页网格可见时明确隐藏。
+// 遍历时 tab 控制器只走选中页，避免在源页找到未选中 App 页里的桌面。
+typedef struct {
+    BOOL sawRoot;
+    BOOL multitaskGuest;
+    BOOL manager;       // LCUpdaterRoot 五标签管理页
+    BOOL sourcesOverlay;// 源页网格
+    BOOL launcher;      // LCATLauncherViewController 可见
+    BOOL nativeMyApps;  // LC 原生应用列表可见
+    BOOL tabAppTitle;   // tab 标题明确为 App（仅作兜底正信号）
+    BOOL tabNonAppTitle;// tab 标题明确为源/模块/设置（强负信号）
+} FMHostScan;
+
+static BOOL FMViewEffectivelyVisible(UIView *view) {
+    if(!view || !view.window) return NO;
+    for(UIView *v=view; v; v=v.superview) {
+        if(v.hidden || v.alpha<0.01) return NO;
+        if(v==view.window) break;
     }
-    return nil;
+    CGRect frame=[view convertRect:view.bounds toView:view.window];
+    CGRect overlap=CGRectIntersection(frame,view.window.bounds);
+    return overlap.size.width>1 && overlap.size.height>1;
 }
-static BOOL FMHasMultitaskGuestVC(UIViewController *vc, NSUInteger depth) {
-    if(!vc || depth>8 || !vc.isViewLoaded || vc.view.hidden || !vc.view.window) return NO;
+
+static void FMScanHostVC(UIViewController *vc, NSUInteger depth, FMHostScan *scan) {
+    if(!vc || depth>12) return;
+    if([vc.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
+        scan->manager=YES;
+        return; // 管理页内部不再找 App 界面信号
+    }
     NSString *cls=NSStringFromClass(vc.class);
-    if([cls containsString:@"DecoratedAppScene"]) return YES;
-    for(UIViewController *child in vc.childViewControllers)
-        if(FMHasMultitaskGuestVC(child,depth+1)) return YES;
-    if(vc.presentedViewController && FMHasMultitaskGuestVC(vc.presentedViewController,depth+1)) return YES;
-    return NO;
+    BOOL visible=vc.isViewLoaded && FMViewEffectivelyVisible(vc.view);
+    if(visible) {
+        if([cls isEqualToString:@"LCATLauncherViewController"]) scan->launcher=YES;
+        else if([cls isEqualToString:@"LCSGOverlayViewController"]) scan->sourcesOverlay=YES;
+        else if([cls containsString:@"DecoratedAppScene"]) scan->multitaskGuest=YES;
+    }
+    if([vc isKindOfClass:UITabBarController.class]) {
+        UITabBarController *tabs=(UITabBarController *)vc;
+        NSString *selected=(tabs.tabBar.selectedItem.title ?:
+                            tabs.selectedViewController.tabBarItem.title ?: @"").lowercaseString;
+        if([selected isEqualToString:@"app"] || [selected isEqualToString:@"apps"] ||
+           [selected isEqualToString:@"我的应用"])
+            scan->tabAppTitle=YES;
+        else if([selected isEqualToString:@"源"] || [selected isEqualToString:@"软件源"] ||
+                [selected isEqualToString:@"模块"] || [selected isEqualToString:@"插件"] ||
+                [selected isEqualToString:@"设置"] || [selected isEqualToString:@"sources"] ||
+                [selected isEqualToString:@"tweaks"] || [selected isEqualToString:@"settings"])
+            scan->tabNonAppTitle=YES;
+        FMScanHostVC(tabs.selectedViewController,depth+1,scan);
+    } else if([vc isKindOfClass:UINavigationController.class]) {
+        UINavigationController *nav=(UINavigationController *)vc;
+        // LC 原生应用列表：与 LCATFindMyAppsHostController 同口径，
+        // 但标题为空不算（源页同样是单页 HostingController，会误判）。
+        if(visible && nav.viewControllers.count==1) {
+            UIViewController *top=nav.topViewController;
+            NSString *title=top.navigationItem.title ?: nav.navigationBar.topItem.title;
+            NSString *localized=[NSBundle.mainBundle localizedStringForKey:@"lc.appList.myApps"
+                                                                      value:@"My Apps" table:nil];
+            if([NSStringFromClass(top.class) containsString:@"HostingController"] &&
+               title.length &&
+               ([title isEqualToString:localized] || [title isEqualToString:@"App"] ||
+                [title isEqualToString:@"Apps"] || [title isEqualToString:@"My Apps"] ||
+                [title isEqualToString:@"我的应用"]))
+                scan->nativeMyApps=YES;
+        }
+        // 整个导航栈都算当前标签内（App 页内推入详情仍是 App 界面）；
+        // 未选中标签已在 tab 层剪掉，不会串到其他标签。
+        for(UIViewController *child in nav.viewControllers)
+            FMScanHostVC(child,depth+1,scan);
+    } else {
+        for(UIViewController *child in vc.childViewControllers)
+            FMScanHostVC(child,depth+1,scan);
+    }
+    if(vc.presentedViewController)
+        FMScanHostVC(vc.presentedViewController,depth+1,scan);
 }
+
 static BOOL FMHostTabAllowsBead(UIWindowScene *scene) {
     if(!FMHostUI()) return YES; // guest 应用内正常显示
-    if(!scene) return YES;
-    UITabBarController *tabs=nil;
-    for(UIWindow *window in scene.windows) {
-        if(window.hidden || window.alpha<0.01 || window.windowLevel!=UIWindowLevelNormal) continue;
-        if(FMHasMultitaskGuestVC(window.rootViewController,0)) return YES;
-        if(!tabs) tabs=FMFindHostTabBarController(window.rootViewController);
+    NSMutableArray<UIWindowScene *> *scenes=[NSMutableArray array];
+    if(scene) [scenes addObject:scene];
+    else for(UIScene *s in UIApplication.sharedApplication.connectedScenes)
+        if([s isKindOfClass:UIWindowScene.class] &&
+           s.activationState==UISceneActivationStateForegroundActive)
+            [scenes addObject:(UIWindowScene *)s];
+    FMHostScan scan={0};
+    for(UIWindowScene *ws in scenes) {
+        for(UIWindow *window in ws.windows) {
+            if(window.hidden || window.alpha<0.01 ||
+               window.windowLevel>=UIWindowLevelAlert) continue;
+            UIViewController *root=window.rootViewController;
+            if(!root) continue;
+            // 跳过我们自己的悬浮层/微珠设置窗（windowLevel 高于宿主）。
+            NSString *rootCls=NSStringFromClass(root.class);
+            if([rootCls isEqualToString:@"LCOrbitOverlayViewController"]) continue;
+            if([root isKindOfClass:UINavigationController.class] &&
+               [NSStringFromClass(((UINavigationController *)root).topViewController.class)
+                   isEqualToString:@"FMSettingsRootController"]) continue;
+            scan.sawRoot=YES;
+            FMScanHostVC(root,0,&scan);
+        }
     }
-    if(!tabs || tabs.viewControllers.count<2) return YES; // 结构未知不误藏
-    // 优先按标签标题判定（源/App/模块/设置，含英文）
-    NSSet<NSString *> *appTitles=[NSSet setWithObjects:@"app",@"apps",@"我的应用",nil];
-    BOOL sawKnownTitle=NO;
-    for(UIViewController *vc in tabs.viewControllers) {
-        NSString *title=(vc.tabBarItem.title?:@"").lowercaseString;
-        if([appTitles containsObject:title] ||
-           [title isEqualToString:@"源"] || [title isEqualToString:@"模块"] ||
-           [title isEqualToString:@"设置"] || [title isEqualToString:@"sources"] ||
-           [title isEqualToString:@"tweaks"] || [title isEqualToString:@"settings"])
-            sawKnownTitle=YES;
-    }
-    NSString *selected=(tabs.tabBar.selectedItem.title ?:
-                        tabs.selectedViewController.tabBarItem.title ?: @"").lowercaseString;
-    if(sawKnownTitle && selected.length) return [appTitles containsObject:selected];
-    // 标题不可辨时按 LC 3.8.x 四标签顺序：0=源 1=App 2=模块 3=设置
-    if(tabs.viewControllers.count==4) return tabs.selectedIndex==1;
-    return YES;
+    if(scan.multitaskGuest) return YES;
+    if(scan.manager || scan.sourcesOverlay || scan.tabNonAppTitle) return NO;
+    if(scan.launcher || scan.nativeMyApps) return YES;
+    if(scan.tabAppTitle) return YES;
+    // 宿主内没确认到 App 界面就不显示；还没有任何窗口时（启动瞬间）
+    // 先放行，0.25s 轮询会在界面出现后立刻纠正。
+    return !scan.sawRoot;
 }
 static NSString *FMAppKey(NSDictionary *app) { return app[@"identity"] ?: app[@"path"] ?: @""; }
 static NSString *FMAppStatus(NSDictionary *app,BOOL current) {

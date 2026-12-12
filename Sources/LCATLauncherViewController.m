@@ -574,16 +574,16 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat hostTop = [self hostTopInset];
-    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 4.0 : 10.0);
+    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 2.0 : 5.0);
     if (hostTop > winSafeTop + 10.0) {
-        top = MAX(top, hostTop + 4.0);
+        top = MAX(top, hostTop + 2.0);
     }
     if (hasNativeTopSearch) {
         top = MAX(top, CGRectGetMaxY(nativeSearch) + 4.0);
     }
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
     CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
-    CGFloat minAllowedTop = toolbarBottom + 4.0;
+    CGFloat minAllowedTop = toolbarBottom + 2.0;
     if (isnan(top) || isinf(top) || top > maxAllowedTop || top < minAllowedTop) {
         top = MIN(maxAllowedTop, toolbarBottom + 10.0);
     }
@@ -675,7 +675,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     NSMutableArray<UIButton *> *btns = [NSMutableArray array];
     [btns addObjectsFromArray:@[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]];
     CGFloat gap = 10.0;
-    CGFloat btnW = floor((w - gap * 2.0) / 3.0);
+    CGFloat btnW = floor((w - gap * 3.0) / 4.0);
     CGFloat btnH = h - 8.0;
     CGFloat x = 0.0;
     for (UIButton *btn in btns) {
@@ -795,13 +795,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (sub != self.headerGlassBar.contentView) sub.hidden = YES;
     }
     self.headerGlassBar.contentView.backgroundColor = UIColor.clearColor;
-    NSArray<UIColor *> *capsuleColors = @[
-        [UIColor colorWithRed:0.78 green:0.90 blue:1.00 alpha:0.92],
-        [UIColor colorWithRed:0.82 green:0.78 blue:1.00 alpha:0.92],
-        [UIColor colorWithRed:1.00 green:0.85 blue:0.78 alpha:0.92],
-        [UIColor colorWithRed:1.00 green:0.78 blue:0.88 alpha:0.92],
-        [UIColor colorWithRed:0.78 green:1.00 blue:0.90 alpha:0.92],
-        [UIColor colorWithRed:1.00 green:0.95 blue:0.75 alpha:0.92]];
+    NSArray<UIColor *> *capsuleColors = @[[UIColor colorWithRed:0.78 green:0.90 blue:1.00 alpha:0.92]];
     NSUInteger capsuleIdx = 0;
     for (UIButton *btn in @[self.nativeButton, self.layoutButton, self.sortButton,
                             self.jitButton, self.sideStoreButton, self.settingsButton]) {
