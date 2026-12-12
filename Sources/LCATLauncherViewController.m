@@ -768,7 +768,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
 
     // Header & Search & Dock & Return Pill Liquid Glass
-    [self.headerGlassBar applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity
+    [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
                                      isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                           preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
     [self.searchGlassWrap applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity * 0.85
@@ -788,14 +788,24 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
-    // 顶部按钮统一玻璃胶囊样式
+    // 顶部按钮彩色胶囊样式，整条灰色底色去掉
+    self.headerGlassBar.backgroundColor = UIColor.clearColor;
+    self.headerGlassBar.layer.shadowOpacity = 0;
+    NSArray<UIColor *> *capsuleColors = @[
+        [UIColor colorWithRed:0.78 green:0.90 blue:1.00 alpha:0.92],
+        [UIColor colorWithRed:0.82 green:0.78 blue:1.00 alpha:0.92],
+        [UIColor colorWithRed:1.00 green:0.85 blue:0.78 alpha:0.92],
+        [UIColor colorWithRed:1.00 green:0.78 blue:0.88 alpha:0.92],
+        [UIColor colorWithRed:0.78 green:1.00 blue:0.90 alpha:0.92],
+        [UIColor colorWithRed:1.00 green:0.95 blue:0.75 alpha:0.92]];
+    NSUInteger capsuleIdx = 0;
     for (UIButton *btn in @[self.nativeButton, self.layoutButton, self.sortButton,
                             self.jitButton, self.sideStoreButton, self.settingsButton]) {
-        btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:preset.isDark ? 0.16 : 0.38];
+        btn.backgroundColor = capsuleColors[capsuleIdx++ % capsuleColors.count];
         btn.layer.cornerRadius = 22.0;
         btn.layer.cornerCurve = kCACornerCurveContinuous;
         btn.layer.borderWidth = 0.8;
-        btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
+        btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.9].CGColor;
         btn.layer.shadowColor = [UIColor colorWithWhite:0 alpha:1].CGColor;
         btn.layer.shadowOpacity = 0.08;
         btn.layer.shadowRadius = 6.0;

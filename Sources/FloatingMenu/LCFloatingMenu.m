@@ -22,6 +22,7 @@
 #import "../LCOrbit/LCOrbitGuestUIKitDiagnostics.h"
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
+#import <CoreMotion/CoreMotion.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <math.h>
@@ -31,7 +32,7 @@
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "1.1"
+#define LCSTRENGTHEN_VERSION "1.2"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -134,7 +135,7 @@ static NSInteger FMVersionCompare(NSString *latest,NSString *installed) {
 }
 static NSString *FMCommitSummary(void) {
     NSString *hash=FM_BUILD_COMMIT;
-    if(hash.length!=40) return @"未标记构建";
+    if(hash.length!=40) return @"LC-SanHeYi";
     return [hash substringToIndex:7];
 }
 static inline CGFloat Clamp(CGFloat x, CGFloat a, CGFloat b) { return fmax(a,fmin(b,x)); }
@@ -212,6 +213,7 @@ static BOOL BoolPref(NSString *key,BOOL def) {
     id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
     return v?[v boolValue]:def;
 }
+BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
 // 0 关闭，0.5 是此前版本固定的手感，1 为两倍。旧版本只存开/关布尔，缺少
 // hapticStrength 时回退读 haptic：关 → 0，开 → 0.5，于是升级后的默认手感不变。
 static CGFloat HapticStrength(void) {
@@ -246,6 +248,41 @@ static void FMLog(NSString *event, NSString *detail);
 // ---- 后台保活（fm 前缀偏好）----
 // 无声音频循环：进后台才播、回前台停播；MixWithOthers 不打断正在播放的音乐，
 // 停播时 NotifyOthersOnDeactivation 让被压低的音乐恢复。
+static BOOL FMShakeHidden=NO;
+static CMMotionManager *FMShakeMotion=nil;
+static void FMShakeStart(void) {
+    static dispatch_once_t once; dispatch_once(&once, ^{
+        FMShakeMotion=[[CMMotionManager alloc] init];
+        FMShakeMotion.accelerometerUpdateInterval=0.05;
+        __block NSTimeInterval lastActive=0, started=0, lastToggle=0; __block double peak=0, lastMag=1; __block BOOL shaking=NO;
+        [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *err) {
+            if(err || !data) return;
+            extern BOOL FMBoolPrefForShake(void);
+            if(!FMBoolPrefForShake()) { shaking=NO; return; }
+            double m=sqrt(pow(data.acceleration.x,2)+pow(data.acceleration.y,2)+pow(data.acceleration.z,2));
+            double strength=MAX(fabs(m-1.0), fabs(m-lastMag)); lastMag=m;
+            NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+            if(strength>0.45 || (shaking && strength>0.22)) {
+                if(!shaking) { shaking=YES; started=now; peak=0; }
+                peak=MAX(peak,strength); lastActive=now;
+            } else if(shaking && now-lastActive>0.40) {
+                shaking=NO;
+                if(now-started>=0.15 && peak>=0.55 && now-lastToggle>=0.8) {
+                    lastToggle=now; FMShakeHidden=!FMShakeHidden;
+                    if(FMShakeHidden) {
+                        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleHeavy] impactOccurredWithIntensity:1.0];
+                    } else {
+                        [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleRigid] impactOccurredWithIntensity:1.0];
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.07*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                            [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurredWithIntensity:0.85];
+                        });
+                    }
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
+                }
+            }
+        }];
+    });
+}
 static AVAudioPlayer *FMKeepAlivePlayer=nil;
 static NSTimer *FMKeepAliveTimer=nil;
 static NSDate *FMKeepAliveStartedAt=nil;
@@ -2861,7 +2898,11 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     if(_morphActive) { _drawDeferred=YES; return; }
     if(_isPanning) return;
     if(self.settingsWindow) { [self updateSettingsContent]; return; }
-    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu];
+    FMShakeStart();
+    static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
+        [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
+    });
+    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden;
     if(visible && BoolPref(@"fmHideInLandscape",NO) &&
        self.window.bounds.size.width>self.window.bounds.size.height) visible=NO; // 横屏自动隐藏悬浮控件
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
@@ -5287,7 +5328,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *sw7=[self switchRowWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *sw5=[self switchRowWithTitle:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
         UIView *sw6=[self switchRowWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
-        UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6],16);
+        UIView *swShake=[self switchRowWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
+        UIView *appCard=FMCreateGroupedCard(@[sw4,sw7,sw5,sw6,swShake],16);
         if(appCard) [s addArrangedSubview:appCard];
         [self spacer:s size:10];
         [self addRow:[self rowForTitle:@"关闭全部 App" icon:@"xmark.circle.fill" height:54 action:@selector(closeAllApps)] height:54 to:s];
@@ -6415,6 +6457,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 41:key=@"fmHideInLandscape";break;
         case 42:key=@"fmKeepAliveEnabled";break;
         case 43:key=@"fmKeepAlivePowerSave";break;
+        case 44:key=@"fmShakeToggle";break;
         case 4:key=AppPref();break;
         default:return;
     }
@@ -7390,7 +7433,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
                         typeof(self) current=weakSelf;
                         if(!current) return;
                         current.checkingUpdate=NO;
-                        current.updateStatusLabel.text=@"检查微珠最新发布版";
+                        current.updateStatusLabel.text=@"检查 LC三合一 最新发布版";
                         [current afterUpdatePrompt:progressAlert perform:^{
                             weakSelf.updateDownloadAlert=nil;
                             if(success) [weakSelf offerRestartAfterVerifiedUpdate];
@@ -7467,7 +7510,24 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     });
 }
 - (void)checkForUpdates {
-    [self presentUpdateResult:@"检查 LC三合一 更新" message:@"更新统一在 LC 主界面「模块」设置的「检查 LC三合一 更新」里检查和安装，避免两处不一致。" showRepository:NO];
+    Class cls = NSClassFromString(@"LCUpdaterSelfUpdate");
+    id updater = cls ? [cls performSelector:@selector(sharedUpdater)] : nil;
+    if (!updater) { [self presentUpdateResult:@"检查更新失败" message:@"更新检查器未加载，请重启 LiveContainer 后再试。" showRepository:NO]; return; }
+    __weak typeof(self) weakSelf = self;
+    void (^done)(id, NSError *) = ^(id info, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf) return;
+            BOOL newer = info && [[info valueForKey:@"isNewer"] boolValue];
+            if (newer) {
+                [weakSelf presentUpdateResult:@"发现新版本" message:[NSString stringWithFormat:@"仓库 boshao1996/LC-SanHeYi 有新版本 %@，请到 LC 主界面「模块」设置里安装。", [info valueForKey:@"version"] ?: @""] showRepository:NO];
+            } else if (error) {
+                [weakSelf presentUpdateResult:@"检查更新失败" message:[NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"] showRepository:NO];
+            } else {
+                [weakSelf presentUpdateResult:@"已是最新版本" message:[NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", FM_MENU_VERSION] showRepository:NO];
+            }
+        });
+    };
+    ((void (*)(id, SEL, BOOL, id))objc_msgSend)(updater, @selector(checkForUpdateForced:completion:), YES, done);
 }
 - (void)openCompatibility {
     FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"compatibility"];
@@ -7600,7 +7660,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         if([view isKindOfClass:UIStackView.class])
             [view.trailingAnchor constraintLessThanOrEqualToAnchor:autoUpdateSwitch.leadingAnchor constant:-10].active=YES;
     UIControl *checkRow=[self navigationRow:@"检测更新"
-        subtitle:self.checkingUpdate?@"正在检查最新发布版…":@"检查微珠最新发布版"
+        subtitle:self.checkingUpdate?@"正在检查最新发布版…":@"检查 LC三合一 最新发布版"
         symbol:@"arrow.triangle.2.circlepath.circle.fill"
         badgeColor:[UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0]
         action:@selector(checkForUpdates)];

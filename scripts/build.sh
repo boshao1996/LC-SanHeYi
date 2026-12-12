@@ -21,11 +21,11 @@ main() {
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
-    -dynamiclib -fobjc-arc -fblocks -Os -Wall -Wextra \
+    -dynamiclib -fobjc-arc -fblocks -O1 -framework Security -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
     -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \
-    -framework ImageIO -framework AVKit -framework AVFoundation \
+    -framework ImageIO -framework AVKit -framework AVFoundation -framework CoreMotion \
     -framework CoreText -framework CoreMedia -framework CoreMotion \
     -framework WebKit -framework GameController \
     -framework UniformTypeIdentifiers -lz \
@@ -43,15 +43,6 @@ main() {
   xcrun otool -l "$OUTPUT" > logs/macho-load-commands.log
   python3 scripts/verify_macho.py "$OUTPUT"
   shasum -a 256 "$OUTPUT"
-  for V in O P Q; do
-    case $V in
-      O|P|Q) SRC="Sources/LCNoGridCompat.m Sources/Updater/*.m Sources/LCAT*.m Sources/FloatingMenu/*.m Sources/LCOrbit/*.m";;
-    esac
-    VF=""; [ "$V" = O ] && VF="-O1 -framework Security"; [ "$V" = P ] && VF="-Wl,-segalign,1000 -framework Security"; [ "$V" = Q ] && VF="-Wl,-dead_strip -framework Security"
-    xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" $VF -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" -dynamiclib -fobjc-arc -fblocks -Os -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics -framework ImageIO -framework AVKit -framework AVFoundation -framework CoreText -framework CoreMedia -framework CoreMotion -framework WebKit -framework GameController -framework UniformTypeIdentifiers -lz -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu -install_name "@rpath/${NAME}_${V}.dylib" -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains $SRC -o "dist/${NAME}_${V}.dylib" || true
-    strip -x "dist/${NAME}_${V}.dylib" || true
-    codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "dist/${NAME}_${V}.dylib" || true
-  done
   cp "$OUTPUT" "dist/${NAME}.dylib"
   ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   if [ -d assets/KanameRana_Default ]; then python3 scripts/pack_default_theme.py assets/KanameRana_Default dist/KanameRana_Default.lctheme; fi
