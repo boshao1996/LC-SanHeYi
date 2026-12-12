@@ -230,7 +230,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerScrollView addSubview:self.settingsButton];
 
-    // 导航四胶囊：统一蓝色实心胶囊（无玻璃底），样式在主题刷新时统一设置
+    // 导航四胶囊：实心胶囊（无玻璃底），底色跟随主题背景色，样式在主题刷新时统一设置
     for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
         btn.clipsToBounds = YES;
         btn.layer.cornerRadius = 22.0;
@@ -826,10 +826,21 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     self.headerScrollView.scrollEnabled = NO;
     self.headerScrollView.alwaysBounceHorizontal = NO;
-    // 导航四胶囊统一蓝色实心胶囊：无玻璃底、无灰底无阴影
-    UIColor *capsuleBlue = [UIColor colorWithRed:0.42 green:0.70 blue:1.00 alpha:1.0];
+    // 导航四胶囊底色跟随主题背景色：主题背景色（canvasTop）与主题强调色（primary）混合，
+    // 既随主题切换同步变化，又与背景拉开层次不至于融为一体；无玻璃底、无灰底无阴影
+    UIColor *capsuleColor = primary;
+    {
+        CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
+        if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
+            [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
+            capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
+                                           green:bg * 0.45 + pg * 0.55
+                                            blue:bb * 0.45 + pb * 0.55
+                                           alpha:1.0];
+        }
+    }
     for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
-        btn.backgroundColor = capsuleBlue;
+        btn.backgroundColor = capsuleColor;
         btn.layer.cornerRadius = 22.0;
         btn.layer.cornerCurve = kCACornerCurveContinuous;
         btn.layer.borderWidth = 0;
