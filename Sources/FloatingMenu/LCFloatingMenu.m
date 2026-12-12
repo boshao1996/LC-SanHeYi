@@ -539,6 +539,12 @@ static void FMCommitStagedPreferences(void) {
     if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
         object:nil userInfo:@{@"error":error}];
 }
+// Cold-start auto-launch state, declared early: rememberCurrentApp must
+// not overwrite the saved last app with "ui" before the one-shot
+// auto-launch decision has run (that overwrite was why 启动上次选择的页面
+// never launched anything: installIfPossible remembered home first).
+static BOOL sHasAttemptedAutoLaunch=NO;
+static BOOL sAutoLaunchScheduled=NO;
 // Recency is independent of manual menu order and favorites. Store scoped
 // identities so private/shared apps with identical filenames stay distinct.
 static void FMRememberOpenedApp(NSDictionary *app) {
@@ -2113,6 +2119,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self refreshSystemAppearance];
         [self scheduleAppearanceCheck];
         [self checkOrbUpdateIfNeeded];
+        if(FMHostUI()) [self checkAutoLaunchLastAppIfNeeded];
         return;
     }
     self.overlayView=[self.orbitContext.overlays mountModule:@"FloatingMenu" inScene:scene];
@@ -2418,6 +2425,44 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         }];
     }
 }
+// Automatic detection must be visible where the user actually is: the
+// LC home page. Previously a found update was only cached and offered
+// inside bead Settings, so with the switch on nothing ever appeared on
+// entering LC ("自动检测更新打开了没效果").
+- (void)offerAutomaticUpdateOnHost:(NSDictionary *)release {
+    if(!release || !BoolPref(@"autoCheckUpdate",YES)) return;
+    if(!FMHostUI() || self.settingsWindow || self.isOpen ||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+    id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+    NSString *skippedVersion=[skipped isKindOfClass:NSString.class]?skipped:nil;
+    NSDictionary *valid=[LCOrbitUpdateRelease validatedRelease:release error:nil];
+    if(!valid || ![LCOrbitUpdateRelease shouldOfferRelease:valid installedVersion:FM_MENU_VERSION
+        skippedVersion:skippedVersion]) return;
+    static NSMutableSet<NSString *> *offeredVersions;
+    if(!offeredVersions) offeredVersions=[NSMutableSet set];
+    NSString *version=valid[@"version"];
+    if([offeredVersions containsObject:version]) return;
+    [offeredVersions addObject:version];
+    Class cls=NSClassFromString(@"LCUpdaterSelfUpdate");
+    id updater=cls?[cls performSelector:@selector(sharedUpdater)]:nil;
+    if(!updater) { [offeredVersions removeObject:version]; return; }
+    __weak typeof(self) weakSelf=self;
+    void (^done)(id,NSError *)=^(id info,NSError *error){
+        dispatch_async(dispatch_get_main_queue(),^{
+            typeof(self) owner=weakSelf;
+            if(!owner) return;
+            BOOL newer=info && [[info valueForKey:@"isNewer"] boolValue];
+            if(!newer || !BoolPref(@"autoCheckUpdate",YES) || !FMHostUI() ||
+               owner.settingsWindow || owner.isOpen ||
+               UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
+               !LCUpdaterPresentPluginUpdateAlert(nil)) {
+                // Not shown: allow a later foreground/install to offer again.
+                [offeredVersions removeObject:version];
+            }
+        });
+    };
+    ((void (*)(id,SEL,BOOL,id))objc_msgSend)(updater,@selector(checkForUpdateForced:completion:),YES,done);
+}
 - (void)checkOrbUpdateIfNeeded { [self checkOrbUpdateForced:NO]; }
 - (void)checkOrbUpdateForced { [self checkOrbUpdateForced:YES]; }
 - (void)checkOrbUpdateForced:(BOOL)forced {
@@ -2431,7 +2476,13 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     NSTimeInterval success=[defaults doubleForKey:FMUpdateCacheSuccess];
     // Forced (switch just turned on) ignores the throttle: turning
     // auto-check on must check now, not after the refresh interval.
-    if(!forced && last>0 && now>=last && now-last<(success>=last?FMUpdateRefreshInterval:FMUpdateRetryInterval)) return;
+    if(!forced && last>0 && now>=last && now-last<(success>=last?FMUpdateRefreshInterval:FMUpdateRetryInterval)) {
+        // Throttled fetch, but a cached newer release must still prompt
+        // on the LC home page instead of waiting out the interval.
+        [self offerAutomaticUpdateOnHost:
+            [NSUserDefaults.standardUserDefaults objectForKey:FMUpdateCacheRelease]];
+        return;
+    }
     self.orbUpdateChecking=YES;
     [defaults setDouble:now forKey:FMUpdateCacheTime];
     __weak typeof(self) weakSelf=self;
@@ -2445,8 +2496,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             // itself carries no red-dot indicator. Notify even when the
             // cached release is unchanged, or an already-known update
             // would never be offered to an open settings page.
-            FMCacheUpdateRelease(release,sequence);
+            NSDictionary *accepted=FMCacheUpdateRelease(release,sequence);
             [NSNotificationCenter.defaultCenter postNotificationName:FMUpdateReleaseAvailable object:nil];
+            [owner offerAutomaticUpdateOnHost:accepted];
         });
     });
 }
@@ -3922,7 +3974,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                 //    此时应记录主页 —— 否则「关掉 App 回主页再杀后台」重进会错误拉起旧 App。
                 // 2) 系统在后台回收子 App 窗口（只走 didHideWindow，窗口对象仍存活），
                 //    此时不能覆盖原值 —— 否则「系统自动杀进程后」会丢记录只进主页。
-                if([LCOrbitMultitask windows].count==0) SetPref(@"lastActiveAppKey",@"ui");
+                if([LCOrbitMultitask windows].count==0 &&
+                   (sHasAttemptedAutoLaunch || !BoolPref(@"autoLaunchLastApp",NO)))
+                    SetPref(@"lastActiveAppKey",@"ui");
                 return;
             }
             for(NSDictionary *app in (self.apps.count?self.apps:InstalledAppsCached())) {
@@ -3931,11 +3985,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                     return;
                 }
             }
-            SetPref(@"lastActiveAppKey",@"ui");
+            if(sHasAttemptedAutoLaunch || !BoolPref(@"autoLaunchLastApp",NO))
+                SetPref(@"lastActiveAppKey",@"ui");
             return;
         } else {
-            // 经典模式下的宿主环境即为 LiveContainer 主页
-            SetPref(@"lastActiveAppKey",@"ui");
+            // 经典模式下的宿主环境即为 LiveContainer 主页。冷启动自动
+            // 启动判定前不能覆盖上次 App，否则判定读到的永远是主页。
+            if(sHasAttemptedAutoLaunch || !BoolPref(@"autoLaunchLastApp",NO))
+                SetPref(@"lastActiveAppKey",@"ui");
             return;
         }
     }
@@ -6044,31 +6101,34 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     FMLog(@"switch-accepted",@"LCOrbitGuestService");
 }
-// 标记本次冷启动是否已尝试过自动启动，防止在运行中因切前台或返回首页而死循环拉起
-static BOOL sHasAttemptedAutoLaunch=NO;
-
 - (void)checkAutoLaunchLastAppIfNeeded {
     // 仅在 LiveContainer 宿主前台界面有效，Guest App 内部不触发
     if(!FMHostUI()) return;
     // 检查用户是否开启了“启动自动打开上次应用”
     if(!BoolPref(@"autoLaunchLastApp",NO)) return;
-    // 单次进程生命周期内只触发一次
-    if(sHasAttemptedAutoLaunch) return;
-    sHasAttemptedAutoLaunch=YES;
+    // 单次进程生命周期内只判定一次；但判定被临时状态挡下时不算数，
+    // 下次 install/回前台还要重试（旧逻辑先置位再延迟，挡下即永久失效）。
+    if(sHasAttemptedAutoLaunch || sAutoLaunchScheduled) return;
+    if(self.launchPending || self.settingsWindow) return;
 
     NSString *lastAppKey=StringPref(@"lastActiveAppKey",nil);
     if(!lastAppKey.length || [lastAppKey isEqualToString:@"ui"] || [lastAppKey isEqualToString:@"builtin/SideStore"]) {
+        sHasAttemptedAutoLaunch=YES;
         FMLog(@"auto-launch-skip",@"last-page-was-home");
         return;
     }
 
+    sAutoLaunchScheduled=YES;
     __weak typeof(self) weakSelf=self;
     // 延迟 0.35 秒，等待 LiveContainer 宿主界面与 Scene 彻底完成前台就绪
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
         typeof(self) manager=weakSelf;
+        sAutoLaunchScheduled=NO;
         if(!manager) return;
-        // 若已不再处于宿主 UI，或正在拉起/处于设置页面，则安全取消
+        // 临时状态挡下：不置位，等下次 install/回前台重试
         if(!FMHostUI() || manager.launchPending || manager.settingsWindow) return;
+        if(!BoolPref(@"autoLaunchLastApp",NO)) return;
+        sHasAttemptedAutoLaunch=YES;
 
         NSArray<NSDictionary *> *allApps=InstalledAppsCached();
         NSDictionary *target=nil;
@@ -6838,6 +6898,10 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         FMSyncSharedTweaks(nil);
     }
     [manager installIfPossible];
+    if(FMHostUI()) {
+        [manager checkOrbUpdateIfNeeded];
+        [manager checkAutoLaunchLastAppIfNeeded];
+    }
 }
 - (void)orbitWillStop {
     if(self.configurationFailureObserver) {
