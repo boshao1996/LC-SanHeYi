@@ -520,9 +520,14 @@ static void LayoutFullscreen(UIViewController *window) {
 }
 static NSString *UIKitGeometrySignature(UIViewController *window) {
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return nil;
-    UIViewController *scene=SceneController(window);
-    if(!UIKitTopInsetEnhanced([(id)scene bundleId]) ||
-       ![objc_getAssociatedObject(window,&ViewportReadyKey) boolValue]) return nil;
+    // All modes need this, not only the UIKit experiment: LayoutFullscreen
+    // can move/shrink the decorated view (physical top avoidance, or a host
+    // safe-area change such as the native search bar being restored when a
+    // Guest opens) without pushing new FBScene settings. The Guest then
+    // keeps laying out at the old full height inside a view that starts
+    // below the top safe area: blank strip on top, bottom menu pushed
+    // off-screen by the same amount.
+    if(![objc_getAssociatedObject(window,&ViewportReadyKey) boolValue]) return nil;
     UIWindow *host=window.view.window ?: window.parentViewController.view.window;
     if(!host || window.view.hidden || !window.view.window) return nil;
     CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
@@ -530,8 +535,9 @@ static NSString *UIKitGeometrySignature(UIViewController *window) {
     UIStatusBarManager *bar=host.windowScene.statusBarManager;
     // Include status-bar geometry because UIKit may resolve it independently
     // from the ordinary safeAreaInsets callback.
-    return [NSString stringWithFormat:@"host=%p frame=%@ orientation=%ld insets=%@ status=%@ hidden=%d",
-        host,NSStringFromCGRect(frame),(long)orientation,NSStringFromUIEdgeInsets(insets),
+    return [NSString stringWithFormat:@"host=%p frame=%@ view=%@ orientation=%ld insets=%@ status=%@ hidden=%d",
+        host,NSStringFromCGRect(frame),NSStringFromCGRect(window.view.frame),
+        (long)orientation,NSStringFromUIEdgeInsets(insets),
         NSStringFromCGRect(bar?bar.statusBarFrame:CGRectZero),bar?bar.statusBarHidden:YES];
 }
 static void UpdateScene(UIViewController *window,id baseSettings) {
@@ -543,10 +549,10 @@ static void UpdateScene(UIViewController *window,id baseSettings) {
     RecordGeometry(@"layout",window,nil);
     UIViewController *scene=SceneController(window);
     if(!scene) return;
-    // Remember only the resolved UIKit experiment geometry. A later host safe
-    // area change can then be resent once without spinning on layout callbacks.
-    if(UIKitTopInsetEnhanced([(id)scene bundleId]) &&
-       [objc_getAssociatedObject(window,&ViewportReadyKey) boolValue])
+    // Remember the resolved geometry in every mode. A later host safe-area
+    // or viewport change can then be resent once without spinning on
+    // layout callbacks.
+    if([objc_getAssociatedObject(window,&ViewportReadyKey) boolValue])
         objc_setAssociatedObject(window,&UIKitSyncSignatureKey,
             UIKitGeometrySignature(window),OBJC_ASSOCIATION_COPY_NONATOMIC);
     __weak UIViewController *weakWindow=window;
@@ -564,8 +570,8 @@ static void UpdateScene(UIViewController *window,id baseSettings) {
         ApplyGeometry(strongWindow,settings,frame,orientation,insets);
     }];
 }
-// A one-way, per-App experiment: only resend after the resolved host geometry
-// actually changes. Never move the physical Guest window or synthesize insets.
+// Only resend after the resolved host geometry actually changes. Never move
+// the physical Guest window or synthesize insets.
 static void UIKitResyncIfChanged(UIViewController *window,NSString *trigger) {
     NSString *signature=UIKitGeometrySignature(window);
     if(!signature) return;
@@ -583,8 +589,7 @@ static void UIKitResyncIfChanged(UIViewController *window,NSString *trigger) {
     RecordGeometry(@"uikit-after-resync",window,nil);
 }
 static void UIKitScheduleGeometryProbe(UIViewController *window,NSTimeInterval delay,NSString *trigger) {
-    if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window) ||
-       !UIKitTopInsetEnhanced([(id)SceneController(window) bundleId])) return;
+    if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return;
     if(delay<=0 && objc_getAssociatedObject(window,&UIKitSyncPendingKey)) return;
     if(delay<=0) objc_setAssociatedObject(window,&UIKitSyncPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIViewController *weakWindow=window;
@@ -678,8 +683,8 @@ static void PresenterReady(id scene,SEL selector) {
         [window.view layoutIfNeeded];
         UpdateScene(window,nil);
         // On iOS 27 the host UIWindow may resolve its Dynamic Island safe
-        // area after FBScene's first configure/activation transaction. Only
-        // the explicit per-App UIKit experiment runs these bounded checks.
+        // area after FBScene's first configure/activation transaction.
+        // Bounded rechecks in every mode; unchanged geometry is a no-op.
         UIKitScheduleGeometryProbe(window,.2,@"presenter+0.2s");
         UIKitScheduleGeometryProbe(window,.8,@"presenter+0.8s");
         UIKitScheduleGeometryProbe(window,2.0,@"presenter+2.0s");
@@ -782,7 +787,12 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
 static void Setup(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalSetup)(window,selector);
     HideResizeHandle(window);
-    if(Fullscreen()) LayoutFullscreen(window);
+    if(Fullscreen()) {
+        LayoutFullscreen(window);
+        // Setup may be the pass that first mounts/shrinks the view; make
+        // sure the Guest scene size is resent to match it.
+        UIKitScheduleGeometryProbe(window,0,@"setup");
+    }
 }
 static void Vertical(UIViewController *window,SEL selector) {
     if(!NSThread.isMainThread || !Fullscreen()) { ((void(*)(id,SEL))OriginalVertical)(window,selector);return; }
