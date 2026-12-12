@@ -1832,7 +1832,7 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
             if (LCApplyDownloadBarIcon()) {
                 LCDownloadBarLastSeen = [NSDate date];
             } else if (LCDownloadBarLastSeen &&
-                       [NSDate date].timeIntervalSinceDate:LCDownloadBarLastSeen] > 5) {
+                       [[NSDate date] timeIntervalSinceDate:LCDownloadBarLastSeen] > 5) {
                 // Bar was shown and is gone: download finished/cancelled.
                 LCStopDownloadBarWatch();
             }
