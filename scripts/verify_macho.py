@@ -35,6 +35,10 @@ assert platform == 2, f'Expected iOS device platform 2, got {platform}'
 assert signature, 'Embedded signature missing'
 assert install_id == f'@rpath/{p.stem}.dylib', install_id
 assert deps and all(d.startswith(('/usr/lib/', '/System/Library/Frameworks/')) for d in deps), deps
+# Security load command must survive -dead_strip_dylibs (build.sh uses
+# -needed_framework): without it LC injection signing fails with -67045,
+# even though no code references Security symbols anymore.
+assert '/System/Library/Frameworks/Security.framework/Security' in deps, deps
 assert all('LCFloatingMenu' not in d and 'CydiaSubstrate' not in d for d in deps), deps
 print(json.dumps({'status': 'PASS', 'architecture': 'arm64', 'platform': 'iOS device',
                   'type': 'MH_DYLIB', 'install_name': install_id, 'dependencies': deps}, indent=2))
