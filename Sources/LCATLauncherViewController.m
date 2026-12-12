@@ -31,6 +31,10 @@ static BOOL LCATIsBuiltInHostManagedMode(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
 }
 
+// APP 页左下角蓝色圆按钮：隐藏/恢复顶部四胶囊导航，状态保存
+// （与源页右下角样式切换按钮同款外观，位置左右镜像）。
+static NSString *const LCATHeaderCapsulesHiddenKey = @"LCATHeaderCapsulesHidden";
+
 static BOOL LCATIsNativeSearchField(UIView *view) {
     CGFloat h = view.bounds.size.height;
     if (h < 22.0 || h > 88.0) return NO;
@@ -93,6 +97,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
+// 左下角蓝色圆按钮：点击隐藏四胶囊导航，再点恢复
+@property (nonatomic, strong) UIButton *capsuleToggleButton;
+@property (nonatomic) BOOL headerCapsulesHidden;
 // 微珠胶囊弹出面板（悬浮球大小/小圆点闪烁间隔/小圆点颜色 + 设置入口）
 @property (nonatomic, strong) UIControl *beadPanelBackdrop;
 @property (nonatomic, strong) LCATGlassView *beadPanel;
@@ -199,7 +206,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.launcherPanel addSubview:self.headerGlassBar];
     self.headerScrollView = [UIScrollView new];
     self.headerScrollView.showsHorizontalScrollIndicator = NO;
-    self.headerScrollView.alwaysBounceHorizontal = YES;
+    // 四胶囊一排固定不滚动：关掉滚动与触摸延迟，点按立即落到按钮上，
+    // 不被滚动容器的手势判定吞掉/延迟（时灵时不灵的来源之一）。
+    self.headerScrollView.scrollEnabled = NO;
+    self.headerScrollView.alwaysBounceHorizontal = NO;
+    self.headerScrollView.delaysContentTouches = NO;
+    self.headerScrollView.canCancelContentTouches = NO;
     self.headerScrollView.backgroundColor = UIColor.clearColor;
     [self.headerGlassBar.contentView addSubview:self.headerScrollView];
 
@@ -432,6 +444,23 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.returnButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
     [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
     [self.returnPillGlass.contentView addSubview:self.returnButton];
+
+    // 左下角蓝色圆按钮（与源页右下角同款：48 圆、系统蓝、白图标、阴影）：
+    // 点击隐藏顶部四胶囊导航，再点恢复；只在 APP 页主题桌面显示，
+    // 原生列表模式下隐藏（见 applyThemeAndSettings）。
+    self.headerCapsulesHidden = [NSUserDefaults.standardUserDefaults boolForKey:LCATHeaderCapsulesHiddenKey];
+    self.headerGlassBar.hidden = self.headerCapsulesHidden;
+    self.capsuleToggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
+    self.capsuleToggleButton.backgroundColor = [UIColor systemBlueColor];
+    self.capsuleToggleButton.tintColor = [UIColor whiteColor];
+    self.capsuleToggleButton.layer.cornerRadius = 24;
+    self.capsuleToggleButton.layer.shadowColor = [UIColor blackColor].CGColor;
+    self.capsuleToggleButton.layer.shadowOpacity = 0.25;
+    self.capsuleToggleButton.layer.shadowOffset = CGSizeMake(0, 3);
+    self.capsuleToggleButton.layer.shadowRadius = 6;
+    [self.capsuleToggleButton addTarget:self action:@selector(toggleHeaderCapsules) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.capsuleToggleButton];
+    [self updateCapsuleToggleButtonIcon];
 
     // Observers
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -715,17 +744,24 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     CGFloat winSafeTop = self.view.window ? self.view.window.safeAreaInsets.top : safe.top;
     CGFloat navBarY = winSafeTop;
+    CGFloat navBarBottom = 0;
     if (self.navigationController && !self.navigationController.navigationBarHidden && self.navigationController.navigationBar) {
         CGRect nb = [self.navigationController.navigationBar convertRect:self.navigationController.navigationBar.bounds toView:self.view];
         if (!CGRectIsEmpty(nb) && nb.origin.y >= winSafeTop && nb.origin.y <= winSafeTop + 40.0) {
             navBarY = nb.origin.y;
+            // 实际导航栏底边（iOS 26 浮动栏常高于假定的 50）：胶囊必须排在
+            // 它下面，否则上沿被导航栏压住、点击被吃掉。异常高度不采信。
+            if (nb.size.height >= 30.0 && nb.size.height <= 80.0) {
+                navBarBottom = CGRectGetMaxY(nb);
+            }
         }
     }
-    CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
+    CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom);
     CGFloat hostTop = [self hostTopInset];
-    // 原生搜索框已隐藏、预留区已收起：胶囊直接排在 APP 标题行下方，
-    // 不再按宿主导航栏/搜索框底边减半上移（那正是压进搜索框错位的原因）。
-    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 0.5 : 1.25);
+    // 原生搜索框已隐藏、预留区已收起：胶囊排在 APP 标题行下方并与上方
+    // 留出明确间距（紧凑样式 8、其余 12），分类条与应用区随之整体下移
+    // （contentTop 由胶囊底边推导），不再贴着上方按钮行。
+    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 8.0 : 12.0);
     CGFloat desiredTop = toolbarBottom + capsuleGap;
     CGFloat top = desiredTop;
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
@@ -750,10 +786,17 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 16.0 : 12.0;
     CGFloat barH = 52.0;
     self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
+    // hidden 由 toggleHeaderCapsules 管理（淡出动画期间不能被布局提前隐藏）
     [self layoutHeaderButtons];
+    // 胶囊行始终压在分类条/应用区之上（瞬时布局重叠时点击不被下层吃掉）；
+    // 微珠面板打开时其遮罩与面板仍在胶囊之上，点外关闭行为不变。
+    [self.launcherPanel bringSubviewToFront:self.headerGlassBar];
+    if (self.beadPanelBackdrop) [self.launcherPanel bringSubviewToFront:self.beadPanelBackdrop];
+    if (self.beadPanel) [self.launcherPanel bringSubviewToFront:self.beadPanel];
     if (self.beadPanelBackdrop) [self layoutBeadPanel];
 
-    CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
+    // 四胶囊隐藏时分类条/应用区整体上移到胶囊原位置，不留空档。
+    CGFloat contentTop = self.headerCapsulesHidden ? top : CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     self.searchGlassWrap.frame = CGRectZero;
 
     self.categoryScrollView.hidden = !s.showCategoryBar;
@@ -805,6 +848,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     CGFloat pillW = 142.0, pillH = 44.0;
     self.returnPillGlass.frame = CGRectMake(MAX(12, w - pillW - 14), MAX(60, h - safe.bottom - pillH - 14), pillW, pillH);
     self.returnButton.frame = self.returnPillGlass.bounds;
+
+    // 左下角蓝色圆按钮：与源页右下角同尺寸，左右镜像（距左 18，
+    // 底边在安全区上方 14，避开底部标签栏），始终压在应用区之上。
+    CGFloat toggleD = 48.0;
+    self.capsuleToggleButton.frame = CGRectMake(safe.left + 18.0,
+                                                MAX(60, h - safe.bottom - toggleD - 14.0),
+                                                toggleD, toggleD);
+    [self.view bringSubviewToFront:self.capsuleToggleButton];
 }
 
 - (void)layoutHeaderButtons {
@@ -956,6 +1007,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
+    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏
+    self.capsuleToggleButton.hidden = native;
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -1693,6 +1746,50 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 - (void)toggleBeadPanel {
     if (self.beadPanel) { [self dismissBeadPanel]; return; }
     [self showBeadPanel];
+}
+
+#pragma mark - 左下角按钮隐藏/恢复四胶囊导航
+
+- (void)updateCapsuleToggleButtonIcon {
+    // 胶囊显示时图标为隐藏（eye.slash），隐藏后为列表（点它恢复导航）
+    NSString *iconName = self.headerCapsulesHidden ? @"list.bullet" : @"eye.slash.fill";
+    [self.capsuleToggleButton setImage:[UIImage systemImageNamed:iconName] forState:UIControlStateNormal];
+    self.capsuleToggleButton.accessibilityLabel = self.headerCapsulesHidden ? @"显示导航按钮" : @"隐藏导航按钮";
+}
+
+- (void)toggleHeaderCapsules {
+    self.headerCapsulesHidden = !self.headerCapsulesHidden;
+    [NSUserDefaults.standardUserDefaults setBool:self.headerCapsulesHidden forKey:LCATHeaderCapsulesHiddenKey];
+    [NSUserDefaults.standardUserDefaults synchronize];
+
+    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
+    [haptic impactOccurred];
+
+    // 隐藏胶囊时微珠面板一并关闭（它的入口就在胶囊里）；
+    // 编辑模式的「完成」也在胶囊行里，先退出编辑再隐藏。
+    if (self.headerCapsulesHidden && self.beadPanel) [self dismissBeadPanel];
+    if (self.headerCapsulesHidden && self.jiggleEditMode) [self exitJiggleEditMode];
+    [self updateCapsuleToggleButtonIcon];
+
+    if (self.headerCapsulesHidden) {
+        // 胶囊淡出，分类条/应用区同时上移补位
+        [UIView animateWithDuration:.25 animations:^{
+            self.headerGlassBar.alpha = 0;
+            [self.view setNeedsLayout];
+            [self.view layoutIfNeeded];
+        } completion:^(BOOL done) {
+            if (self.headerCapsulesHidden) self.headerGlassBar.hidden = YES;
+            self.headerGlassBar.alpha = 1;
+        }];
+    } else {
+        self.headerGlassBar.hidden = NO;
+        self.headerGlassBar.alpha = 0;
+        [UIView animateWithDuration:.25 animations:^{
+            self.headerGlassBar.alpha = 1;
+            [self.view setNeedsLayout];
+            [self.view layoutIfNeeded];
+        }];
+    }
 }
 
 - (UIView *)beadPanelSliderRow:(NSString *)title value:(NSString *)value tag:(NSInteger)tag
