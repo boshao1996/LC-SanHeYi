@@ -35,7 +35,8 @@ main() {
     Sources/LCNoGridCompat.m \
     Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
   strip -x "$OUTPUT" || true
-  codesign --remove-signature "$OUTPUT" || true
+  codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "$OUTPUT"
+  codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"
   xcrun lipo -archs "$OUTPUT"
   xcrun otool -L "$OUTPUT"

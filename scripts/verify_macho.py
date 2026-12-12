@@ -32,7 +32,7 @@ for _ in range(ncmd):
             deps.append(name)
     position += length
 assert platform == 2, f'Expected iOS device platform 2, got {platform}'
-# signature intentionally removed; LiveContainer re-signs on import
+assert signature, 'Embedded signature missing'
 assert install_id == f'@rpath/{p.stem}.dylib', install_id
 assert deps and all(d.startswith(('/usr/lib/', '/System/Library/Frameworks/')) for d in deps), deps
 assert all('LCFloatingMenu' not in d and 'CydiaSubstrate' not in d for d in deps), deps
