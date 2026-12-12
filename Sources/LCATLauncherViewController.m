@@ -27,6 +27,42 @@
 }
 @end
 
+// LiveContainer's per-app settings page is the SwiftUI LCAppSettingsView, only
+// reachable through LCAppBannerViewController's private openSettings() (which
+// calls delegate.openNavigationView). Its @objc bannerDoubleTapped: handler
+// opens settings when the tap lands outside the run button, so we replay it
+// with a recognizer that always reports an outside location.
+@interface LCATNativeSettingsTapRecognizer : UITapGestureRecognizer
+@end
+@implementation LCATNativeSettingsTapRecognizer
+- (CGPoint)locationInView:(nullable UIView *)view {
+    return CGPointMake(-1000.0, -1000.0);
+}
+@end
+
+static void LCATCollectNativeBannerControllers(UIViewController *vc, NSMutableArray<UIViewController *> *out) {
+    if (!vc) return;
+    if ([NSStringFromClass(vc.class) containsString:@"LCAppBannerViewController"]) {
+        [out addObject:vc];
+    }
+    for (UIViewController *child in vc.childViewControllers) {
+        LCATCollectNativeBannerControllers(child, out);
+    }
+    if (vc.presentedViewController) {
+        LCATCollectNativeBannerControllers(vc.presentedViewController, out);
+    }
+}
+
+static void LCATCollectLabelTexts(UIView *view, NSMutableArray<NSString *> *out) {
+    if (!view) return;
+    if ([view isKindOfClass:UILabel.class]) {
+        NSString *text = ((UILabel *)view).text;
+        if (text.length) [out addObject:text];
+    }
+    if (view.accessibilityLabel.length) [out addObject:view.accessibilityLabel];
+    for (UIView *sub in view.subviews) LCATCollectLabelTexts(sub, out);
+}
+
 static BOOL LCATIsBuiltInHostManagedMode(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
 }
@@ -1908,6 +1944,69 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return [self targetedContextPreviewForConfiguration:configuration];
 }
 
+- (void)openNativeSettingsForEntry:(LCATAppEntry *)entry {
+    // Find the native LCAppBannerViewController for this app underneath the
+    // overlay and replay its double-tap handler, which pushes the native
+    // LCAppSettingsView. Banners only exist for apps the native list has
+    // rendered, and are matched by bundle id (+ name/version) from their
+    // labels ("<version> - <bundleIdentifier>").
+    NSMutableArray<UIViewController *> *banners = [NSMutableArray array];
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            LCATCollectNativeBannerControllers(window.rootViewController, banners);
+        }
+    }
+
+    UIViewController *best = nil;
+    NSInteger bestScore = 0;
+    BOOL ambiguous = NO;
+    for (UIViewController *banner in banners) {
+        if (!banner.isViewLoaded) continue;
+        NSMutableArray<NSString *> *texts = [NSMutableArray array];
+        LCATCollectLabelTexts(banner.view, texts);
+        NSInteger score = 0;
+        for (NSString *text in texts) {
+            if (entry.bundleId.length && [text containsString:entry.bundleId]) score += 4;
+            if (entry.originalName.length && [text isEqualToString:entry.originalName]) score += 2;
+            if (entry.version.length && [text hasPrefix:[entry.version stringByAppendingString:@" - "]]) score += 1;
+        }
+        if (score > bestScore) {
+            bestScore = score;
+            best = banner;
+            ambiguous = NO;
+        } else if (score == bestScore && score > 0) {
+            ambiguous = YES;
+        }
+    }
+
+    SEL openSel = NSSelectorFromString(@"bannerDoubleTapped:");
+    if (best && !ambiguous && bestScore >= 4 && [best respondsToSelector:openSel]) {
+        // Let the context menu finish dismissing before pushing settings.
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            LCATNativeSettingsTapRecognizer *tap = [LCATNativeSettingsTapRecognizer new];
+            tap.numberOfTapsRequired = 2;
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
+            [best performSelector:openSel withObject:tap];
+#pragma clang diagnostic pop
+        });
+        return;
+    }
+
+    UIAlertController *al = [UIAlertController
+        alertControllerWithTitle:@"原版设置"
+                         message:@"原版列表里没找到这个应用的条目（可能还没渲染到），无法直接打开原版设置。可以切回原版列表，在该应用上双击或长按选「设置」。"
+                  preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [al addAction:[UIAlertAction actionWithTitle:@"切回原版列表" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [weakSelf switchToNativeMode];
+    }]];
+    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [self presentViewController:al animated:YES completion:nil];
+}
+
 - (UIMenu *)buildContextMenuForEntry:(LCATAppEntry *)entry inDock:(BOOL)inDock {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
@@ -2199,6 +2298,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         } else {
             [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }
+    }]];
+    [dangerItems addObject:[UIAction actionWithTitle:@"原版设置"
+                                               image:[UIImage systemImageNamed:@"gearshape"]
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+        [weakSelf openNativeSettingsForEntry:entry];
     }]];
     if (!entry.isShared) {
         UIAction *uninst = [UIAction actionWithTitle:@"卸载应用"
