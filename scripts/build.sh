@@ -21,20 +21,20 @@ main() {
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
-    -dynamiclib -fobjc-arc -fblocks -O1 -framework Security -Wall -Wextra \
+    -dynamiclib -fobjc-arc -fblocks -Oz -g0 -ffunction-sections -fdata-sections -framework Security -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
     -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \
     -framework ImageIO -framework AVKit -framework AVFoundation -framework CoreMotion \
-    -framework CoreText -framework CoreMedia -framework CoreMotion \
+    -framework CoreText -framework CoreMedia \
     -framework WebKit -framework GameController \
     -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${NAME}.dylib" \
-    -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
+    -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains -Wl,-dead_strip -Wl,-dead_strip_dylibs \
     Sources/LCNoGridCompat.m \
     Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
-  strip -x "$OUTPUT" || true
+  strip -S -x "$OUTPUT" || true
   codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"

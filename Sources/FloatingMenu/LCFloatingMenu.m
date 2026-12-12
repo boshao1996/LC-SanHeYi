@@ -32,7 +32,7 @@
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "1.2"
+#define LCSTRENGTHEN_VERSION "2"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -1453,12 +1453,6 @@ static void FMApplyOrbLineAnimation(UIView *line, BOOL redBreathing, BOOL blueBr
         pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [line.layer addAnimation:pulse forKey:@"fm.update.red-breath"];
     }
-}
-// Separator color that adapts smoothly between light and dark modes with clear contrast.
-static UIColor *FMSeparatorColor(void) {
-    BOOL dark=FMMenuDark();
-    return dark ? [UIColor.whiteColor colorWithAlphaComponent:.20] :
-                  [UIColor.blackColor colorWithAlphaComponent:.18];
 }
 // Separator with centered highlight and tapering soft ends in both light and dark modes.
 static UIView *FMMakeGlowSeparator(CGRect frame) {
@@ -8163,9 +8157,6 @@ static UILabel *FMDockLabelWithWeight(NSString *text,CGFloat size,UIFontWeight w
     label.textColor=color;
     label.numberOfLines=0;
     return label;
-}
-static UILabel *FMDockLabel(NSString *text,CGFloat size,UIColor *color) {
-    return FMDockLabelWithWeight(text,size,UIFontWeightRegular,color);
 }
 static CGFloat FMDockCardRadius(void) {
     if(@available(iOS 26.0,*)) return 26;

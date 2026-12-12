@@ -28,7 +28,6 @@ static NSString *const kLCSGEnabledKey       = @"LCStrengthen.sourceGrid.enabled
 static NSString *const kLCSGNavModeKey       = @"LCSourceGrid.navMode";      // 0 = Mode A (Flat), 1 = Mode B (Two-Level)
 static NSString *const kLCSGLayoutModeKey    = @"LCSourceGrid.layoutMode";   // 0 = 3-col Grid, 1 = 4-col Grid, 2 = Card List
 static NSString *const kLCSGSortModeKey      = @"LCSourceGrid.sortMode";     // 0 = Default, 1 = Date Desc, 2 = Name A-Z
-static NSString *const kLCSGCustomSourcesKey = @"LCSourceGrid.customSources";
 static NSString *const kLCSGLogFileName      = @"LCSourceGrid.log";
 
 typedef NS_ENUM(NSInteger, LCSGNavMode) {
@@ -49,26 +48,6 @@ typedef NS_ENUM(NSInteger, LCSGSortMode) {
 };
 
 #pragma mark - Safe JSON & Color Helpers
-
-static NSString *LCSGString(id obj) {
-    if ([obj isKindOfClass:[NSString class]]) return (NSString *)obj;
-    if ([obj isKindOfClass:[NSNumber class]]) return [(NSNumber *)obj stringValue];
-    return nil;
-}
-
-static NSArray *LCSGArray(id obj) {
-    return [obj isKindOfClass:[NSArray class]] ? (NSArray *)obj : nil;
-}
-
-static NSDictionary *LCSGDict(id obj) {
-    return [obj isKindOfClass:[NSDictionary class]] ? (NSDictionary *)obj : nil;
-}
-
-static long long LCSGInt64(id obj) {
-    if ([obj isKindOfClass:[NSNumber class]]) return [(NSNumber *)obj longLongValue];
-    if ([obj isKindOfClass:[NSString class]]) return [(NSString *)obj longLongValue];
-    return 0;
-}
 
 static UIColor *LCSGColorFromHex(NSString *hexString) {
     if (!hexString || hexString.length == 0) return nil;

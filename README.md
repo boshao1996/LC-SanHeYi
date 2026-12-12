@@ -6,7 +6,7 @@
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
-许可：[AGPL-3.0](LICENSE) · 当前正式版 **v1.2**（测试版保留）· 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+许可：[AGPL-3.0](LICENSE) · 当前正式版 **v2**（测试版保留）· 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
