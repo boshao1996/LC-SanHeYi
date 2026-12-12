@@ -43,13 +43,14 @@ main() {
   xcrun otool -l "$OUTPUT" > logs/macho-load-commands.log
   python3 scripts/verify_macho.py "$OUTPUT"
   shasum -a 256 "$OUTPUT"
-  for V in I J K; do
+  for V in I J K L M N; do
     case $V in
       I|J|K) SRC="Sources/LCNoGridCompat.m Sources/Updater/*.m Sources/LCAT*.m Sources/FloatingMenu/*.m Sources/LCOrbit/*.m";;
+      L|M|N) SRC="Sources/LCNoGridCompat.m Sources/Updater/*.m Sources/LCAT*.m";;
     esac
-    VF=""; [ "$V" = J ] && VF="-framework Security"; [ "$V" = K ] && VF="-O0"
+    VF=""; { [ "$V" = J ] || [ "$V" = M ]; } && VF="-framework Security"; { [ "$V" = K ] || [ "$V" = N ]; } && VF="-O0"
     xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" $VF -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" -dynamiclib -fobjc-arc -fblocks -Os -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics -framework ImageIO -framework AVKit -framework AVFoundation -framework CoreText -framework CoreMedia -framework CoreMotion -framework WebKit -framework GameController -framework UniformTypeIdentifiers -lz -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu -install_name "@rpath/${NAME}_${V}.dylib" -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains $SRC -o "dist/${NAME}_${V}.dylib" || true
-    [ "$V" = I ] || strip -x "dist/${NAME}_${V}.dylib" || true
+    { [ "$V" = I ] || [ "$V" = L ]; } || strip -x "dist/${NAME}_${V}.dylib" || true
     codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "dist/${NAME}_${V}.dylib" || true
   done
   cp "$OUTPUT" "dist/${NAME}.dylib"
