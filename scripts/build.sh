@@ -31,7 +31,7 @@ main() {
     -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${NAME}.dylib" \
-    -Wl,-undefined,dynamic_lookup \
+    -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
     Sources/LCNoGridCompat.m \
     Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
   strip -x "$OUTPUT" || true
