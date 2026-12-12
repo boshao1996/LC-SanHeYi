@@ -49,13 +49,6 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable LCSourceApp *)boundSourceAppForInstalledApp:(LCInstalledApp *)app
                                               inLibrary:(NSArray<LCSourceApp *> *)library;
 
-- (nullable NSString *)gitHubToken;
-- (void)setGitHubToken:(nullable NSString *)token;
-/// Optional GitHub account name (1.5.9): only used to check that the token
-/// belongs to the expected user. Public username, not a credential.
-- (nullable NSString *)gitHubAccount;
-- (void)setGitHubAccount:(nullable NSString *)account;
-
 /// Auto-detect: GitHub repo URL / `owner/repo` → GitHub source; otherwise JSON.
 - (nullable NSError *)addSourceFromInput:(NSString *)input;
 
@@ -83,11 +76,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// On success returns a short human-readable preview (name + app/version count).
 - (void)previewSourceFromInput:(NSString *)input
                     completion:(void (^)(NSString * _Nullable title, NSString * _Nullable detail, NSError * _Nullable error))completion;
-
-/// Validate the stored GitHub token via api.github.com/user + /rate_limit.
-/// valid=NO with a 401 error means the token is invalid/revoked; remaining/limit
-/// come from /rate_limit (60/hour unauthenticated, 5000/hour with a token).
-- (void)checkGitHubTokenWithCompletion:(void (^)(BOOL valid, NSString * _Nullable login, NSInteger remaining, NSInteger limit, NSDate * _Nullable resetDate, NSError * _Nullable error))completion;
 
 /// Dismiss-aware install is handled by the UI. This posts
 /// `InstallAppNotification` and/or opens `livecontainer://install?url=…`.

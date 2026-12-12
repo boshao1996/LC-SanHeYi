@@ -50,25 +50,32 @@ static BOOL LCATIsNativeSearchField(UIView *view) {
     return [name containsString:@"SearchField"] || [name containsString:@"SearchBar"];
 }
 
-static void LCATCollectNativeSearchFields(UIView *view, UIView *skip, NSMutableArray<NSValue *> *outFrames) {
-    if (!view || view == skip || view.hidden || view.alpha < 0.01) return;
+static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableArray<UIView *> *outViews) {
+    if (!view || view == skip) return;
+    // Only walk the visible branch: other tabs/pages keep their own search
+    // bars (源/模块/设置) untouched. A view we already hid stays hidden, so
+    // skipping hidden branches here cannot resurrect it; if the host
+    // un-hides it, the next pass collects and hides it again.
+    if (view.hidden || view.alpha < 0.01) return;
     if (LCATIsNativeSearchField(view) && view.window) {
-        [outFrames addObject:[NSValue valueWithCGRect:[view convertRect:view.bounds toView:nil]]];
+        // Hide the outermost search-specific container (e.g. the navigation
+        // bar's search container), not just the field, so no empty pill or
+        // background remnant is left behind. Never ascend into generic
+        // chrome (navigation bar / toolbar / tab bar / stacks).
+        UIView *target = view;
+        while (target.superview && target.superview != skip) {
+            UIView *parent = target.superview;
+            NSString *parentName = NSStringFromClass(parent.class);
+            if (![parentName containsString:@"Search"]) break;
+            if ([parent isKindOfClass:UINavigationBar.class] ||
+                [parent isKindOfClass:UIToolbar.class] ||
+                [parent isKindOfClass:UITabBar.class]) break;
+            target = parent;
+        }
+        if (![outViews containsObject:target]) [outViews addObject:target];
         return;
     }
-    for (UIView *sub in view.subviews) LCATCollectNativeSearchFields(sub, skip, outFrames);
-}
-
-static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIView *skip) {
-    if (!view || view == skip || view.hidden || view.alpha < 0.01) return nil;
-    if ([view isKindOfClass:UITextField.class] && [NSStringFromClass(view.class) containsString:@"Search"]) {
-        return (UITextField *)view;
-    }
-    for (UIView *sub in view.subviews) {
-        UITextField *found = LCATFindNativeSearchTextField(sub, skip);
-        if (found) return found;
-    }
-    return nil;
+    for (UIView *sub in view.subviews) LCATCollectNativeSearchViews(sub, skip, outViews);
 }
 
 @interface LCATLauncherViewController () <UICollectionViewDataSource, UICollectionViewDelegateFlowLayout, UICollectionViewDragDelegate, UICollectionViewDropDelegate, UISearchBarDelegate, UIScrollViewDelegate, PHPickerViewControllerDelegate, UIDocumentPickerDelegate>
@@ -127,11 +134,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic) NSInteger focusedIndex;
 @property (nonatomic) BOOL hiddenUnlocked;
 @property (nonatomic) BOOL jiggleEditMode;
-@property (nonatomic) BOOL hadNativeTopSearch;
-@property (nonatomic) BOOL lastHostSearchActive;
+// LC 原生搜索框隐藏状态：只在 APP 页（launcher 面板可见）生效，离开/
+// 切原生列表时按保存值恢复，不影响源/模块/设置各自的搜索框。
+@property (nonatomic, strong) NSMapTable<UINavigationItem *, NSDictionary *> *savedHostSearchControllers;
+@property (nonatomic, strong) NSMapTable<UIView *, NSDictionary *> *hiddenHostSearchViews;
+@property (nonatomic) BOOL hostSearchHiddenByLauncher;
+@property (nonatomic) BOOL enforcingHostSearchHidden;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) NSUInteger geometrySyncToken;
-@property (nonatomic) CGFloat lastNativeSearchMaxY;
 @property (nonatomic) CGFloat lastTopInset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
@@ -433,11 +443,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];
-    [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        [weakSelf mirrorNativeSearchText:note.object];
-    }]];
     [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidEndEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-        [weakSelf mirrorNativeSearchText:note.object];
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];
     [self.notificationTokens addObject:[nc addObserverForName:UIKeyboardWillShowNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
@@ -471,6 +477,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [super viewWillAppear:animated];
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
+    [self updateHostSearchHidden:!self.launcherPanel.hidden];
     [self syncWithHostNavigationGeometry];
     // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
@@ -486,6 +493,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [super viewDidDisappear:animated];
     self.wasAway = YES;
     [self updateHostNavTitleHidden:NO];
+    [self updateHostSearchHidden:NO];
     // 主题文字变色只针对 APP 界面：离开 APP 页（含进设置/切源/模块）导航栏还原系统色
     UINavigationBar *bar = self.navigationController.navigationBar;
     if (bar) {
@@ -524,30 +532,128 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return self.view.safeAreaInsets.top;
 }
 
-- (CGRect)nativeTopSearchFrame {
-    UIWindow *win = self.view.window;
-    if (!win) return CGRectZero;
-    CGFloat winSafeTop = win.safeAreaInsets.top;
-    CGFloat maxAllowedBottom = MIN(win.bounds.size.height * 0.35, winSafeTop + 185.0);
-    NSMutableArray<NSValue *> *frames = [NSMutableArray array];
-    LCATCollectNativeSearchFields(win.rootViewController.view, self.view, frames);
-    CGRect result = CGRectZero;
-    for (NSValue *v in frames) {
-        CGRect rWin = v.CGRectValue;
-        if (rWin.size.width < 60.0 || rWin.size.height < 22.0 || rWin.size.height > 88.0) continue;
-        if (rWin.origin.y < -10.0 || rWin.origin.y > 220.0) continue;
-        if (CGRectGetMaxY(rWin) > maxAllowedBottom) continue;
-        CGRect r = [win convertRect:rWin toView:self.view];
-        result = CGRectIsEmpty(result) ? r : CGRectUnion(result, r);
+- (NSArray<UINavigationItem *> *)hostSearchNavigationItems {
+    // APP 页宿主链上的导航项：launcher 自身 + 逐级父控制器（宿主
+    // HostingController 等），到导航/标签控制器为止。推入的详情页、
+    // 源/模块/设置是别的导航项，永不触碰。
+    NSMutableArray<UINavigationItem *> *items = [NSMutableArray array];
+    UIViewController *vc = self;
+    while (vc && ![vc isKindOfClass:UINavigationController.class] &&
+           ![vc isKindOfClass:UITabBarController.class]) {
+        if (vc.navigationItem && ![items containsObject:vc.navigationItem]) {
+            [items addObject:vc.navigationItem];
+        }
+        vc = vc.parentViewController;
     }
-    return result;
+    return items;
 }
 
-- (nullable UISearchController *)activeHostSearchController {
-    UISearchController *sc = self.navigationItem.searchController
-        ?: self.parentViewController.navigationItem.searchController
-        ?: self.navigationController.topViewController.navigationItem.searchController;
-    return [sc isKindOfClass:UISearchController.class] ? sc : nil;
+- (void)updateHostSearchHidden:(BOOL)hide {
+    if (!hide) {
+        if (!self.hostSearchHiddenByLauncher &&
+            self.savedHostSearchControllers.count == 0 &&
+            self.hiddenHostSearchViews.count == 0) return;
+        self.hostSearchHiddenByLauncher = NO;
+        // 恢复被摘掉的原生搜索控制器（宿主已自己装回新的则不覆盖）。
+        for (UINavigationItem *item in self.savedHostSearchControllers.keyEnumerator.allObjects) {
+            NSDictionary *saved = [self.savedHostSearchControllers objectForKey:item];
+            UISearchController *sc = saved[@"controller"];
+            if (sc && !item.searchController) {
+                item.searchController = sc;
+            }
+            if (saved[@"hidesWhenScrolling"]) {
+                item.hidesSearchBarWhenScrolling = [saved[@"hidesWhenScrolling"] boolValue];
+            }
+        }
+        [self.savedHostSearchControllers removeAllObjects];
+        for (UIView *view in self.hiddenHostSearchViews.keyEnumerator.allObjects) {
+            NSDictionary *saved = [self.hiddenHostSearchViews objectForKey:view];
+            view.hidden = [saved[@"hidden"] boolValue];
+            view.userInteractionEnabled = [saved[@"interaction"] boolValue];
+        }
+        [self.hiddenHostSearchViews removeAllObjects];
+        [self.navigationController.navigationBar setNeedsLayout];
+        [self.view setNeedsLayout];
+        return;
+    }
+
+    // 离开 APP 页（切源/模块/设置、弹层覆盖）后已恢复，延迟的
+    // sync/layout 不得再隐藏，更不能扫到当前页面的搜索框。
+    if (self.launcherPanel.hidden || self.wasAway || self.enforcingHostSearchHidden) return;
+    if (!self.savedHostSearchControllers) {
+        self.savedHostSearchControllers = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    if (!self.hiddenHostSearchViews) {
+        self.hiddenHostSearchViews = [NSMapTable weakToStrongObjectsMapTable];
+    }
+    self.enforcingHostSearchHidden = YES;
+    BOOL changed = !self.hostSearchHiddenByLauncher;
+    self.hostSearchHiddenByLauncher = YES;
+
+    // 主路径：摘掉宿主导航项上的 UISearchController，搜索框连同它在
+    // 导航栏/底部工具栏预留的空间一起消失，胶囊不再压它、也不留空档。
+    // SwiftUI 若重新装回，sync/layout 的重复调用会再次摘掉。
+    for (UINavigationItem *item in [self hostSearchNavigationItems]) {
+        UISearchController *sc = item.searchController;
+        if (!sc) continue;
+        NSDictionary *saved = [self.savedHostSearchControllers objectForKey:item];
+        if (!saved || saved[@"controller"] != sc) {
+            [self.savedHostSearchControllers setObject:@{
+                @"controller": sc,
+                @"hidesWhenScrolling": @(item.hidesSearchBarWhenScrolling),
+            } forKey:item];
+        }
+        if (sc.isActive) sc.active = NO;
+        if (sc.searchBar.text.length) sc.searchBar.text = @"";
+        [sc.searchBar resignFirstResponder];
+        item.searchController = nil;
+        item.hidesSearchBarWhenScrolling = YES;
+        changed = YES;
+    }
+
+    // 兜底：不经导航项挂载的原生搜索视图（顶部或底部）直接隐藏其
+    // 搜索专用容器。只扫当前窗口根控制器的可见分支，跳过 launcher
+    // 自身，其它页面的搜索框不在可见分支内，不受影响。
+    UIWindow *win = self.view.window;
+    BOOL launcherVisible = (win != nil);
+    for (UIView *ancestor = self.view; ancestor; ancestor = ancestor.superview) {
+        if (ancestor.hidden || ancestor.alpha < 0.01) { launcherVisible = NO; break; }
+    }
+    if (win && launcherVisible) {
+        NSMutableArray<UIView *> *targets = [NSMutableArray array];
+        LCATCollectNativeSearchViews(win.rootViewController.view, self.view, targets);
+        // 导航栏可能不在根控制器视图的可见分支里，单独扫一遍。
+        UINavigationBar *bar = self.navigationController.navigationBar;
+        if (bar && bar.window == win) {
+            LCATCollectNativeSearchViews(bar, self.view, targets);
+        }
+        for (UIView *target in targets) {
+            if (![self.hiddenHostSearchViews objectForKey:target]) {
+                [self.hiddenHostSearchViews setObject:@{
+                    @"hidden": @(target.hidden),
+                    @"interaction": @(target.userInteractionEnabled),
+                } forKey:target];
+            }
+            if (!target.hidden || target.userInteractionEnabled) changed = YES;
+            [target endEditing:YES];
+            target.hidden = YES;
+            target.userInteractionEnabled = NO;
+        }
+    }
+
+    // 搜索已隐藏，清掉旧查询，避免应用列表被看不见的关键词过滤住。
+    if (self.searchBar.text.length) {
+        self.searchBar.text = @"";
+        [self filterApps];
+        changed = YES;
+    }
+
+    self.enforcingHostSearchHidden = NO;
+    if (changed) {
+        [self.navigationController.navigationBar setNeedsLayout];
+        [self.parentViewController.view setNeedsLayout];
+        [self.view setNeedsLayout];
+    }
 }
 
 - (void)scheduleNavigationGeometrySettlePass {
@@ -569,24 +675,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)syncWithHostNavigationGeometry {
+    // APP 页彻底隐藏 LC 原生搜索框（宿主重装时在此再次摘掉）。
+    if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    CGRect ns = [self nativeTopSearchFrame];
-    BOOL hasNativeSearch = !CGRectIsEmpty(ns);
-    CGFloat nsMaxY = hasNativeSearch ? CGRectGetMaxY(ns) : 0.0;
-    UISearchController *hostSC = [self activeHostSearchController];
-    BOOL hostSearchActive = hostSC ? hostSC.isActive : NO;
     BOOL headerOutOfBounds = (self.view.bounds.size.height > 200.0 &&
                               CGRectGetMinY(self.headerGlassBar.frame) > self.view.bounds.size.height * 0.40);
-    if (hostSearchActive != self.lastHostSearchActive) {
-        self.lastHostSearchActive = hostSearchActive;
-        [self scheduleNavigationGeometrySettlePass];
-    }
     if (headerOutOfBounds ||
         fabs(top - self.lastTopInset) > 0.5 ||
-        !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets) ||
-        hasNativeSearch != self.hadNativeTopSearch ||
-        fabs(nsMaxY - self.lastNativeSearchMaxY) > 0.5) {
+        !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets)) {
         [self.view setNeedsLayout];
     }
     // Sync LiveContainer "Dark Mode Icon" toggle immediately when returning from Settings
@@ -594,19 +691,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     if (curDarkIcon != self.lastDarkModeIconEnabled) {
         self.lastDarkModeIconEnabled = curDarkIcon;
         [self.collectionView reloadData];
-    }
-    // Sync native search text clearing (e.g. when tapping X / Cancel on iOS 26/27 search bar)
-    if (self.searchGlassWrap.hidden && self.view.window) {
-        UITextField *nativeTF = LCATFindNativeSearchTextField(self.view.window.rootViewController.view, self.view);
-        NSString *nativeTxt = nativeTF ? (nativeTF.text ?: @"") : @"";
-        if (!hostSearchActive && hostSC && hostSC.searchBar.text.length == 0) {
-            nativeTxt = @"";
-        }
-        NSString *curTxt = self.searchBar.text ?: @"";
-        if (![curTxt isEqualToString:nativeTxt]) {
-            self.searchBar.text = nativeTxt;
-            [self filterApps];
-        }
     }
 }
 
@@ -625,9 +709,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [self configureCollectionScrollDirectionForLayout:effLayout];
     }
 
-    CGRect nativeSearch = [self nativeTopSearchFrame];
-    BOOL hasNativeTopSearch = !CGRectIsEmpty(nativeSearch);
-    self.searchGlassWrap.hidden = YES; // 搜索框去掉
+    self.searchGlassWrap.hidden = YES; // 插件自己的搜索框去掉
+    // LC 原生搜索框也彻底隐藏（顶部/底部都算），胶囊排版不再避让它。
+    if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
 
     CGFloat winSafeTop = self.view.window ? self.view.window.safeAreaInsets.top : safe.top;
     CGFloat navBarY = winSafeTop;
@@ -639,19 +723,11 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat hostTop = [self hostTopInset];
-    // 导航胶囊上方视觉间距再减半：宿主导航栏（含搜索预留区）会把胶囊顶到
-    // hostTop/nativeSearch 下方，只改小间距数值看不出效果，故按工具栏底边
-    // 到胶囊的实际距离减半（胶囊上移进导航栏下方的空白预留区）。
+    // 原生搜索框已隐藏、预留区已收起：胶囊直接排在 APP 标题行下方，
+    // 不再按宿主导航栏/搜索框底边减半上移（那正是压进搜索框错位的原因）。
     CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 0.5 : 1.25);
     CGFloat desiredTop = toolbarBottom + capsuleGap;
-    CGFloat constrainedTop = desiredTop;
-    if (hostTop > winSafeTop + 10.0) {
-        constrainedTop = MAX(constrainedTop, hostTop + 1.0);
-    }
-    if (hasNativeTopSearch) {
-        constrainedTop = MAX(constrainedTop, CGRectGetMaxY(nativeSearch) + 2.0);
-    }
-    CGFloat top = desiredTop + MAX(0.0, constrainedTop - desiredTop) * 0.5;
+    CGFloat top = desiredTop;
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
     CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
     CGFloat minAllowedTop = toolbarBottom + capsuleGap;
@@ -661,8 +737,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     self.lastTopInset = hostTop;
     self.lastSafeInsets = safe;
-    self.hadNativeTopSearch = hasNativeTopSearch;
-    self.lastNativeSearchMaxY = hasNativeTopSearch ? CGRectGetMaxY(nativeSearch) : 0.0;
 
     self.launcherPanel.frame = b;
     self.backgroundEngine.frame = b;
@@ -883,6 +957,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
     [self updateHostNavTitleHidden:!native];
+    [self updateHostSearchHidden:!native];
 
     [self.backgroundEngine reloadFromSettings];
     // 头部 APP 与筛选分类文字随主题深浅：浅色黑字、深色白字；
@@ -1072,6 +1147,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)restoreHostBarsIfNeeded {
     [self updateHostNavTitleHidden:NO];
+    [self updateHostSearchHidden:NO];
     UITabBarController *tbc = self.tabBarController;
     UINavigationController *nav = self.navigationController;
     if (tbc && tbc.tabBar) {
@@ -1175,18 +1251,6 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText { [self filterApps]; }
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar { [searchBar resignFirstResponder]; }
-
-- (void)mirrorNativeSearchText:(id)obj {
-    if (![obj isKindOfClass:UITextField.class] || [LCATSettingsStore shared].layoutMode == LCATLayoutModeNativeList) return;
-    UITextField *tf = (UITextField *)obj;
-    if ([tf isDescendantOfView:self.view]) return;
-    if (![NSStringFromClass(tf.class) containsString:@"Search"]) return;
-    if (!self.searchGlassWrap.hidden) return;
-    NSString *txt = tf.text ?: @"";
-    if ([self.searchBar.text isEqualToString:txt]) return;
-    self.searchBar.text = txt;
-    [self filterApps];
-}
 
 #pragma mark - UICollectionView DataSource & Layout
 
@@ -1622,7 +1686,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
              [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],
              [UIColor colorWithRed:.20 green:.78 blue:.35 alpha:1],
              [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],
-             [UIColor colorWithRed:1 green:.30 blue:.55 alpha:1],
+             [UIColor colorWithRed:1 green:.23 blue:.19 alpha:1],
              [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1]];
 }
 
@@ -1749,8 +1813,8 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     dots.alignment = UIStackViewAlignmentCenter;
     dots.distribution = UIStackViewDistributionEqualSpacing;
     [colorRow addSubview:dots];
-    NSArray<NSString *> *names = @[@"白色", @"黑色", @"蓝色", @"绿色", @"橙色", @"粉色", @"紫色"];
-    NSInteger selected = (NSInteger)MIN(6, MAX(0, LCATBeadPref(@"fmOrbColor", 0)));
+    NSArray<NSString *> *names = @[@"白色", @"黑色", @"蓝色", @"绿色", @"橙色", @"红色", @"紫色"];
+    NSInteger selected = (NSInteger)MIN(6, MAX(0, LCATBeadPref(@"fmOrbColor", 5)));
     for (NSInteger i = 0; i < 7; i++) {
         UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
         dot.tag = 2100 + i;

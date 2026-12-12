@@ -752,11 +752,11 @@ static NSArray<UIColor *> *FMOrbColors(void) {
              [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],
              [UIColor colorWithRed:.20 green:.78 blue:.35 alpha:1],
              [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],
-             [UIColor colorWithRed:1 green:.30 blue:.55 alpha:1],
+             [UIColor colorWithRed:1 green:.23 blue:.19 alpha:1],
              [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1]];
 }
 static NSInteger FMOrbColorIndex(void) {
-    return (NSInteger)Clamp(FloatPref(@"fmOrbColor",0),0,6);
+    return (NSInteger)Clamp(FloatPref(@"fmOrbColor",5),0,6);
 }
 static CGFloat FMOrbBlinkInterval(void) {
     CGFloat value=FloatPref(@"fmOrbBlinkInterval",0);
@@ -1143,11 +1143,11 @@ static void FMAddOrbBall(UIView *glass) {
     CGFloat ringInset=d*.30;
     ring.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,ringInset,ringInset)].CGPath;
     ring.fillColor=UIColor.clearColor.CGColor;
-    ring.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.95].CGColor;
+    ring.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.5].CGColor;
     ring.lineWidth=MAX(1.2,d*.03);
     [glass.layer addSublayer:ring];
     // Small centre dot (~20% of the ball diameter); colour and blink from
-    // the bead capsule panel apply to this dot only (white / no blink by
+    // the bead capsule panel apply to this dot only (red / no blink by
     // default), never to the glass shell or the white ring.
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.dot";
@@ -1816,9 +1816,6 @@ static UIControl *FMSettingsNavigationRowCustom(NSString *name,NSString *subtitl
 @end
 @interface FMSettingsSectionController : UIViewController
 @property(nonatomic,copy) NSString *sectionKey;
-@property(nonatomic,assign) NSUInteger githubGeneration;
-@property(nonatomic,assign) BOOL checkingGitHub;
-@property(nonatomic,copy) NSString *githubResult;
 @property(nonatomic,strong) UIScrollView *contentScroll;
 - (instancetype)initWithSection:(NSString *)key;
 - (void)rebuild;
@@ -5335,7 +5332,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     for(NSDictionary *option in FMMenuStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     SetPref(@"orbScale",@(1.0));
-    SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@0);
+    SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@NO);SetPref(@"panelScale",@(1.0));
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
@@ -6695,11 +6692,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"apps"];
     [self.navigationController pushViewController:detail animated:YES];
 }
-- (void)openGitHub {
-    if(!FMHostUI()) return;
-    FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"github"];
-    [self.navigationController pushViewController:detail animated:YES];
-}
 - (void)openSharedTweaks {
     if(!FMHostUI()) return;
     LCOrbitSharedTweaksViewController *manager=
@@ -6811,14 +6803,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         action:@selector(checkForUpdates)];
     // 右边保持原来的箭头样式，整行点击检测更新
     [checkRow.heightAnchor constraintEqualToConstant:60].active=YES;
-    UIControl *access=nil;
-    if(FMHostUI()) {
-        access=[self navigationRow:@"GitHub 访问" subtitle:@"账号、Token 与连接验证"
-            symbol:@"key.fill"
-            badgeColor:[UIColor colorWithRed:88/255.0 green:86/255.0 blue:214/255.0 alpha:1.0]
-            action:@selector(openGitHub)];
-        [access.heightAnchor constraintEqualToConstant:60].active=YES;
-    }
     UIControl *repository=[self navigationRow:@"GitHub 仓库"
         subtitle:@"github.com/boshao1996/LC-SanHeYi"
         symbol:@"link.circle.fill"
@@ -6829,7 +6813,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     if(versionRow) [configRows addObject:versionRow];
     if(autoUpdateRow) [configRows addObject:autoUpdateRow];
     if(checkRow) [configRows addObject:checkRow];
-    if(access) [configRows addObject:access];
     if(repository) [configRows addObject:repository];
     UIView *configCard=FMCreateGroupedCard(configRows,58);
     if(configCard) [stack addArrangedSubview:configCard];
@@ -6854,7 +6837,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
     NSDictionary *titles=@{@"behavior":@"微珠：切换手势",
-                           @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"github":@"GitHub 访问"};
+                           @"apps":@"应用管理",@"compatibility":@"应用兼容性"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);
     UIScrollView *scroll=[UIScrollView new];
@@ -6871,164 +6854,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     ]];
     self.contentScroll=scroll;
     [self rebuild];
-}
-- (BOOL)isGitHubPageVisible {
-    return FMHostUI() && [self.sectionKey isEqualToString:@"github"] && self.isViewLoaded &&
-        self.view.window && self.navigationController.topViewController==self &&
-        !self.isBeingDismissed && !self.navigationController.isBeingDismissed;
-}
-- (void)invalidateGitHubVerification {
-    self.githubGeneration++;
-    self.checkingGitHub=NO;
-    self.githubResult=nil;
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    if([self.sectionKey isEqualToString:@"github"] &&
-       (self.isMovingFromParentViewController || self.navigationController.isBeingDismissed ||
-        self.navigationController.topViewController!=self)) [self invalidateGitHubVerification];
-}
-- (void)showGitHubMessage:(NSString *)message {
-    if(![self isGitHubPageVisible] || self.presentedViewController) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"GitHub 访问"
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)populateGitHub:(UIStackView *)stack {
-    if(!FMHostUI()) return;
-    FMManager *manager=[FMManager shared];
-    NSError *accountError=nil,*tokenError=nil;
-    NSString *account=[LCOrbitGitHub accountWithError:&accountError];
-    BOOL hasToken=[LCOrbitGitHub hasTokenWithError:&tokenError];
-    [manager section:@"访问配置" sub:@"账号可选，用于核对 Token 对应的用户。凭据仅保存在 LC 宿主钥匙串中。" in:stack];
-    UILabel *accountLabel=[manager label:[@"账号：" stringByAppendingString:account.length?account:@"未配置"]
-        size:14 weight:UIFontWeightRegular];
-    [stack addArrangedSubview:accountLabel];
-    UILabel *tokenLabel=[manager label:hasToken?@"Token：已保存":@"Token：未配置"
-        size:14 weight:UIFontWeightRegular];
-    [stack addArrangedSubview:tokenLabel];
-    if(accountError || tokenError) {
-        UILabel *failure=[manager label:@"无法读取钥匙串配置，请重新配置或清除后重试。"
-            size:13 weight:UIFontWeightRegular];
-        failure.textColor=FMThemeColor(FMColorSecondary);
-        [stack addArrangedSubview:failure];
-    }
-    NSArray *titles=@[@"编辑账号与 Token",self.checkingGitHub?@"正在验证连接…":@"验证连接",@"清除凭据"];
-    NSArray *icons=@[@"pencil",@"checkmark.shield",@"trash"];
-    NSArray *actions=@[NSStringFromSelector(@selector(editGitHubCredentials)),
-        NSStringFromSelector(@selector(verifyGitHubConnection)),NSStringFromSelector(@selector(clearGitHubCredentials))];
-    for(NSUInteger i=0;i<titles.count;i++) {
-        UIControl *row=(UIControl *)[manager rowForTitle:titles[i] icon:icons[i] height:54 action:NULL];
-        [row addTarget:self action:NSSelectorFromString(actions[i]) forControlEvents:UIControlEventTouchUpInside];
-        row.accessibilityLabel=titles[i];row.accessibilityTraits=UIAccessibilityTraitButton;
-        if(i==1) row.enabled=!self.checkingGitHub;
-        [manager addRow:row height:54 to:stack];
-    }
-    if(self.githubResult.length) {
-        UILabel *result=[manager label:self.githubResult size:13 weight:UIFontWeightRegular];
-        result.textColor=FMThemeColor(FMColorSecondary);
-        [stack addArrangedSubview:result];
-    }
-}
-- (void)editGitHubCredentials {
-    if(![self isGitHubPageVisible] || self.presentedViewController) return;
-    NSError *error=nil;
-    NSString *account=[LCOrbitGitHub accountWithError:&error];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"GitHub 访问配置"
-        message:@"账号可以留空。Token 留空会保留已保存的 Token。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder=@"GitHub 账号（可选）";field.text=account?:@"";
-        field.autocapitalizationType=UITextAutocapitalizationTypeNone;
-        field.autocorrectionType=UITextAutocorrectionTypeNo;
-    }];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder=@"Token（留空保留原值）";field.secureTextEntry=YES;
-        field.autocapitalizationType=UITextAutocapitalizationTypeNone;
-        field.autocorrectionType=UITextAutocorrectionTypeNo;
-        field.spellCheckingType=UITextSpellCheckingTypeNo;
-        field.textContentType=UITextContentTypePassword;
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf=self;
-    __weak UIAlertController *weakAlert=alert;
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
-        typeof(self) owner=weakSelf;UIAlertController *editor=weakAlert;
-        if(![owner isGitHubPageVisible] || !editor) return;
-        NSError *saveError=nil;
-        BOOL saved=[LCOrbitGitHub saveAccount:editor.textFields[0].text?:@""
-            token:editor.textFields[1].text?:@"" error:&saveError];
-        editor.textFields[1].text=@"";
-        if(saved) { [owner invalidateGitHubVerification];[owner rebuild]; }
-        else {
-            owner.githubResult=saveError.localizedDescription?:@"保存失败，原配置仍保留。请检查钥匙串权限后重试。";
-            [owner rebuild];
-        }
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)clearGitHubCredentials {
-    if(![self isGitHubPageVisible] || self.presentedViewController) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清除 GitHub 凭据？"
-        message:@"将删除已保存的账号与 Token，之后检查更新会使用匿名访问。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"清除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        typeof(self) owner=weakSelf;
-        if(![owner isGitHubPageVisible]) return;
-        NSError *error=nil;
-        if([LCOrbitGitHub clearCredentialsWithError:&error]) {
-            [owner invalidateGitHubVerification];[owner rebuild];
-        } else {
-            owner.githubResult=error.localizedDescription?:@"清除失败，原配置仍保留。请检查钥匙串权限后重试。";
-            [owner rebuild];
-        }
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)verifyGitHubConnection {
-    if(![self isGitHubPageVisible] || self.checkingGitHub || self.presentedViewController) return;
-    NSError *error=nil;
-    NSString *account=[LCOrbitGitHub accountWithError:&error];
-    if(error) { [self showGitHubMessage:error.localizedDescription];return; }
-    BOOL hasToken=[LCOrbitGitHub hasTokenWithError:&error];
-    if(error || !hasToken) {
-        [self showGitHubMessage:error.localizedDescription?:@"请先配置 Token，再验证连接。"];
-        return;
-    }
-    NSMutableURLRequest *request=[LCOrbitGitHub requestForURL:[NSURL URLWithString:@"https://api.github.com/user"]
-        timeout:15 error:&error];
-    if(!request) { [self showGitHubMessage:error.localizedDescription?:@"无法读取 GitHub 配置，请重新设置后重试。"];return; }
-    self.checkingGitHub=YES;self.githubResult=nil;
-    NSUInteger generation=++self.githubGeneration;
-    [self rebuild];
-    __weak typeof(self) weakSelf=self;
-    [LCOrbitGitHub performRequest:request completion:^(NSData *data,NSHTTPURLResponse *response,NSError *failure) {
-        dispatch_async(dispatch_get_main_queue(),^{
-            typeof(self) owner=weakSelf;
-            if(!owner || owner.githubGeneration!=generation) return;
-            owner.checkingGitHub=NO;
-            if(![owner isGitHubPageVisible]) return;
-            NSString *message=nil;
-            if(failure) message=@"连接 GitHub 失败，请检查网络后重试。";
-            else if(response.statusCode!=200) message=[LCOrbitGitHub messageForStatusCode:response.statusCode];
-            else {
-                id json=data.length?[NSJSONSerialization JSONObjectWithData:data options:0 error:nil]:nil;
-                id login=[json isKindOfClass:NSDictionary.class]?json[@"login"]:nil;
-                if(![login isKindOfClass:NSString.class] || ![login length] || [login length]>100)
-                    message=@"GitHub 返回的账号信息不完整，请稍后重试。";
-                else if(account.length && [account caseInsensitiveCompare:login]!=NSOrderedSame)
-                    message=@"Token 对应的账号与已配置账号不一致，请检查账号或 Token。";
-                else message=[NSString stringWithFormat:@"连接成功，当前账号：%@",login];
-            }
-            owner.githubResult=message;[owner rebuild];
-            // Editing or clearing while verification finishes must not
-            // interrupt that alert; the current result remains on the page.
-            if(!owner.presentedViewController) [owner showGitHubMessage:message];
-        });
-    }];
 }
 - (void)rebuild {
     if(!self.isViewLoaded || !self.contentScroll) return;
@@ -7050,8 +6875,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-32],
         [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-36]
     ]];
-    if([self.sectionKey isEqualToString:@"github"]) [self populateGitHub:stack];
-    else [[FMManager shared] populateSettingsCategory:self.sectionKey stack:stack];
+    [[FMManager shared] populateSettingsCategory:self.sectionKey stack:stack];
     dispatch_async(dispatch_get_main_queue(), ^{
         if(self.contentScroll!=scroll || !scroll.window) return;
         [scroll layoutIfNeeded];

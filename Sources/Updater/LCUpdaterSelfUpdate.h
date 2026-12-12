@@ -38,7 +38,7 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 
 - (nullable NSString *)installedDylibPath;
 
-/// Raw download through the same session (token + redirect handling) used
+/// Raw download through the same session (redirect handling) used
 /// for self-update. Completion runs on an arbitrary queue.
 - (void)downloadDataFromURL:(NSURL *)url
                      accept:(nullable NSString *)accept
@@ -51,7 +51,7 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 /// pre-release is used only when no stable Release contains the asset.
 /// The release history is scanned newest-first, up to 500 entries.
 /// Successful pages are reused for up to 60 seconds and concurrent page
-/// requests for the same repository/token are coalesced.
+/// requests for the same repository are coalesced.
 /// isNewer is computed against `installedVersion`; an empty installed
 /// version means "unknown — the selected Release is available".
 - (void)fetchLatestReleaseForRepo:(NSString *)repo

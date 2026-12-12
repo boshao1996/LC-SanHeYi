@@ -379,38 +379,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
 }
 
-- (NSString *)gitHubToken {
-    NSString *token = LCSafeString([[self defaults] stringForKey:LCUpdaterGitHubTokenDefaultsKey]);
-    token = [token stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return token.length ? token : nil;
-}
-
-- (void)setGitHubToken:(NSString *)token {
-    NSString *trimmed = [LCSafeString(token) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) {
-        [[self defaults] removeObjectForKey:LCUpdaterGitHubTokenDefaultsKey];
-    } else {
-        [[self defaults] setObject:trimmed forKey:LCUpdaterGitHubTokenDefaultsKey];
-    }
-    [[self defaults] synchronize];
-}
-
-- (NSString *)gitHubAccount {
-    NSString *account = LCSafeString([[self defaults] stringForKey:LCUpdaterGitHubAccountDefaultsKey]);
-    account = [account stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    return account.length ? account : nil;
-}
-
-- (void)setGitHubAccount:(NSString *)account {
-    NSString *trimmed = [LCSafeString(account) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-    if (trimmed.length == 0) {
-        [[self defaults] removeObjectForKey:LCUpdaterGitHubAccountDefaultsKey];
-    } else {
-        [[self defaults] setObject:trimmed forKey:LCUpdaterGitHubAccountDefaultsKey];
-    }
-    [[self defaults] synchronize];
-}
-
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input {
     NSString *owner = nil;
     NSString *repo = nil;
@@ -1014,10 +982,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         @"Accept": @"application/vnd.github+json",
         @"X-GitHub-Api-Version": @"2022-11-28"
     } mutableCopy];
-    NSString *token = [self gitHubToken];
-    if (token.length) {
-        headers[@"Authorization"] = [NSString stringWithFormat:@"Bearer %@", token];
-    }
+    // Anonymous access: never carry an Authorization header.
     NSHTTPURLResponse *response = nil;
     NSError *error = nil;
     NSData *data = api ? [self fetchURL:api headers:headers response:&response error:&error] : nil;
@@ -1027,10 +992,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         NSString *message = [NSString stringWithFormat:@"GitHub HTTP %ld", (long)response.statusCode];
         if (response.statusCode == 404) {
             message = LCLocalized(@"找不到这个仓库，或 Releases 未公开。");
-        } else if (response.statusCode == 401) {
-            message = LCLocalized(@"GitHub Token 无效，请在设置中重新填写。");
-        } else if (response.statusCode == 403) {
-            message = token.length ? LCLocalized(@"GitHub API 被拒绝，请检查 Token 权限。") : LCLocalized(@"GitHub API 频率受限（未登录每小时 60 次）。建议在源管理中添加 Token。");
+        } else if (response.statusCode == 401 || response.statusCode == 403) {
+            message = LCLocalized(@"GitHub API 频率受限（未登录每小时 60 次），请稍后再试。");
         }
         error = [self errorWithCode:response.statusCode message:message];
         data = nil;
@@ -1512,7 +1475,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 }
 
 
-#pragma mark - Single-source refresh / preview / token check
+#pragma mark - Single-source refresh / preview
 
 - (BOOL)status:(LCSourceStatus *)a matchesStatus:(LCSourceStatus *)b {
     if (!a || !b) { return NO; }
@@ -1654,53 +1617,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             done(status.name.length ? status.name : url.host,
                  LCLocalizedFormat(@"JSON 源 · %lu 个应用", (unsigned long)apps.count), nil);
         }
-    });
-}
-
-- (void)checkGitHubTokenWithCompletion:(void (^)(BOOL valid, NSString * _Nullable login, NSInteger remaining, NSInteger limit, NSDate * _Nullable resetDate, NSError * _Nullable error))completion {
-    void (^done)(BOOL, NSString *, NSInteger, NSInteger, NSDate *, NSError *) = ^(BOOL valid, NSString *login, NSInteger remaining, NSInteger limit, NSDate *reset, NSError *error) {
-        if (completion) { dispatch_async(dispatch_get_main_queue(), ^{ completion(valid, login, remaining, limit, reset, error); }); }
-    };
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSString *token = [self gitHubToken];
-        NSMutableDictionary *headers = [@{@"Accept": @"application/vnd.github+json", @"X-GitHub-Api-Version": @"2022-11-28"} mutableCopy];
-        if (token.length) { headers[@"Authorization"] = [NSString stringWithFormat:@"Bearer %@", token]; }
-        // /rate_limit works with and without a token and reports the real quota.
-        NSHTTPURLResponse *rateResponse = nil; NSError *rateError = nil;
-        NSData *rateData = [self fetchURL:[NSURL URLWithString:@"https://api.github.com/rate_limit"]
-                                   headers:headers response:&rateResponse error:&rateError];
-        NSInteger remaining = -1, limit = -1; NSDate *reset = nil;
-        if (rateData.length) {
-            NSDictionary *rate = LCSafeDictionary(LCSafeDictionary([NSJSONSerialization JSONObjectWithData:rateData options:0 error:nil])[@"rate"]);
-            remaining = [LCSafeNumber(rate[@"remaining"]) integerValue];
-            limit = [LCSafeNumber(rate[@"limit"]) integerValue];
-            NSTimeInterval resetEpoch = [LCSafeNumber(rate[@"reset"]) doubleValue];
-            if (resetEpoch > 0) { reset = [NSDate dateWithTimeIntervalSince1970:resetEpoch]; }
-        }
-        if (rateResponse.statusCode == 401) {
-            done(NO, nil, remaining, limit, reset,
-                 [self errorWithCode:401 message:LCLocalized(@"GitHub Token 无效，请在设置中重新填写。")]);
-            return;
-        }
-        if (rateError || !rateData.length) {
-            done(NO, nil, remaining, limit, reset, rateError ?: [self errorWithCode:0 message:LCLocalized(@"无法获取 GitHub Releases。")]);
-            return;
-        }
-        if (!token.length) {
-            // No token: the quota itself is the answer; there is no login to show.
-            done(YES, nil, remaining, limit, reset, nil);
-            return;
-        }
-        NSHTTPURLResponse *userResponse = nil; NSError *userError = nil;
-        NSData *userData = [self fetchURL:[NSURL URLWithString:@"https://api.github.com/user"]
-                                  headers:headers response:&userResponse error:&userError];
-        if (userResponse.statusCode == 401) {
-            done(NO, nil, remaining, limit, reset,
-                 [self errorWithCode:401 message:LCLocalized(@"GitHub Token 无效，请在设置中重新填写。")]);
-            return;
-        }
-        NSString *login = LCSafeString(LCSafeDictionary([NSJSONSerialization JSONObjectWithData:userData ?: [NSData data] options:0 error:nil])[@"login"]);
-        done(userResponse.statusCode == 200, login, remaining, limit, reset, userError);
     });
 }
 

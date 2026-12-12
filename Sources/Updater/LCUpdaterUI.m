@@ -46,22 +46,9 @@ static NSString *LCFormatSize(NSNumber *size) {
     return [NSByteCountFormatter stringFromByteCount:size.longLongValue countStyle:NSByteCountFormatterCountStyleFile];
 }
 
-static NSString *LCFormatDateTime(NSDate *date) {
-    if (!date) { return nil; }
-    static NSDateFormatter *fmt;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        fmt = [[NSDateFormatter alloc] init];
-        fmt.locale = [NSLocale localeWithLocaleIdentifier:LCUpdaterUsesEnglish() ? @"en_US" : @"zh_CN"];
-        fmt.dateStyle = NSDateFormatterMediumStyle;
-        fmt.timeStyle = NSDateFormatterShortStyle;
-    });
-    return [fmt stringFromDate:date];
-}
-
 /// 1.5.1: exact refresh time with seconds — "11月30日 11:02:33" /
-/// "Nov 30, 11:02:33 AM". LCFormatDate (date only) and LCFormatDateTime
-/// (hours:minutes, no seconds) stay untouched for release dates.
+/// "Nov 30, 11:02:33 AM". LCFormatDate (date only) stays untouched
+/// for release dates.
 static NSString *LCFormatRefreshDateTime(NSDate *date) {
     if (!date) { return nil; }
     static NSDateFormatter *fmt;
@@ -1266,7 +1253,7 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
 
 // Full release notes in a scrollable view — never truncated to a footer.
 // markdown=YES renders GitHub release bodies as Markdown (headings,
-// bold, lists, links); NO keeps plain prose (e.g. the Token help).
+// bold, lists, links); NO keeps plain prose.
 static void LCUpdaterPresentFullNotes(UIViewController *host, NSString *title, NSString *notes, BOOL markdown) {
     UIViewController *presenter = host ?: LCUpdaterHostTopViewController();
     if (!presenter) { return; }
@@ -1977,7 +1964,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
 @interface LCUpdaterAddSourceViewController : UITableViewController
 @end
 
-@interface LCUpdaterTokenViewController : UITableViewController
+@interface LCUpdaterSettingsViewController : UITableViewController
 @end
 
 @interface LCUpdaterBindViewController : UITableViewController
@@ -4188,7 +4175,7 @@ static void LCUpdaterPresentAddSource(UIViewController *host) {
     [host presentViewController:nav animated:YES completion:nil];
 }
 
-#pragma mark - Token
+#pragma mark - Settings
 
 
 #pragma mark - Plugin self-update helpers
@@ -4406,15 +4393,10 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     return wrap;
 }
 
-@implementation LCUpdaterTokenViewController {
+@implementation LCUpdaterSettingsViewController {
     NSString *_statusMessage;
     BOOL _checkingUpdate;
     BOOL _checkingStrengthen;
-    // Last GitHub verify result (in-memory only; the token itself stays in
-    // UserDefaults exactly as before — never moved to the Keychain silently).
-    NSString *_githubVerifyMessage;
-    NSString *_rateLimitText;
-    BOOL _verifyingGitHub;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -4544,9 +4526,9 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     [self.tabBarController dismissViewControllerAnimated:YES completion:nil];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    // 1.5.0: three sections — Sources, Plugin update, GitHub auth. The
-    // version and About rows moved into the header card above.
-    return 3;
+    // Two sections — Sources, Plugin update. The version and About
+    // rows moved into the header card above.
+    return 2;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
@@ -4560,16 +4542,13 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         // version and install live in the header card.
         return (info.isNewer && info.notes.length) ? 3 : 2;
     }
-    return 6; // 1.5.9: 账号状态，Token 状态，编辑账号与 Token，验证连接，清除凭据，Token 说明
+    return 0;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     if (section == 0) {
         return LCLocalized(@"软件源");
     }
-    if (section == 1) {
-        return LCLocalized(@"LC三合一 更新");
-    }
-    return LCLocalized(@"GitHub 授权");
+    return LCLocalized(@"LC三合一 更新");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
@@ -4582,13 +4561,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         // 1.5.1: one short line only — the repo is fixed (see
         // LCUpdaterSelfUpdate) and no longer shown or edited here.
         return LCLocalized(@"安装后需重启 LiveContainer 生效。");
-    }
-    // 1.5.6: no footer when there is no rate-limit status to show — the
-    // "token is only used for the GitHub API, stored locally" note already
-    // lives on the "About Tokens" (info) row, so repeating it here was
-    // the redundant text.
-    if (_rateLimitText.length) {
-        return _rateLimitText;
     }
     return nil;
 }
@@ -4681,99 +4653,11 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
         return cell;
     }
-    if (indexPath.section == 2) {
-        // 1.5.9: GitHub Access redesigned after dompling/LC-SS-widget-export
-        // (LCFloatingMenu GitHub page; AGPL — approach only, no code copied).
-        // The inline Token input row is gone: three versions of alignment
-        // fixes (1.5.7 icon, 1.5.8 imageView, 1.5.9 constants) could not
-        // make a secure field + eye + label sit right in a table cell, so
-        // the Token is never shown in the table any more. Status is
-        // read-only text; editing happens in one alert (see
-        // editGitHubCredentials). No new storage: the token stays in
-        // UserDefaults (LCAppUpdaterGitHubToken), the account is a new
-        // UserDefaults key (LCAppUpdaterGitHubAccount) — dompling uses the
-        // LC host Keychain, which this plugin does not migrate to.
-        if (indexPath.row == 0) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghaccount"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"ghaccount"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"person" tint:[UIColor systemBlueColor]];
-            cell.textLabel.text = LCLocalized(@"账号");
-            NSString *account = [[LCUpdaterService sharedService] gitHubAccount];
-            cell.detailTextLabel.text = account.length ? account : LCLocalized(@"未配置");
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            return cell;
-        }
-        if (indexPath.row == 1) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghtoken"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"ghtoken"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"lock" tint:[UIColor systemBlueColor]];
-            cell.textLabel.text = LCLocalized(@"Token");
-            BOOL hasToken = [[LCUpdaterService sharedService] gitHubToken].length > 0;
-            cell.detailTextLabel.text = hasToken ? LCLocalized(@"已保存") : LCLocalized(@"未配置");
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            return cell;
-        }
-        if (indexPath.row == 2) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghedit"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ghedit"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"pencil" tint:[UIColor systemBlueColor]];
-            cell.textLabel.text = LCLocalized(@"编辑账号与 Token");
-            cell.textLabel.textColor = [UIColor systemBlueColor];
-            return cell;
-        }
-        if (indexPath.row == 3) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghverify"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ghverify"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"checkmark.shield" tint:[UIColor systemBlueColor]];
-            cell.textLabel.text = _verifyingGitHub ? LCLocalized(@"正在验证连接…") : LCLocalized(@"验证连接");
-            cell.textLabel.textColor = [UIColor systemBlueColor];
-            // 1.5.6: no explanatory subtitle — the title is the action, and
-            // the verify result (when there is one) is the subtitle. The
-            // full Token explanation lives on the "About Tokens" row.
-            cell.detailTextLabel.text = _githubVerifyMessage.length ? _githubVerifyMessage : nil;
-            cell.selectionStyle = _verifyingGitHub ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
-            return cell;
-        }
-        if (indexPath.row == 4) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghclear"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"ghclear"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"trash" tint:[UIColor systemRedColor]];
-            cell.textLabel.text = LCLocalized(@"清除凭据");
-            cell.textLabel.textColor = [UIColor systemRedColor];
-            cell.textLabel.textAlignment = NSTextAlignmentNatural;
-            return cell;
-        }
-        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tokinfo"];
-        if (!cell) {
-            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"tokinfo"];
-        }
-        [self styleSettingsCell:cell];
-        [self setSettingsRowIcon:cell symbol:@"info.circle" tint:[UIColor systemBlueColor]];
-        cell.textLabel.text = LCLocalized(@"Token 说明");
-        cell.textLabel.textColor = [UIColor systemBlueColor];
-        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-        return cell;
-    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"about"];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"about"];
     }
-    return cell; // unreachable; numberOfSections is 3
+    return cell; // unreachable; numberOfSections is 2
 }
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -4789,7 +4673,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         // 兜底：网络异常时若通知没到，30 秒后自己收掉转圈，避免一直转。
         __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(30.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            LCUpdaterTokenViewController *strongSelf = weakSelf;
+            LCUpdaterSettingsViewController *strongSelf = weakSelf;
             if (!strongSelf || !strongSelf->_checkingStrengthen) return;
             strongSelf->_checkingStrengthen = NO;
             [strongSelf.tableView reloadData];
@@ -4807,27 +4691,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     if (indexPath.section == 1 && indexPath.row == 2) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         LCUpdaterPresentFullNotes(self, LCLocalizedFormat(@"更新说明 · %@", info.version ?: @""), info.notes, YES);
-        return;
-    }
-    if (indexPath.section == 2 && indexPath.row == 2) {
-        [self editGitHubCredentials];
-        return;
-    }
-    if (indexPath.section == 2 && indexPath.row == 3 && !_verifyingGitHub) {
-        [self verifyGitHubConnection];
-        return;
-    }
-    if (indexPath.section == 2 && indexPath.row == 4) {
-        [self clearGitHubCredentials];
-        return;
-    }
-    if (indexPath.section == 2 && indexPath.row == 5) {
-        // 1.5.1: the full Token explanation moved off the footer onto
-        // this detail page; the footer stays one short line.
-        // 1.5.9: + the account sentence — the account is optional and only
-        // used to check that the token belongs to the expected user.
-        LCUpdaterPresentFullNotes(self, LCLocalized(@"Token 说明"),
-            LCLocalized(@"账号可选，用于核对 Token 对应的用户；留空也可以正常使用。未配置 Token 时，GitHub API 限制为每小时 60 次请求。若更新仓库是私有的，检查插件更新也会返回 404，必须填写具备 Contents: Read 权限的 Token。建议使用权限尽量小的 fine-grained token。Token 保存在 LiveContainer 的 UserDefaults（LCAppUpdaterGitHubToken）中，不是钥匙串。"), NO);
         return;
     }
 }
@@ -4848,126 +4711,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
             [weakSelf presentViewController:alert animated:YES completion:nil];
         });
-    }];
-}
-/// GitHub Access (1.5.9): edit / verify / clear, after dompling's
-/// LCFloatingMenu GitHub page (AGPL — flow only, this code is our own).
-/// The token is never shown in the table any more; it lives only in the
-/// edit alert's secure field while the user types it.
-- (void)showGitHubMessage:(NSString *)message {
-    if (self.presentedViewController) { return; }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"GitHub 授权")
-                                                                   message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)editGitHubCredentials {
-    if (self.presentedViewController) { return; }
-    NSString *account = [[LCUpdaterService sharedService] gitHubAccount];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"GitHub 访问配置")
-                                                                   message:LCLocalized(@"账号可以留空。Token 留空会保留已保存的 Token。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = LCLocalized(@"GitHub 账号（可选）");
-        field.text = account ?: @"";
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-    }];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.placeholder = LCLocalized(@"Token（留空保留原值）");
-        field.secureTextEntry = YES;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-        field.spellCheckingType = UITextSpellCheckingTypeNo;
-        field.textContentType = UITextContentTypePassword;
-    }];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    __weak UIAlertController *weakAlert = alert;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"保存") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
-        LCUpdaterTokenViewController *controller = weakSelf;
-        UIAlertController *editor = weakAlert;
-        if (!controller || !editor) { return; }
-        [[LCUpdaterService sharedService] setGitHubAccount:editor.textFields[0].text];
-        // An empty token keeps the saved one; only a non-empty value
-        // overwrites it. The field is cleared so the token never lingers
-        // in the alert.
-        NSString *token = editor.textFields[1].text;
-        if (token.length) {
-            [[LCUpdaterService sharedService] setGitHubToken:token];
-        }
-        editor.textFields[1].text = @"";
-        // A changed token invalidates the last verify result and the
-        // rate-limit line.
-        controller->_githubVerifyMessage = nil;
-        controller->_rateLimitText = nil;
-        [controller.tableView reloadData];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)clearGitHubCredentials {
-    if (self.presentedViewController) { return; }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"清除 GitHub 凭据？")
-                                                                   message:LCLocalized(@"将删除已保存的账号与 Token，之后检查更新会使用匿名访问。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"清除") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
-        LCUpdaterTokenViewController *controller = weakSelf;
-        if (!controller) { return; }
-        [[LCUpdaterService sharedService] setGitHubAccount:nil];
-        [[LCUpdaterService sharedService] setGitHubToken:nil];
-        controller->_githubVerifyMessage = nil;
-        controller->_rateLimitText = nil;
-        [controller.tableView reloadData];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)verifyGitHubConnection {
-    if (_verifyingGitHub || self.presentedViewController) { return; }
-    if (![[LCUpdaterService sharedService] gitHubToken].length) {
-        NSString *message = LCLocalized(@"请先配置 Token，再验证连接。");
-        _githubVerifyMessage = message;
-        [self.tableView reloadData];
-        [self showGitHubMessage:message];
-        return;
-    }
-    _verifyingGitHub = YES;
-    _githubVerifyMessage = nil;
-    [self.tableView reloadData];
-    __weak typeof(self) weakSelf = self;
-    [[LCUpdaterService sharedService] checkGitHubTokenWithCompletion:^(BOOL valid, NSString *login, NSInteger remaining, NSInteger limit, NSDate *resetDate, NSError *error) {
-        LCUpdaterTokenViewController *controller = weakSelf;
-        if (!controller) { return; }
-        controller->_verifyingGitHub = NO;
-        NSString *message = nil;
-        if (error || !valid) {
-            LCUpdaterNotifyHaptic(NO);
-            message = error.localizedDescription ?: LCLocalized(@"Token 无效");
-        } else if (![login isKindOfClass:NSString.class] || !login.length || login.length > 100) {
-            LCUpdaterNotifyHaptic(NO);
-            message = LCLocalized(@"GitHub 返回的账号信息不完整，请稍后重试。");
-        } else {
-            NSString *account = [[LCUpdaterService sharedService] gitHubAccount];
-            if (account.length && [account caseInsensitiveCompare:login] != NSOrderedSame) {
-                LCUpdaterNotifyHaptic(NO);
-                message = LCLocalized(@"Token 对应的账号与已配置账号不一致，请检查账号或 Token。");
-            } else {
-                LCUpdaterNotifyHaptic(YES);
-                message = LCLocalizedFormat(@"连接成功，当前账号：%@", login);
-            }
-        }
-        controller->_githubVerifyMessage = message;
-        if (remaining >= 0 && limit > 0) {
-            NSString *reset = resetDate ? LCFormatDateTime(resetDate) : LCLocalized(@"未知");
-            controller->_rateLimitText = LCLocalizedFormat(@"GitHub API 剩余额度：%ld / %ld，重置于 %@",
-                                                           (long)remaining, (long)limit, reset);
-        } else {
-            controller->_rateLimitText = nil;
-        }
-        [controller.tableView reloadData];
-        [controller showGitHubMessage:message];
     }];
 }
 @end
@@ -5168,9 +4911,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     if (section == 0) {
-        NSString *token = [[LCUpdaterService sharedService] gitHubToken];
-        NSString *refresh = _snapshot.refreshedAt ? LCLocalizedFormat(@"上次刷新：%@", LCFormatRefreshText(_snapshot.refreshedAt)) : LCLocalized(@"尚未刷新");
-        return LCLocalizedFormat(@"%@\nGitHub Token：%@", refresh, token.length ? LCLocalized(@"已配置") : LCLocalized(@"未配置（每小时限 60 次）"));
+        return _snapshot.refreshedAt ? LCLocalizedFormat(@"上次刷新：%@", LCFormatRefreshText(_snapshot.refreshedAt)) : LCLocalized(@"尚未刷新");
     }
     if (section == 1 || section == 2) {
         return LCLocalized(@"绿点正常，橙点使用缓存，红点加载失败。点按来源进入详情，可查看应用、绑定仓库或删除来源。");
@@ -5755,7 +5496,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCUpdaterInstalledViewController *installed = [[LCUpdaterInstalledViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     LCUpdaterBrowseViewController *browse = [[LCUpdaterBrowseViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     LCUpdaterTweaksViewController *tweaks = [[LCUpdaterTweaksViewController alloc] initWithFolder:nil];
-    LCUpdaterTokenViewController *settings = [[LCUpdaterTokenViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    LCUpdaterSettingsViewController *settings = [[LCUpdaterSettingsViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UIImage *img0 = [UIImage systemImageNamed:@"arrow.down.circle"];
     UIImage *img1 = [UIImage systemImageNamed:@"apps.iphone"];
     UIImage *img2 = [UIImage systemImageNamed:@"tray.full"];

@@ -6,7 +6,6 @@
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterModel.h"
 #import "LCUpdaterReleaseSelection.h"
-#import "LCUpdaterService.h"
 #import "LCUpdaterTweaks.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -36,27 +35,23 @@ typedef void (^LCUpdaterReleasePageCompletion)(NSArray<NSDictionary *> * _Nullab
 @implementation LCUpdaterSelfUpdateInfo
 @end
 
-@interface LCUpdaterAuthRedirector : NSObject <NSURLSessionTaskDelegate>
-@property (nonatomic, copy) NSString *token;
+@interface LCUpdaterRedirector : NSObject <NSURLSessionTaskDelegate>
 @end
 
-@implementation LCUpdaterAuthRedirector
+@implementation LCUpdaterRedirector
 - (void)URLSession:(__unused NSURLSession *)session
               task:(__unused NSURLSessionTask *)task
 willPerformHTTPRedirection:(__unused NSHTTPURLResponse *)response
         newRequest:(NSURLRequest *)request
  completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
     NSMutableURLRequest *next = [request mutableCopy];
-    // Same rule as the initial request (1.5.0): the token only ever goes
-    // to https://api.github.com. Checking the host alone would attach it
-    // to a cleartext http://api.github.com redirect.
+    // Anonymous access: never carry an Authorization header, even if
+    // the original request somehow had one.
+    [next setValue:nil forHTTPHeaderField:@"Authorization"];
     BOOL api = [next.URL.scheme.lowercaseString isEqualToString:@"https"] &&
                [next.URL.host.lowercaseString isEqualToString:@"api.github.com"];
-    if (api && self.token.length) {
-        [next setValue:[NSString stringWithFormat:@"Bearer %@", self.token] forHTTPHeaderField:@"Authorization"];
+    if (api) {
         [next setValue:@"application/octet-stream" forHTTPHeaderField:@"Accept"];
-    } else {
-        [next setValue:nil forHTTPHeaderField:@"Authorization"];
     }
     completionHandler(next);
 }
@@ -67,10 +62,10 @@ willPerformHTTPRedirection:(__unused NSHTTPURLResponse *)response
 // progress until the whole file arrives — the "Updating Tweak" alert
 // sat on one static line. A download task reports incremental progress;
 // this delegate forwards it (main queue) and hands the finished data
-// back. Redirects go through the same auth redirector as _session, so
-// the token rule (only to https://api.github.com) is identical.
+// back. Redirects go through the same redirector as _session, so
+// the anonymous-access rule is identical.
 @interface LCUpdaterInstallDownloadDelegate : NSObject <NSURLSessionDownloadDelegate>
-@property (nonatomic, weak) LCUpdaterAuthRedirector *redirector;
+@property (nonatomic, weak) LCUpdaterRedirector *redirector;
 @property (nonatomic, copy) void (^progress)(int64_t received, int64_t expected);
 @property (nonatomic, copy) void (^completion)(NSData *data, NSHTTPURLResponse *response, NSError *error);
 @property (nonatomic, strong) NSData *downloadedData;
@@ -241,7 +236,7 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
 
 @implementation LCUpdaterSelfUpdate {
     NSURLSession *_session;
-    LCUpdaterAuthRedirector *_redirector;
+    LCUpdaterRedirector *_redirector;
     dispatch_queue_t _queue;
     NSMutableArray *_pending;
     NSDate *_lastAttempt;
@@ -268,7 +263,7 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
 - (instancetype)init {
     self = [super init];
     if (self) {
-        _redirector = [[LCUpdaterAuthRedirector alloc] init];
+        _redirector = [[LCUpdaterRedirector alloc] init];
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
         config.timeoutIntervalForRequest = 30;
         config.HTTPAdditionalHeaders = @{@"User-Agent": [NSString stringWithFormat:@"LCAppUpdater/%@ (LiveContainer; iOS)", LCUpdaterVersion]};
@@ -350,30 +345,17 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     request.HTTPMethod = @"GET";
     [request setValue:accept.length ? accept : @"application/vnd.github+json" forHTTPHeaderField:@"Accept"];
     [request setValue:@"2022-11-28" forHTTPHeaderField:@"X-GitHub-Api-Version"];
-    NSString *token = [[LCUpdaterService sharedService] gitHubToken];
-    _redirector.token = token;
-    // The saved GitHub token is only ever sent to api.github.com. Direct
-    // and .deb downloads go to arbitrary hosts; attaching the token there
-    // would leak it to whoever controls the URL. (The redirect delegate
-    // already strips it when leaving api.github.com; this covers the
-    // initial request itself.)
-    BOOL isGitHubAPI = [url.scheme.lowercaseString isEqualToString:@"https"] &&
-                       [url.host.lowercaseString isEqualToString:@"api.github.com"];
-    if (isGitHubAPI && token.length) {
-        [request setValue:[NSString stringWithFormat:@"Bearer %@", token] forHTTPHeaderField:@"Authorization"];
-    }
+    // Anonymous access: never carry an Authorization header.
+    [request setValue:nil forHTTPHeaderField:@"Authorization"];
     return request;
 }
 
-- (NSString *)messageForStatus:(NSInteger)status tokenPresent:(BOOL)tokenPresent {
-    if (status == 401 || status == 403) {
-        return tokenPresent ? LCLocalized(@"GitHub Token 无效或权限不足。请在设置中更换一个具备 Contents: Read 权限的 Token。") : LCLocalized(@"该仓库可能是私有的，请在设置中填写 GitHub Token。");
+- (NSString *)messageForStatus:(NSInteger)status {
+    if (status == 401 || status == 403 || status == 429) {
+        return LCLocalized(@"GitHub API 请求过于频繁（未登录每小时限 60 次），请稍后再试。");
     }
     if (status == 404) {
-        return tokenPresent ? LCLocalized(@"没有找到该仓库的 Release，或 Token 无权访问。请先推送 v* 标签以发布 LC-SanHeYi 插件，或检查仓库名。") : LCLocalized(@"未找到插件更新（私有仓库未登录时会返回 404）。请到设置中填写 GitHub Token，或将仓库设为公开并发布 Release。");
-    }
-    if (status == 429) {
-        return LCLocalized(@"GitHub API 请求过于频繁，请稍后再试或填写 Token。");
+        return LCLocalized(@"没有找到该仓库的 Release。请先推送 v* 标签以发布 LC-SanHeYi 插件，或检查仓库名。");
     }
     return LCLocalizedFormat(@"检查更新失败（HTTP %ld）。", (long)status);
 }
@@ -607,7 +589,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                     });
                 });
             };
-            BOOL token = [[LCUpdaterService sharedService] gitHubToken].length > 0;
             if (error && !json) {
                 finish(nil, error);
                 return;
@@ -618,12 +599,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                     if (listStatus == 403 || listStatus == 429) {
                         [self fetchWebFallbackForRepo:repo installedVersion:self.installedVersion
                                            completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
-                            finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:listStatus tokenPresent:token])));
+                            finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:listStatus])));
                         }];
                         return;
                     }
                     if (listStatus >= 400 || ![list isKindOfClass:[NSArray class]]) {
-                        finish(nil, listError ?: LCUpdateError([self messageForStatus:listStatus ?: status tokenPresent:token]));
+                        finish(nil, listError ?: LCUpdateError([self messageForStatus:listStatus ?: status]));
                         return;
                     }
                     LCUpdaterSelfUpdateInfo *found = nil;
@@ -637,7 +618,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                         }
                     }
                     if (!found) {
-                        finish(nil, LCUpdateError([self messageForStatus:listStatus ?: status tokenPresent:token]));
+                        finish(nil, LCUpdateError([self messageForStatus:listStatus ?: status]));
                         return;
                     }
                     finish(found, nil);
@@ -647,12 +628,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             if (status == 403 || status == 429) {
                 [self fetchWebFallbackForRepo:repo installedVersion:self.installedVersion
                                    completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
-                    finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:status tokenPresent:token])));
+                    finish(info, info ? nil : (err ?: LCUpdateError([self messageForStatus:status])));
                 }];
                 return;
             }
             if (status >= 400 || !LCSafeDictionary(json)) {
-                finish(nil, LCUpdateError([self messageForStatus:status tokenPresent:token]));
+                finish(nil, LCUpdateError([self messageForStatus:status]));
                 return;
             }
             LCUpdaterSelfUpdateInfo *info = [self infoFromReleaseJSON:json assetName:nil preferredAssetName:nil installedVersion:self.installedVersion];
@@ -770,10 +751,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
 }
 
 - (NSString *)releasePageCacheKeyForRepo:(NSString *)repo page:(NSUInteger)page {
-    NSString *token = [[LCUpdaterService sharedService] gitHubToken] ?: @"";
-    NSString *auth = token.length ? LCSHA256Hex(token) : @"anonymous";
-    return [NSString stringWithFormat:@"%@|%lu|%@",
-            repo.lowercaseString, (unsigned long)page, auth];
+    return [NSString stringWithFormat:@"%@|%lu",
+            repo.lowercaseString, (unsigned long)page];
 }
 
 - (void)pruneReleasePageCacheLocked {
@@ -851,11 +830,10 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         NSMutableArray<NSDictionary *> *items = nil;
         NSError *pageError = nil;
-        BOOL token = [[LCUpdaterService sharedService] gitHubToken].length > 0;
         if (error && !json) {
             pageError = error;
         } else if (status >= 400 || ![json isKindOfClass:[NSArray class]]) {
-            pageError = LCUpdateError([strongSelf messageForStatus:status tokenPresent:token]);
+            pageError = LCUpdateError([strongSelf messageForStatus:status]);
         } else {
             items = [NSMutableArray array];
             for (id item in (NSArray *)json) {
@@ -1047,8 +1025,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
     NSURLRequest *request = [self requestForURL:assetURL accept:accept];
     // 1.5.7: download task (not a data task) so the UI gets real progress.
-    // Same ephemeral config as _session, same redirector, so the token
-    // rule is identical. The session is kept in _installSession until the
+    // Same ephemeral config as _session, same redirector, so the
+    // anonymous-access rule is identical. The session is kept in _installSession until the
     // download finishes, then invalidated (which breaks the
     // session -> delegate -> completion-block -> session retain cycle).
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -1069,8 +1047,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         strongSelf->_installSession = nil;
         if (error || http.statusCode >= 400 || data.length == 0) {
-            BOOL token = [[LCUpdaterService sharedService] gitHubToken].length > 0;
-            NSString *message = error.localizedDescription ?: [strongSelf messageForStatus:http.statusCode tokenPresent:token];
+            NSString *message = error.localizedDescription ?: [strongSelf messageForStatus:http.statusCode];
             done(NO, message, NO);
             return;
         }
