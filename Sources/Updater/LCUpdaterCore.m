@@ -168,6 +168,10 @@ NSString *LCUpdaterHomePath(void) {
     // entry now, with long-press on the tab bar as backup.
     LCUpdaterRemoveLegacyEntryApp();
     [[LCUpdaterUI sharedUI] installOverlay];
+    // An Update-All batch interrupted by a host restart resumes here.
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (LCUpdaterIsHostUI()) { LCUpdaterResumeAutoInstallChainIfNeeded(); }
+    });
     // 1.5.17: paint from the shared on-disk source caches first (no network),
     // then let the cache-respecting refresh below update the stale sources.
     [[LCUpdaterService sharedService] loadCachedSnapshotWithCompletion:^(LCUpdaterSnapshot *snapshot) {
@@ -192,6 +196,7 @@ NSString *LCUpdaterHomePath(void) {
                 return;
             }
             [[LCUpdaterUI sharedUI] installOverlay];
+            LCUpdaterResumeAutoInstallChainIfNeeded();
             if (![name isEqualToString:UIWindowDidBecomeVisibleNotification]) {
                 [core refreshInBackground];
             }

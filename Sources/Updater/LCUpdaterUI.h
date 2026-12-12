@@ -23,4 +23,8 @@ NS_ASSUME_NONNULL_BEGIN
 - (BOOL)presentPluginUpdateIfAvailable;
 @end
 
+/// Resume an interrupted Update-All auto-install chain (host restart /
+/// foreground). No-op unless a batch was confirmed and still pending.
+void LCUpdaterResumeAutoInstallChainIfNeeded(void);
+
 NS_ASSUME_NONNULL_END

@@ -155,11 +155,27 @@ static NSString *LCUpdaterFirstLinesOfNotes(NSString *notes, NSUInteger maxLines
     return out.length ? out : nil;
 }
 
-// Pending install queue (Update All). LiveContainer owns the install UI once
-// we hand a URL over, so installs cannot be chained automatically after the
-// plugin dismisses: the queue is the honest version. Each entry is
-// @{name, from, to, url}. The next plugin open shows a resume banner.
+// Pending install queue (Update All) with automatic chaining.
+// One confirmation queues the whole batch; installs are handed to
+// LiveContainer one at a time and the next starts by itself once the
+// current one lands — no per-item confirmation, no trip back into the
+// plugin. The plugin runs inside the host process, so a lightweight
+// watcher can observe completion two ways:
+//   1. the installed app's version on disk flips to the target version
+//      (scanInstalledApps reads Info.plist, the same source the update
+//      list uses), and
+//   2. the host install UI (any presented sheet/alert) goes away.
+// Success = version flipped AND (install UI gone OR a settle grace
+// elapsed, in case LC keeps a success alert up). Failure = install UI
+// came and went with the version unchanged (cancelled/failed), or a
+// generous per-item timeout: the chain stops, the item goes back to
+// the head of the queue, and the user is told — it never retries in a
+// loop and never re-hands an item it already handed over.
+// State is persisted (queue + active item + auto flag) so a host
+// restart mid-batch resumes instead of stranding the queue.
 static NSString * const kPendingInstallQueueKey = @"LCAppUpdaterPendingInstallQueue";
+static NSString * const kActiveInstallKey = @"LCAppUpdaterActiveInstall";
+static NSString * const kAutoInstallChainKey = @"LCAppUpdaterAutoInstallChain";
 static NSArray<NSDictionary *> *LCUpdaterPendingInstallQueue(void) {
     NSArray *stored = [[NSUserDefaults standardUserDefaults] arrayForKey:kPendingInstallQueueKey];
     NSMutableArray *out = [NSMutableArray array];
@@ -172,9 +188,40 @@ static NSArray<NSDictionary *> *LCUpdaterPendingInstallQueue(void) {
 static void LCUpdaterSavePendingInstallQueue(NSArray<NSDictionary *> *queue) {
     [[NSUserDefaults standardUserDefaults] setObject:queue ?: @[] forKey:kPendingInstallQueueKey];
 }
+static NSDictionary *LCUpdaterActiveInstall(void) {
+    NSDictionary *d = LCSafeDictionary([[NSUserDefaults standardUserDefaults] dictionaryForKey:kActiveInstallKey]);
+    return (d && LCSafeString(d[@"url"]).length) ? d : nil;
+}
+static void LCUpdaterSaveActiveInstall(NSDictionary *entry) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if (entry) { [defaults setObject:entry forKey:kActiveInstallKey]; }
+    else { [defaults removeObjectForKey:kActiveInstallKey]; }
+}
+static BOOL LCUpdaterAutoInstallChainActive(void) {
+    return [[NSUserDefaults standardUserDefaults] boolForKey:kAutoInstallChainKey];
+}
+static void LCUpdaterSetAutoInstallChainActive(BOOL active) {
+    [[NSUserDefaults standardUserDefaults] setBool:active forKey:kAutoInstallChainKey];
+}
+static NSString *LCUpdaterInstallEntryIdentity(NSDictionary *entry) {
+    NSString *bundle = LCSafeString(entry[@"bundle"]);
+    return [NSString stringWithFormat:@"%@|%@", bundle.length ? bundle : LCSafeString(entry[@"name"]),
+            LCSafeString(entry[@"url"]) ?: @""];
+}
 static void LCUpdaterEnqueuePendingInstalls(NSArray<NSDictionary *> *items) {
     if (items.count == 0) { return; }
-    LCUpdaterSavePendingInstallQueue([LCUpdaterPendingInstallQueue() arrayByAddingObjectsFromArray:items]);
+    NSMutableArray *queue = [LCUpdaterPendingInstallQueue() mutableCopy];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (NSDictionary *entry in queue) { [seen addObject:LCUpdaterInstallEntryIdentity(entry)]; }
+    NSDictionary *active = LCUpdaterActiveInstall();
+    if (active) { [seen addObject:LCUpdaterInstallEntryIdentity(active)]; }
+    for (NSDictionary *entry in items) {
+        NSString *identity = LCUpdaterInstallEntryIdentity(entry);
+        if ([seen containsObject:identity]) { continue; }
+        [seen addObject:identity];
+        [queue addObject:entry];
+    }
+    LCUpdaterSavePendingInstallQueue(queue);
 }
 static NSDictionary *LCUpdaterPopNextPendingInstall(void) {
     NSMutableArray *queue = [LCUpdaterPendingInstallQueue() mutableCopy];
@@ -184,9 +231,208 @@ static NSDictionary *LCUpdaterPopNextPendingInstall(void) {
     LCUpdaterSavePendingInstallQueue(queue);
     return next;
 }
-static NSDictionary *LCUpdaterPendingInstallDict(NSString *name, NSString *from, NSString *to, NSURL *url) {
+static NSDictionary *LCUpdaterPendingInstallDict(NSString *name, NSString *bundle, NSString *from, NSString *to, NSURL *url) {
     if (!url) { return nil; }
-    return @{@"name": name ?: @"", @"from": from ?: @"", @"to": to ?: @"", @"url": url.absoluteString};
+    return @{@"name": name ?: @"", @"bundle": bundle ?: @"", @"from": from ?: @"",
+             @"to": to ?: @"", @"url": url.absoluteString, @"attempts": @0};
+}
+
+static void LCDismissAndInstall(UIViewController *from, NSURL *url);
+static void LCUpdaterChainEnsureWatcher(void);
+void LCUpdaterResumeAutoInstallChainIfNeeded(void);
+static NSTimer *LCUpdaterChainTimer = nil;
+static NSDate *LCUpdaterChainFlipDate = nil;
+static NSDate *LCUpdaterChainBusyGoneDate = nil;
+static BOOL LCUpdaterChainSawBusyUI = NO;
+static NSUInteger LCUpdaterChainCompletedCount = 0;
+
+static BOOL LCUpdaterHostInstallUIBusy(void) {
+    UIViewController *top = LCUpdaterHostTopViewController();
+    if (!top) { return NO; }
+    if ([top isKindOfClass:[UIAlertController class]]) { return YES; }
+    // Our own manager UI reopened mid-chain is not the host installing.
+    if ([NSStringFromClass([top class]) hasPrefix:@"LCUpdater"]) { return NO; }
+    // Any presented controller while the plugin itself is dismissed is
+    // the host's install sheet/progress (or an alert on top of it).
+    return top.presentingViewController != nil;
+}
+static NSString *LCUpdaterInstalledVersionForEntry(NSDictionary *entry) {
+    NSString *bundle = LCSafeString(entry[@"bundle"]);
+    NSString *name = LCSafeString(entry[@"name"]);
+    for (LCInstalledApp *app in [[LCUpdaterService sharedService] scanInstalledApps]) {
+        if (bundle.length && [app.bundleIdentifier isEqualToString:bundle]) { return app.version; }
+        if (!bundle.length && name.length && [app.displayName isEqualToString:name]) { return app.version; }
+    }
+    return nil;
+}
+static BOOL LCUpdaterEntryVersionLanded(NSDictionary *entry) {
+    NSString *installed = LCUpdaterInstalledVersionForEntry(entry);
+    NSString *to = LCSafeString(entry[@"to"]);
+    if (!installed.length || !to.length) { return NO; }
+    if (LCVersionsAreComparable(installed, to)) {
+        return !LCVersionIsOlder(installed, nil, to, nil);
+    }
+    return [installed isEqualToString:to];
+}
+static void LCUpdaterChainStopWatcher(void) {
+    [LCUpdaterChainTimer invalidate];
+    LCUpdaterChainTimer = nil;
+    LCUpdaterChainFlipDate = nil;
+    LCUpdaterChainBusyGoneDate = nil;
+    LCUpdaterChainSawBusyUI = NO;
+}
+static void LCUpdaterChainPresentAlert(NSString *title, NSString *message, BOOL offerResume) {
+    UIViewController *top = LCUpdaterHostTopViewController();
+    if (!top || [top isKindOfClass:[UIAlertController class]] || top.presentedViewController) { return; }
+    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+                                                                   message:message
+                                                            preferredStyle:UIAlertControllerStyleAlert];
+    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleCancel handler:nil]];
+    if (offerResume) {
+        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"继续更新") style:UIAlertActionStyleDefault
+                                                handler:^(__unused UIAlertAction *action) {
+            LCUpdaterSetAutoInstallChainActive(YES);
+            LCUpdaterResumeAutoInstallChainIfNeeded();
+        }]];
+    }
+    [top presentViewController:alert animated:YES completion:nil];
+}
+static void LCUpdaterChainFailActive(NSDictionary *active, NSString *reason) {
+    LCUpdaterChainStopWatcher();
+    LCUpdaterSetAutoInstallChainActive(NO);
+    LCUpdaterSaveActiveInstall(nil);
+    // Back to the head of the queue for a manual retry via the banner;
+    // attempts is bumped so a stale-active resume never loops on it.
+    NSMutableDictionary *retry = [active mutableCopy];
+    retry[@"attempts"] = @([active[@"attempts"] integerValue] + 1);
+    [retry removeObjectForKey:@"startedAt"];
+    NSMutableArray *queue = [LCUpdaterPendingInstallQueue() mutableCopy];
+    [queue insertObject:retry atIndex:0];
+    LCUpdaterSavePendingInstallQueue(queue);
+    NSUInteger remaining = queue.count;
+    LCUpdaterChainPresentAlert(LCLocalized(@"全部更新已暂停"),
+        [NSString stringWithFormat:LCLocalized(@"%@ %@，剩余 %lu 个未更新。回到插件点横幅可继续。"),
+            LCSafeString(active[@"name"]) ?: @"", reason, (unsigned long)remaining], YES);
+}
+static void LCUpdaterChainStartNext(UIViewController *dismissFrom) {
+    if (LCUpdaterActiveInstall()) { return; }
+    NSDictionary *next = LCUpdaterPopNextPendingInstall();
+    if (!next) {
+        LCUpdaterChainStopWatcher();
+        LCUpdaterSetAutoInstallChainActive(NO);
+        if (LCUpdaterChainCompletedCount > 1) {
+            LCUpdaterChainPresentAlert(LCLocalized(@"全部更新完成"),
+                [NSString stringWithFormat:LCLocalized(@"%lu 个应用已逐个更新完成。"),
+                    (unsigned long)LCUpdaterChainCompletedCount], NO);
+        }
+        LCUpdaterChainCompletedCount = 0;
+        return;
+    }
+    NSMutableDictionary *active = [next mutableCopy];
+    active[@"startedAt"] = @([[NSDate date] timeIntervalSince1970]);
+    LCUpdaterSaveActiveInstall(active);
+    LCUpdaterChainFlipDate = nil;
+    LCUpdaterChainBusyGoneDate = nil;
+    LCUpdaterChainSawBusyUI = NO;
+    NSURL *url = [NSURL URLWithString:LCSafeString(active[@"url"]) ?: @""];
+    if (!url) {
+        LCUpdaterChainFailActive(active, LCLocalized(@"下载链接无效"));
+        return;
+    }
+    if (dismissFrom) {
+        LCDismissAndInstall(dismissFrom, url);
+    } else {
+        [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES];
+    }
+    LCUpdaterChainEnsureWatcher();
+}
+static void LCUpdaterChainPoll(void) {
+    NSDictionary *active = LCUpdaterActiveInstall();
+    if (!active) {
+        if (LCUpdaterAutoInstallChainActive() && LCUpdaterPendingInstallQueue().count > 0) {
+            LCUpdaterChainStartNext(nil);
+        } else {
+            LCUpdaterChainStopWatcher();
+        }
+        return;
+    }
+    NSTimeInterval elapsed = [[NSDate date] timeIntervalSince1970] - [active[@"startedAt"] doubleValue];
+    BOOL busy = LCUpdaterHostInstallUIBusy();
+    if (busy) {
+        LCUpdaterChainSawBusyUI = YES;
+        LCUpdaterChainBusyGoneDate = nil;
+    } else if (LCUpdaterChainSawBusyUI && !LCUpdaterChainBusyGoneDate) {
+        LCUpdaterChainBusyGoneDate = [NSDate date];
+    }
+    if (LCUpdaterEntryVersionLanded(active)) {
+        if (!LCUpdaterChainFlipDate) { LCUpdaterChainFlipDate = [NSDate date]; }
+        BOOL settled = !busy || [[NSDate date] timeIntervalSinceDate:LCUpdaterChainFlipDate] > 8;
+        if (settled) {
+            LCUpdaterSaveActiveInstall(nil);
+            LCUpdaterChainCompletedCount += 1;
+            LCUpdaterChainFlipDate = nil;
+            LCUpdaterChainBusyGoneDate = nil;
+            LCUpdaterChainSawBusyUI = NO;
+            if (LCUpdaterAutoInstallChainActive()) {
+                LCUpdaterChainStartNext(nil);
+            } else {
+                LCUpdaterChainStopWatcher();
+            }
+        }
+        return;
+    }
+    // Install UI came and went, version never flipped: cancelled/failed.
+    if (LCUpdaterChainBusyGoneDate && elapsed > 20 &&
+        [[NSDate date] timeIntervalSinceDate:LCUpdaterChainBusyGoneDate] > 10) {
+        LCUpdaterChainFailActive(active, LCLocalized(@"安装未完成（可能已取消或失败）"));
+        return;
+    }
+    if (elapsed > 900) {
+        LCUpdaterChainFailActive(active, LCLocalized(@"安装超时未完成"));
+    }
+}
+static void LCUpdaterChainEnsureWatcher(void) {
+    if (LCUpdaterChainTimer) { return; }
+    LCUpdaterChainTimer = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES
+                                                            block:^(__unused NSTimer *timer) {
+        LCUpdaterChainPoll();
+    }];
+    // Keep polling while the host scrolls its install UI.
+    [[NSRunLoop mainRunLoop] addTimer:LCUpdaterChainTimer forMode:NSRunLoopCommonModes];
+}
+// Resume after host restart / foreground / plugin reopen. A stale active
+// item whose install UI is gone and whose version never landed was
+// interrupted (host died mid-install): re-hand it once, then give up to
+// the failure path instead of looping.
+void LCUpdaterResumeAutoInstallChainIfNeeded(void) {
+    if (!LCUpdaterAutoInstallChainActive()) { return; }
+    NSDictionary *active = LCUpdaterActiveInstall();
+    if (!active) {
+        if (LCUpdaterPendingInstallQueue().count > 0 && !LCUpdaterHostInstallUIBusy()) {
+            LCUpdaterChainStartNext(nil);
+        }
+        return;
+    }
+    if (LCUpdaterChainTimer) { return; }
+    NSTimeInterval elapsed = [[NSDate date] timeIntervalSince1970] - [active[@"startedAt"] doubleValue];
+    if (LCUpdaterEntryVersionLanded(active)) {
+        LCUpdaterChainEnsureWatcher();
+        LCUpdaterChainPoll();
+        return;
+    }
+    if (elapsed > 120 && !LCUpdaterHostInstallUIBusy()) {
+        if ([active[@"attempts"] integerValue] >= 1) {
+            LCUpdaterChainFailActive(active, LCLocalized(@"安装被中断"));
+            return;
+        }
+        NSMutableDictionary *retry = [active mutableCopy];
+        retry[@"attempts"] = @([active[@"attempts"] integerValue] + 1);
+        retry[@"startedAt"] = @([[NSDate date] timeIntervalSince1970]);
+        LCUpdaterSaveActiveInstall(retry);
+        NSURL *url = [NSURL URLWithString:LCSafeString(retry[@"url"]) ?: @""];
+        if (url) { [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES]; }
+    }
+    LCUpdaterChainEnsureWatcher();
 }
 
 typedef NS_ENUM(NSInteger, LCPillStyle) {
@@ -808,18 +1054,6 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
     [host presentViewController:alert animated:YES completion:nil];
 }
 
-// Install the next queued Update-All item (queue already holds it: the user
-// confirmed the whole batch once). Pops before dismissing, so an interrupted
-// handoff never re-installs the same item twice.
-static BOOL LCUpdaterInstallNextPendingFromController(UIViewController *controller) {
-    NSDictionary *next = LCUpdaterPopNextPendingInstall();
-    if (!next) { return NO; }
-    NSURL *url = [NSURL URLWithString:LCSafeString(next[@"url"]) ?: @""];
-    if (!url) { return NO; }
-    LCDismissAndInstall(controller, url);
-    return YES;
-}
-
 // Full release notes in a scrollable view — never truncated to a footer.
 // markdown=YES renders GitHub release bodies as Markdown (headings,
 // bold, lists, links); NO keeps plain prose (e.g. the Token help).
@@ -1020,7 +1254,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
         banner.translatesAutoresizingMaskIntoConstraints = NO;
         UIButtonConfiguration *config = [UIButtonConfiguration plainButtonConfiguration];
         config.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
-        config.title = LCLocalizedFormat(@"还有 %lu 个安装待继续（已交给 LiveContainer 的会逐个安装），点按继续下一个",
+        config.title = LCLocalizedFormat(@"还有 %lu 个安装待继续，点按自动逐个安装",
                                          (unsigned long)pending.count);
         config.imagePadding = 8;
         config.contentInsets = NSDirectionalEdgeInsetsMake(10, 12, 10, 12);
@@ -1886,7 +2120,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                 }
             }
         }
-        LCUpdaterSavePendingInstallQueue(kept);
+        if (!LCUpdaterAutoInstallChainActive()) { LCUpdaterSavePendingInstallQueue(kept); }
     }
     [_refresh endRefreshing];
     [self refreshWarningHeader];
@@ -1919,10 +2153,8 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
     [self.tableView reloadData];
 }
-// Update All: one confirmation listing every update, then the whole batch is
-// queued and the FIRST install is handed to LiveContainer. LC owns its install
-// UI, so the rest cannot auto-chain after we dismiss — they stay queued and
-// the header banner above resumes them one by one on the next open.
+// Update All: one confirmation listing every update, then the whole batch
+// installs automatically one by one (see the chain watcher above).
 - (void)updateAllTapped {
     NSArray<LCAppUpdateMatch *> *items = _snapshot.updates ?: @[];
     if (items.count == 0) { return; }
@@ -1937,7 +2169,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         lines = [[lines subarrayWithRange:NSMakeRange(0, 8)] mutableCopy];
         [lines addObject:LCLocalizedFormat(@"等 %lu 个应用…", (unsigned long)items.count)];
     }
-    NSString *handoff = LCLocalized(@"将逐个交给 LiveContainer 安装；每次安装后请回到本插件继续下一个。");
+    NSString *handoff = LCLocalized(@"将逐个自动交给 LiveContainer 安装，装完一个自动继续下一个，直到全部完成。");
     // 1.5.6: blank line before the handoff note — same fix as the
     // single-install alert: it is a footnote, not another app line.
     NSMutableArray<NSString *> *plainLines = [lines mutableCopy];
@@ -1956,6 +2188,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         NSMutableArray *queue = [NSMutableArray array];
         for (LCAppUpdateMatch *match in items) {
             NSDictionary *entry = LCUpdaterPendingInstallDict(match.installed.displayName,
+                                                              match.installed.bundleIdentifier,
                                                               match.installed.version,
                                                               match.sourceApp.latestVersion.displayVersion,
                                                               match.sourceApp.latestVersion.downloadURL);
@@ -1963,33 +2196,28 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         }
         LCUpdaterEnqueuePendingInstalls(queue);
         LCUpdaterLightHaptic();
-        [controller resumePendingInstalls];
+        LCUpdaterSetAutoInstallChainActive(YES);
+        LCUpdaterChainCompletedCount = 0;
+        [controller refreshWarningHeader];
+        LCUpdaterChainStartNext(controller);
     }];
     [alert addAction:updateAll];
     // 1.5.6: preferred action, so iOS bolds it like the single-install alert.
     alert.preferredAction = updateAll;
     [self presentViewController:alert animated:YES completion:nil];
 }
-// Resume: confirm just the next queued item, then hand it to LiveContainer.
+// Resume from the banner: the batch was already confirmed once, so
+// just restart the automatic chain — no per-item confirmation.
 - (void)resumePendingInstalls {
-    NSDictionary *next = LCUpdaterPendingInstallQueue().firstObject;
-    if (!next) { return; }
-    __weak typeof(self) weakSelf = self;
-    LCUpdaterConfirmInstall(self,
-                            LCSafeString(next[@"name"]),
-                            LCSafeString(next[@"from"]),
-                            LCSafeString(next[@"to"]),
-                            nil,
-                            LCLocalized(@"安装"),
-                            ^{
-        LCUpdaterUpdatesViewController *controller = weakSelf;
-        if (!controller) { return; }
-        [controller refreshWarningHeader];
-        LCUpdaterInstallNextPendingFromController(controller);
-    });
-    // The confirm dialog is the resume step: refresh the banner count now so
-    // a cancelled resume still shows the queue until the user continues.
+    if (LCUpdaterPendingInstallQueue().count == 0 && !LCUpdaterActiveInstall()) { return; }
+    LCUpdaterSetAutoInstallChainActive(YES);
     [self refreshWarningHeader];
+    if (LCUpdaterActiveInstall()) {
+        LCUpdaterResumeAutoInstallChainIfNeeded();
+        [self.tabBarController dismissViewControllerAnimated:YES completion:nil];
+    } else {
+        LCUpdaterChainStartNext(self);
+    }
 }
 - (void)manualRefresh {
     [_refresh beginRefreshing];
@@ -2191,7 +2419,7 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
                 }
             }
         }
-        LCUpdaterSavePendingInstallQueue(kept);
+        if (!LCUpdaterAutoInstallChainActive()) { LCUpdaterSavePendingInstallQueue(kept); }
     }
     [_refresh endRefreshing];
     [self rebuildGroups];
@@ -3344,7 +3572,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                 }
             }
         }
-        LCUpdaterSavePendingInstallQueue(kept);
+        if (!LCUpdaterAutoInstallChainActive()) { LCUpdaterSavePendingInstallQueue(kept); }
     }
     [_refresh endRefreshing];
     [self refreshWarningHeader];
@@ -4908,7 +5136,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
                 }
             }
         }
-        LCUpdaterSavePendingInstallQueue(kept);
+        if (!LCUpdaterAutoInstallChainActive()) { LCUpdaterSavePendingInstallQueue(kept); }
     }
     [_refresh endRefreshing];
     [self.tableView reloadData];
@@ -5202,7 +5430,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                 }
             }
         }
-        LCUpdaterSavePendingInstallQueue(kept);
+        if (!LCUpdaterAutoInstallChainActive()) { LCUpdaterSavePendingInstallQueue(kept); }
     }
     [_refresh endRefreshing];
     NSArray<LCSourceStatus *> *items = _status.isGitHub ? snapshot.gitHubStatuses : snapshot.jsonStatuses;
