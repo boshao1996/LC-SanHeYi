@@ -4132,11 +4132,11 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     }
     if (section == 1) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
-        // 1.5.1: rows are check + "view full release notes" (when there
-        // are notes to show). The repo is fixed to the default and is
-        // neither displayed nor editable here; version and install live
-        // in the header card.
-        return (info.isNewer && info.notes.length) ? 2 : 1;
+        // Rows are check + GitHub repository + "view full release notes"
+        // (when there are notes to show). The repository row mirrors the
+        // FloatingMenu settings entry and opens the fixed project repo;
+        // version and install live in the header card.
+        return (info.isNewer && info.notes.length) ? 3 : 2;
     }
     if (section == 3) {
         return 2; // Back up config, Restore config
@@ -4234,11 +4234,26 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
             cell.selectionStyle = _checkingUpdate ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        // Row 1 (only when a newer version has notes): full release notes.
+        if (indexPath.row == 1) {
+            // GitHub repository entry directly below Check for Updates,
+            // matching the FloatingMenu settings row (title, subtitle,
+            // link icon); tapping opens the project repository.
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"repo"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"repo"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"link.circle.fill" tint:[UIColor systemBlueColor]];
+            cell.textLabel.text = LCLocalized(@"GitHub 仓库");
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = @"github.com/boshao1996/LC-SanHeYi";
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
+        // Row 2 (only when a newer version has notes): full release notes.
         // The Current Version row and the Install row moved into the
         // header card (1.5.0); the install pill no longer sits in a cell.
-        // The repo row is gone in 1.5.1: the repo is fixed to the default
-        // and is not displayed or editable.
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"notes"];
         if (!cell) {
             cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"notes"];
@@ -4382,6 +4397,13 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
         return;
     }
     if (indexPath.section == 1 && indexPath.row == 1) {
+        NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi"];
+        if (url) {
+            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
+        return;
+    }
+    if (indexPath.section == 1 && indexPath.row == 2) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         LCUpdaterPresentFullNotes(self, LCLocalizedFormat(@"更新说明 · %@", info.version ?: @""), info.notes, YES);
         return;
