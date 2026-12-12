@@ -34,6 +34,9 @@ static BOOL LCATIsBuiltInHostManagedMode(void) {
 // APP 页左下角蓝色圆按钮：隐藏/恢复顶部四胶囊导航，状态保存
 // （与源页右下角样式切换按钮同款外观，位置左右镜像）。
 static NSString *const LCATHeaderCapsulesHiddenKey = @"LCATHeaderCapsulesHidden";
+// 左下角按钮长按拖动后的位置（中心点占视图宽/高的比例，旋转后仍大致在原处）
+static NSString *const LCATCapsuleToggleCenterXRatioKey = @"LCATCapsuleToggleCenterXRatio";
+static NSString *const LCATCapsuleToggleCenterYRatioKey = @"LCATCapsuleToggleCenterYRatio";
 
 static BOOL LCATIsNativeSearchField(UIView *view) {
     CGFloat h = view.bounds.size.height;
@@ -97,9 +100,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
-// 左下角蓝色圆按钮：点击隐藏四胶囊导航，再点恢复
+// 左下角蓝色圆按钮：点击隐藏四胶囊导航，再点恢复；长按可拖动位置
 @property (nonatomic, strong) UIButton *capsuleToggleButton;
 @property (nonatomic) BOOL headerCapsulesHidden;
+// 拖动后的中心比例（x/y 均为 0~1）；x < 0 表示未拖过，用默认左下角位置
+@property (nonatomic) CGPoint capsuleToggleCenterRatio;
+// 长按拖动期间/刚结束时抑制按钮的点击，避免松手顺带切换胶囊显隐
+@property (nonatomic) BOOL capsuleToggleSuppressTap;
+@property (nonatomic) CGPoint capsuleToggleDragOffset;
 // 微珠胶囊弹出面板（悬浮球大小/小圆点闪烁间隔/小圆点颜色 + 设置入口）
 @property (nonatomic, strong) UIControl *beadPanelBackdrop;
 @property (nonatomic, strong) LCATGlassView *beadPanel;
@@ -445,13 +453,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
     [self.returnPillGlass.contentView addSubview:self.returnButton];
 
-    // 左下角蓝色圆按钮（与源页右下角同款：48 圆、系统蓝、白图标、阴影）：
-    // 点击隐藏顶部四胶囊导航，再点恢复；只在 APP 页主题桌面显示，
-    // 原生列表模式下隐藏（见 applyThemeAndSettings）。
+    // 左下角圆按钮（与源页右下角同款形状：48 圆、白图标、阴影），
+    // 底色跟随主题色（resolvedPrimaryColor，含自定义主题色），主题切换时
+    // 由 applyThemeAndSettings 同步刷新；点击隐藏顶部四胶囊导航，再点恢复；
+    // 只在 APP 页主题桌面显示，原生列表模式下隐藏（见 applyThemeAndSettings）。
     self.headerCapsulesHidden = [NSUserDefaults.standardUserDefaults boolForKey:LCATHeaderCapsulesHiddenKey];
     self.headerGlassBar.hidden = self.headerCapsulesHidden;
     self.capsuleToggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.capsuleToggleButton.backgroundColor = [UIColor systemBlueColor];
+    self.capsuleToggleButton.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
     self.capsuleToggleButton.tintColor = [UIColor whiteColor];
     self.capsuleToggleButton.layer.cornerRadius = 24;
     self.capsuleToggleButton.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -459,6 +468,22 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.capsuleToggleButton.layer.shadowOffset = CGSizeMake(0, 3);
     self.capsuleToggleButton.layer.shadowRadius = 6;
     [self.capsuleToggleButton addTarget:self action:@selector(toggleHeaderCapsules) forControlEvents:UIControlEventTouchUpInside];
+    // 长按拖动位置（普通点按仍是隐藏/恢复四胶囊）
+    NSUserDefaults *toggleDefaults = NSUserDefaults.standardUserDefaults;
+    if ([toggleDefaults objectForKey:LCATCapsuleToggleCenterXRatioKey] &&
+        [toggleDefaults objectForKey:LCATCapsuleToggleCenterYRatioKey]) {
+        self.capsuleToggleCenterRatio = CGPointMake(
+            [toggleDefaults doubleForKey:LCATCapsuleToggleCenterXRatioKey],
+            [toggleDefaults doubleForKey:LCATCapsuleToggleCenterYRatioKey]);
+    } else {
+        self.capsuleToggleCenterRatio = CGPointMake(-1, -1);
+    }
+    UILongPressGestureRecognizer *toggleDrag = [[UILongPressGestureRecognizer alloc]
+        initWithTarget:self action:@selector(handleCapsuleToggleDrag:)];
+    toggleDrag.minimumPressDuration = 0.35;
+    toggleDrag.allowableMovement = CGFLOAT_MAX;
+    [self.capsuleToggleButton addGestureRecognizer:toggleDrag];
+    self.capsuleToggleButton.accessibilityHint = @"长按可拖动位置";
     [self.view addSubview:self.capsuleToggleButton];
     [self updateCapsuleToggleButtonIcon];
 
@@ -759,9 +784,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom);
     CGFloat hostTop = [self hostTopInset];
     // 原生搜索框已隐藏、预留区已收起：胶囊排在 APP 标题行下方并与上方
-    // 留出明确间距（紧凑样式 8、其余 12），分类条与应用区随之整体下移
+    // 留出明确间距（紧凑样式 14、其余 20），分类条与应用区随之整体下移
     // （contentTop 由胶囊底边推导），不再贴着上方按钮行。
-    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 8.0 : 12.0);
+    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 14.0 : 20.0);
     CGFloat desiredTop = toolbarBottom + capsuleGap;
     CGFloat top = desiredTop;
     // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
@@ -795,8 +820,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     if (self.beadPanel) [self.launcherPanel bringSubviewToFront:self.beadPanel];
     if (self.beadPanelBackdrop) [self layoutBeadPanel];
 
-    // 四胶囊隐藏时分类条/应用区整体上移到胶囊原位置，不留空档。
-    CGFloat contentTop = self.headerCapsulesHidden ? top : CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
+    // 四胶囊隐藏时分类条/应用区整体上移补位，但分类条上方再多留 12 间距，
+    // 不直接贴到上方按钮行（总间距 = 胶囊上方间距 + 12）。
+    CGFloat contentTop = self.headerCapsulesHidden ? top + 12.0 : CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
     self.searchGlassWrap.frame = CGRectZero;
 
     self.categoryScrollView.hidden = !s.showCategoryBar;
@@ -851,10 +877,21 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     // 左下角蓝色圆按钮：与源页右下角同尺寸，左右镜像（距左 18，
     // 底边在安全区上方 14，避开底部标签栏），始终压在应用区之上。
+    // 长按拖动过则按保存的中心比例定位（并夹回安全区内），布局不再弹回左下角。
     CGFloat toggleD = 48.0;
-    self.capsuleToggleButton.frame = CGRectMake(safe.left + 18.0,
-                                                MAX(60, h - safe.bottom - toggleD - 14.0),
-                                                toggleD, toggleD);
+    if (self.capsuleToggleSuppressTap) {
+        // 长按拖动中（按钮带放大 transform）：位置由拖动处理，布局不写 frame
+    } else if (self.capsuleToggleCenterRatio.x >= 0 && w > 0 && h > 0) {
+        CGFloat cx = MIN(MAX(self.capsuleToggleCenterRatio.x * w, safe.left + toggleD * 0.5 + 4.0),
+                         MAX(safe.left + toggleD * 0.5 + 4.0, w - safe.right - toggleD * 0.5 - 4.0));
+        CGFloat cy = MIN(MAX(self.capsuleToggleCenterRatio.y * h, safe.top + toggleD * 0.5 + 4.0),
+                         MAX(safe.top + toggleD * 0.5 + 4.0, h - safe.bottom - toggleD * 0.5 - 4.0));
+        self.capsuleToggleButton.frame = CGRectMake(cx - toggleD * 0.5, cy - toggleD * 0.5, toggleD, toggleD);
+    } else {
+        self.capsuleToggleButton.frame = CGRectMake(safe.left + 18.0,
+                                                    MAX(60, h - safe.bottom - toggleD - 14.0),
+                                                    toggleD, toggleD);
+    }
     [self.view bringSubviewToFront:self.capsuleToggleButton];
 }
 
@@ -1007,8 +1044,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
-    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏
+    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏；底色跟随主题色同步刷新
     self.capsuleToggleButton.hidden = native;
+    self.capsuleToggleButton.backgroundColor = primary;
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -1757,7 +1795,57 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     self.capsuleToggleButton.accessibilityLabel = self.headerCapsulesHidden ? @"显示导航按钮" : @"隐藏导航按钮";
 }
 
+- (void)handleCapsuleToggleDrag:(UILongPressGestureRecognizer *)gesture {
+    UIView *host = self.view;
+    if (!host || host.bounds.size.width <= 0 || host.bounds.size.height <= 0) return;
+    CGPoint touch = [gesture locationInView:host];
+    if (gesture.state == UIGestureRecognizerStateBegan) {
+        // 长按成立：抑制松手时的点击切换，记住手指与按钮中心的偏移避免跳位
+        self.capsuleToggleSuppressTap = YES;
+        self.capsuleToggleDragOffset = CGPointMake(self.capsuleToggleButton.center.x - touch.x,
+                                                   self.capsuleToggleButton.center.y - touch.y);
+        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
+        [haptic impactOccurred];
+        [UIView animateWithDuration:.15 animations:^{
+            self.capsuleToggleButton.transform = CGAffineTransformMakeScale(1.12, 1.12);
+        }];
+        [host bringSubviewToFront:self.capsuleToggleButton];
+    } else if (gesture.state == UIGestureRecognizerStateChanged) {
+        UIEdgeInsets safe = host.safeAreaInsets;
+        CGFloat half = self.capsuleToggleButton.bounds.size.width * 0.5;
+        CGFloat cx = MIN(MAX(touch.x + self.capsuleToggleDragOffset.x, safe.left + half + 4.0),
+                         MAX(safe.left + half + 4.0, host.bounds.size.width - safe.right - half - 4.0));
+        CGFloat cy = MIN(MAX(touch.y + self.capsuleToggleDragOffset.y, safe.top + half + 4.0),
+                         MAX(safe.top + half + 4.0, host.bounds.size.height - safe.bottom - half - 4.0));
+        self.capsuleToggleButton.center = CGPointMake(cx, cy);
+        // 实时更新比例，拖动中触发的布局也按当前位置排，不弹回
+        self.capsuleToggleCenterRatio = CGPointMake(cx / host.bounds.size.width,
+                                                    cy / host.bounds.size.height);
+    } else if (gesture.state == UIGestureRecognizerStateEnded ||
+               gesture.state == UIGestureRecognizerStateCancelled ||
+               gesture.state == UIGestureRecognizerStateFailed) {
+        [UIView animateWithDuration:.15 animations:^{
+            self.capsuleToggleButton.transform = CGAffineTransformIdentity;
+        }];
+        if (self.capsuleToggleCenterRatio.x >= 0) {
+            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+            [defaults setDouble:self.capsuleToggleCenterRatio.x forKey:LCATCapsuleToggleCenterXRatioKey];
+            [defaults setDouble:self.capsuleToggleCenterRatio.y forKey:LCATCapsuleToggleCenterYRatioKey];
+            [defaults synchronize];
+        }
+        // 松手若顺带触发 TouchUpInside 会在紧接着的瞬间发生，先挡住再解除抑制，
+        // 之后正常点按不受影响。
+        __weak typeof(self) weakSelf = self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            weakSelf.capsuleToggleSuppressTap = NO;
+            [weakSelf.view setNeedsLayout];
+        });
+    }
+}
+
 - (void)toggleHeaderCapsules {
+    if (self.capsuleToggleSuppressTap) return; // 长按拖动松手，不切换显隐
     self.headerCapsulesHidden = !self.headerCapsulesHidden;
     [NSUserDefaults.standardUserDefaults setBool:self.headerCapsulesHidden forKey:LCATHeaderCapsulesHiddenKey];
     [NSUserDefaults.standardUserDefaults synchronize];
