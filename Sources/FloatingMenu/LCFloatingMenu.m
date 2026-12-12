@@ -1343,6 +1343,9 @@ static BOOL FMShouldEnforceScreenAwake(void) {
 @end
 
 static void FMEnsureWindowOrientationLayout(void);
+@interface UIViewController (FMOrientationUnlockDecl)
+- (UIInterfaceOrientationMask)fm_supportedInterfaceOrientations;
+@end
 
 static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewController *vc) {
     if(!BoolPref(@"unlockOrientation", NO)) {
