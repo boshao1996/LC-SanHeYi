@@ -2,7 +2,7 @@
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 切换抽屉，带应用更新与软件源管理，并融合了桌面网格布局主题（二次元液态玻璃美化、九套内置主题、看板娘与背景音乐）。
 
-基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留多任务切换器与更新模块，并合并了 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
+基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留更新模块，并合并了 [dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) v1.4.1 二次元液态玻璃美化模块。
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
@@ -21,7 +21,7 @@ LiveContainer 里有两件事一直别扭：
 
 | 模块 | 负责 | 生效位置 |
 | --- | --- | --- |
-| **切换器模块**（`LC*`，来自 LCSwitcher 1.4.11） | 贴边微珠、切换抽屉、缩放/画中画/全屏、多任务侧边栏接管 | LC 宿主多任务模式 |
+| **悬浮微珠模块**（`FM*` / `LCOrbit*`，来自 LCFloatingMenu，作者 dompling） | 贴边微珠、切换抽屉/侧滑轮盘、回主页/重启/关闭任务、收藏、后台保活、共享插件管理 | LC 宿主与游客应用 |
 | **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater 1.5.20） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
 | **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1） | 二次元液态玻璃主题启动器、九套内置主题、看板娘、背景音乐、`.lctheme` 主题包 | LC 宿主主进程 |
 
@@ -29,33 +29,13 @@ LiveContainer 里有两件事一直别扭：
 
 ## 功能总览
 
-### 一、侧边栏切换器（多任务模式）
+### 一、悬浮微珠切换（来自 LCFloatingMenu，作者 dompling）
 
-**贴边微珠**
-- 贴边光条闲置自动半隐，进入应用约 0.2 秒出现；**大小 70%–160% 可调**（设置 → 液态边框大小），单开与多任务实时共用
-- 向屏幕内侧轻滑或轻点微珠 → 呼出抽屉；普通滑动不会误拖微珠
-- 按住 0.5 秒后拖动 → 震动解锁位移，可上下调高度、拖到左右边缘自动吸附并记住
-- 5 种样式（极简光条 / 无框毛玻璃 / 青紫霓虹 / 黑曜圆珠 / 极光液态），可调折叠透明度
-
-**切换抽屉**
-- 紧凑 4 列图标网格，居中不占满屏，超出部分滚动
-- 展示样式：列表 / 3 列 / 4 列 / 5 列 / **轮盘**（贴边竖排轮盘：上下拖动切换、松手吸附、循环滚动，焦点位放大并显示名称；功能栏竖排在右侧）
-
-三态一眼区分：**前台**彩色图标 + 绿框 + 绿点；**后台运行**彩色无绿点；**未运行**灰度
-- 轻点：前台应用最小化 / 后台应用置顶 / 未运行应用直接启动
-- 长按：关闭对应多任务子进程
-
-**底部功能栏**
-- 主页：短按最小化所有窗口回主页；长按关闭所有运行中的子进程
-- 缩放：50%–200%，5% 步进，点百分比胶囊回 100%，每个应用独立记忆
-- 画中画：多任务走原生 `PiPManager.shared`，单开走 `AVPictureInPictureController`
-- 全屏：对接原生 `toggleDockCollapse()`，对所有子进程一键无顶栏全屏
-- 微珠设置：也能从 LC「设置 → 多任务」右上角的「微珠设置」进入
-
-**接管原生侧边栏**
-- 在 `MultitaskDockSwiftView` 挂载的同一帧立即隐藏原生侧边栏，杜绝闪现
-- 不新建 `UIWindow`、不抢 `rootViewController`，挂在宿主 keyWindow 顶层
-- `.appex` 多任务子进程内绝不重复显示
+- 贴边微珠：轻点/内滑呼出切换抽屉或侧滑轮盘，大小、透明度、位置与外观可调
+- 快速回 LC 主页、重启当前应用、关闭当前/全部任务
+- 收藏应用、排序与单应用设置
+- 后台保活与音乐保护、全局共享插件管理、SideStore 入口
+- 设置导入导出与外观/手势自定义
 
 ### 二、管理与更新（来自 LCAppUpdater）
 
@@ -88,7 +68,7 @@ LiveContainer 里有两件事一直别扭：
 
 ## 从旧插件迁移（重要）
 
-同时安装原版 LCStrengthen / LCSwitcher / LCAnimeTheme 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
+同时安装原版 LCStrengthen / LCFloatingMenu / LCAnimeTheme 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
 
 1.7.9 起有保护：检测到旧插件时，本版会停用全部功能并弹窗提示，弹窗里有「清理旧插件」按钮，可直接删掉旧 dylib（不动其它文件），删完到 Tweaks 点签名、完全退出重开即可。
 
@@ -106,7 +86,7 @@ LiveContainer 里有两件事一直别扭：
 
 > 全局 Tweaks 只有 1 个条目时上游 `TweakLoader` 会跳过加载，目录里至少留两个条目。
 >
-> 从原版 LCStrengthen / LCSwitcher 过来：**先把旧 dylib 删掉再装这一个**，否则同一份代码会被加载多次。
+> 从原版 LCStrengthen / LCFloatingMenu 过来：**先把旧 dylib 删掉再装这一个**，否则同一份代码会被加载多次。
 
 
 ---
@@ -124,10 +104,9 @@ bash scripts/build.sh
 
 ```
 Sources/LCNoGridCompat.m   冲突检测 / 版本号 / 手动更新提示
-Sources/LCSwitcherKit.m   切换器模块（LC*）
-Sources/LCSwitcherKit.tail.m 切换器设置与入口
+Sources/FloatingMenu/*.m  悬浮微珠模块（LCFloatingMenu，作者 dompling）
+Sources/LCOrbit/*.m       LCOrbit 核心（作者 dompling）
 Sources/Updater/*.m       更新模块（LCUpdater* / LCS*，23 个文件）
-Sources/LCSwitcher.h      切换器对外声明
 scripts/build.sh          编译成一个 dylib
 scripts/verify_macho.py   Mach-O 平台/架构/依赖/签名校验
 VERSION                   版本号（决定产物文件名）
@@ -172,7 +151,7 @@ VERSION                   版本号（决定产物文件名）
 
 本仓库是下列三个项目的合并衍生作品，按 **AGPL-3.0** 分发（AGPL 的 copyleft 要求覆盖整体）：
 
-- **LCSwitcher** — 切换器模块。作者 Oily / Gnoix（[wdlaoshu/lcswitcher](https://github.com/wdlaoshu/lcswitcher)），MIT；MIT 与 AGPL 兼容，合并后整体按 AGPL-3.0 分发，原作者署名保留。
+- **LCFloatingMenu** — 悬浮微珠切换模块。作者 dompling（[dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)），AGPL-3.0；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 - **LCAppUpdater** — 更新与源管理模块（[wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 1.5.20），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 

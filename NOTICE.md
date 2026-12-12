@@ -12,14 +12,14 @@ LCStrengthen 是下面三个项目的合并衍生作品。合并后的整体按 
 
 对应源码：上游为 `Sources/LCGridKit.m`；**无网格版已移除该模块，不再包含其代码**，此处保留署名以说明衍生来源。
 
-## 切换器模块 — LCSwitcher
+## 悬浮微珠模块 — LCFloatingMenu
 
-- 作品：LCSwitcher — LiveContainer / Gnoix 单任务 & 多任务侧边栏切换器
-- 作者：Oily / Gnoix
-- 仓库：<https://github.com/wdlaoshu/lcswitcher>
-- 许可：MIT License（Copyright (c) 2026 Oily / Gnoix）
+- 作品：LCFloatingMenu — LiveContainer 悬浮微珠/快捷切换插件（含 LCOrbit 核心）
+- 作者：dompling（<https://github.com/dompling>）
+- 仓库：<https://github.com/dompling/LC-SS-widget-export>
+- 许可：GNU Affero General Public License v3.0
 
-对应源码：`Sources/LCSwitcherKit.m`、`Sources/LCSwitcherKit.tail.m`。类名保留 `LC*` 前缀，未改名。
+对应源码：`Sources/FloatingMenu/LCFloatingMenu.m`、`Sources/LCOrbit/`。类名保留 `FM*` / `LCOrbit*` 前缀，未改名。融合时关闭其自更新与方向解锁默认开关，检查更新统一走 LC三合一模块设置。
 
 ## 更新与源管理模块 — LCAppUpdater
 
@@ -40,7 +40,7 @@ LCStrengthen 是下面三个项目的合并衍生作品。合并后的整体按 
 ## 合并时的统一改动
 
 - 身份：dylib 名 / Release 仓库 / Asset 前缀 / install name / 更新状态键 / 日志与数据目录改为 `LCStrengthen`；设置项键名保留 `LCGridLayout.*` 以便老用户升级不丢布局。
-- 切换器模块：自动检查更新关闭，设置页「检查更新」转交网格模块的检查器；`install name`、Asset 名、暂存文件名改为 LCStrengthen；宿主多任务模式下不再安装旋转 / 窗口缩放钩子（避免与网格争夺 `viewWillAppear`）。
+- 悬浮微珠模块（LCFloatingMenu，作者 dompling）：自动检查更新默认关闭，手动检查转交 LC三合一模块设置；方向解锁默认关闭。
 - 更新模块：自带更新器停用，避免两个更新通道互相覆盖；入口与手势收敛到网格页。
 - 三个模块共用 `-DLCSTRENGTHEN_VERSION` 注入的版本号。
 
