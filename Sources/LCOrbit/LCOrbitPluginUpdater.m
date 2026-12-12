@@ -172,9 +172,12 @@ static BOOL UAutomaticSigningInProgress=NO;
 + (void)installDownloadedPluginAndSign:(NSData *)binary
                       expectedSHA256:(NSString *)digest
                            completion:(void (^)(BOOL,NSError *))completion {
-    // Installation, signing, and rollback are one transaction. The existing
-    // synchronous installer is retained for its separately tested atomic file
-    // replacement, but the updater UI only uses this signed transaction.
+    // Aligned with the v1 (LCSwitcher) installer: stage + sign first and
+    // only rename a signed copy over the installed plugin; when automatic
+    // signing is unavailable or fails, never refuse the update -- back
+    // the old plugin up to Documents, place the new dylib in Tweaks and
+    // report code 30 so the UI prompts for manual signing in LC's
+    // Tweaks page (the v1 end state, same as a manual import).
     dispatch_async(dispatch_get_main_queue(), ^{
         if(UAutomaticSigningInProgress) {
             if(completion) completion(NO,UErr(10,@"已有插件更新正在签名，请勿重复安装。"));
@@ -182,25 +185,6 @@ static BOOL UAutomaticSigningInProgress=NO;
         }
         if(![LCOrbitHost isHostUI]) {
             if(completion) completion(NO,UErr(7,@"仅 LC 主界面允许自动签名。"));
-            return;
-        }
-        // Never replace first and discover afterward that the signer is absent.
-        Class utils=NSClassFromString(@"LCUtils");
-        Class shared=NSClassFromString(@"LCSharedUtils");
-        SEL sign=NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
-        SEL certificate=NSSelectorFromString(@"certificateData");
-        SEL password=NSSelectorFromString(@"certificatePassword");
-        BOOL (*hostVerifier)(const char *)=(BOOL (*)(const char *))dlsym(RTLD_DEFAULT,"checkCodeSignature");
-        if(!utils || !shared || ![utils respondsToSelector:sign] ||
-           ![utils respondsToSelector:certificate] || ![shared respondsToSelector:password]) {
-            if(completion) completion(NO,UErr(11,@"当前 LC 未提供可验证的原生 ZSign 签名接口，请使用 LC Tweaks 页面签名。"));
-            return;
-        }
-        NSData *cert=((id(*)(id,SEL))objc_msgSend)(utils,certificate);
-        NSString *pass=((id(*)(id,SEL))objc_msgSend)(shared,password);
-        if(![cert isKindOfClass:NSData.class] || !cert.length ||
-           ![pass isKindOfClass:NSString.class] || !pass.length) {
-            if(completion) completion(NO,UErr(12,@"LC 未配置有效的签名证书或密码。旧插件未被替换。"));
             return;
         }
         const char *root=getenv("LC_HOME_PATH");
@@ -215,53 +199,117 @@ static BOOL UAutomaticSigningInProgress=NO;
             if(completion) completion(NO,UErr(13,@"插件路径、二进制或 SHA-256 校验无效，旧插件未被修改。"));
             return;
         }
-        // Keep a temporary original in the same directory until ZSign and the
-        // kernel signature verifier both succeed. The .rollback extension is
-        // deliberately not .dylib, so LC's loader cannot pick it up.
-        NSString *backup=[destination stringByAppendingFormat:@".%@.rollback",NSUUID.UUID.UUIDString];
-        NSError *copyError=nil;
-        if(![NSFileManager.defaultManager copyItemAtPath:destination toPath:backup error:&copyError] ||
-           !URegular(backup)) {
-            if(completion) completion(NO,copyError?:UErr(14,@"无法保留原插件，已取消更新。"));
+        struct stat info;
+        if(lstat(destination.fileSystemRepresentation,&info)!=0 || !S_ISREG(info.st_mode)) {
+            if(completion) completion(NO,UErr(13,@"原插件不是普通文件，未进行替换。"));
             return;
         }
+        NSFileManager *fm=NSFileManager.defaultManager;
+        NSString *staging=[[destination stringByDeletingLastPathComponent]
+            stringByAppendingPathComponent:@".lcsanheyi-update"];
+        if(![fm createDirectoryAtPath:staging withIntermediateDirectories:YES attributes:nil error:nil]) {
+            if(completion) completion(NO,UErr(14,@"无法创建临时更新目录。"));
+            return;
+        }
+        NSString *temporary=[staging stringByAppendingPathComponent:@"LC-SanHeYi-update.dylib"];
+        NSError *writeError=nil;
+        if(![binary writeToFile:temporary options:NSDataWritingAtomic error:&writeError]) {
+            [fm removeItemAtPath:staging error:nil];
+            if(completion) completion(NO,writeError?:UErr(14,@"写入临时文件失败。"));
+            return;
+        }
+        chmod(temporary.fileSystemRepresentation,MAX(info.st_mode&0777,0755));
+
+        Class utils=NSClassFromString(@"LCUtils");
+        Class shared=NSClassFromString(@"LCSharedUtils");
+        SEL sign=NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+        SEL certificate=NSSelectorFromString(@"certificateData");
+        SEL password=NSSelectorFromString(@"certificatePassword");
+        BOOL signerReady=utils && [utils respondsToSelector:sign] &&
+            [utils respondsToSelector:certificate] &&
+            shared && [shared respondsToSelector:password];
+        if(signerReady) {
+            @try {
+                id cert=((id(*)(id,SEL))objc_msgSend)(utils,certificate);
+                id pass=((id(*)(id,SEL))objc_msgSend)(shared,password);
+                signerReady=[cert isKindOfClass:NSData.class] && [cert length]>0 &&
+                    [pass isKindOfClass:NSString.class] && [pass length]>0;
+            } @catch(NSException *exception) { signerReady=NO; }
+        }
+        BOOL (*hostVerifier)(const char *)=(BOOL (*)(const char *))dlsym(RTLD_DEFAULT,"checkCodeSignature");
+
         UAutomaticSigningInProgress=YES;
-        NSError *installError=nil;
-        if(![self installDownloadedPlugin:binary expectedSHA256:digest error:&installError]) {
-            [NSFileManager.defaultManager removeItemAtPath:backup error:nil];
-            UAutomaticSigningInProgress=NO;
-            if(completion) completion(NO,installError?:UErr(15,@"替换失败。"));
-            return;
-        }
         __block BOOL completed=NO;
-        void (^signedResult)(BOOL,NSError *)=^(BOOL success,NSError *signError) {
+        void (^finishInstall)(BOOL)=^(BOOL signedOK) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 if(completed) return;
                 completed=YES;
-                BOOL valid=success && URegular(destination) &&
-                    UBinaryIsPlugin([NSData dataWithContentsOfFile:destination]) &&
-                    (hostVerifier?hostVerifier(destination.fileSystemRepresentation):
-                        UVerifyKernelSignature(destination));
-                if(valid) {
-                    [NSFileManager.defaultManager removeItemAtPath:backup error:nil];
-                    UAutomaticSigningInProgress=NO;
-                    if(completion) completion(YES,nil);
+                UAutomaticSigningInProgress=NO;
+                if(signedOK) {
+                    BOOL renamed=rename(temporary.fileSystemRepresentation,
+                                        destination.fileSystemRepresentation)==0;
+                    [fm removeItemAtPath:staging error:nil];
+                    if(completion) completion(renamed,renamed?nil:
+                        UErr(15,@"替换插件文件失败，旧版本未被修改。"));
                     return;
                 }
-                BOOL restored=rename(backup.fileSystemRepresentation,
-                                     destination.fileSystemRepresentation)==0;
-                UAutomaticSigningInProgress=NO;
-                if(completion) completion(NO,restored?
-                    UErr(16,[NSString stringWithFormat:@"自动签名失败，已恢复旧插件。%@",
-                        signError.localizedDescription?:@"请检查证书与 LC 签名权限。"]):
-                    UErr(17,[NSString stringWithFormat:@"自动签名和回滚均失败！原插件保留在：%@",backup]));
+                // Manual-sign fallback (v1), pristine copy first.
+                [binary writeToFile:temporary options:NSDataWritingAtomic error:nil];
+                chmod(temporary.fileSystemRepresentation,MAX(info.st_mode&0777,0755));
+                NSString *documents=[NSSearchPathForDirectoriesInDomains(
+                    NSDocumentDirectory,NSUserDomainMask,YES) firstObject];
+                NSString *backupPath=nil;
+                if(documents.length) {
+                    NSDateFormatter *formatter=[[NSDateFormatter alloc] init];
+                    formatter.dateFormat=@"yyyyMMdd-HHmmss";
+                    NSString *candidate=[documents stringByAppendingPathComponent:
+                        [NSString stringWithFormat:@"LC-SanHeYi_backup_%@.dylib",
+                            [formatter stringFromDate:[NSDate date]]]];
+                    if([fm copyItemAtPath:destination toPath:candidate error:nil])
+                        backupPath=candidate;
+                }
+                NSError *replaceError=nil;
+                BOOL replaced=NO;
+                if([fm removeItemAtPath:destination error:&replaceError]) {
+                    replaced=rename(temporary.fileSystemRepresentation,
+                                    destination.fileSystemRepresentation)==0;
+                    if(!replaced)
+                        replaced=[binary writeToFile:destination
+                            options:NSDataWritingAtomic error:&replaceError];
+                }
+                [fm removeItemAtPath:staging error:nil];
+                if(!replaced) {
+                    if(completion) completion(NO,UErr(16,[NSString stringWithFormat:
+                        @"自动删除/替换旧插件失败：%@\n请到 LiveContainer → Tweaks 页面删除旧插件后手动导入新版并签名。",
+                        replaceError.localizedDescription?:@"未知错误"]));
+                    return;
+                }
+                NSString *backupText=backupPath.length?
+                    [NSString stringWithFormat:@"旧版本已备份到：\n%@\n\n",backupPath]:@"";
+                if(completion) completion(NO,UErr(30,[NSString stringWithFormat:
+                    @"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n%@请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 LC-SanHeYi 插件完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。",
+                    backupText]));
+            });
+        };
+        if(!signerReady) { finishInstall(NO); return; }
+        __block BOOL signCallbackDelivered=NO;
+        void (^signCompletion)(BOOL,NSError *)=^(BOOL success,NSError *signError) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                if(signCallbackDelivered) return;
+                signCallbackDelivered=YES;
+                BOOL verified=success && URegular(temporary) &&
+                    UBinaryIsPlugin([NSData dataWithContentsOfFile:temporary]) &&
+                    (hostVerifier?hostVerifier(temporary.fileSystemRepresentation):
+                        UVerifyKernelSignature(temporary));
+                finishInstall(verified);
             });
         };
         @try {
             ((id(*)(id,SEL,NSArray *,id))objc_msgSend)(utils,sign,
-                @[[NSURL fileURLWithPath:destination]],signedResult);
+                @[[NSURL fileURLWithPath:temporary]],
+                ^(BOOL success,NSError *error){ signCompletion(success,error); });
         } @catch(NSException *exception) {
-            signedResult(NO,UErr(18,@"LC 签名接口执行异常。"));
+            signCompletion(NO,nil);
         }
     });
 }

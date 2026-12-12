@@ -670,14 +670,15 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
     SEL certSel = NSSelectorFromString(@"certificateData");
     SEL passSel = NSSelectorFromString(@"certificatePassword");
-    BOOL canSign = utils && shared && [utils respondsToSelector:signSel] && [utils respondsToSelector:certSel] && [shared respondsToSelector:passSel];
-    NSData *cert = canSign ? ((LCTweakIdImp)objc_msgSend)(utils, certSel) : nil;
-    NSString *pass = canSign ? LCSafeString(((LCTweakIdImp)objc_msgSend)(shared, passSel)) : nil;
-    BOOL readyToSign = canSign && [cert isKindOfClass:[NSData class]] && cert.length > 0 && pass.length > 0;
-    if (!readyToSign) {
+    // v1 alignment: no certificate/password pre-check gate. The host
+    // signer reads its own certificate (incl. empty/default password);
+    // only a missing signer interface is an error here, and a signing
+    // failure surfaces the host's own error instead of a guess.
+    if (!utils || ![utils respondsToSelector:signSel]) {
         done(NO, LCLocalized(@"当前 LiveContainer 没有可用的签名证书或 ZSign 接口。请先在 LC 中配置证书。"));
         return;
     }
+    (void)shared; (void)certSel; (void)passSel;
     @try {
         ((LCTweakSignFilesImp)objc_msgSend)(utils, signSel, urls, ^(BOOL success, NSError *signError) {
             if (success) {

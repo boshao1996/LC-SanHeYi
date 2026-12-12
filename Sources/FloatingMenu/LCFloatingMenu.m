@@ -7617,7 +7617,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
                         [current afterUpdatePrompt:progressAlert perform:^{
                             weakSelf.updateDownloadAlert=nil;
                             if(success) [weakSelf offerRestartAfterVerifiedUpdate];
-                            else [weakSelf presentUpdateResult:@"更新未完成"
+                            else [weakSelf presentUpdateResult:(installError.code==30?@"需要手动签名":@"更新未完成")
                                 message:installError.localizedDescription?:error.localizedDescription?:@"下载或签名失败，请检查证书和插件目录。"
                                 showRepository:YES];
                         }];
