@@ -77,26 +77,6 @@ void LCATAnimateButtonGlow(UIView *view, UIColor *glowColor) {
     });
 }
 
-UIColor *LCATReadableTextColorOverColor(UIColor *backgroundColor, UIColor *preferredColor) {
-    if (!backgroundColor) return preferredColor ?: UIColor.labelColor;
-    CGFloat br = 0, bg = 0, bb = 0, ba = 1;
-    if (![backgroundColor getRed:&br green:&bg blue:&bb alpha:&ba]) {
-        CGFloat w = 0.5;
-        [backgroundColor getWhite:&w alpha:&ba];
-        br = bg = bb = w;
-    }
-    CGFloat tr = 0, tg = 0, tb = 0, ta = 1;
-    UIColor *pref = preferredColor ?: UIColor.labelColor;
-    if (![pref getRed:&tr green:&tg blue:&tb alpha:&ta]) {
-        CGFloat w = 0;
-        [pref getWhite:&w alpha:&ta];
-        tr = tg = tb = w;
-    }
-    double lBg = LCATRelativeLuminance(br, bg, bb);
-    double lTx = LCATRelativeLuminance(tr, tg, tb);
-    if (LCATContrastRatio(lBg, lTx) >= 4.2) return pref;
-    return lBg < 0.42 ? [UIColor colorWithWhite:0.97 alpha:1.0] : [UIColor colorWithRed:0.08 green:0.14 blue:0.13 alpha:1.0];
-}
 
 static NSCache<NSString *, UIColor *> *LCATDominantColorCache(void) {
     static NSCache *cache = nil;

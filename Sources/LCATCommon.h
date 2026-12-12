@@ -37,7 +37,5 @@ FOUNDATION_EXPORT NSComparisonResult LCATCompareVersions(NSString *a, NSString *
 // Hex color parsing & relative luminance math (Foundation-only for unit testing)
 FOUNDATION_EXPORT BOOL LCATParseHexRGB(NSString *hex, double *rOut, double *gOut, double *bOut, double *aOut);
 FOUNDATION_EXPORT NSString *LCATFormatHexRGB(double r, double g, double b);
-FOUNDATION_EXPORT double LCATRelativeLuminance(double r, double g, double b);
-FOUNDATION_EXPORT double LCATContrastRatio(double l1, double l2);
 
 NS_ASSUME_NONNULL_END

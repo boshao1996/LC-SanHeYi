@@ -21,7 +21,7 @@ main() {
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
-    -dynamiclib -fobjc-arc -fblocks -Oz -g0 -ffunction-sections -fdata-sections -framework Security -Wall -Wextra \
+    -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -fvisibility-inlines-hidden -g0 -ffunction-sections -fdata-sections -framework Security -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
     -framework Foundation -framework UIKit -framework QuartzCore -framework CoreGraphics \
     -framework PhotosUI -framework LocalAuthentication -framework CoreHaptics \

@@ -171,12 +171,4 @@ static double LCATLinearizeChannel(double c) {
     return c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
 }
 
-double LCATRelativeLuminance(double r, double g, double b) {
-    return 0.2126 * LCATLinearizeChannel(r) + 0.7152 * LCATLinearizeChannel(g) + 0.0722 * LCATLinearizeChannel(b);
-}
 
-double LCATContrastRatio(double l1, double l2) {
-    double hi = MAX(l1, l2);
-    double lo = MIN(l1, l2);
-    return (hi + 0.05) / (lo + 0.05);
-}

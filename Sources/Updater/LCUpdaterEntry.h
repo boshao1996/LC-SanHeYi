@@ -29,8 +29,6 @@ void LCUpdaterClearLegacyFloatingButtonPreference(void);
 /// tabBarFound = a real UITabBar was found and got a recognizer; windowAttached
 /// = the window-level fallback recognizer (bottom ~100pt band) is installed.
 /// At least one of the two must be YES for "long-press the bottom bar" to work.
-BOOL LCUpdaterFallbackTabBarFound(void);
-BOOL LCUpdaterFallbackWindowAttached(void);
 
 /// Entry point since 1.5.18: long-press on LiveContainer's tab bar. The
 /// Apps-page floating pill and the 1.5.17 nav-bar button were both removed;

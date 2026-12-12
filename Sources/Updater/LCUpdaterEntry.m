@@ -72,12 +72,8 @@ void LCUpdaterClearStaleEntrySelection(void) {
 // re-import it — the button defaults back to ON (see README, Troubleshooting).
 // ---------------------------------------------------------------------------
 
-static BOOL LCUpdaterFallbackTabBarFoundValue = NO;
-static BOOL LCUpdaterFallbackWindowAttachedValue = NO;
 static NSTimeInterval LCUpdaterFallbackLastAttachTime = 0;
 
-BOOL LCUpdaterFallbackTabBarFound(void) { return LCUpdaterFallbackTabBarFoundValue; }
-BOOL LCUpdaterFallbackWindowAttached(void) { return LCUpdaterFallbackWindowAttachedValue; }
 
 @interface LCUpdaterTabBarFallback : NSObject <UIGestureRecognizerDelegate>
 + (instancetype)sharedFallback;
@@ -146,7 +142,6 @@ static void LCAttachLongPressToTabBar(UIView *view) {
             [view addGestureRecognizer:hold];
             objc_setAssociatedObject(view, kFlag, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
-        LCUpdaterFallbackTabBarFoundValue = YES;
     }
     for (UIView *child in view.subviews) {
         LCAttachLongPressToTabBar(child);
@@ -156,7 +151,6 @@ static void LCAttachLongPressToTabBar(UIView *view) {
 static void LCAttachWindowFallbackToWindow(UIWindow *window) {
     static const void *kWindowFlag = &kWindowFlag;
     if (objc_getAssociatedObject(window, kWindowFlag)) {
-        LCUpdaterFallbackWindowAttachedValue = YES;
         return;
     }
     UILongPressGestureRecognizer *hold = [[UILongPressGestureRecognizer alloc] initWithTarget:[LCUpdaterTabBarFallback class] action:@selector(handleWindowLongPress:)];
@@ -165,7 +159,6 @@ static void LCAttachWindowFallbackToWindow(UIWindow *window) {
     hold.delegate = [LCUpdaterTabBarFallback sharedFallback];
     [window addGestureRecognizer:hold];
     objc_setAssociatedObject(window, kWindowFlag, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    LCUpdaterFallbackWindowAttachedValue = YES;
 }
 
 void LCUpdaterAttachFallbackGestures(void) {
