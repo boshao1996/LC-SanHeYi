@@ -288,7 +288,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     // FillSpacing：装得下时自动拉开间距填满整行，首尾与左右边缘
     // 都是同样的 12pt；分类加多装不下时保持最小间距横向滑动，
     // 滑到末尾「+ 分类」距右边仍是 12pt，不贴边。
-    self.categoryStack.distribution = UIStackViewDistributionFillSpacing;
+    self.categoryStack.distribution = UIStackViewDistributionEqualSpacing;
     self.categoryStack.spacing = 2.0;
     self.categoryStack.alignment = UIStackViewAlignmentCenter;
     self.categoryStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -849,6 +849,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
+    UIColor *textColor = [s resolvedTextColor];
     UIColor *border = [s resolvedCardBorderColor];
 
     BOOL hostManaged = LCATIsBuiltInHostManagedMode();
