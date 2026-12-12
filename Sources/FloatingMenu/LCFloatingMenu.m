@@ -18,7 +18,6 @@
 #import "../LCOrbit/LCOrbitTweakAudit.h"
 #import "../LCOrbit/LCOrbitTweakSync.h"
 #import "../LCOrbit/LCOrbitSharedTweaksViewController.h"
-#import "../LCOrbit/LCOrbitLogViewer.h"
 #import "../LCOrbit/LCOrbitGuestUIKitDiagnostics.h"
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
@@ -1127,8 +1126,8 @@ static CGFloat FMReadableRowAlpha(void) {
     return FMClearGlassEnabled()?(FMMenuDark()?.55:.52):.84;
 }
 // AssistiveTouch-style liquid-glass ball drawn over the native glass material:
-// one solid white circle in the centre and a top highlight, like the
-// system ball. No concentric inner disc: glass outer ball + solid core only.
+// one solid circle in the centre, like the system ball. No concentric
+// inner disc and no top highlight bar: glass outer ball + solid core only.
 static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
@@ -1158,15 +1157,6 @@ static void FMAddOrbBall(UIView *glass) {
         pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [core addAnimation:pulse forKey:@"fm.orb.blink"];
     }
-    CAGradientLayer *shine=[CAGradientLayer layer];
-    shine.name=@"fm.orb.shine";
-    shine.frame=CGRectMake(d*.20,d*.09,d*.42,d*.24);
-    shine.cornerRadius=d*.12;
-    shine.cornerCurve=kCACornerCurveCircular;
-    shine.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.65].CGColor,
-                   (id)[UIColor.whiteColor colorWithAlphaComponent:0].CGColor];
-    shine.startPoint=CGPointMake(.5,0);shine.endPoint=CGPointMake(.5,1);
-    [glass.layer addSublayer:shine];
     CAShapeLayer *rim=[CAShapeLayer layer];
     rim.name=@"fm.orb.rim";
     rim.frame=glass.bounds;
@@ -4645,13 +4635,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self managePage:s];
         [self spacer:s size:20];
         [self perAppPage:s];
-    } else {
-        [self section:@"分开查看日志" sub:nil in:s];
-        [self addRow:[self rowForTitle:@"微珠运行日志" icon:@"doc.text.magnifyingglass" height:54 action:@selector(openMenuLogs)] height:54 to:s];
-        [self addRow:[self rowForTitle:@"Tweak 加载日志" icon:@"externaldrive.badge.checkmark" height:54 action:@selector(openTweakLogs)] height:54 to:s];
-        UILabel *hint=[self label:@"两类日志分别查看、刷新、导出和清空。Tweak 日志为已加载状态审计，无法回溯插件启动前的系统 NSLog。" size:12 weight:UIFontWeightRegular];
-        hint.textColor=FMThemeColor(FMColorSecondary);
-        [s addArrangedSubview:hint];
     }
 }
 - (void)observeAppearanceInScene:(UIWindowScene *)scene {
@@ -4922,10 +4905,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [self managePage:s];
     [self spacer:s size:10];
     [self perAppPage:s];
-    [self spacer:s size:10];
-    [self section:@"诊断" sub:nil in:s];
-    [self addRow:[self rowForTitle:@"导出诊断日志" icon:@"square.and.arrow.up" height:44 action:@selector(exportLogs)] height:44 to:s];
-    [self addRow:[self rowForTitle:@"清空日志" icon:@"trash" height:44 action:@selector(clearLogs)] height:44 to:s];
 }
 static UIImage *FMCreateConfettiImage(UIColor *color, CGSize size) {
     UIGraphicsBeginImageContextWithOptions(size, NO, 0.0);
@@ -5750,45 +5729,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"haptic",@(strength>0));
     FMCommitStagedPreferences();
     FMHaptic(UIImpactFeedbackStyleLight,.40);
-}
-- (void)openMenuLogs {
-    if(!self.settingsNavigation) return;
-    [self.settingsNavigation pushViewController:[[LCOrbitLogViewer alloc] initWithTweakAudit:NO] animated:YES];
-}
-- (void)openTweakLogs {
-    if(!self.settingsNavigation) return;
-    [self.settingsNavigation pushViewController:[[LCOrbitLogViewer alloc] initWithTweakAudit:YES] animated:YES];
-}
-- (void)exportLogs {
-    FMLog(@"diagnostics-export",@"user-requested");
-    NSData *content=[LCOrbitLog dataForKind:@"runtime"];
-    NSString *out=[NSTemporaryDirectory() stringByAppendingPathComponent:@"LCOrbit-Runtime.json"];
-    if(![content writeToFile:out atomically:YES]) {
-        [self showMessage:@"导出失败" details:@"无法准备诊断文件"];
-        return;
-    }
-    UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
-    if(presenter.presentedViewController) return;
-    UIActivityViewController *share=[[UIActivityViewController alloc]
-        initWithActivityItems:@[[NSURL fileURLWithPath:out]] applicationActivities:nil];
-    UIPopoverPresentationController *popover=share.popoverPresentationController;
-    if(popover) {
-        popover.sourceView=presenter.view;
-        popover.sourceRect=CGRectMake(CGRectGetMidX(presenter.view.bounds), 80, 1, 1);
-    }
-    [presenter presentViewController:share animated:YES completion:nil];
-}
-- (void)clearLogs {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"清空诊断日志？"
-        message:@"只会清除悬浮菜单日志，不影响 App 或设置。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
-        [LCOrbitLog clearKind:@"runtime"];
-    }]];
-    UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
-    if(!presenter.presentedViewController)
-        [presenter presentViewController:alert animated:YES completion:nil];
 }
 - (void)appendResetStyleRow:(UIStackView *)stack {
     [self appendResetRow:stack title:@"恢复默认设置" action:@selector(resetStyle)];
@@ -6663,10 +6603,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"github"];
     [self.navigationController pushViewController:detail animated:YES];
 }
-- (void)openDiagnostics {
-    FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"diagnostics"];
-    [self.navigationController pushViewController:detail animated:YES];
-}
 - (void)openSharedTweaks {
     if(!FMHostUI()) return;
     LCOrbitSharedTweaksViewController *manager=
@@ -6724,16 +6660,10 @@ static BOOL sHasAttemptedAutoLaunch=NO;
                                    action:@selector(openSharedTweaks)];
         [shared.heightAnchor constraintEqualToConstant:60].active=YES;
     }
-    UIControl *logs=[self navigationRow:@"诊断日志" subtitle:@"查看、导出和清除运行日志"
-                               symbol:@"waveform.path.ecg.rectangle.fill"
-                           badgeColor:[UIColor colorWithRed:175/255.0 green:82/255.0 blue:222/255.0 alpha:1.0]
-                               action:@selector(openDiagnostics)];
-    [logs.heightAnchor constraintEqualToConstant:60].active=YES;
     NSMutableArray<UIView *> *mgmtRows=[NSMutableArray array];
     if(apps) [mgmtRows addObject:apps];
     if(compatibility) [mgmtRows addObject:compatibility];
     if(shared) [mgmtRows addObject:shared];
-    if(logs) [mgmtRows addObject:logs];
     UIView *mgmtCard=FMCreateGroupedCard(mgmtRows,58);
     if(mgmtCard) [stack addArrangedSubview:mgmtCard];
     UIView *space=[UIView new];[space.heightAnchor constraintEqualToConstant:14].active=YES;
@@ -6827,7 +6757,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
     NSDictionary *titles=@{@"behavior":@"微珠：切换手势",
-                           @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"diagnostics":@"诊断日志",@"github":@"GitHub 访问"};
+                           @"apps":@"应用管理",@"compatibility":@"应用兼容性",@"github":@"GitHub 访问"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);
     UIScrollView *scroll=[UIScrollView new];

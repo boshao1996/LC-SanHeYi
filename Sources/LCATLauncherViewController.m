@@ -171,7 +171,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.launcherPanel addSubview:self.backgroundEngine];
 
 
-    // 桌面页顶部标题：APP（白色、横向居中，安全区顶部下 20，导航胶囊上方）
+    // 桌面页顶部标题：APP（浅色主题黑字、深色主题白字，横向居中，安全区顶部下 20，导航胶囊上方）
     self.appTitleLabel = [UILabel new];
     self.appTitleLabel.text = @"APP";
     self.appTitleLabel.textColor = UIColor.whiteColor;
@@ -871,6 +871,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self updateHostNavTitleHidden:!native];
 
     [self.backgroundEngine reloadFromSettings];
+    // 头部 APP 与筛选分类文字随主题深浅：浅色黑字、深色白字
+    self.appTitleLabel.textColor = preset.isDark ? UIColor.whiteColor : UIColor.blackColor;
 
     // Header & Search & Dock & Return Pill Liquid Glass
     [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
@@ -2011,11 +2013,11 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
                 [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
             ]];
             [pill bringSubviewToFront:pill.titleLabel];
-            [pill setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+            [pill setTitleColor:(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {
             pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[UIColor.whiteColor colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+            [pill setTitleColor:[(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -2030,7 +2032,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
     manage.backgroundColor = UIColor.clearColor;
-    [manage setTitleColor:[UIColor.whiteColor colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+    [manage setTitleColor:[(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
     manage.menu = [self buildCategoryManageMenu];
