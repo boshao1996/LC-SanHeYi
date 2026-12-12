@@ -1296,7 +1296,9 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     mainLayout.scrollDirection = UICollectionViewScrollDirectionVertical;
     mainLayout.minimumInteritemSpacing = 10;
     mainLayout.minimumLineSpacing = 12;
-    mainLayout.sectionInset = UIEdgeInsetsMake(10, 14, 110, 14);
+    // 顶部 inset 2：胶囊视觉底部到列表 = 胶囊内留白 8 + 约束 4 + 2 = 14，
+    // 与搜索栏视觉底部到胶囊（栏内留白约 4 + 约束 10 = 14）对称。
+    mainLayout.sectionInset = UIEdgeInsetsMake(2, 14, 110, 14);
 
     _mainCollectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:mainLayout];
     _mainCollectionView.backgroundColor = [UIColor clearColor];
@@ -1355,12 +1357,15 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         [_pluginSourcesButton.centerYAnchor constraintEqualToAnchor:_topBar.centerYAnchor],
         [_pluginSourcesButton.widthAnchor constraintEqualToConstant:34],
 
+        // 搜索栏上方间距与下方对称（均约 14pt 视觉）：标题在 40pt 顶栏内
+        // 居中、下留白约 8 + 此约束 2 + 搜索框内留白约 4 = 14，
+        // 与下方搜索框内留白约 4 + 约束 10 = 14 一致，勿单独改此值。
         [_searchBar.topAnchor constraintEqualToAnchor:_topBar.bottomAnchor constant:2],
         [_searchBar.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:6],
         [_searchBar.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-6],
         [_searchBar.heightAnchor constraintEqualToConstant:44],
 
-        [_pillCollectionView.topAnchor constraintEqualToAnchor:_searchBar.bottomAnchor constant:2],
+        [_pillCollectionView.topAnchor constraintEqualToAnchor:_searchBar.bottomAnchor constant:10],
         [_pillCollectionView.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
         [_pillCollectionView.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         _pillHeightConstraint,

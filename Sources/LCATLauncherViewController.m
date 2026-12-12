@@ -42,7 +42,8 @@
 
 static void LCATCollectNativeBannerControllers(UIViewController *vc, NSMutableArray<UIViewController *> *out) {
     if (!vc) return;
-    if ([NSStringFromClass(vc.class) containsString:@"LCAppBannerViewController"]) {
+    if ([NSStringFromClass(vc.class) containsString:@"LCAppBannerViewController"] &&
+        ![out containsObject:vc]) {
         [out addObject:vc];
     }
     for (UIViewController *child in vc.childViewControllers) {
@@ -51,6 +52,36 @@ static void LCATCollectNativeBannerControllers(UIViewController *vc, NSMutableAr
     if (vc.presentedViewController) {
         LCATCollectNativeBannerControllers(vc.presentedViewController, out);
     }
+}
+
+// SwiftUI UIViewControllerRepresentable banners are NOT reliably in the
+// childViewControllers tree (platform-view hosting), which is why matching
+// by VC tree alone found nothing on device. Their views ARE in the window
+// hierarchy, so also walk views and resolve each banner view's controller
+// through the responder chain.
+static void LCATCollectNativeBannersInView(UIView *view, NSMutableArray<UIViewController *> *out) {
+    if (!view) return;
+    if ([NSStringFromClass(view.class) containsString:@"LCAppBannerRootView"]) {
+        UIResponder *r = view.nextResponder;
+        while (r && ![r isKindOfClass:UIViewController.class]) r = r.nextResponder;
+        UIViewController *vc = (UIViewController *)r;
+        if (vc && [NSStringFromClass(vc.class) containsString:@"LCAppBannerViewController"] &&
+            ![out containsObject:vc]) {
+            [out addObject:vc];
+        }
+    }
+    for (UIView *sub in view.subviews) LCATCollectNativeBannersInView(sub, out);
+}
+
+static void LCATCollectNativeScrollViews(UIView *view, UIView *skip, NSMutableArray<UIScrollView *> *out) {
+    if (!view || view == skip) return;
+    if ([view isKindOfClass:UIScrollView.class] &&
+        ![view isKindOfClass:UICollectionView.class] &&
+        ![view isKindOfClass:UITableView.class] &&
+        ![view isKindOfClass:UITextView.class]) {
+        [out addObject:(UIScrollView *)view];
+    }
+    for (UIView *sub in view.subviews) LCATCollectNativeScrollViews(sub, skip, out);
 }
 
 static void LCATCollectLabelTexts(UIView *view, NSMutableArray<NSString *> *out) {
@@ -113,6 +144,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) LCATMascotView *mascotView;
 
 @property (nonatomic, strong) UILabel *appTitleLabel;
+@property (nonatomic, strong) NSArray<LCATGlassView *> *headerCapsuleGlasses;
 @property (nonatomic, strong) LCATGlassView *headerGlassBar;
 @property (nonatomic, strong) UIScrollView *headerScrollView;
 @property (nonatomic, strong) UIButton *nativeButton;
@@ -266,14 +298,27 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerScrollView addSubview:self.settingsButton];
 
-    // 导航四胶囊：实心胶囊（无玻璃底），底色跟随主题背景色，样式在主题刷新时统一设置
+    // 导航四胶囊：液态玻璃按钮（Liquid Glass），底色跟随主题，样式在主题刷新时统一设置
+    NSMutableArray<LCATGlassView *> *capsuleGlasses = [NSMutableArray array];
     for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
         btn.clipsToBounds = YES;
+        btn.backgroundColor = UIColor.clearColor;
         btn.layer.cornerRadius = 22.0;
         btn.layer.cornerCurve = kCACornerCurveContinuous;
         btn.layer.borderWidth = 0;
         btn.layer.shadowOpacity = 0;
+        LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:22.0];
+        glass.interactiveGlass = YES;
+        glass.enhancedRim = YES;
+        glass.specularBoost = 1.25;
+        glass.userInteractionEnabled = NO;
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [btn insertSubview:glass atIndex:0];
+        [capsuleGlasses addObject:glass];
+        [btn addTarget:self action:@selector(headerCapsuleTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [btn addTarget:self action:@selector(headerCapsuleTouchEnd:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
     }
+    self.headerCapsuleGlasses = capsuleGlasses;
 
     self.doneEditingButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.doneEditingButton setTitle:@"完成" forState:UIControlStateNormal];
@@ -630,7 +675,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     }
     CGFloat toolbarBottom = MAX(winSafeTop + 48.0, navBarY + 50.0);
     CGFloat hostTop = [self hostTopInset];
-    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 2.0 : 5.0);
+    CGFloat top = toolbarBottom + (s.navBarStyle == LCATNavBarStyleCompact ? 1.0 : 2.5); // 菜单胶囊上方间距减半
     if (hostTop > winSafeTop + 10.0) {
         top = MAX(top, hostTop + 2.0);
     }
@@ -653,10 +698,10 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.backgroundEngine.frame = b;
     self.mascotView.frame = b;
 
-    // APP 标题：安全区顶部下 20、横向居中；导航胶囊下移到标题下方，避免重叠
-    CGFloat appTitleH = 36.0;
-    self.appTitleLabel.frame = CGRectMake(0, winSafeTop + 20.0, w, appTitleH);
-    top = MAX(top, CGRectGetMaxY(self.appTitleLabel.frame) + 8.0);
+    // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距
+    CGFloat appTitleH = 50.0;
+    CGFloat appTitleW = MIN(180.0, w * 0.4);
+    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY, appTitleW, appTitleH);
 
     CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 16.0 : 12.0;
     CGFloat barH = 52.0;
@@ -739,9 +784,14 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     CGFloat btnW = floor((w - gap * 3.0) / 4.0);
     CGFloat btnH = h - 8.0;
     CGFloat x = 0.0;
-    for (UIButton *btn in btns) {
+    for (NSUInteger i = 0; i < btns.count; i++) {
+        UIButton *btn = btns[i];
         btn.hidden = NO;
         btn.frame = CGRectMake(x, 4.0, btnW, btnH);
+        if (i < self.headerCapsuleGlasses.count) {
+            self.headerCapsuleGlasses[i].frame = btn.bounds;
+            [btn sendSubviewToBack:self.headerCapsuleGlasses[i]];
+        }
         x += btnW + gap;
     }
     self.headerScrollView.contentSize = CGSizeMake(MAX(w, x - gap), h);
@@ -791,6 +841,28 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 - (void)onPrepareForGameLaunch {
     [self suspendForBackgroundOrMultitask:YES];
+}
+
+- (void)headerCapsuleTouchDown:(UIButton *)sender {
+    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    NSUInteger i = [btns indexOfObject:sender];
+    if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
+        [self.headerCapsuleGlasses[i] setGlassPressed:YES animated:YES];
+    }
+    [UIView animateWithDuration:0.18 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformMakeScale(0.96, 0.96);
+    } completion:nil];
+}
+
+- (void)headerCapsuleTouchEnd:(UIButton *)sender {
+    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    NSUInteger i = [btns indexOfObject:sender];
+    if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
+        [self.headerCapsuleGlasses[i] setGlassPressed:NO animated:YES];
+    }
+    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.48 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        sender.transform = CGAffineTransformIdentity;
+    } completion:nil];
 }
 
 - (void)applyThemeAndSettings {
@@ -863,7 +935,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.headerScrollView.scrollEnabled = NO;
     self.headerScrollView.alwaysBounceHorizontal = NO;
     // 导航四胶囊底色跟随主题背景色：主题背景色（canvasTop）与主题强调色（primary）混合，
-    // 既随主题切换同步变化，又与背景拉开层次不至于融为一体；无玻璃底、无灰底无阴影
+    // 既随主题切换同步变化，又与背景拉开层次不至于融为一体；液态玻璃底、无灰底无阴影
     UIColor *capsuleColor = primary;
     {
         CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
@@ -875,8 +947,18 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
                                            alpha:1.0];
         }
     }
-    for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
-        btn.backgroundColor = capsuleColor;
+    NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    for (NSUInteger i = 0; i < capsuleButtons.count; i++) {
+        UIButton *btn = capsuleButtons[i];
+        btn.backgroundColor = UIColor.clearColor;
+        if (i < self.headerCapsuleGlasses.count) {
+            [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleColor borderColor:primary
+                                                      opacity:0.55 isDark:preset.isDark
+                                                 glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
+                                               glassIntensity:MAX(0.8, s.glassIntensity)];
+            self.headerCapsuleGlasses[i].frame = btn.bounds;
+            [btn sendSubviewToBack:self.headerCapsuleGlasses[i]];
+        }
         btn.layer.cornerRadius = 22.0;
         btn.layer.cornerCurve = kCACornerCurveContinuous;
         btn.layer.borderWidth = 0;
@@ -1944,30 +2026,28 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     return [self targetedContextPreviewForConfiguration:configuration];
 }
 
-- (void)openNativeSettingsForEntry:(LCATAppEntry *)entry {
-    // Find the native LCAppBannerViewController for this app underneath the
-    // overlay and replay its double-tap handler, which pushes the native
-    // LCAppSettingsView. Banners only exist for apps the native list has
-    // rendered, and are matched by bundle id (+ name/version) from their
-    // labels ("<version> - <bundleIdentifier>").
+- (nullable UIViewController *)findNativeBannerForEntry:(LCATAppEntry *)entry {
     NSMutableArray<UIViewController *> *banners = [NSMutableArray array];
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
             LCATCollectNativeBannerControllers(window.rootViewController, banners);
+            LCATCollectNativeBannersInView(window, banners);
         }
     }
-
     UIViewController *best = nil;
     NSInteger bestScore = 0;
     BOOL ambiguous = NO;
     for (UIViewController *banner in banners) {
-        if (!banner.isViewLoaded) continue;
+        [banner loadViewIfNeeded];
         NSMutableArray<NSString *> *texts = [NSMutableArray array];
         LCATCollectLabelTexts(banner.view, texts);
         NSInteger score = 0;
         for (NSString *text in texts) {
-            if (entry.bundleId.length && [text containsString:entry.bundleId]) score += 4;
+            // Native label is "<version> - <bundleIdentifier>".
+            if (entry.bundleId.length &&
+                ([text hasSuffix:[@" - " stringByAppendingString:entry.bundleId]] ||
+                 [text isEqualToString:entry.bundleId])) score += 4;
             if (entry.originalName.length && [text isEqualToString:entry.originalName]) score += 2;
             if (entry.version.length && [text hasPrefix:[entry.version stringByAppendingString:@" - "]]) score += 1;
         }
@@ -1979,32 +2059,104 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             ambiguous = YES;
         }
     }
+    // bundleId hit (4), or unique name+version (3) when bundleId is absent.
+    if (best && !ambiguous && bestScore >= 3) return best;
+    return nil;
+}
 
+- (BOOL)openNativeSettingsBanner:(UIViewController *)banner {
     SEL openSel = NSSelectorFromString(@"bannerDoubleTapped:");
-    if (best && !ambiguous && bestScore >= 4 && [best respondsToSelector:openSel]) {
-        // Let the context menu finish dismissing before pushing settings.
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            LCATNativeSettingsTapRecognizer *tap = [LCATNativeSettingsTapRecognizer new];
-            tap.numberOfTapsRequired = 2;
+    if (!banner || ![banner respondsToSelector:openSel]) return NO;
+    LCATNativeSettingsTapRecognizer *tap = [LCATNativeSettingsTapRecognizer new];
+    tap.numberOfTapsRequired = 2;
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            [best performSelector:openSel withObject:tap];
+    [banner performSelector:openSel withObject:tap];
 #pragma clang diagnostic pop
-        });
-        return;
+    return YES;
+}
+
+- (void)openNativeSettingsForEntry:(LCATAppEntry *)entry {
+    // Directly open the native per-app settings (LCAppSettingsView) without
+    // switching to the native list. The native list lives underneath this
+    // overlay; its banners are found via the view hierarchy. SwiftUI lists
+    // render lazily, so if this app's banner has not been rendered yet we
+    // scroll the (covered, invisible) native scroll view step by step to
+    // force rendering, then open settings and restore the scroll offset.
+    // The user never sees the native list.
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        UIViewController *banner = [weakSelf findNativeBannerForEntry:entry];
+        if ([weakSelf openNativeSettingsBanner:banner]) return;
+        [weakSelf scrollNativeListSearchingForEntry:entry attempt:0 scrollView:nil originalOffset:CGPointZero];
+    });
+}
+
+- (void)scrollNativeListSearchingForEntry:(LCATAppEntry *)entry
+                                  attempt:(NSInteger)attempt
+                               scrollView:(nullable UIScrollView *)scrollView
+                           originalOffset:(CGPoint)originalOffset {
+    if (!scrollView) {
+        NSMutableArray<UIScrollView *> *candidates = [NSMutableArray array];
+        for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+            if (![scene isKindOfClass:UIWindowScene.class]) continue;
+            for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+                LCATCollectNativeScrollViews(window, self.view, candidates);
+            }
+        }
+        // The native app list is the tallest scrollable area under the overlay.
+        CGFloat bestRange = 0;
+        for (UIScrollView *sv in candidates) {
+            CGFloat range = sv.contentSize.height - sv.bounds.size.height;
+            if (range > bestRange && sv.bounds.size.height > 200) {
+                bestRange = range;
+                scrollView = sv;
+            }
+        }
+        if (!scrollView) {
+            [self showAlertTitle:@"原版设置" message:@"没找到原版设置入口，请稍后再试。"];
+            return;
+        }
+        originalOffset = scrollView.contentOffset;
+        // Start from the top so every app gets rendered on the way down.
+        [scrollView setContentOffset:CGPointMake(scrollView.contentOffset.x,
+                                                 -scrollView.adjustedContentInset.top)
+                            animated:NO];
+        [scrollView layoutIfNeeded];
     }
 
-    UIAlertController *al = [UIAlertController
-        alertControllerWithTitle:@"原版设置"
-                         message:@"原版列表里没找到这个应用的条目（可能还没渲染到），无法直接打开原版设置。可以切回原版列表，在该应用上双击或长按选「设置」。"
-                  preferredStyle:UIAlertControllerStyleAlert];
+    UIViewController *banner = [self findNativeBannerForEntry:entry];
+    if (banner) {
+        CGPoint restore = originalOffset;
+        UIScrollView *sv = scrollView;
+        BOOL opened = [self openNativeSettingsBanner:banner];
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)),
+                       dispatch_get_main_queue(), ^{
+            [sv setContentOffset:restore animated:NO];
+        });
+        if (opened) return;
+    }
+
+    CGFloat maxOffsetY = scrollView.contentSize.height - scrollView.bounds.size.height
+                         + scrollView.adjustedContentInset.bottom;
+    CGFloat nextY = scrollView.contentOffset.y + scrollView.bounds.size.height * 0.8;
+    if (attempt >= 80 || scrollView.contentOffset.y >= maxOffsetY - 1) {
+        [scrollView setContentOffset:originalOffset animated:NO];
+        [self showAlertTitle:@"原版设置" message:@"没找到这个应用的原版设置入口，请稍后再试。"];
+        return;
+    }
+    [scrollView setContentOffset:CGPointMake(scrollView.contentOffset.x, MIN(nextY, maxOffsetY))
+                        animated:NO];
+    [scrollView layoutIfNeeded];
     __weak typeof(self) weakSelf = self;
-    [al addAction:[UIAlertAction actionWithTitle:@"切回原版列表" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-        [weakSelf switchToNativeMode];
-    }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    [self presentViewController:al animated:YES completion:nil];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.08 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [weakSelf scrollNativeListSearchingForEntry:entry
+                                            attempt:attempt + 1
+                                         scrollView:scrollView
+                                     originalOffset:originalOffset];
+    });
 }
 
 - (UIMenu *)buildContextMenuForEntry:(LCATAppEntry *)entry inDock:(BOOL)inDock {
