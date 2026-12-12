@@ -77,6 +77,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) LCATMascotView *mascotView;
 
 @property (nonatomic, strong) LCATGlassView *headerGlassBar;
+@property (nonatomic, strong) UIScrollView *headerScrollView;
 @property (nonatomic, strong) UIButton *nativeButton;
 @property (nonatomic, strong) UIButton *layoutButton;
 @property (nonatomic, strong) UIButton *sortButton;
@@ -168,46 +169,55 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.headerGlassBar.interactiveGlass = NO;
     self.headerGlassBar.borderless = YES;
     [self.launcherPanel addSubview:self.headerGlassBar];
+    self.headerScrollView = [UIScrollView new];
+    self.headerScrollView.showsHorizontalScrollIndicator = NO;
+    self.headerScrollView.alwaysBounceHorizontal = YES;
+    self.headerScrollView.backgroundColor = UIColor.clearColor;
+    [self.headerGlassBar.contentView addSubview:self.headerScrollView];
 
     self.nativeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.nativeButton setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
     [self.nativeButton setTitle:@" 原版" forState:UIControlStateNormal];
-    self.nativeButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.nativeButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [self.nativeButton addTarget:self action:@selector(switchToNativeMode) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerGlassBar.contentView addSubview:self.nativeButton];
+    [self.headerScrollView addSubview:self.nativeButton];
 
     self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.layoutButton setImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"] forState:UIControlStateNormal];
     [self.layoutButton setTitle:@" 布局" forState:UIControlStateNormal];
-    self.layoutButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    self.layoutButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     self.layoutButton.showsMenuAsPrimaryAction = YES;
-    [self.headerGlassBar.contentView addSubview:self.layoutButton];
+    [self.headerScrollView addSubview:self.layoutButton];
 
     self.sortButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.sortButton setImage:[UIImage systemImageNamed:@"arrow.up.arrow.down"] forState:UIControlStateNormal];
+    [self.sortButton setTitle:@" 排序" forState:UIControlStateNormal];
+    self.sortButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     self.sortButton.showsMenuAsPrimaryAction = YES;
-    [self.headerGlassBar.contentView addSubview:self.sortButton];
+    [self.headerScrollView addSubview:self.sortButton];
 
     self.jitButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.jitButton setImage:[UIImage systemImageNamed:@"bolt.fill"] forState:UIControlStateNormal];
     [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
-    self.jitButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightBold];
+    self.jitButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
     self.jitButton.accessibilityLabel = @"JIT 快捷开关";
     [self.jitButton addTarget:self action:@selector(openJITManager) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerGlassBar.contentView addSubview:self.jitButton];
+    [self.headerScrollView addSubview:self.jitButton];
 
     self.sideStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.sideStoreButton setImage:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill"] forState:UIControlStateNormal];
+    [self.sideStoreButton setTitle:@" 刷新" forState:UIControlStateNormal];
+    self.sideStoreButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [self.sideStoreButton addTarget:self action:@selector(openSideStore) forControlEvents:UIControlEventTouchUpInside];
     self.sideStoreButton.hidden = ![LCATHostBridge isBuiltInSideStoreAvailable];
-    [self.headerGlassBar.contentView addSubview:self.sideStoreButton];
+    [self.headerScrollView addSubview:self.sideStoreButton];
 
     self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
-    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerGlassBar.contentView addSubview:self.settingsButton];
+    [self.headerScrollView addSubview:self.settingsButton];
 
     self.doneEditingButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.doneEditingButton setTitle:@"完成" forState:UIControlStateNormal];
@@ -552,7 +562,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     CGRect nativeSearch = [self nativeTopSearchFrame];
     BOOL hasNativeTopSearch = !CGRectIsEmpty(nativeSearch);
-    self.searchGlassWrap.hidden = hasNativeTopSearch;
+    self.searchGlassWrap.hidden = YES; // 搜索框去掉
 
     CGFloat winSafeTop = self.view.window ? self.view.window.safeAreaInsets.top : safe.top;
     CGFloat navBarY = winSafeTop;
@@ -588,16 +598,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.mascotView.frame = b;
 
     CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 16.0 : 12.0;
-    CGFloat barH = (s.navBarStyle == LCATNavBarStyleCompact) ? 36.0 : 40.0;
+    CGFloat barH = 52.0;
     self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
     [self layoutHeaderButtons];
 
     CGFloat contentTop = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
-    if (!hasNativeTopSearch) {
-        self.searchGlassWrap.frame = CGRectMake(sidePad, contentTop, MAX(0, w - sidePad * 2.0), 36.0);
-        self.searchBar.frame = CGRectInset(self.searchGlassWrap.bounds, 2.0, -4.0);
-        contentTop = CGRectGetMaxY(self.searchGlassWrap.frame) + 6.0;
-    }
+    self.searchGlassWrap.frame = CGRectZero;
 
     self.categoryScrollView.hidden = !s.showCategoryBar;
     if (!self.categoryScrollView.hidden) {
@@ -661,42 +667,24 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 - (void)layoutHeaderButtons {
     CGFloat w = self.headerGlassBar.bounds.size.width;
     CGFloat h = self.headerGlassBar.bounds.size.height;
-    BOOL compact = (w < 345.0);
-    BOOL showJITTitle = (w >= 364.0);
+    self.headerScrollView.frame = self.headerGlassBar.bounds;
     BOOL hideNative = LCATIsBuiltInHostManagedMode();
-    CGFloat pad = compact ? 4.0 : 5.0;
-    CGFloat gap = compact ? 3.0 : 4.0;
-    CGFloat btnH = h - 8.0;
-    CGFloat y = 4.0;
-
-    CGFloat nativeW = hideNative ? 0.0 : (compact ? 56.0 : 62.0);
-    CGFloat layoutW = compact ? 58.0 : 64.0;
-    CGFloat iconBtnW = compact ? 28.0 : 30.0;
-    CGFloat jitW = showJITTitle ? 54.0 : iconBtnW;
-    BOOL ranaDecor = [LCATSettingsStore shared].ranaDecorationsEnabled;
-    CGFloat settingsW = ranaDecor ? (compact ? 84.0 : 94.0) : (compact ? 64.0 : 72.0);
-
-    [self.jitButton setTitle:showJITTitle ? @" JIT" : @"" forState:UIControlStateNormal];
-
     self.nativeButton.hidden = hideNative;
-    CGFloat leftX = pad;
-    if (!hideNative) {
-        self.nativeButton.frame = CGRectMake(leftX, y, nativeW, btnH);
-        leftX = CGRectGetMaxX(self.nativeButton.frame) + gap;
-    } else {
-        self.nativeButton.frame = CGRectZero;
+    [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
+    NSMutableArray<UIButton *> *btns = [NSMutableArray array];
+    if (!hideNative) [btns addObject:self.nativeButton];
+    [btns addObjectsFromArray:@[self.layoutButton, self.sortButton, self.jitButton, self.sideStoreButton, self.settingsButton]];
+    CGFloat gap = 10.0;
+    CGFloat btnW = floor((w - gap * 2.0) / 3.0);
+    CGFloat btnH = h - 8.0;
+    CGFloat x = 0.0;
+    for (UIButton *btn in btns) {
+        btn.hidden = NO;
+        btn.frame = CGRectMake(x, 4.0, btnW, btnH);
+        x += btnW + gap;
     }
-    self.layoutButton.frame = CGRectMake(leftX, y, layoutW, btnH);
-    self.sortButton.frame = CGRectMake(CGRectGetMaxX(self.layoutButton.frame) + gap, y, iconBtnW, btnH);
-    self.settingsButton.frame = CGRectMake(MAX(pad, w - settingsW - pad), y, settingsW, btnH);
-    self.doneEditingButton.frame = CGRectMake(MAX(pad, w - 66.0 - pad), y, 66.0, btnH);
-
-    CGFloat rightEdge = CGRectGetMinX(self.settingsButton.frame) - gap;
-    if (!self.sideStoreButton.hidden) {
-        self.sideStoreButton.frame = CGRectMake(rightEdge - iconBtnW, y, iconBtnW, btnH);
-        rightEdge = CGRectGetMinX(self.sideStoreButton.frame) - gap;
-    }
-    self.jitButton.frame = CGRectMake(MAX(CGRectGetMaxX(self.sortButton.frame) + gap, rightEdge - jitW), y, jitW, btnH);
+    self.headerScrollView.contentSize = CGSizeMake(MAX(w, x - gap), h);
+    self.doneEditingButton.frame = CGRectMake(MAX(0, w - 70.0), 4.0, 66.0, btnH);
 }
 
 - (void)layoutConsoleDock {
@@ -800,18 +788,20 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.jitButton.tintColor = [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0];
     LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
-    // 顶部工具栏去描边：按钮只留弱底色，去边框线与阴影
+    // 顶部按钮统一玻璃胶囊样式
     for (UIButton *btn in @[self.nativeButton, self.layoutButton, self.sortButton,
                             self.jitButton, self.sideStoreButton, self.settingsButton]) {
-        btn.layer.borderWidth = 0.0;
-        btn.layer.borderColor = nil;
-        btn.layer.shadowOpacity = 0.0;
-        if (btn.backgroundColor) {
-            CGFloat r, g, b, a;
-            if ([btn.backgroundColor getRed:&r green:&g blue:&b alpha:&a]) {
-                btn.backgroundColor = [UIColor colorWithRed:r green:g blue:b alpha:a * 0.55];
-            }
-        }
+        btn.backgroundColor = [UIColor colorWithWhite:1.0 alpha:preset.isDark ? 0.16 : 0.38];
+        btn.layer.cornerRadius = 22.0;
+        btn.layer.cornerCurve = kCACornerCurveContinuous;
+        btn.layer.borderWidth = 0.8;
+        btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.65].CGColor;
+        btn.layer.shadowColor = [UIColor colorWithWhite:0 alpha:1].CGColor;
+        btn.layer.shadowOpacity = 0.08;
+        btn.layer.shadowRadius = 6.0;
+        btn.layer.shadowOffset = CGSizeMake(0, 2);
+        [btn setTitleColor:[UIColor colorWithWhite:0.08 alpha:0.92] forState:UIControlStateNormal];
+        if (btn != self.jitButton) btn.tintColor = [UIColor colorWithWhite:0.08 alpha:0.92];
     }
     self.searchBar.backgroundImage = [UIImage new];
     self.searchBar.layer.borderWidth = 0.0;
@@ -834,7 +824,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
     } else {
         [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
+        [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
     }
     LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.consoleEditBtn, s.buttonStyle, primary, textColor, preset.isDark);
@@ -1152,20 +1142,20 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         return UIEdgeInsetsMake(10, 16, 10, 16);
     }
     if (mode == LCATLayoutModeDesktopGrid) {
-        return UIEdgeInsetsMake(12, 18, 22, 18);
+        return UIEdgeInsetsMake(12, 16, 22, 16);
     }
     return UIEdgeInsetsMake(8, 12, 20, 12);
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
-    if (mode == LCATLayoutModeDesktopGrid) return MAX(10.0, [LCATSettingsStore shared].itemSpacing);
+    if (mode == LCATLayoutModeDesktopGrid) return 14.0;
     return [LCATSettingsStore shared].itemSpacing;
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
-    if (mode == LCATLayoutModeDesktopGrid) return MAX(16.0, [LCATSettingsStore shared].itemSpacing + 4.0);
+    if (mode == LCATLayoutModeDesktopGrid) return 16.0;
     return [LCATSettingsStore shared].itemSpacing;
 }
 
@@ -1182,12 +1172,10 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     switch (mode) {
         case LCATLayoutModeDesktopGrid: {
-            CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 36.0);
-            CGFloat deskSp = MAX(10.0, sp);
-            NSInteger cols = MAX(2, MIN(6, s.columnsPerRow + (landscape ? 2 : 0)));
-            CGFloat w = floor((deskW - deskSp * (cols - 1)) / cols);
-            CGFloat h = MIN(w, s.iconSize) + (s.showAppNames ? 28.0 : 10.0);
-            return CGSizeMake(MAX(56.0, w), MAX(60.0, h));
+            CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
+            NSInteger cols = landscape ? 3 : 2;
+            CGFloat w = floor((deskW - 14.0 * (cols - 1)) / cols);
+            return CGSizeMake(w, 92.0);
         }
         case LCATLayoutModeAnimeCard: {
             NSInteger cols = landscape ? 3 : (availW > 500 ? 3 : 2);

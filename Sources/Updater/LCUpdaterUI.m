@@ -4403,19 +4403,20 @@ static NSDictionary<NSString *, Class> *LCConfigBackupWhitelist(void) {
     LCUpdaterPresentPluginUpdate(self);
 }
 - (void)checkPluginUpdate {
-    // 与微珠设置同一检查器、同一链接，避免两处结果不一致。
-    Class checkerClass = NSClassFromString(@"LCSwitcherUpdateChecker");
-    id checker = [checkerClass respondsToSelector:@selector(sharedChecker)] ? [checkerClass performSelector:@selector(sharedChecker)] : nil;
-    SEL sel = NSSelectorFromString(@"checkForUpdatesUserInitiated:completion:");
-    if (checker && [checker respondsToSelector:sel]) {
-        ((void (*)(id, SEL, BOOL, id))objc_msgSend)(checker, sel, YES, nil);
-        return;
-    }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"检查更新失败")
-                                                                   message:LCLocalized(@"更新检查器未加载，请重启 LiveContainer 后再试。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:alert animated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
+    [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!weakSelf) return;
+            if (info && info.isNewer) { [weakSelf installPluginUpdate]; return; }
+            NSString *msg = error ? [NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"]
+                                  : [NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCStrengthenCurrentVersion() ?: @"?"];
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:error ? @"检查更新失败" : @"已是最新版本"
+                                                                           message:msg
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        });
+    }];
 }
 /// Config backup (1.5.6): explain first, then pick a file. The old
 /// subtitles said the same thing on every visit; now the explanation

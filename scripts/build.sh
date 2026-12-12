@@ -1,5 +1,5 @@
 #!/bin/bash
-# Builds one dylib WITHOUT the icon grid: switcher (LC*), updater (LCUpdater*/LCS*),
+# Builds one dylib WITHOUT icon grid and WITHOUT LCSwitcher: updater,
 # LCNoGridCompat.m providing the symbols the grid module used to export, and the
 # LCAnimeTheme module (LCAT*, from 123huaiyy/LCAnimeTheme v1.4.1, MIT).
 # Prefixes do not overlap, so no symbols collide.
@@ -17,9 +17,6 @@ main() {
   [[ -n "$VERSION" ]] || { echo "BLOCKED: VERSION file is missing or empty."; exit 2; }
   NAME="LC-SanHeYi_v${VERSION}"
   OUTPUT="$PROJECT_DIR/build/${NAME}.dylib"
-  # 切换器模块分成两个文件存放（Web 上传单文件体积受限），这里拼回一个编译单元。
-  # 拼接是纯文本还原，等价于原来的 LCSwitcherKit.m。
-  cat Sources/LCSwitcherKit.m Sources/LCSwitcherKit.tail.m > build/LCSwitcherKit.joined.m
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
@@ -31,12 +28,12 @@ main() {
     -framework ImageIO -framework AVKit -framework AVFoundation \
     -framework CoreText -framework CoreMedia -framework CoreMotion \
     -framework WebKit -framework GameController \
-    -framework UniformTypeIdentifiers -lz \
-    -I Sources -I Sources/Updater \
+    -framework UniformTypeIdentifiers -framework Security -lz \
+    -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${NAME}.dylib" \
     -Wl,-undefined,error \
-    Sources/LCNoGridCompat.m build/LCSwitcherKit.joined.m \
-    Sources/Updater/*.m Sources/LCAT*.m -o "$OUTPUT"
+    Sources/LCNoGridCompat.m \
+    Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
   strip -x "$OUTPUT" || true
   codesign --force --sign "${LCSTRENGTHEN_SIGN_IDENTITY:--}" --timestamp=none "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
