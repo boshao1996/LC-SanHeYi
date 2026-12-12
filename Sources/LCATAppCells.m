@@ -308,13 +308,13 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.iconView.image = icon ?: [UIImage systemImageNamed:@"app.fill"];
     self.titleLabel.text = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize + 4.0 weight:UIFontWeightSemibold];
-    UIColor *appText = [settings resolvedAppTextColorForMode:LCATLayoutModeDesktopGrid fallback:[UIColor colorWithWhite:0.08 alpha:0.92]];
+    UIColor *appText = [settings resolvedAppTextColorForMode:LCATLayoutModeDesktopGrid fallback:([settings hasCustomBackgroundImage] ? UIColor.whiteColor : [UIColor colorWithWhite:0.08 alpha:0.92])];
     self.titleLabel.textColor = appText;
     self.titleLabel.hidden = !cfg.showAppNames;
     self.titleLabel.layer.shadowOpacity = 0.0;
     self.versionLabel.text = entry.version.length ? entry.version : entry.bundleId;
     self.versionLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize + 0.5) weight:UIFontWeightRegular];
-    self.versionLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.15 alpha:0.55];
+    self.versionLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : ([settings hasCustomBackgroundImage] ? [UIColor.whiteColor colorWithAlphaComponent:0.65] : [UIColor colorWithWhite:0.15 alpha:0.55]);
     self.versionLabel.hidden = !cfg.showAppNames;
 
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
@@ -460,14 +460,14 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     NSString *title = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
     self.titleLabel.text = title;
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize + 0.5 weight:UIFontWeightSemibold];
-    UIColor *appText = [settings resolvedAppTextColorForMode:cfg == [settings layoutConfigForMode:LCATLayoutModeAnimeCard] ? LCATLayoutModeAnimeCard : LCATLayoutModeLargePoster fallback:[settings resolvedTextColor]];
+    UIColor *appText = [settings resolvedAppTextColorForMode:cfg == [settings layoutConfigForMode:LCATLayoutModeAnimeCard] ? LCATLayoutModeAnimeCard : LCATLayoutModeLargePoster fallback:[settings resolvedAppInterfaceTextColor]];
     self.titleLabel.textColor = appText;
     self.titleLabel.hidden = !cfg.showAppNames;
 
     NSString *bio = gameConfig.gameBio.length ? gameConfig.gameBio : (entry.remark.length ? entry.remark : (entry.version.length ? [@"v" stringByAppendingString:entry.version] : entry.bundleId));
     self.subtitleLabel.text = bio;
     self.subtitleLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize - 2.0) weight:UIFontWeightRegular];
-    self.subtitleLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedSecondaryTextColor];
+    self.subtitleLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedAppInterfaceSecondaryTextColor];
 
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
     self.sharedBadge.hidden = !entry.isShared;
@@ -745,13 +745,13 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.miniIconView.image = icon ?: [UIImage systemImageNamed:@"gamecontroller.fill"];
     self.titleLabel.text = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize + 1.0 weight:UIFontWeightBold];
-    UIColor *appText = [settings resolvedAppTextColorForMode:cfg == [settings layoutConfigForMode:LCATLayoutModeAnimeCard] ? LCATLayoutModeAnimeCard : LCATLayoutModeLargePoster fallback:[settings resolvedTextColor]];
+    UIColor *appText = [settings resolvedAppTextColorForMode:cfg == [settings layoutConfigForMode:LCATLayoutModeAnimeCard] ? LCATLayoutModeAnimeCard : LCATLayoutModeLargePoster fallback:[settings resolvedAppInterfaceTextColor]];
     self.titleLabel.textColor = appText;
     self.titleLabel.hidden = !cfg.showAppNames;
 
     self.metaLabel.text = gameConfig.gameBio.length ? gameConfig.gameBio : (entry.isShared ? @"共享应用" : @"私有应用");
     self.metaLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize - 2.0) weight:UIFontWeightRegular];
-    self.metaLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedSecondaryTextColor];
+    self.metaLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedAppInterfaceSecondaryTextColor];
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
 
     self.transform = CGAffineTransformIdentity;

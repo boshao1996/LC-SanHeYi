@@ -268,7 +268,8 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     if (enable && s.applyGlobalBarTheming) {
-        nav.navigationBar.tintColor = [s resolvedPrimaryColor];
+        // 主题文字变色只针对 APP 界面：源/模块/设置导航栏文字与按钮保持系统色，不跟主题色
+        nav.navigationBar.tintColor = nil;
         // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles completely!
         if (!LCATIsNativeLiquidGlassAvailable()) {
             BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
@@ -311,7 +312,8 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     if (enable && s.applyGlobalBarTheming) {
-        tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+        // 标签栏四页共享，主题色会染到源/模块/设置标签文字，故保持系统色
+        tbc.tabBar.tintColor = nil;
         if (!LCATIsNativeLiquidGlassAvailable()) {
             BOOL tabDark = (tbc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
             UITabBarAppearance *ap = [UITabBarAppearance new];
@@ -367,7 +369,6 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         if (!listScroll && state.mountRetries >= 5) return;
     }
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
     // Always let SwiftUI secondary pages follow iOS system Light/Dark appearance.
@@ -376,7 +377,8 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     }
 
     if (enable) {
-        vc.view.tintColor = [s resolvedPrimaryColor];
+        // 只美化背景，源/模块/设置页面文字与控件保持系统色，不跟主题文字色
+        vc.view.tintColor = nil;
 
         if (listScroll) {
             if (!objc_getAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey)) {

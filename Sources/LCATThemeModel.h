@@ -208,6 +208,11 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (UIColor *)resolvedAccentColor;
 - (UIColor *)resolvedTextColor;
 - (UIColor *)resolvedSecondaryTextColor;
+// APP 界面专用：设置了自定义图片背景（透明压图）时文字用白色；
+// 手动全局文字颜色仍优先。源/模块/设置不使用这两个入口。
+- (BOOL)hasCustomBackgroundImage;
+- (UIColor *)resolvedAppInterfaceTextColor;
+- (UIColor *)resolvedAppInterfaceSecondaryTextColor;
 - (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback;
 - (UIColor *)resolvedCardBorderColor;
 

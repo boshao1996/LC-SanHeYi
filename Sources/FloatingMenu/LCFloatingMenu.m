@@ -1129,8 +1129,10 @@ static CGFloat FMReadableRowAlpha(void) {
 }
 // Transparent outer ball with one small dot nested in the centre. The
 // shell carries no fill/tint (see the transparent glass variant below);
-// only the dot takes the colour/blink settings. A faint neutral rim is
-// kept so the transparent ball's edge stays findable.
+// only the dot takes the colour/blink settings. A prominent dual-tone
+// rim (dark outer ring + light inner ring) outlines the transparent
+// ball so its edge stays clearly visible on light and dark backgrounds
+// alike; the rim itself never takes the colour/blink settings.
 static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
@@ -1161,14 +1163,27 @@ static void FMAddOrbBall(UIView *glass) {
         pulse.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
         [core addAnimation:pulse forKey:@"fm.orb.blink"];
     }
+    // Obvious outline for the transparent shell: a thick dark outer ring
+    // with a light ring just inside it. One tone alone disappears on a
+    // matching background (and the ball also idles at reduced alpha),
+    // so both rings are drawn regardless of the menu theme; whichever
+    // background the ball floats over, one ring contrasts with it.
     CAShapeLayer *rim=[CAShapeLayer layer];
     rim.name=@"fm.orb.rim";
     rim.frame=glass.bounds;
-    rim.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,.4,.4)].CGPath;
+    rim.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,1.1,1.1)].CGPath;
     rim.fillColor=UIColor.clearColor.CGColor;
-    rim.strokeColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.45:.22].CGColor;
-    rim.lineWidth=.8;
+    rim.strokeColor=[UIColor.blackColor colorWithAlphaComponent:.55].CGColor;
+    rim.lineWidth=2.2;
     [glass.layer addSublayer:rim];
+    CAShapeLayer *rimHighlight=[CAShapeLayer layer];
+    rimHighlight.name=@"fm.orb.rimHighlight";
+    rimHighlight.frame=glass.bounds;
+    rimHighlight.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,2.9,2.9)].CGPath;
+    rimHighlight.fillColor=UIColor.clearColor.CGColor;
+    rimHighlight.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.9].CGColor;
+    rimHighlight.lineWidth=1.4;
+    [glass.layer addSublayer:rimHighlight];
 }
 static void FMSwizzle(Class cls, SEL orig, SEL swiz) {
     Method origMethod = class_getInstanceMethod(cls, orig);

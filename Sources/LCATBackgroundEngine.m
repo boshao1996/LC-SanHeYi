@@ -399,6 +399,8 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     }
 
     if ([self.activeMediaPath isEqualToString:path] && (self.imageView.image != nil || self.videoPlayer != nil)) {
+        // Video wallpaper is only paused while a guest app is open; resume it here.
+        if (self.videoPlayer && !self.isSuspended) [self.videoPlayer play];
         return;
     }
     self.activeMediaPath = path;
@@ -543,15 +545,26 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     self.isSuspended = YES;
     self.decodeGeneration++;
     [self stopParallaxMotion];
-    [self teardownVideoPlayer];
     if (purgeDecodedTextures) {
+        // Memory warning only: actually release decoded media.
+        [self teardownVideoPlayer];
         self.imageView.image = nil;
         self.activeMediaPath = nil;
+    } else {
+        // Opening a guest app must not strip the theme background: keep the
+        // decoded image (and paused video) so the launcher neither flashes
+        // blank on launch nor comes back without its wallpaper.
+        [self.videoPlayer pause];
     }
 }
 
 - (void)resumeForForeground {
-    if (!self.isSuspended) return;
+    // Also reload when the suspended flag was already cleared but the media
+    // never came back (e.g. its async decode finished while suspended and
+    // was discarded) -- otherwise the background stays missing for good.
+    BOOL mediaMissing = ([self resolvedMediaPathForCurrentOrientation].length > 0 &&
+                         self.imageView.image == nil && self.videoPlayer == nil);
+    if (!self.isSuspended && !mediaMissing) return;
     self.isSuspended = NO;
     [self reloadFromSettings];
 }

@@ -637,6 +637,20 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 
 - (UIColor *)resolvedSecondaryTextColor { return self.activePreset.secondaryTextColor; }
 
+- (BOOL)hasCustomBackgroundImage {
+    return self.portraitBackgroundPath.length > 0 || self.landscapeBackgroundPath.length > 0;
+}
+
+- (UIColor *)resolvedAppInterfaceTextColor {
+    if (!self.customTextColorHex.length && [self hasCustomBackgroundImage]) return UIColor.whiteColor;
+    return [self resolvedTextColor];
+}
+
+- (UIColor *)resolvedAppInterfaceSecondaryTextColor {
+    if ([self hasCustomBackgroundImage]) return [UIColor.whiteColor colorWithAlphaComponent:0.75];
+    return [self resolvedSecondaryTextColor];
+}
+
 - (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback {
     NSString *hex = [self layoutConfigForMode:mode].appTextColorHex;
     if (hex.length) return [LCATSettingsStore colorFromHex:hex fallback:fallback];

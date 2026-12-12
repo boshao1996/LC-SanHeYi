@@ -144,6 +144,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, weak, nullable) UINavigationItem *hostNavTitleItem;
 @property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
 @property (nonatomic) BOOL hostNavTitleHidden;
+@property (nonatomic) BOOL themeSuspended;
 @end
 
 @implementation LCATLauncherViewController
@@ -471,6 +472,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
     [self syncWithHostNavigationGeometry];
+    // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
+    [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
     [self resumeForForeground];
 }
 
@@ -483,6 +486,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [super viewDidDisappear:animated];
     self.wasAway = YES;
     [self updateHostNavTitleHidden:NO];
+    // 主题文字变色只针对 APP 界面：离开 APP 页（含进设置/切源/模块）导航栏还原系统色
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if (bar) {
+        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+        [def configureWithDefaultBackground];
+        bar.standardAppearance = def;
+        bar.scrollEdgeAppearance = nil;
+        bar.tintColor = nil;
+    }
     [self suspendForBackgroundOrMultitask:NO];
 }
 
@@ -791,7 +803,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 }
 
 - (void)onPrepareForGameLaunch {
-    [self suspendForBackgroundOrMultitask:YES];
+    // Do not purge textures/caches here: purging stripped the theme
+    // background (and icons) the moment any app was opened.
+    [self suspendForBackgroundOrMultitask:NO];
 }
 
 - (void)headerCapsuleTouchDown:(UIButton *)sender {
@@ -858,7 +872,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedTextColor];
+    UIColor *textColor = [s resolvedAppInterfaceTextColor];
     UIColor *border = [s resolvedCardBorderColor];
 
     BOOL hostManaged = LCATIsBuiltInHostManagedMode();
@@ -871,8 +885,9 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     [self updateHostNavTitleHidden:!native];
 
     [self.backgroundEngine reloadFromSettings];
-    // 头部 APP 与筛选分类文字随主题深浅：浅色黑字、深色白字
-    self.appTitleLabel.textColor = preset.isDark ? UIColor.whiteColor : UIColor.blackColor;
+    // 头部 APP 与筛选分类文字随主题深浅：浅色黑字、深色白字；
+    // 设置了自定义图片背景（透明压图）时一律白字
+    self.appTitleLabel.textColor = ([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor;
 
     // Header & Search & Dock & Return Pill Liquid Glass
     [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
@@ -992,15 +1007,15 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     self.searchBar.searchTextField.textColor = textColor;
     self.searchBar.searchTextField.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
-    self.emptyLabel.textColor = [s resolvedSecondaryTextColor];
+    self.emptyLabel.textColor = [s resolvedAppInterfaceSecondaryTextColor];
     self.emptyLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightMedium];
-    self.footerLabel.textColor = [s resolvedSecondaryTextColor];
+    self.footerLabel.textColor = [s resolvedAppInterfaceSecondaryTextColor];
     self.footerLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:UIFontWeightMedium];
 
     self.consoleTitleLabel.font = [[LCATFontManager shared] fontOfSize:15.5 weight:UIFontWeightBold];
     self.consoleTitleLabel.textColor = textColor;
     self.consoleBioLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightRegular];
-    self.consoleBioLabel.textColor = [s resolvedSecondaryTextColor];
+    self.consoleBioLabel.textColor = [s resolvedAppInterfaceSecondaryTextColor];
 
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
     [self.view setNeedsLayout];
@@ -1015,7 +1030,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     if (tbc && tbc.tabBar) {
         if (active) {
-            tbc.tabBar.tintColor = [s resolvedPrimaryColor];
+            // 主题文字变色只针对 APP 界面：标签栏四页共享，保持系统色不染源/模块/设置标签
+            tbc.tabBar.tintColor = nil;
             // On iOS 26/27, keep native floating Liquid Glass tab bar intact (no legacy UIBlurEffect band)
             if (!LCATIsNativeLiquidGlassAvailable()) {
                 UITabBarAppearance *ap = [UITabBarAppearance new];
@@ -1039,8 +1055,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (active) {
             UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
             [nap configureWithTransparentBackground];
-            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
-            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedTextColor]};
+            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor]};
+            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor]};
             nav.navigationBar.standardAppearance = nap;
             nav.navigationBar.scrollEdgeAppearance = nap;
             nav.navigationBar.tintColor = [s resolvedPrimaryColor];
@@ -1666,8 +1682,8 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedTextColor];
-    UIColor *secondary = [s resolvedSecondaryTextColor];
+    UIColor *textColor = [s resolvedAppInterfaceTextColor];
+    UIColor *secondary = [s resolvedAppInterfaceSecondaryTextColor];
 
     UIControl *backdrop = [UIControl new];
     backdrop.backgroundColor = UIColor.clearColor;
@@ -1851,8 +1867,8 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     NSInteger index = dot.tag - 2100;
     if (index < 0 || index > 6) return;
     LCATBeadSetPref(@"fmOrbColor", index);
-    UIColor *textColor = [[LCATSettingsStore shared] resolvedTextColor];
-    UIColor *secondary = [[LCATSettingsStore shared] resolvedSecondaryTextColor];
+    UIColor *textColor = [[LCATSettingsStore shared] resolvedAppInterfaceTextColor];
+    UIColor *secondary = [[LCATSettingsStore shared] resolvedAppInterfaceSecondaryTextColor];
     for (UIView *view in dot.superview.subviews) {
         if (![view isKindOfClass:UIButton.class]) continue;
         BOOL selected = view.tag == dot.tag;
@@ -1962,7 +1978,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedTextColor];
+    UIColor *textColor = [s resolvedAppInterfaceTextColor];
     NSString *selected = s.selectedCategoryKey ?: @"__all__";
 
     NSArray<NSDictionary *> *items = [self categoryDescriptorList];
@@ -2014,11 +2030,11 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
                 [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
             ]];
             [pill bringSubviewToFront:pill.titleLabel];
-            [pill setTitleColor:(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) forState:UIControlStateNormal];
+            [pill setTitleColor:(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {
             pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+            [pill setTitleColor:[(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -2033,7 +2049,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
     manage.backgroundColor = UIColor.clearColor;
-    [manage setTitleColor:[(preset.isDark ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+    [manage setTitleColor:[(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
     manage.menu = [self buildCategoryManageMenu];
@@ -2925,6 +2941,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 #pragma mark - Performance & Memory Guards
 
 - (void)suspendForBackgroundOrMultitask:(BOOL)purgeTextures {
+    self.themeSuspended = YES;
     [self exitJiggleEditMode];
     [self.gamepadNavigator stopListeningAndUnbindAll];
     [self.backgroundEngine suspendForBackgroundOrGameLaunch:purgeTextures];
@@ -2938,7 +2955,14 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 - (void)resumeForForeground {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     if (!LCATIsBuiltInHostManagedMode() && s.layoutMode == LCATLayoutModeNativeList) return;
+    BOOL wasSuspended = self.themeSuspended;
+    self.themeSuspended = NO;
+    // Engine resume is self-guarding and also restores a missing background,
+    // so it is safe (and necessary) to call on every visibility tick: in
+    // multitask the launcher often never disappears/appears, so gating the
+    // resume on wasAway left the background stripped after opening an app.
     [self.backgroundEngine resumeForForeground];
+    if (!wasSuspended) return;
     [self refreshStatusPillText];
     if (s.gameControllerEnabled) [self.gamepadNavigator startListening];
 }
@@ -2948,6 +2972,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     [self.customAssetCache removeAllObjects];
     [LCATHostBridge purgeIconCache];
     LCATPurgeDominantColorCache();
+    self.themeSuspended = YES;
     [self.backgroundEngine suspendForBackgroundOrGameLaunch:YES];
 }
 

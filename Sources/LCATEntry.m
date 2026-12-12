@@ -184,15 +184,18 @@ static void LCATDiscoveryTick(BOOL forceSync) {
         LCATMultitaskSuspended = YES;
         LCATLog(@"Multitask guest detected; suspending theme effects for full game performance");
         for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
-            [vc suspendForBackgroundOrMultitask:YES];
+            // Suspend effects only -- purging here removed the theme
+            // background as soon as any app opened.
+            [vc suspendForBackgroundOrMultitask:NO];
         }
-        [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
-        LCATPurgePrewarmedImages();
+        [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
     } else if (!multitaskGuestOnScreen && LCATMultitaskSuspended) {
         LCATMultitaskSuspended = NO;
         [[LCATPageBeautifier shared] resumeIfNeeded];
         for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
-            if ([visibleLaunchers containsObject:vc]) [vc resumeForForeground];
+            // Resume all, not only launchers visible on this exact tick:
+            // missing this one transition left the background stripped.
+            [vc resumeForForeground];
         }
     }
 
@@ -205,11 +208,12 @@ static void LCATDiscoveryTick(BOOL forceSync) {
             if (vc.wasAway) {
                 vc.wasAway = NO;
                 [vc refreshApps];
-                if (!LCATMultitaskSuspended) [vc resumeForForeground];
-                [vc syncWithHostNavigationGeometry];
-            } else {
-                [vc syncWithHostNavigationGeometry];
             }
+            // Resume unconditionally (self-guarding): a multitask guest can
+            // cover/leave without the launcher ever disappearing, so wasAway
+            // alone never triggered the background restore.
+            if (!LCATMultitaskSuspended) [vc resumeForForeground];
+            [vc syncWithHostNavigationGeometry];
         } else {
             if (!vc.wasAway) {
                 vc.wasAway = YES;
@@ -360,8 +364,9 @@ static void LCAnimeThemeInitialize(void) {
                 LCATPurgePrewarmedImages();
             }];
             [nc addObserverForName:LCATPrepareForGameLaunchNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
-                [[LCATPageBeautifier shared] suspendAndPurgeTextures:YES];
-                LCATPurgePrewarmedImages();
+                // Keep decoded wallpaper: purging on launch stripped the
+                // theme background (memory-warning purge above still applies).
+                [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
             }];
             [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
