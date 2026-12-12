@@ -10,9 +10,6 @@ NSString *const LCOrbitMultitaskLaunchFailedNotification=@"LCOrbitMultitaskLaunc
 NSString *const LCOrbitMultitaskMenuRequestedNotification=@"LCOrbitMultitaskMenuRequested";
 NSString *const LCOrbitMultitaskConfigurationChangedNotification=@"LCOrbitMultitaskConfigurationChanged";
 static NSString *const EnabledKey=@"LCFloatingMenu.fullscreenMultitask";
-static NSString *const SystemMenuKey=@"LCFloatingMenu.systemMultitaskMenu";
-// One atomic preference chooses the new mode; absent values retain legacy behavior.
-static NSString *const SwitcherModeKey=@"LCFloatingMenu.taskSwitcherMode";
 static NSString *const SwitcherPresentationKey=@"LCFloatingMenu.taskSwitcherPresentation";
 static NSString *const PreviousModeKey=@"LCFloatingMenu.previousMultitaskMode";
 static NSString *const AutoPiPKey=@"LCFloatingMenu.autoPiPApps";
@@ -120,10 +117,10 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return [LCOrbitHost isHostUI] && (!module || [module boolValue]) && [defaults boolForKey:EnabledKey];
 }
 + (BOOL)isManagingWindows {
-    return [self isEnabled] && ![self usesSystemMenu] && SharedDefaults() &&
-        ([self usesAdaptiveSwitcher]?![self usesNativeTaskWindows]:[SharedDefaults() integerForKey:@"LCMultitaskMode"]==0);
+    return [self isEnabled] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
+        ![self usesNativeTaskWindows];
 }
-+ (BOOL)usesAdaptiveSwitcher { return [[LCOrbitStorage preferences] integerForKey:SwitcherModeKey]==2; }
++ (BOOL)usesAdaptiveSwitcher { return ![self usesSystemMenu]; }
 + (BOOL)usesNativeTaskWindows {
     if(![self usesAdaptiveSwitcher]||[self taskSwitcherPresentation]!=1) return NO;
     Class manager=NativeManager();SEL capability=NSSelectorFromString(@"orbitSupportsNativeTaskWindows");
@@ -150,38 +147,10 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskConfigurationChangedNotification object:self];
     return YES;
 }
-+ (BOOL)usesSystemMenu {
-    id mode=[[LCOrbitStorage preferences] objectForKey:SwitcherModeKey];
-    return mode?[mode integerValue]==0:[[LCOrbitStorage preferences] boolForKey:SystemMenuKey];
-}
++ (BOOL)usesSystemMenu { return NO; }
 + (BOOL)shouldShowFloatingMenu {
     id module=[[LCOrbitStorage preferences] objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
     return (!module || [module boolValue]) && !([self isEnabled] && [self usesSystemMenu]);
-}
-+ (BOOL)setUseSystemMenu:(BOOL)system error:(NSError **)error {
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return Fail(error,@"请在 LC 主界面选择多任务菜单。");
-    if(PendingLaunch) return Fail(error,@"应用正在启动，请稍后再选择多任务模式。");
-    [[LCOrbitStorage preferences] setInteger:system?0:1 forKey:SwitcherModeKey];
-    NSError *writeError=[LCOrbitStorage lastError];
-    if(writeError) { if(error) *error=writeError;return NO; }
-    DismissTaskOverview();
-    if([self respondsToSelector:@selector(refreshPresentation)]) [self refreshPresentation];
-    [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskConfigurationChangedNotification object:self];
-    RefreshAutomaticPiP();
-    return YES;
-}
-+ (BOOL)setUseAdaptiveSwitcher:(BOOL)enabled error:(NSError **)error {
-    if(!enabled) return [self setUseSystemMenu:NO error:error];
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return Fail(error,@"请在 LC 主界面选择多任务菜单。");
-    if(PendingLaunch) return Fail(error,@"应用正在启动，请稍后再选择多任务模式。");
-    [[LCOrbitStorage preferences] setInteger:2 forKey:SwitcherModeKey];
-    NSError *writeError=[LCOrbitStorage lastError];
-    if(writeError) { if(error) *error=writeError;return NO; }
-    DismissTaskOverview();
-    [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskConfigurationChangedNotification object:self];
-    if([self respondsToSelector:@selector(refreshPresentation)]) [self refreshPresentation];
-    RefreshAutomaticPiP();
-    return YES;
 }
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError **)error {
     if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return Fail(error,@"请在 LC 主界面调整全屏多任务。");
@@ -521,8 +490,6 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,guest[@"path"],guest[@"uuid"])) return YES;
         return Fail(error,@"系统窗口暂不可激活，请从系统多任务切回。");
     }
-    if(![self usesAdaptiveSwitcher] && ![self usesSystemMenu] && [SharedDefaults() integerForKey:@"LCMultitaskMode"]!=0)
-        return Fail(error,@"微珠全屏多任务需要虚拟窗口，请在 LC 多任务设置中选择虚拟窗口；系统模式保留 LC 当前设置。");
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         if(!entry.window || ![entry.bundle isEqual:guest[@"path"]] || ![entry.container isEqual:guest[@"uuid"]]) continue;
         if(![entry.folder isEqual:CanonicalFolder(guest[@"folder"])])

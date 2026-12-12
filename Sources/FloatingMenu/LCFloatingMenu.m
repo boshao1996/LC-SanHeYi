@@ -38,7 +38,7 @@ BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.1"
+#define LCSTRENGTHEN_VERSION "2"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -681,8 +681,7 @@ static UIColor *FMAccentFor(BOOL dark) {
     if(BoolPref(@"easterEggIOSTheme", NO)) {
         return FMFromHex(dark?@"#0A84FF":@"#007AFF", dark?0x0A84FF:0x007AFF);
     }
-    return FMFromHex([HostDefaults() stringForKey:Pref(dark?@"accentDark":@"accentLight")],
-                     dark?0x8AC9FF:0x245DAB);
+    return FMFromHex(nil,dark?0x8AC9FF:0x245DAB);
 }
 static UIColor *FMThemeColor(FMColorRole role) {
     BOOL dark=FMMenuDark();
@@ -727,39 +726,6 @@ static UIColor *FMAccent(void) { return FMThemeColor(FMColorAccent); }
 static UIColor *FMSwitchGreen(void) {
     return [UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0];
 }
-// Recolor existing settings controls without replacing an active UIColorWell.
-static NSArray<UIColor *> *FMSettingsPalette(void) {
-    NSMutableArray *colors=[NSMutableArray array];
-    for(NSUInteger role=FMColorAccent;role<=FMColorBorder;role++) [colors addObject:FMThemeColor(role)];
-    for(NSNumber *alpha in @[@.20,@.25,@.35,@.50]) [colors addObject:[FMAccent() colorWithAlphaComponent:alpha.doubleValue]];
-    return colors;
-}
-static UIColor *FMUpdatedSettingsColor(UIColor *color,NSArray *before,NSArray *after) {
-    if(!color) return nil;
-    NSUInteger index=[before indexOfObject:color];
-    return index==NSNotFound?color:after[index];
-}
-static void FMRefreshSettingsColors(UIView *view,NSArray *before,NSArray *after) {
-    if([view isKindOfClass:UIColorWell.class]) return;
-    view.backgroundColor=FMUpdatedSettingsColor(view.backgroundColor,before,after);
-    view.tintColor=FMUpdatedSettingsColor(view.tintColor,before,after);
-    if(view.layer.borderColor) view.layer.borderColor=FMUpdatedSettingsColor(
-        [UIColor colorWithCGColor:view.layer.borderColor],before,after).CGColor;
-    if([view isKindOfClass:UILabel.class]) {
-        UILabel *label=(UILabel *)view;
-        label.textColor=FMUpdatedSettingsColor(label.textColor,before,after);
-    }
-    if([view isKindOfClass:UIButton.class]) {
-        UIButton *button=(UIButton *)view;
-        for(NSNumber *state in @[@(UIControlStateNormal),@(UIControlStateSelected)]) {
-            UIColor *color=[button titleColorForState:state.unsignedIntegerValue];
-            if(color) [button setTitleColor:FMUpdatedSettingsColor(color,before,after) forState:state.unsignedIntegerValue];
-        }
-    }
-    if([view isKindOfClass:UISlider.class]) {view.tintColor=FMAccent();return;}
-    if([view isKindOfClass:UISwitch.class]) {((UISwitch *)view).onTintColor=FMSwitchGreen();return;}
-    for(UIView *child in view.subviews) FMRefreshSettingsColors(child,before,after);
-}
 static CGFloat FMOrbScale(void) {
     return Clamp(FloatPref(@"orbScale",Clamp(FloatPref(@"orbWidth",12)/12.,.70,1.90)),.70,1.90);
 }
@@ -769,19 +735,8 @@ static CGFloat FMOrbScale(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        // The first four shape the handle, with the wloc dock's ranges and steps.
-        @{@"key":@"orbHandleReach",@"title":@"凸出宽度",@"min":@(14),@"max":@(34),@"default":@(22),@"unit":@"点",@"step":@(1)},
-        @{@"key":@"orbDropletCurve",@"title":@"凹角弧度",@"min":@(0.4),@"max":@(2.0),@"default":@(1.0),@"unit":@"%",@"step":@(0.05)},
-        @{@"key":@"orbDropletExtend",@"title":@"上下延长度",@"min":@(0.4),@"max":@(2.5),@"default":@(1.0),@"unit":@"%",@"step":@(0.05)},
-        @{@"key":@"orbDropletBase",@"title":@"底座厚度",@"min":@(0),@"max":@(16),@"default":@(0),@"unit":@"点",@"step":@(1)},
-        @{@"key":@"orbHandleLength",@"title":@"长度",@"min":@(56),@"max":@(140),@"default":@(80),@"unit":@"点",@"step":@(2)},
-        @{@"key":@"orbCapsuleCorner",@"title":@"圆角",@"min":@(0.55),@"max":@(1),@"default":@(0.83),@"unit":@"%",@"step":@(0.01)},
-        @{@"key":@"orbSoftness",@"title":@"柔和度",@"min":@(0.4),@"max":@(1.6),@"default":@(1),@"unit":@"%",@"step":@(0.05)},
-        @{@"key":@"orbGlowLength",@"title":@"背景散光长度",@"min":@(0),@"max":@(100),@"default":@(56),@"unit":@"点",@"step":@(1)},
-        @{@"key":@"orbGlowBrightness",@"title":@"背景散光亮度",@"min":@(0),@"max":@(0.35),@"default":@(0.16),@"unit":@"%",@"step":@(0.01)},
         @{@"key":@"orbSnapDuration",@"title":@"吸边动画时长",@"min":@(0.2),@"max":@(0.65),@"default":@(0.34),@"unit":@"秒",@"step":@(0.01)},
         @{@"key":@"orbSnapDamping",@"title":@"吸边回弹阻尼",@"min":@(0.65),@"max":@(1),@"default":@(0.78),@"unit":@"%",@"step":@(0.01)},
-        // How long the bead rests before it fades, and how faint it gets (the dock's ranges).
         @{@"key":@"fadeDelay",@"title":@"停手多久后淡化",@"min":@(2),@"max":@(15),@"default":@(5),@"unit":@"秒",@"step":@(1)},
         @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
     ]; });
@@ -794,7 +749,6 @@ static NSArray<NSDictionary *> *FMMenuStyleOptions(void) {
         @{@"key":@"menuCurveSoftness",@"title":@"凹角弧度",@"min":@.2,@"max":@.9,@"default":@.64,@"unit":@"%",@"step":@.01},
         @{@"key":@"menuCompactIconSize",@"title":@"图标模式图标大小",@"min":@28,@"max":@50,@"default":@46,@"unit":@"点",@"step":@1},
         @{@"key":@"menuListIconSize",@"title":@"列表模式图标大小",@"min":@24,@"max":@44,@"default":@36,@"unit":@"点",@"step":@1},
-        @{@"key":@"adaptiveDockIconSize",@"title":@"自适应 Dock 图标大小",@"min":@24,@"max":@50,@"default":@36,@"unit":@"点",@"step":@1},
         // On top of whatever the head needs cleared, none of it by default; below zero it
         // lifts the whole block instead, as far as the top edge.
         @{@"key":@"menuTopPadding",@"title":@"上方留白",@"min":@(-16),@"max":@40,@"default":@0,@"unit":@"点",@"step":@1}
@@ -816,10 +770,6 @@ static CGFloat FMOrbStyleValue(NSString *key) {
         return Clamp(isfinite(value)?value:fallback,[option[@"min"] doubleValue],[option[@"max"] doubleValue]);
     }
     return 0;
-}
-// 0 is the capsule, 1 the droplet.
-static BOOL FMOrbHandleIsCapsule(void) {
-    return !(FloatPref(@"orbHandleStyle",0)>=.5);
 }
 // The side silhouettes (the docked handle, the drawer) are members of one
 // nine-segment family (M C L C L C L C Z), so any frame between two of them moves
@@ -875,105 +825,13 @@ static FMNotchParams FMDrawerNotchParams(CGFloat w,CGFloat h,BOOL compact) {
                      radius,radius,radius,radius*(1-(1-softness)*1.25)};
     return p;
 }
-// The docked handle as the wloc dock draws it (its DockLayout.metrics(at: 0) with
-// DockMetrics.clamped()), in screen points and measured from the docking wall.
-// The capsule has four convex corners of one size; the droplet has concave
-// flares onto the wall (a negative length is a convex corner, as in the capsule).
-typedef struct {
-    CGFloat reach,half;                                  // protrusion from the wall, half the body length
-    CGFloat topLength,topDepth,bottomLength,bottomDepth; // wall corners: along the wall / out from it
-    CGFloat cornerX,cornerY,cornerK;                     // outer corner radii and handle ratio
-} FMHandleMetrics;
-static FMHandleMetrics FMHandleMetricsFor(CGFloat reach,CGFloat length,CGFloat softness,BOOL capsule,CGFloat cornerScale) {
-    CGFloat depth=MIN(.586*reach*softness,.8*reach),tail=.675*reach*softness;
-    FMHandleMetrics m={reach,length/2,depth*(.675/.586),depth,tail,depth,.413*reach,.525*reach,.575};
-    if(capsule) {
-        // The outer corners are rounded blunt ellipses (wider than they are tall)
-        // and the wall corners turn into the same shape.
-        CGFloat cx=cornerScale*reach/2,cy=MIN(cx*.525/.413,length/2);
-        m.topLength=m.bottomLength=-cy;
-        m.topDepth=m.bottomDepth=cx;
-        m.cornerX=cx;m.cornerY=cy;
-    }
-    m.reach=MAX(m.reach,4);
-    m.half=MAX(m.half,8);
-    m.cornerX=Clamp(m.cornerX,0,m.reach*.5);
-    m.cornerY=Clamp(m.cornerY,0,m.half);
-    // A wall corner's depth plus the outer corner's radius must fit in the reach.
-    CGFloat room=MAX(m.reach-m.cornerX,0);
-    if(m.topLength<0) m.topLength=-MIN(-m.topLength,m.half);
-    if(m.bottomLength<0) m.bottomLength=-MIN(-m.bottomLength,m.half);
-    m.topDepth=Clamp(m.topDepth,0,room);
-    m.bottomDepth=Clamp(m.bottomDepth,0,room);
-    return m;
-}
-// The handle's own frame: reach wide, and as tall as the body plus the longer
-// wall flare on each side.
-static CGSize FMHandleFrameSize(FMHandleMetrics m) {
-    return CGSizeMake(m.reach,2*m.half+2*MAX(0,MAX(m.topLength,m.bottomLength)));
-}
-// The handle as family parameters. unit converts screen points into the
-// coordinates of the path; left and top place the handle's frame. At rest the
-// top and bottom wall corners are equally deep and of one kind (see
-// FMHandleMetricsFor), so they share a depth and a handle ratio; only their
-// lengths along the wall can differ.
-static FMNotchParams FMHandleNotchParams(FMHandleMetrics m,CGFloat unit,CGFloat left,CGFloat top) {
-    CGFloat mid=FMHandleFrameSize(m).height*.5,bodyTop=mid-m.half,bodyBottom=mid+m.half;
-    CGFloat flare=m.topLength>=0?.725:m.cornerK;
-    FMNotchParams p={left,top+(bodyTop-m.topLength)*unit,left+m.reach*unit,top+(bodyBottom+m.bottomLength)*unit,
-        m.topDepth*unit,m.topLength*unit,m.bottomLength*unit,flare,flare,
-        m.cornerX*unit,m.cornerY*unit,m.cornerK*m.cornerX*unit,m.cornerK*m.cornerY*unit};
-    return p;
-}
-// The handle the settings describe, in screen points. The bead-size setting
-// scales reach and length; the rest follows from them.
-static FMHandleMetrics FMOrbHandleMetrics(BOOL capsule) {
-    CGFloat scale=FMOrbScale();
-    CGFloat reach=FMOrbStyleValue(@"orbHandleReach")*scale;
-    CGFloat length=FMOrbStyleValue(@"orbHandleLength")*scale;
-    CGFloat softness=FMOrbStyleValue(@"orbSoftness");
-    CGFloat baseGap=!capsule ? FMOrbStyleValue(@"orbDropletBase")*scale : 0;
-    CGFloat curveFactor=!capsule ? FMOrbStyleValue(@"orbDropletCurve") : 1.0;
-    CGFloat extendFactor=!capsule ? FMOrbStyleValue(@"orbDropletExtend") : 1.0;
-    if(curveFactor<=0.01) curveFactor=1.0;
-    if(extendFactor<=0.01) extendFactor=1.0;
-    if(baseGap <= 0.001 && fabs(curveFactor-1.0)<1e-6 && fabs(extendFactor-1.0)<1e-6) {
-        return FMHandleMetricsFor(reach,length,softness,capsule,FMOrbStyleValue(@"orbCapsuleCorner"));
-    }
-    CGFloat totalReach=reach + baseGap;
-    CGFloat depth=(baseGap + MIN(.586*reach*softness,.8*reach))*curveFactor;
-    CGFloat tail=depth*(.675/.586)*extendFactor;
-    // cornerX 与 cornerY 严格由微珠本体 reach 决定，保持外侧圆头尺寸固定
-    CGFloat cornerX=.413*reach, cornerY=.525*reach;
-    FMHandleMetrics m={totalReach,length/2,tail,depth,tail,depth,cornerX,cornerY,.575};
-    if(capsule) {
-        CGFloat cx=FMOrbStyleValue(@"orbCapsuleCorner")*reach/2, cy=MIN(cx*.525/.413,length/2);
-        m.topLength=m.bottomLength=-cy;
-        m.topDepth=m.bottomDepth=cx;
-        m.cornerX=cx;m.cornerY=cy;
-    }
-    m.reach=MAX(m.reach,4);
-    m.half=MAX(m.half,8);
-    m.cornerX=Clamp(m.cornerX,0,m.reach*.5);
-    m.cornerY=Clamp(m.cornerY,0,m.half);
-    CGFloat room=MAX(m.reach-m.cornerX,0);
-    if(m.topLength<0) m.topLength=-MIN(-m.topLength,m.half);
-    if(m.bottomLength<0) m.bottomLength=-MIN(-m.bottomLength,m.half);
-    m.topDepth=Clamp(m.topDepth,0,room);
-    m.bottomDepth=Clamp(m.bottomDepth,0,room);
-    return m;
-}
 // A mirrored, gently concave inner shoulder joins the side edge to the drawer.
 // The glass and its shadow use exactly the same path.
 static UIBezierPath *FMSideNotchPath(CGRect bounds, BOOL dockLeft, BOOL compact, BOOL collapsed) {
     CGFloat w=CGRectGetWidth(bounds),h=CGRectGetHeight(bounds);
     UIBezierPath *path;
     if(collapsed) {
-        // The docked handle, in the style the settings choose: against the wall,
-        // centered along the bounds.
-        FMHandleMetrics handle=FMOrbHandleMetrics(FMOrbHandleIsCapsule());
-        CGSize size=FMHandleFrameSize(handle);
-        path=FMNotchFamilyPath(FMHandleNotchParams(handle,1,w-size.width,(h-size.height)*.5));
+        path=[UIBezierPath bezierPathWithOvalInRect:bounds];
     } else {
         CGFloat r=MIN(FMMenuStyleValue(@"menuExtension")*(compact?26./28:30./28),MIN(w*.48,h*.17));
         path=[UIBezierPath bezierPath];
@@ -1047,151 +905,6 @@ static void FMApplySideNotch(UIView *glass,CALayer *shadow,BOOL dockLeft,BOOL co
         [glass.layer insertSublayer:reflection atIndex:1];
     }
 }
-// The raised capsule has its own rounded optical fill, without an inset
-// stroke. Its broader edge backing remains visible above and below it.
-static void FMLayoutOrbCapsule(UIView *glass, BOOL left) {
-    CGFloat h=glass.bounds.size.height;
-    CGFloat scale=FMOrbScale();
-    CGFloat beadReach=FMOrbStyleValue(@"orbHandleReach")*scale;
-    CGFloat baseGap=!FMOrbHandleIsCapsule() ? FMOrbStyleValue(@"orbDropletBase")*scale : 0;
-    FMHandleMetrics pill=FMOrbHandleMetrics(YES);
-    CGFloat body=FMHandleFrameSize(pill).height;
-    CGFloat beadX=left ? baseGap : 0;
-    CGFloat beadY=(h-body)*.5;
-    CGFloat cornerScale=FMOrbStyleValue(@"orbCapsuleCorner");
-    CGFloat radius=(beadReach*0.5)*cornerScale;
-    for(CALayer *layer in glass.layer.sublayers) {
-        if([layer.name isEqualToString:@"fm.orb.capsule"]) {
-            layer.frame=CGRectMake(beadX,beadY,beadReach,body);
-            layer.cornerRadius=0;
-            CAShapeLayer *mask=(CAShapeLayer *)layer.mask;
-            if(!mask) {mask=[CAShapeLayer layer];layer.mask=mask;}
-            mask.frame=layer.bounds;
-            UIBezierPath *fill=[UIBezierPath bezierPathWithRoundedRect:CGRectMake(0,0,beadReach,body) cornerRadius:radius];
-            mask.path=fill.CGPath;
-        } else if([layer.name isEqualToString:@"fm.orb.surface"]) {
-            layer.frame=glass.bounds;
-        }
-    }
-}
-static void FMAddOrbCapsule(UIView *glass,BOOL left) {
-    CAGradientLayer *surface=[CAGradientLayer layer];
-    surface.name=@"fm.orb.surface";
-    surface.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.08].CGColor,
-                     (id)[UIColor.whiteColor colorWithAlphaComponent:.02].CGColor,
-                     (id)[UIColor.whiteColor colorWithAlphaComponent:.10].CGColor];
-    surface.locations=@[@0,@.48,@1];
-    surface.startPoint=CGPointMake(0,0);surface.endPoint=CGPointMake(1,1);
-    [glass.layer addSublayer:surface];
-    CAGradientLayer *capsule=[CAGradientLayer layer];
-    capsule.name=@"fm.orb.capsule";
-    capsule.colors=FMMenuDark()?@[(id)[UIColor.whiteColor colorWithAlphaComponent:.24].CGColor,
-                     (id)[UIColor.whiteColor colorWithAlphaComponent:.09].CGColor,
-                     (id)[UIColor.whiteColor colorWithAlphaComponent:.18].CGColor]:
-                   @[(id)[UIColor.blackColor colorWithAlphaComponent:.16].CGColor,
-                     (id)[UIColor.blackColor colorWithAlphaComponent:.07].CGColor,
-                     (id)[UIColor.blackColor colorWithAlphaComponent:.12].CGColor];
-    capsule.locations=@[@0,@.52,@1];
-    capsule.startPoint=CGPointMake(left?1:0,0);capsule.endPoint=CGPointMake(left?0:1,1);
-    capsule.cornerCurve=kCACornerCurveCircular;
-    [glass.layer addSublayer:capsule];
-    FMLayoutOrbCapsule(glass,left);
-}
-// This backdrop extends beyond the handle but never expands its hit target.
-// Faded ends and a soft horizontal falloff prevent a second visible frame.
-static void FMLayoutOrbBackdrop(UIView *orb,BOOL left) {
-    UIView *backdrop=[orb viewWithTag:9204];
-    CGFloat w=16*FMOrbScale(),h=orb.bounds.size.height;
-    CGFloat reach=FMOrbStyleValue(@"orbGlowLength")*FMOrbScale();
-    backdrop.frame=CGRectMake(left?0:orb.bounds.size.width-w*.85,-reach,w*.85,h+reach*2);
-    for(CALayer *layer in backdrop.layer.sublayers) {
-        if([layer.name isEqualToString:@"fm.edge.light"]) {
-            layer.frame=backdrop.bounds;
-            ((CAGradientLayer *)layer).startPoint=CGPointMake(left?1:0,.5);
-            ((CAGradientLayer *)layer).endPoint=CGPointMake(left?0:1,.5);
-        }
-    }
-    backdrop.layer.mask.frame=backdrop.bounds;
-    CGFloat fade=reach/MAX(1,backdrop.bounds.size.height);
-    ((CAGradientLayer *)backdrop.layer.mask).locations=@[@0,@(fade),@(1-fade),@1];
-}
-static void FMAddOrbBackdrop(UIView *orb,BOOL left) {
-    UIView *backdrop=[[UIView alloc] initWithFrame:CGRectZero];
-    backdrop.tag=9204;backdrop.userInteractionEnabled=NO;
-    CAGradientLayer *light=[CAGradientLayer layer];
-    light.name=@"fm.edge.light";
-    light.colors=@[(id)UIColor.clearColor.CGColor,
-                   (id)[UIColor.whiteColor colorWithAlphaComponent:FMOrbStyleValue(@"orbGlowBrightness")].CGColor];
-    light.startPoint=CGPointMake(left?1:0,.5);
-    light.endPoint=CGPointMake(left?0:1,.5);
-    [backdrop.layer addSublayer:light];
-    CAGradientLayer *fade=[CAGradientLayer layer];
-    fade.colors=@[(id)UIColor.clearColor.CGColor,(id)UIColor.blackColor.CGColor,
-                  (id)UIColor.blackColor.CGColor,(id)UIColor.clearColor.CGColor];
-    fade.locations=@[@0,@.25,@.75,@1];backdrop.layer.mask=fade;
-    [orb insertSubview:backdrop atIndex:0];
-    FMLayoutOrbBackdrop(orb,left);
-}
-// One outline for the bead's clip, rim and shadow, set without animation. The
-// caller owns the Bezier wrapper for the whole call, so the borrowed CGPath
-// cannot be freed before every layer has retained it.
-static void FMApplyOrbOutline(UIButton *button,UIBezierPath *outline) {
-    UIView *glass=[button viewWithTag:9202];
-    CAShapeLayer *mask=(CAShapeLayer *)glass.layer.mask;
-    if(![mask isKindOfClass:CAShapeLayer.class]) return;
-    mask.frame=glass.bounds;
-    mask.path=outline.CGPath;
-    for(CALayer *layer in glass.layer.sublayers)
-        if([layer.name isEqualToString:@"fm.orb.rim"] && [layer isKindOfClass:CAShapeLayer.class]) {
-            layer.frame=glass.bounds;
-            ((CAShapeLayer *)layer).path=outline.CGPath;
-            break;
-        }
-    button.layer.shadowPath=outline.CGPath;
-}
-// The pulled contour uses the 1.0.13 Bezier head, neck and wall-root controls.
-// Only the first 14 scaled points blend from the current resting handle. Two
-// zero-length lines keep its path topology compatible with the resting outline.
-static UIBezierPath *FMDropletPath(CGRect bounds,BOOL dockLeft,CGFloat pullDist,CGFloat maxPull) {
-    CGFloat w=CGRectGetWidth(bounds),h=CGRectGetHeight(bounds);
-    CGFloat pull=Clamp(pullDist,0,MAX(maxPull,0));
-    if(pull<=.01) return FMSideNotchPath(bounds,dockLeft,YES,YES);
-    FMHandleMetrics handle=FMOrbHandleMetrics(FMOrbHandleIsCapsule());
-    CGSize size=FMHandleFrameSize(handle);
-    FMNotchParams rest=FMHandleNotchParams(handle,1,w-size.width,(h-size.height)*.5);
-    CGFloat x1=rest.wall-rest.rx,x2=rest.left+rest.rdx;
-    CGFloat top=rest.top+rest.ryt,bottom=rest.bottom-rest.ryb;
-    CGFloat t=Clamp(pull/MAX(maxPull,1),0,1),cy=h*.5,baseW=MAX(1,w-pull*.4);
-    CGFloat r=MIN(h*.20,(baseW*.5+pull*.025)*Clamp(FloatPref(@"orbDropletSize",1),.65,1.25));
-    CGFloat cx=r,k=r*.55228475;
-    CGFloat rootTop=h*.5*t;
-    CGFloat tipControlX=w-(w-cx)*.4*t;
-    CGFloat neck=h*(.22-.07*t);
-    CGFloat blend=FMSmooth(pull/MAX(14*FMOrbScale(),1));
-    CGPoint (^mix)(CGPoint,CGPoint)=^CGPoint(CGPoint tab,CGPoint drop) {
-        return CGPointMake(FMLerp(tab.x,drop.x,blend),FMLerp(tab.y,drop.y,blend));
-    };
-    UIBezierPath *path=[UIBezierPath bezierPath];
-    [path moveToPoint:mix(CGPointMake(rest.wall,rest.top),CGPointMake(w,rootTop))];
-    [path addCurveToPoint:mix(CGPointMake(x1,top),CGPointMake(cx,cy-r))
-        controlPoint1:mix(CGPointMake(rest.wall,rest.top+rest.ryt*rest.a),CGPointMake(tipControlX,cy-neck*(1-t)))
-        controlPoint2:mix(CGPointMake(x1+rest.rx*rest.b,top),CGPointMake(cx+r*.9,cy-r))];
-    [path addLineToPoint:mix(CGPointMake(x2,top),CGPointMake(cx,cy-r))];
-    [path addCurveToPoint:mix(CGPointMake(rest.left,top+rest.rdy),CGPointMake(0,cy))
-        controlPoint1:mix(CGPointMake(x2-rest.kx,top),CGPointMake(cx-k,cy-r))
-        controlPoint2:mix(CGPointMake(rest.left,top+rest.rdy-rest.ky),CGPointMake(0,cy-k))];
-    [path addLineToPoint:mix(CGPointMake(rest.left,bottom-rest.rdy),CGPointMake(0,cy))];
-    [path addCurveToPoint:mix(CGPointMake(x2,bottom),CGPointMake(cx,cy+r))
-        controlPoint1:mix(CGPointMake(rest.left,bottom-rest.rdy+rest.ky),CGPointMake(0,cy+k))
-        controlPoint2:mix(CGPointMake(x2-rest.kx,bottom),CGPointMake(cx-k,cy+r))];
-    [path addLineToPoint:mix(CGPointMake(x1,bottom),CGPointMake(cx,cy+r))];
-    [path addCurveToPoint:mix(CGPointMake(rest.wall,rest.bottom),CGPointMake(w,h-rootTop))
-        controlPoint1:mix(CGPointMake(x1+rest.rx*rest.b,bottom),CGPointMake(cx+r*.9,cy+r))
-        controlPoint2:mix(CGPointMake(rest.wall,rest.bottom-rest.ryb*rest.a),CGPointMake(tipControlX,cy+neck*(1-t)))];
-    [path closePath];
-    if(dockLeft) [path applyTransform:CGAffineTransformMake(-1,0,0,1,w,0)];
-    return path;
-}
 // FMDrawerMotion:begin
 // The drawer grows out of the docked handle as one continuous outline, a move
 // between two members of the notch family (see FMNotchParams).
@@ -1242,49 +955,6 @@ static UIBezierPath *FMDrawerMorphPath(CGRect bounds,FMNotchParams capsule,FMNot
     UIBezierPath *path=FMNotchFamilyPath(FMNotchMorphParams(capsule,droplet,drawer,t));
     if(dockLeft) [path applyTransform:CGAffineTransformMake(-1,0,0,1,CGRectGetWidth(bounds),0)];
     return path;
-}
-// Both handle styles laid out around one centre in the drawer's own coordinates, as a
-// capsule turns into the droplet on its way out. unit converts screen points into
-// those coordinates, pw and ph are the drawer's size, centre is where the bead sits
-// along it. The centre is held where the taller of the two frames (the droplet's)
-// still fits inside the drawer; shift is how far it had to move. NO when a handle
-// cannot fit in the drawer at all. For the droplet style bead and dropletBead are
-// the same.
-static BOOL FMPlaceHandles(FMHandleMetrics capsule,FMHandleMetrics droplet,BOOL capsuleStyle,CGFloat unit,CGFloat pw,CGFloat ph,
-                           CGFloat centre,FMNotchParams *bead,FMNotchParams *dropletBead,CGFloat *shift) {
-    CGFloat capsuleHeight=FMHandleFrameSize(capsule).height*unit,dropletHeight=FMHandleFrameSize(droplet).height*unit;
-    CGFloat tallest=MAX(capsuleHeight,dropletHeight);
-    if(droplet.reach*unit>=pw || tallest>ph) return NO;
-    CGFloat held=Clamp(centre,tallest*.5,ph-tallest*.5);
-    *dropletBead=FMHandleNotchParams(droplet,unit,pw-droplet.reach*unit,held-dropletHeight*.5);
-    *bead=capsuleStyle?FMHandleNotchParams(capsule,unit,pw-capsule.reach*unit,held-capsuleHeight*.5):*dropletBead;
-    *shift=centre-held;
-    return YES;
-}
-// Pull needed to commit opening: about a third of the travel, kept within a
-// range a thumb can judge. scale follows the bead size setting.
-static CGFloat FMDrawerCommitDistance(CGFloat travel,CGFloat scale) {
-    return Clamp(travel*.35,28*scale,72*scale);
-}
-// What a drag that began on the bead is, from how far the finger has gone inward
-// (toward the screen) and along the edge since it began: neither until it has gone a few
-// points one way, so a vertical slide that merely drifts inward never starts building the
-// drawer, and a pull that wobbles sideways never moves the bead.
-enum { FMBeadPanUnclear,FMBeadPanPull,FMBeadPanMove };
-static int FMBeadPanIntent(CGFloat inward,CGFloat vertical) {
-    if(vertical>=8 && vertical>inward*1.2) return FMBeadPanMove;
-    if(inward>=6 && inward>vertical) return FMBeadPanPull;
-    return FMBeadPanUnclear;
-}
-// How far the bead must be pulled to count as opening when no drawer follows the
-// finger (Reduce Motion). scale follows the bead size setting.
-static CGFloat FMQuietPullDistance(CGFloat scale) {
-    return 40*scale;
-}
-// Release after pulling the bead: far enough, flicked inward without drifting
-// sideways, or barely moved at all (a tap that slipped into a pan).
-static BOOL FMDrawerShouldOpenAfterPull(CGFloat pull,CGFloat commit,CGFloat inwardVelocity,CGFloat vertical,CGFloat total) {
-    return pull>=commit || (inwardVelocity>180 && vertical<60) || total<6;
 }
 // Release after dragging the open drawer toward its edge. A fast flick
 // decides alone; otherwise the progress it would reach in 0.12 s must fall
@@ -1500,55 +1170,69 @@ static UIView *FMMakeGlowSeparator(CGRect frame) {
     [sep.layer addSublayer:grad];
     return sep;
 }
-// The author's line is a thin hairline. The other is the one from the reference render: a
-// bar about a fifth of the handle wide and a third of its body tall, lit from the top and
-// carrying a halo. bounds is the handle's frame, flares and all; the bar is measured
-// against the straight body so a droplet's neck does not stretch it.
-static UIView *FMOrbLine(CGRect bounds, BOOL docksLeft) {
-    BOOL glow=BoolPref(@"glowLine",YES);
-    CGFloat scale=FMOrbScale(),height=CGRectGetHeight(bounds);
-    FMHandleMetrics handle=FMOrbHandleMetrics(FMOrbHandleIsCapsule());
-    CGFloat body=2*handle.half;
-    CGFloat beadReach=FMOrbStyleValue(@"orbHandleReach")*scale;
-    CGFloat baseGap=!FMOrbHandleIsCapsule() ? FMOrbStyleValue(@"orbDropletBase")*scale : 0;
-    CGFloat w=glow?MAX(3.8*scale,beadReach*.23):3*scale;
-    CGFloat h=glow?MIN(body*.33,height*.44):MIN(18*scale,height*.30);
-    UIView *line=[[UIView alloc] initWithFrame:CGRectMake(0,0,w,h)];
-    CGFloat centerX=docksLeft ? (baseGap + beadReach*.5) : (beadReach*.5);
-    line.center=CGPointMake(centerX,height*.5);
-    line.layer.cornerRadius=w*.5;
-    line.layer.cornerCurve=kCACornerCurveCircular;
-    line.layer.borderWidth=glow?.5:.4;
-    line.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:glow?.55:.4].CGColor;
-    line.userInteractionEnabled=NO;
-    line.accessibilityIdentifier=@"fm.orb.update-indicator";
-    if(glow) {
-        // Soft halo: a wide, heavily blurred copy of the bar sitting behind it, plus a
-        // smaller one hugging the edge. Both are ordinary CALayer shadows on sublayers, so
-        // the glow survives the parent mask that clips the handle's own shadow.
-        CALayer *spread=[CALayer layer];
-        spread.name=@"fm.orb.line.spread";
-        spread.frame=line.bounds;
-        spread.cornerRadius=w*.5;
-        spread.cornerCurve=kCACornerCurveCircular;
-        spread.backgroundColor=UIColor.clearColor.CGColor;
-        [line.layer insertSublayer:spread atIndex:0];
-        // Top-lit gradient inside the bar for depth.
-        CAGradientLayer *lit=[CAGradientLayer layer];
-        lit.name=@"fm.orb.line.lit";
-        lit.frame=line.bounds;
-        lit.cornerRadius=w*.5;
-        lit.cornerCurve=kCACornerCurveCircular;
-        lit.masksToBounds=YES;
-        UIColor *accent=FMOrbLineColor();
-        lit.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.85].CGColor,
-                     (id)[accent colorWithAlphaComponent:.55].CGColor,
-                     (id)[accent colorWithAlphaComponent:.90].CGColor];
-        lit.locations=@[@0,@.45,@1];
-        [line.layer addSublayer:lit];
-    }
-    FMApplyOrbLineRest(line);
-    return line;
+// Update indicator: a small dot on the ball's shoulder, red while an update
+// waits (blue only for the decorative breathing setting), hidden otherwise.
+static UIView *FMOrbUpdateDot(CGRect bounds) {
+    CGFloat size=11;
+    UIView *dot=[[UIView alloc] initWithFrame:CGRectMake(CGRectGetWidth(bounds)-size-3,3,size,size)];
+    dot.layer.cornerRadius=size*.5;
+    dot.layer.cornerCurve=kCACornerCurveCircular;
+    dot.layer.borderWidth=1;
+    dot.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.85].CGColor;
+    dot.userInteractionEnabled=NO;
+    dot.hidden=YES;
+    dot.accessibilityIdentifier=@"fm.orb.update-indicator";
+    FMApplyOrbLineRest(dot);
+    return dot;
+}
+// AssistiveTouch-style liquid-glass ball drawn over the native glass material:
+// concentric inner disc and core with a top highlight, like the system ball.
+static CGFloat FMOrbDiameter(void) { return 54*Clamp(FMOrbScale(),.8,1.25); }
+static void FMAddOrbBall(UIView *glass) {
+    CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
+    if(d<=0) return;
+    BOOL dark=FMMenuDark();
+    CAGradientLayer *inner=[CAGradientLayer layer];
+    inner.name=@"fm.orb.inner";
+    inner.frame=CGRectInset(glass.bounds,d*.15,d*.15);
+    inner.cornerRadius=inner.bounds.size.width*.5;
+    inner.cornerCurve=kCACornerCurveCircular;
+    inner.masksToBounds=YES;
+    inner.colors=dark?@[(id)[UIColor.whiteColor colorWithAlphaComponent:.30].CGColor,
+                        (id)[UIColor.whiteColor colorWithAlphaComponent:.10].CGColor,
+                        (id)[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor]
+                     :@[(id)[UIColor.whiteColor colorWithAlphaComponent:.55].CGColor,
+                        (id)[UIColor.whiteColor colorWithAlphaComponent:.22].CGColor,
+                        (id)[UIColor.blackColor colorWithAlphaComponent:.10].CGColor];
+    inner.locations=@[@0,@.55,@1];
+    inner.startPoint=CGPointMake(.2,0);inner.endPoint=CGPointMake(.8,1);
+    inner.borderWidth=.6;
+    inner.borderColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.35:.14].CGColor;
+    [glass.layer addSublayer:inner];
+    CALayer *core=[CALayer layer];
+    core.name=@"fm.orb.core";
+    core.frame=CGRectInset(glass.bounds,d*.335,d*.335);
+    core.cornerRadius=core.bounds.size.width*.5;
+    core.cornerCurve=kCACornerCurveCircular;
+    core.backgroundColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.38:.20].CGColor;
+    [glass.layer addSublayer:core];
+    CAGradientLayer *shine=[CAGradientLayer layer];
+    shine.name=@"fm.orb.shine";
+    shine.frame=CGRectMake(d*.20,d*.09,d*.42,d*.24);
+    shine.cornerRadius=d*.12;
+    shine.cornerCurve=kCACornerCurveCircular;
+    shine.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.65].CGColor,
+                   (id)[UIColor.whiteColor colorWithAlphaComponent:0].CGColor];
+    shine.startPoint=CGPointMake(.5,0);shine.endPoint=CGPointMake(.5,1);
+    [glass.layer addSublayer:shine];
+    CAShapeLayer *rim=[CAShapeLayer layer];
+    rim.name=@"fm.orb.rim";
+    rim.frame=glass.bounds;
+    rim.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,.4,.4)].CGPath;
+    rim.fillColor=UIColor.clearColor.CGColor;
+    rim.strokeColor=[(dark?UIColor.whiteColor:UIColor.blackColor) colorWithAlphaComponent:dark?.45:.22].CGColor;
+    rim.lineWidth=.8;
+    [glass.layer addSublayer:rim];
 }
 static void FMSwizzle(Class cls, SEL orig, SEL swiz) {
     Method origMethod = class_getInstanceMethod(cls, orig);
@@ -1997,12 +1681,10 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
 @end
 @implementation FMHitButton
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
-    // The bead is flush against a screen edge: symmetric insets waste half
-    // the extra width offscreen. Keep >=44pt on the *inside* of that edge.
-    CGFloat width=MAX(44.,CGRectGetWidth(self.bounds));
-    CGFloat height=MAX(44.,CGRectGetHeight(self.bounds)+20.);
-    CGFloat x=self.docksLeft?0:CGRectGetWidth(self.bounds)-width;
-    CGRect hit=CGRectMake(x,(CGRectGetHeight(self.bounds)-height)*.5,width,height);
+    CGFloat width=MAX(48.,CGRectGetWidth(self.bounds)+12.);
+    CGFloat height=MAX(48.,CGRectGetHeight(self.bounds)+12.);
+    CGRect hit=CGRectMake((CGRectGetWidth(self.bounds)-width)*.5,
+                          (CGRectGetHeight(self.bounds)-height)*.5,width,height);
     return CGRectContainsPoint(hit,p);
 }
 @end
@@ -2204,15 +1886,6 @@ static UIControl *FMSettingsNavigationRowCustom(NSString *name,NSString *subtitl
 - (instancetype)initWithSection:(NSString *)key;
 - (void)rebuild;
 @end
-// The sidebar page: the bead, the drawer and the pop-in, with a preview.
-@interface FMDockSettingsController : UIViewController
-- (void)rebuild;
-// Fires after any sidebar preference changes so the live bead and drawer pick it up
-// without forcing the user to close and reopen the settings page.
-@property(nonatomic,copy) void (^dockSettingsChanged)(void);
-- (void)commitStagedSlider;
-@end
-
 static id FMOrientationObserver=nil;
 static id FMLayoutChangeObserver=nil;
 static id FMScreenAwakeActiveObserver=nil;
@@ -2327,8 +2000,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) CGFloat panelContentScale;
 @property(nonatomic,assign) CGFloat panelFooterHeight;
 @property(nonatomic,assign) BOOL panelShowsHeader;
-@property(nonatomic,weak) UIColorWell *lightColorWell;
-@property(nonatomic,weak) UIColorWell *darkColorWell;
 @property(nonatomic,strong) UIView *dismissLayer;
 @property(nonatomic,strong) NSMutableArray<UIView*> *manageRows;
 @property(nonatomic,weak) UIScrollView *settingsScroll;
@@ -2344,10 +2015,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchMultitaskMode;
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
 @property(nonatomic,strong) UIView *settingsScreen;
-@property(nonatomic,assign) BOOL settingsDockRedrawScheduled;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
-@property(nonatomic,weak) UIView *dimensionsPreview;
 @property(nonatomic,strong) UINavigationController *settingsNavigation;
 @property(nonatomic,strong) CAEmitterLayer *snowEmitterLayer;
 @property(nonatomic,weak) UIWindow *previousKeyWindow;
@@ -2387,7 +2056,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)refreshSystemAppearance;
 - (void)scheduleAppearanceCheck;
 - (void)cancelAppearanceCheck;
-- (void)cancelDropletInteraction;
 - (void)detachFromScene;
 - (void)observeAppearanceInScene:(UIWindowScene *)scene;
 - (void)queueAppearanceRefresh;
@@ -2444,28 +2112,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 @implementation FMManager {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
-    CGRect _panOriginalOrbFrame;
-    BOOL _panUsesDroplet;
-    BOOL _dropletPanelPrepared;
-    BOOL _drawerSlideActive;
-    CGPoint _drawerSlideRestCenter;
-    BOOL _panOriginalLeft;
-    CGFloat _panMaxInwardDist;
-    CGFloat _panMaxVerticalDist;
-    BOOL _panIsRepositioning;
-    BOOL _panIsInwardPull;
     BOOL _isPanning;
     NSDictionary *_panPreferences;
     __weak UIButton *_panOrb;
-    CADisplayLink *_dropletPullLink;
-    CGFloat _dropletPullTarget,_dropletOffsetTarget,_dropletPullShown,_dropletOffsetShown;
-    BOOL _dropletReleasePending;
-    NSUInteger _dropletReleaseFrames;
     // Bead <-> drawer morph. Progress 0 is the docked bead, 1 the open drawer;
     // a finger or a spring moves it, and every transition goes through it.
-    FMNotchParams _morphBead,_morphDroplet,_morphDrawer;
+    FMNotchParams _morphBead,_morphBall,_morphDrawer;
     CGPoint _morphRestCenter,_morphShift;
-    CGFloat _morphProgress,_morphVelocity,_morphTarget,_morphTravel,_morphCommit;
+    CGFloat _morphProgress,_morphVelocity,_morphTarget,_morphTravel;
     // Outline rate limiting: when the last exact outline was made, the progress it was made
     // at, how much overshoot the transform already carries, and the tick itself.
     CFTimeInterval _morphFrameAt,_morphFrameTick;
@@ -2475,7 +2129,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CFTimeInterval _morphTick;
     CADisplayLink *_morphLink;
     BOOL _morphCompact,_morphActive,_morphDragging,_morphOpening,_morphFromBead;
-    BOOL _drawDeferred,_panUsesMorph,_panelDragLive;
+    BOOL _drawDeferred,_panelDragLive;
     BOOL _popRevealed,_popStarted;
     // Long-press scrub: a glass lens over the app list.
     UIView *_scrubLens,*_scrubLabel;
@@ -2649,12 +2303,12 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self draw];
     }
 }
-- (CGFloat)orbWidth { return FMHandleFrameSize(FMOrbHandleMetrics(FMOrbHandleIsCapsule())).width; }
-- (CGFloat)orbHeight { return FMHandleFrameSize(FMOrbHandleMetrics(FMOrbHandleIsCapsule())).height; }
+- (CGFloat)orbWidth { return FMOrbDiameter(); }
+- (CGFloat)orbHeight { return FMOrbDiameter(); }
 - (CGRect)orbFrame {
     CGRect b=self.window.bounds;
     CGFloat w=self.orbWidth,h=self.orbHeight;
-    CGFloat x=self.left?0:b.size.width-w;
+    CGFloat x=self.left?8:b.size.width-w-8;
     CGFloat top=MAX(25,self.window.safeAreaInsets.top+6);
     CGFloat bottom=MAX(24,self.window.safeAreaInsets.bottom+8);
     CGFloat latest=b.size.height-h-bottom;
@@ -2812,8 +2466,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     if(scrollView==self.appsScroll) [self persistAppsScroll];
 }
 - (void)removePanel {
-    [self stopDropletPull];
-    _dropletPanelPrepared=NO;
     // Closing a running task refreshes this panel. Both the compact icon list
     // and the normal app rows must retain their shared scroll position.
     [self captureAppsScroll];
@@ -2837,6 +2489,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
     BOOL redPulse = redEnabled && self.orbUpdateAvailable;
     BOOL bluePulse = blueEnabled && !redPulse;
+    line.hidden=!(redPulse || bluePulse);
 
     [line.layer removeAnimationForKey:@"fm.update.red-breath"];
     if(redPulse) {
@@ -2975,17 +2628,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     button.layer.shadowColor=FMAccent().CGColor;
     button.layer.shadowOpacity=.24;button.layer.shadowRadius=6;
     button.layer.shadowOffset=CGSizeMake(0,1);
-    FMAddOrbBackdrop(button,self.left);
     UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO];
-    FMApplySideNotch(bead,button.layer,self.left,YES,YES);
-    FMAddOrbCapsule(bead,self.left);
-    for(CALayer *layer in bead.layer.sublayers)
-        if([layer isKindOfClass:CAShapeLayer.class]) layer.name=@"fm.orb.rim";
+    FMAddOrbBall(bead);
+    button.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:button.bounds].CGPath;
     bead.userInteractionEnabled=NO;
     bead.tag=9202;
     [button addSubview:bead];
-    UIView *line=FMOrbLine(button.bounds, self.left);
-    [bead addSubview:line];
+    UIView *line=FMOrbUpdateDot(button.bounds);
+    [button addSubview:line];
     self.orbUpdateLine=line;
     BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
     BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
@@ -3003,14 +2653,25 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     button.userInteractionEnabled=!self.isOpen;
     button.accessibilityElementsHidden=self.isOpen;
     button.accessibilityLabel=@"LC 悬浮菜单";
-    button.accessibilityHint=@"轻触展开，拖动移动，长按进入菜单设置";
+    button.accessibilityHint=@"轻触以 iPhone 布局展开，双击切换 iPad 布局，拖动移动，长按进入菜单设置";
     button.accessibilityTraits=UIAccessibilityTraitButton;
     [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
-    if(BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
-       BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO)) {
-        UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(toggle)];
-        tap.numberOfTapsRequired=2;[button addGestureRecognizer:tap];
-    } else [button addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
+    // Single tap opens the iPhone adaptive layout; double tap toggles the
+    // iPad adaptive layout (double-tap again to switch back). The per-app
+    // anti-mistouch option keeps opening on double tap only.
+    BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
+        BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
+    SEL doubleTapAction=antiMistouch?@selector(orbTapIPhoneLayout:):@selector(orbDoubleTapToggleLayout:);
+    UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:doubleTapAction];
+    doubleTap.numberOfTapsRequired=2;
+    [button addGestureRecognizer:doubleTap];
+    if(!antiMistouch) {
+        UITapGestureRecognizer *singleTap=[[UITapGestureRecognizer alloc]
+            initWithTarget:self action:@selector(orbTapIPhoneLayout:)];
+        [singleTap requireGestureRecognizerToFail:doubleTap];
+        [button addGestureRecognizer:singleTap];
+    }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.55),.2,1.5);
     [button addGestureRecognizer:hold];
@@ -3022,6 +2683,29 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self.overlayView addSubview:button];
     self.orb=button;
     [self applyOrbUpdateIndicator];
+}
+// Layout is gesture-driven, not a settings entry: single tap always opens
+// the iPhone adaptive layout, double tap toggles iPad/iPhone and opens it.
+// Outside the LC host (or with multitask off) the classic drawer opens and
+// the stored presentation is left untouched.
+- (void)applyTaskSwitcherPresentation:(NSInteger)presentation {
+    if(!FMHostUI() || ![LCOrbitMultitask isEnabled]) return;
+    if([LCOrbitMultitask taskSwitcherPresentation]==presentation) return;
+    NSError *error=nil;
+    if([LCOrbitMultitask setTaskSwitcherPresentation:presentation error:&error])
+        FMLog(@"multitask-presentation",presentation==1?@"ipad":@"iphone");
+    else
+        FMLog(@"multitask-presentation-failed",error.localizedDescription?:@"unknown");
+}
+- (void)orbTapIPhoneLayout:(UITapGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateRecognized) return;
+    [self applyTaskSwitcherPresentation:0];
+    [self toggle];
+}
+- (void)orbDoubleTapToggleLayout:(UITapGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateRecognized) return;
+    [self applyTaskSwitcherPresentation:[LCOrbitMultitask taskSwitcherPresentation]==1?0:1];
+    [self toggle];
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateBegan) return;
@@ -3094,328 +2778,75 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     } @finally { FMEndPreferenceSnapshot(); }
 }
 
-static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
-    CGFloat pull=MAX(0,inward);
-    if(pull>28) pull=28+(pull-28)/(1+(pull-28)/48);
-    return MIN(pull,52*scale);
-}
-- (void)stopDropletPull {
-    [_dropletPullLink invalidate];
-    _dropletPullLink=nil;
-    _dropletReleasePending=NO;_dropletReleaseFrames=0;
-    if(!_isPanning) _panPreferences=nil;
-}
-- (void)cancelDropletInteraction {
-    if(!_dropletPullLink && !_dropletReleasePending) return;
-    _isPanning=NO;
-    [self restoreDropletToOriginalAnimated:NO];
-    _panOrb=nil;
-}
-// Raw touch callbacks only save the latest position after the first frame.
-// Rebuilding native-glass masks more often than the display cannot show more motion.
-- (void)updateDropletPull:(CGFloat)pull offsetY:(CGFloat)offsetY {
-    _dropletPullTarget=pull;_dropletOffsetTarget=offsetY;
-    if(_dropletPullLink) return;
-    [self applyDropletPull:pull offsetY:offsetY];
-    _dropletPullShown=pull;_dropletOffsetShown=offsetY;
-    if(pull<=0) return;
-    _dropletPullLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(dropletPullFrame:)];
-    [_dropletPullLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-- (void)dropletPullFrame:(CADisplayLink *)link {
-    if(link && link!=_dropletPullLink) return;
-    if(self.orb!=_panOrb || !self.window || self.settingsWindow || self.isOpen ||
-       (!_isPanning && !_dropletReleasePending)) {
-        [self stopDropletPull];
-        return;
-    }
-    FMBeginPreferenceSnapshotUsingValues(_panPreferences);
-    @try {
-        if(_dropletPullTarget!=_dropletPullShown || _dropletOffsetTarget!=_dropletOffsetShown) {
-            [self applyDropletPull:_dropletPullTarget offsetY:_dropletOffsetTarget];
-            _dropletPullShown=_dropletPullTarget;_dropletOffsetShown=_dropletOffsetTarget;
-        }
-        // The first tick follows the final path's commit; one displayed frame
-        // separates it from the next tick's menu build, including Began -> Ended flicks.
-        if(_dropletReleasePending && ++_dropletReleaseFrames>=2) {
-            [self stopDropletPull];
-            [self openDrawerFromDroplet];
-        }
-    } @finally { FMEndPreferenceSnapshot(); }
-}
-// The 1.0.13 pull stretches just the handle; the drawer waits for release.
-- (void)applyDropletPull:(CGFloat)pull offsetY:(CGFloat)offsetY {
-    CGRect frame=_panOriginalOrbFrame;
-    frame.size.width+=pull*.4;
-    frame.origin.x=_panOriginalLeft?0:CGRectGetWidth(self.window.bounds)-frame.size.width;
-    frame.origin.y+=offsetY;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    self.orb.frame=frame;
-    UIView *glass=[self.orb viewWithTag:9202];
-    glass.frame=self.orb.bounds;
-    UIBezierPath *path=FMDropletPath(self.orb.bounds,_panOriginalLeft,pull,52*FMOrbScale());
-    FMApplyOrbOutline(self.orb,path);
-    FMLayoutOrbCapsule(glass,self.left);
-    // The rounded head, rather than the original docked capsule, supplies the fill while pulled.
-    for(CALayer *layer in glass.layer.sublayers)
-        if([layer.name isEqualToString:@"fm.orb.capsule"]) layer.opacity=1-Clamp(pull/(14*FMOrbScale()),0,1);
-    self.orbUpdateLine.hidden=pull>.01;
-    FMLayoutOrbBackdrop(self.orb,self.left);
-    [self.orb viewWithTag:9204].alpha=1-Clamp(pull/(52*FMOrbScale())*1.6,0,1);
-    [CATransaction commit];
-}
-- (void)restoreDropletToOriginalAnimated:(BOOL)animated {
-    [self stopDropletPull];
-    if(_dropletPanelPrepared) [self removePanel];
-    if(!self.orb) return;
-    UIButton *dragged=self.orb;
-    UIView *glass=[dragged viewWithTag:9202];
-    CGRect target=_panOriginalOrbFrame;
-    UIBezierPath *path=FMDropletPath((CGRect){CGPointZero,target.size},_panOriginalLeft,0,52*FMOrbScale());
-    BOOL animate=animated && FMPopMode()!=2 && !UIAccessibilityIsReduceMotionEnabled();
-    // Read the presentation paths before installing the final model geometry.
-    NSMutableArray<NSArray *> *paths=[NSMutableArray array];
-    CAShapeLayer *mask=(CAShapeLayer *)glass.layer.mask;
-    if([mask isKindOfClass:CAShapeLayer.class]) [paths addObject:@[mask,@"path"]];
-    for(CALayer *layer in glass.layer.sublayers)
-        if([layer.name isEqualToString:@"fm.orb.rim"] && [layer isKindOfClass:CAShapeLayer.class])
-            [paths addObject:@[layer,@"path"]];
-    [paths addObject:@[dragged.layer,@"shadowPath"]];
-    for(NSArray *entry in paths) {
-        CALayer *layer=entry[0];NSString *key=entry[1];
-        id from=[layer.presentationLayer?:layer valueForKey:key];
-        [layer removeAnimationForKey:@"fm.droplet.return"];
-        if(animate && from) {
-            CABasicAnimation *animation=[CABasicAnimation animationWithKeyPath:key];
-            animation.fromValue=from;animation.toValue=(__bridge id)path.CGPath;
-            animation.duration=.26;
-            animation.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
-            [layer addAnimation:animation forKey:@"fm.droplet.return"];
-        }
-    }
-    void (^restore)(void)=^{
-        dragged.frame=target;
-        [self applyDropletPull:0 offsetY:0];
-    };
-    if(animate) [UIView animateWithDuration:.32 delay:0 usingSpringWithDamping:.75 initialSpringVelocity:.4
-        options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-        animations:restore completion:^(BOOL finished) {
-            if(finished && self.orb==dragged) [self scheduleOrbFade];
-        }];
-    else {restore();[self scheduleOrbFade];}
-}
-
+// AssistiveTouch-style drag: the ball follows the finger freely and snaps to
+// the nearest side edge on release. A tap opens the app switcher.
 - (void)pan:(UIPanGestureRecognizer *)g {
-    // A gesture uses one configuration copy; raw touch events must not parse
-    // the configuration file. Other UI events still take their own snapshots.
     if(g.state==UIGestureRecognizerStateBegan) _panPreferences=nil;
     FMBeginPreferenceSnapshotUsingValues(_panPreferences);
     @try {
     CGPoint p=[g locationInView:self.overlayView];
     if(g.state!=UIGestureRecognizerStateBegan && self.orb!=_panOrb) {
         _isPanning=NO;
-        [self stopDropletPull];
         return;
     }
     if(g.state==UIGestureRecognizerStateBegan) {
-        if(_dropletReleasePending) [self restoreDropletToOriginalAnimated:NO];
-        [self stopDropletPull];
-        // Grabbing the bead again while a let-go pull is still springing back
-        // lets that finish at once, so this drag starts from the docked bead.
         if(_morphActive) [self completeDrawerMorphNow];
         _isPanning=YES;
         _panOrb=self.orb;
         _panPreferences=FMSnapshot.values;
-        // With Reduce Motion nothing follows the finger: a long enough pull
-        // opens the drawer once it is let go.
-        BOOL capsule=FMOrbHandleIsCapsule();
-        BOOL adaptive=[self usesAdaptiveDrawer];
-        _panUsesDroplet=!adaptive && !capsule && BoolPref(@"orbDropletPull",NO) && !UIAccessibilityIsReduceMotionEnabled();
-        _panUsesMorph=!adaptive && capsule && !UIAccessibilityIsReduceMotionEnabled();
-        [self.orb.layer removeAllAnimations];
-        UIView *glass=[self.orb viewWithTag:9202];
-        [glass.layer.mask removeAnimationForKey:@"fm.droplet.return"];
-        for(CALayer *layer in glass.layer.sublayers) [layer removeAnimationForKey:@"fm.droplet.return"];
         CGPoint translation=[g translationInView:self.overlayView];
         _panStartPoint=CGPointMake(p.x-translation.x,p.y-translation.y);
         _panOriginalCenter=self.orb.center;
-        _panOriginalOrbFrame=self.orb.frame;
-        _panOriginalLeft=self.left;
-        _panMaxInwardDist=0;
-        _panMaxVerticalDist=0;
-        _panIsRepositioning=NO;
-        _panIsInwardPull=NO;
+        [self.orb.layer removeAllAnimations];
         [self cancelOrbFade];
         self.orbFaded=NO;
         self.orb.alpha=1;
-    }
-    if(g.state==UIGestureRecognizerStateBegan || g.state==UIGestureRecognizerStateChanged) {
+        if(!UIAccessibilityIsReduceMotionEnabled())
+            [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformMakeScale(1.07,1.07); }];
+    } else if(g.state==UIGestureRecognizerStateChanged) {
         _isPanning=YES;
-        [self cancelOrbFade];
-        self.orbFaded=NO;
-        self.orb.alpha=1;
-        
-        CGFloat inwardDist = _panOriginalLeft ? (p.x - _panStartPoint.x) : (_panStartPoint.x - p.x);
-        CGFloat verticalDist = fabs(p.y - _panStartPoint.y);
-        if(inwardDist > _panMaxInwardDist) _panMaxInwardDist = inwardDist;
-        if(verticalDist > _panMaxVerticalDist) _panMaxVerticalDist = verticalDist;
-        
-        // 模式判定（将向内拉出与沿边缘上下滑动明确分离）：
-        if(!_panIsRepositioning && !_panIsInwardPull) {
-            int intent=FMBeadPanIntent(inwardDist,verticalDist);
-            // The reposition branch below owns the compact moving capsule.
-            if(intent==FMBeadPanMove) _panIsRepositioning = YES;
-            else if(intent==FMBeadPanPull) _panIsInwardPull = YES;
-        }
-        
-        // 在向内拉出过程中，若用户大幅垂直滑动，平滑切换为换位
-        if(_panIsInwardPull && !_panIsRepositioning) {
-            if(verticalDist > 38.0 && verticalDist > inwardDist * 1.4) {
-                _panIsRepositioning = YES;
-                _panIsInwardPull = NO;
-            }
-        }
-        
-        if(_panIsRepositioning) {
-            [self stopDropletPull];
-            if(_dropletPanelPrepared) [self removePanel];
-            // A pull that turned into a slide drops the drawer it had started.
-            if(_morphActive) [self abortDrawerMorph];
-            [self.orb viewWithTag:9204].alpha=0;
-            // === 换位模式：自由平移，毫秒级跟手 ===
-            CGFloat w=self.window.bounds.size.width,h=self.window.bounds.size.height;
-            // Off the wall the handle is a free pill: the capsule outline, in either style.
-            FMHandleMetrics pill=FMOrbHandleMetrics(YES);
-            CGFloat orbW=FMHandleFrameSize(pill).width,orbH=FMHandleFrameSize(pill).height;
-            UIEdgeInsets safe=self.window.safeAreaInsets;
-            CGFloat minX=orbW*.5,maxX=MAX(minX,w-orbW*.5);
-            CGFloat minY=MAX(60,safe.top+6)+orbH/2;
-            CGFloat maxY=MAX(minY,h-MAX(36,safe.bottom+8)-orbH/2);
-            [CATransaction begin];
-            [CATransaction setDisableActions:YES];
-            self.orb.bounds=CGRectMake(0,0,orbW,orbH);
-            UIView *bead=[self.orb viewWithTag:9202];
-            bead.frame=self.orb.bounds;
-            FMApplyOrbOutline(self.orb,FMNotchFamilyPath(FMHandleNotchParams(pill,1,0,0)));
-            // Keep the raised fill aligned with the pill.
-            FMLayoutOrbCapsule(bead, self.left);
-            for(CALayer *layer in bead.layer.sublayers)
-                if([layer.name isEqualToString:@"fm.orb.capsule"]) layer.opacity=1;
-            self.orbUpdateLine.hidden=NO;
-            CGFloat scale=FMOrbScale();
-            CGFloat beadReach=FMOrbStyleValue(@"orbHandleReach")*scale;
-            CGFloat baseGap=!FMOrbHandleIsCapsule() ? FMOrbStyleValue(@"orbDropletBase")*scale : 0;
-            CGFloat centerX=self.left ? (baseGap + beadReach*.5) : (beadReach*.5);
-            self.orbUpdateLine.center=CGPointMake(centerX,orbH*.5);
-            [self.orb viewWithTag:9204].alpha=0;
-            [CATransaction commit];
-            self.orb.center=CGPointMake(Clamp(p.x,minX,maxX),Clamp(p.y,minY,maxY));
-            
-        } else if(_panUsesDroplet) {
-            CGFloat pull=FMDropletPullDistance(inwardDist,FMOrbScale());
-            if(_panIsInwardPull || _dropletPullLink)
-                [self updateDropletPull:pull offsetY:(p.y-_panStartPoint.y)*.14];
-            // No haptic while the pull crosses the trigger distance: the drawer has not
-            // opened yet, and buzzing here as well as on release reads as two taps.
-        } else if(_panUsesMorph && (_morphActive || (_panIsInwardPull && [self beginDrawerDragFromBead]))) {
-            // === 抽屉从微珠里长出来，内侧边与手指一比一 ===
-            [self applyMorphProgress:FMRubberProgress(inwardDist/_morphTravel)];
-        } else if(_panUsesMorph && !_panIsInwardPull) {
-            // Not pulling inward yet: the bead stays exactly where it is.
-        } else {
-            // No drawer follows the finger (Reduce Motion, or none could be built):
-            // the pull is judged when the finger lifts.
-            _panUsesMorph=NO;
-        }
-    } else if(g.state==UIGestureRecognizerStateEnded) {
+        CGFloat w=self.window.bounds.size.width,h=self.window.bounds.size.height;
+        CGFloat half=self.orbWidth*.5;
+        UIEdgeInsets safe=self.window.safeAreaInsets;
+        CGFloat minX=half+2,maxX=MAX(minX,w-half-2);
+        CGFloat minY=MAX(60,safe.top+6)+half;
+        CGFloat maxY=MAX(minY,h-MAX(36,safe.bottom+8)-half);
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.orb.center=CGPointMake(Clamp(_panOriginalCenter.x+(p.x-_panStartPoint.x),minX,maxX),
+                                    Clamp(_panOriginalCenter.y+(p.y-_panStartPoint.y),minY,maxY));
+        [CATransaction commit];
+    } else if(g.state==UIGestureRecognizerStateEnded ||
+              g.state==UIGestureRecognizerStateCancelled ||
+              g.state==UIGestureRecognizerStateFailed) {
         _isPanning=NO;
-        CGPoint v = CGPointZero;
-        @try {
-            v = [g velocityInView:self.overlayView];
-        } @catch(id e) {}
-        CGFloat inwardV = _panOriginalLeft ? v.x : -v.x;
-        CGFloat finalVerticalDist = fabs(p.y - _panStartPoint.y);
-        CGFloat finalTotalDist = hypot(p.x - _panStartPoint.x, p.y - _panStartPoint.y);
-        
-        if(_panIsRepositioning) {
-            // === 移动位置模式：吸附最近边缘并持久化 ===
+        if(g.state==UIGestureRecognizerStateEnded) {
             self.left=self.orb.center.x<self.window.bounds.size.width*.5;
             ((FMHitButton *)self.orb).docksLeft=self.left;
             self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
             SetPref(@"onLeft",@(self.left));SetPref(@"orbY",@(self.orbY));
-            if(UIAccessibilityIsReduceMotionEnabled()) {
-                [self drawOrb];
-            } else {
-                UIButton *dragged=self.orb;
-                CGPoint destination=CGPointMake(CGRectGetMidX([self orbFrame]),
-                                                CGRectGetMidY([self orbFrame]));
-                [UIView animateWithDuration:FMOrbStyleValue(@"orbSnapDuration") delay:0 usingSpringWithDamping:FMOrbStyleValue(@"orbSnapDamping")
-                    initialSpringVelocity:.25 options:UIViewAnimationOptionBeginFromCurrentState
-                    animations:^{dragged.center=destination;}
-                    completion:^(BOOL finished){
-                        if(!finished || self.orb!=dragged) return;
-                        UIView *capsule=[dragged snapshotViewAfterScreenUpdates:NO];
-                        capsule.frame=dragged.frame;capsule.userInteractionEnabled=NO;
-                        [self.overlayView addSubview:capsule];
-                        [self drawOrb];
-                        UIButton *docked=self.orb;
-                        CGFloat alpha=docked.alpha;docked.alpha=0;
-                        [UIView animateWithDuration:FMOrbStyleValue(@"orbSnapDuration")*.8
-                            delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction
-                            animations:^{capsule.alpha=0;docked.alpha=alpha;}
-                            completion:^(BOOL done){[capsule removeFromSuperview];}];
-                    }];
-            }
-        } else if(_panUsesDroplet) {
-            CGFloat inward=_panOriginalLeft?p.x-_panStartPoint.x:_panStartPoint.x-p.x;
-            CGFloat pull=FMDropletPullDistance(inward,FMOrbScale());
-            BOOL tap=finalTotalDist<6 && _panMaxInwardDist<6 && _panMaxVerticalDist<6;
-            BOOL open=pull>=36*FMOrbScale() || (inwardV>180 && inward>0 && finalVerticalDist<60) || tap;
-            if(open) {
-                if(pull>0 && !tap) {
-                    [self updateDropletPull:pull offsetY:(p.y-_panStartPoint.y)*.14];
-                    // Always flush the precise release endpoint, even if input
-                    // arrived between display ticks or omitted Changed entirely.
-                    [self applyDropletPull:pull offsetY:_dropletOffsetTarget];
-                    _dropletPullShown=pull;_dropletOffsetShown=_dropletOffsetTarget;
-                    _dropletReleasePending=YES;_dropletReleaseFrames=0;
-                } else [self openDrawerFromDroplet];
-            } else [self restoreDropletToOriginalAnimated:YES];
-        } else if(_morphActive && _morphDragging) {
-            // === 抽屉跟手松开：拉得够远、或甩得够快就展开，否则收回 ===
-            CGFloat pulled=_panOriginalLeft?(p.x-_panStartPoint.x):(_panStartPoint.x-p.x);
-            // The drawer only follows a pull of several points, so letting go near where the finger
-            // started means it was pulled back: that closes it, it is not a tap.
-            BOOL open=FMDrawerShouldOpenAfterPull(pulled,_morphCommit,inwardV,finalVerticalDist,CGFLOAT_MAX);
-            if(open) [self commitDrawerOpen];
-            [self settleDrawerMorphOpen:open velocity:inwardV/_morphTravel];
-        } else {
-            // === 没有抽屉跟手（减少动态效果，或抽屉造不出来）：按松手时的拉动距离判断 ===
-            CGFloat pulled=_panOriginalLeft?(p.x-_panStartPoint.x):(_panStartPoint.x-p.x);
-            if(FMDrawerShouldOpenAfterPull(pulled,FMQuietPullDistance(FMOrbScale()),inwardV,finalVerticalDist,finalTotalDist)) {
-                if(!self.isOpen) {
-                    if(_dropletPanelPrepared) [self openDrawerFromDroplet];
-                    else [self toggle];
-                }
-            } else {
-                if(_dropletPanelPrepared) [self removePanel];
-                // 微珠没有动过，只恢复自动淡化
-                [self scheduleOrbFade];
-            }
         }
-    } else if(g.state==UIGestureRecognizerStateCancelled || g.state==UIGestureRecognizerStateFailed) {
-        _isPanning=NO;
-        if(_panIsRepositioning) [self drawOrb];
-        else if(_panUsesDroplet) [self restoreDropletToOriginalAnimated:NO];
-        else if(_morphActive && _morphDragging) [self settleDrawerMorphOpen:NO velocity:0];
-        else {
-            if(_dropletPanelPrepared) [self removePanel];
+        UIButton *dragged=self.orb;
+        CGPoint destination=CGPointMake(CGRectGetMidX([self orbFrame]),
+                                        CGRectGetMidY([self orbFrame]));
+        if(UIAccessibilityIsReduceMotionEnabled()) {
+            dragged.transform=CGAffineTransformIdentity;
+            dragged.center=destination;
             [self scheduleOrbFade];
+        } else {
+            [UIView animateWithDuration:FMOrbStyleValue(@"orbSnapDuration") delay:0
+                usingSpringWithDamping:FMOrbStyleValue(@"orbSnapDamping")
+                initialSpringVelocity:.25
+                options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                animations:^{ dragged.center=destination;
+                              dragged.transform=CGAffineTransformIdentity; }
+                completion:^(BOOL finished){
+                    if(finished && self.orb==dragged) [self scheduleOrbFade];
+                }];
         }
     }
     } @finally {
-        _panPreferences=(_isPanning || _dropletReleasePending)?FMSnapshot.values:nil;
+        _panPreferences=_isPanning?FMSnapshot.values:nil;
         FMEndPreferenceSnapshot();
     }
 }
@@ -3445,7 +2876,6 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     @try {
     // A drag or settle already owns the drawer; its release decides the state.
     if(_morphActive) return;
-    [self stopDropletPull];
     [self endScrubAnimated:NO];
     BOOL opening=!self.isOpen;
     if(opening && [self usesAdaptiveDrawer]) {
@@ -3500,9 +2930,16 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     CGRect rest=panel.frame,bead=orb.frame;
     CGFloat pw=CGRectGetWidth(glass.bounds),ph=CGRectGetHeight(glass.bounds);
     CGFloat dx=self.left?CGRectGetMinX(bead)-CGRectGetMinX(rest):CGRectGetMaxX(bead)-CGRectGetMaxX(rest);
-    CGFloat shift=0;
-    if(!FMPlaceHandles(FMOrbHandleMetrics(YES),FMOrbHandleMetrics(NO),FMOrbHandleIsCapsule(),unit,pw,ph,
-                       (CGRectGetMidY(bead)-CGRectGetMinY(rest))*unit,&_morphBead,&_morphDroplet,&shift)) return NO;
+    // The morph starts as the glass ball itself: a circle against the wall,
+    // expressed in the same notch family the drawer outline uses.
+    CGFloat diameter=FMOrbDiameter()*unit;
+    if(diameter>=pw || diameter>ph) return NO;
+    CGFloat centre=(CGRectGetMidY(bead)-CGRectGetMinY(rest))*unit;
+    CGFloat held=Clamp(centre,diameter*.5,ph-diameter*.5);
+    CGFloat r=diameter*.5,k=r*.55228475;
+    FMNotchParams ball={pw-diameter,held,pw,held,r,-r,-r,.55228475,.55228475,r,r,k,k};
+    _morphBead=ball;_morphBall=ball;
+    CGFloat shift=centre-held;
     _morphScale=scale;
     _morphRestCenter=panel.center;
     _morphShift=CGPointMake(dx,shift*scale);
@@ -3513,8 +2950,6 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     // The inner edge moves linearly between these two screen positions, so a
     // finger that travels this far has taken the drawer from bead to fully open.
     _morphTravel=MAX(1,self.left?CGRectGetMaxX(rest)-CGRectGetMaxX(bead):CGRectGetMinX(bead)-CGRectGetMinX(rest));
-    // A large bead on a narrow drawer must still be able to reach the commit line.
-    _morphCommit=MIN(FMDrawerCommitDistance(_morphTravel,FMOrbScale()),_morphTravel*.8);
     _morphBeadAlpha=self.orbUpdateAvailable?1:(self.orbNormalAlpha?:.72);
     _morphFrameAt=0;
     _morphShownT=-1;
@@ -3549,7 +2984,7 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
         _morphFrameAt=CACurrentMediaTime();
         // Hold the Bezier wrapper for the whole frame: its CGPath is borrowed.
         __attribute__((objc_precise_lifetime)) UIBezierPath *outline=
-            FMDrawerMorphPath(glass.bounds,_morphBead,_morphDroplet,_morphDrawer,self.left,_morphCompact,t);
+            FMDrawerMorphPath(glass.bounds,_morphBead,_morphBall,_morphDrawer,self.left,_morphCompact,t);
         [CATransaction begin];
         [CATransaction setDisableActions:YES];
         FMSetDrawerOutline(glass,panel.layer,outline);
@@ -3582,7 +3017,6 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
             if(child.tag!=9217 && child.tag!=9231) child.alpha=_popStarted?1:0;
         [self popContent:reveal];
     }
-    [panel viewWithTag:9204].alpha=FMSmooth((t-.1)/.5);
     self.dismissLayer.alpha=FMSmooth(t);
     self.orb.alpha=_morphBeadAlpha*(1-FMSmooth(t/.3));
 }
@@ -3620,116 +3054,8 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     if(!reveal && FMPopMode()==2) _popStarted=NO;
     FMPopItems(items,dividers,self.left,reveal);
 }
-// Prepare the release-only drawer during the pull, without showing or enabling it.
-- (void)prepareDropletDrawer {
-    if(self.panel || self.settingsWindow || !self.orb) return;
-    self.page=@"apps";
-    [self loadAppsScroll];
-    self.apps=InstalledAppsCached();
-    [self buildPanel];
-    if(!self.panel) return;
-    _dropletPanelPrepared=YES;
-    self.panel.hidden=YES;self.dismissLayer.hidden=YES;
-    self.panel.userInteractionEnabled=NO;self.dismissLayer.userInteractionEnabled=NO;
-    [self.panel layoutIfNeeded];
-    [self.appsScroll layoutIfNeeded];
-    [self.overlayView bringSubviewToFront:self.orb];
-}
-- (void)openDrawerFromDroplet {
-    if(!_dropletPanelPrepared) [self prepareDropletDrawer];
-    if(!_dropletPanelPrepared) {
-        [self restoreDropletToOriginalAnimated:NO];
-        if(!self.isOpen) [self toggle];
-        return;
-    }
-    _dropletPanelPrepared=NO;
-    self.orb.alpha=0;
-    if(_panUsesDroplet) [self applyDropletPull:0 offsetY:0];
-    [self rememberCurrentApp];
-    [self commitDrawerOpen];
-    [self slideDropletDrawerOpen];
-}
-// Builds the drawer behind the bead the moment the pull starts. NO means the
-// drawer cannot be shown (no room, a settings window): the droplet carries on.
-- (BOOL)beginDrawerDragFromBead {
-    if(FMPopMode()==2 || self.isOpen || self.settingsWindow || !self.orb) return NO;
-    [self cancelOrbFade];
-    self.page=@"apps";
-    [self loadAppsScroll];
-    self.apps=InstalledAppsCached();
-    [self rememberCurrentApp];
-    [self buildPanel];
-    if(![self prepareDrawerMorph]) {
-        [self removePanel];
-        return NO;
-    }
-    _morphActive=YES;_morphDragging=YES;_morphOpening=YES;_morphFromBead=YES;
-    _morphBeadAlpha=1;
-    _popRevealed=NO;_popStarted=NO;
-    [self.orb.layer removeAnimationForKey:@"opacity"];
-    self.panel.userInteractionEnabled=NO;
-    self.dismissLayer.userInteractionEnabled=NO;
-    [self.overlayView bringSubviewToFront:self.orb];
-    [self applyMorphProgress:0];
-    return YES;
-}
-// Hides or restores the drawer contents without touching the material backing,
-// so the shell can land first and the items pop in afterwards. The panel is
-// passed explicitly: during a slide the manager may already hold a newer one.
-- (void)setDrawerContentsHidden:(BOOL)hidden inPanel:(UIView *)panel {
-    UIView *content=FMGlassContent([panel viewWithTag:9230]);
-    for(UIView *child in content.subviews)
-        if(child.tag!=9217 && child.tag!=9231) child.alpha=hidden?0:1;
-}
-// Water handles use the 1.0.13 entrance: the complete drawer slides in as one
-// piece, with its final outline already in place, and the items come in on the
-// same beat rather than after it. Hiding them until the shell landed left the
-// user looking at an empty drawer that filled up afterwards, which reads as two
-// separate events instead of one motion.
-- (void)slideDropletDrawerOpen {
-    UIView *drawer=self.panel;
-    if(!drawer) return;
-    int popMode=FMPopMode();
-    BOOL instant=popMode==2 || UIAccessibilityIsReduceMotionEnabled();
-    _morphActive=YES;_morphDragging=NO;_morphOpening=YES;_morphFromBead=NO;
-    _morphTarget=1;
-    _drawerSlideActive=YES;
-    _drawerSlideRestCenter=drawer.center;
-    _popRevealed=YES;_popStarted=YES;
-    [self setDrawerContentsHidden:NO inPanel:drawer];
-    drawer.hidden=NO;self.dismissLayer.hidden=NO;
-    drawer.userInteractionEnabled=NO;self.dismissLayer.userInteractionEnabled=NO;
-    self.orb.alpha=0;self.orb.userInteractionEnabled=NO;
-    if(instant) {
-        self.dismissLayer.alpha=1;
-        [self finishDrawerMorph];
-        return;
-    }
-    CGPoint destination=drawer.center;
-    CGFloat travel=CGRectGetWidth(drawer.frame)+
-        (self.left?self.window.safeAreaInsets.left:self.window.safeAreaInsets.right)+1;
-    drawer.center=CGPointMake(destination.x+(self.left?-travel:travel),destination.y);
-    self.dismissLayer.alpha=0;
-    NSUInteger generation=++self.morphGeneration;
-    // The items ride along with the shell: the stagger starts on this frame while
-    // the drawer is still travelling, so the content arrives with it.
-    [self popContent:YES];
-    [UIView animateWithDuration:.36 delay:0 usingSpringWithDamping:.86
-        initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState
-        animations:^{
-            drawer.center=destination;
-            self.dismissLayer.alpha=1;
-        } completion:^(BOOL finished) {
-            if(self.panel==drawer && generation==self.morphGeneration && self->_drawerSlideActive)
-                [self finishDrawerMorph];
-        }];
-}
 // Plays the open or close transition of a drawer that is already built.
 - (void)morphDrawerOpen:(BOOL)open {
-    if(open && !FMOrbHandleIsCapsule()) {
-        [self slideDropletDrawerOpen];
-        return;
-    }
     if(FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled()) {
         if(!open) [self draw];
         return;
@@ -3798,7 +3124,6 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     [_morphLink invalidate];
     _morphLink=nil;
     _morphActive=NO;_morphDragging=NO;_panelDragLive=NO;
-    _drawerSlideActive=NO;
 }
 // The spring has arrived. Open: hand the drawer back to the user. Closed: a
 // pull that was let go early never moved the bead, so only the drawer goes;
@@ -3830,17 +3155,6 @@ static CGFloat FMDropletPullDistance(CGFloat inward,CGFloat scale) {
     if(_morphDragging) { [self abortDrawerMorph]; return; }
     // A redraw asked for meanwhile would replace the bead being grabbed.
     _drawDeferred=NO;
-    if(_drawerSlideActive) {
-        self.morphGeneration++;
-        [self setDrawerContentsHidden:NO inPanel:self.panel];
-        _popRevealed=YES;_popStarted=YES;
-        [self.panel.layer removeAllAnimations];
-        self.panel.center=_drawerSlideRestCenter;
-        [self.dismissLayer.layer removeAllAnimations];
-        self.dismissLayer.alpha=1;
-        [self finishDrawerMorph];
-        return;
-    }
     [self applyMorphProgress:_morphTarget];
     [self finishDrawerMorph];
 }
@@ -4618,7 +3932,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     UIView *glass=[self glass:shadow.bounds radius:radius strong:YES];
     glass.tag=9230; // The drawer morph reshapes this view's clip, rim and shadow.
     if(small) {
-        FMAddOrbBackdrop(shadow,self.left);
         FMApplySideNotch(glass,shadow.layer,self.left,compact,NO);
         for(CALayer *layer in glass.layer.sublayers)
             if([layer isKindOfClass:CAShapeLayer.class]) layer.name=@"fm.panel.rim";
@@ -5342,7 +4655,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     UIWindow *prior=self.previousKeyWindow;
     UIWindow *old=self.settingsWindow;
     UIWindowScene *scene=old.windowScene;
-    [self.orbPreviewHost removeFromSuperview];self.orbPreviewHost=nil;self.dimensionsPreview=nil;
+    [self.orbPreviewHost removeFromSuperview];self.orbPreviewHost=nil;
     self.settingsWindow=nil;
     self.settingsNavigation=nil;
     self.previousKeyWindow=nil;
@@ -5368,27 +4681,21 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [self draw];
 }
 - (UIView *)orbPreviewWithFrame:(CGRect)frame left:(BOOL)left {
-    CGFloat w=frame.size.width,h=frame.size.height;
     UIView *body=[[UIView alloc] initWithFrame:frame];
     body.tag=9211;body.userInteractionEnabled=NO;
-    FMAddOrbBackdrop(body,left);
-    UIView *glass=[self glass:body.bounds radius:w*.5 strong:NO];
-    // The same accent shadow the real bead casts (the outline sets the shadow path).
+    UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO];
     body.layer.shadowColor=FMAccent().CGColor;
     body.layer.shadowOpacity=.24;body.layer.shadowRadius=6;
     body.layer.shadowOffset=CGSizeMake(0,1);
-    FMApplySideNotch(glass,body.layer,left,YES,YES);
-    FMAddOrbCapsule(glass,left);
+    body.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:body.bounds].CGPath;
+    FMAddOrbBall(glass);
     [body addSubview:glass];
-    UIView *line=FMOrbLine(body.bounds, left);
-    [glass addSubview:line];
-    BOOL redEnabled=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES);
-    BOOL blueEnabled=BoolPref(@"blueBreathingLight",NO);
-    BOOL redPulse = redEnabled && self.orbUpdateAvailable;
-    BOOL bluePulse = blueEnabled && !redPulse;
-    if(redPulse || bluePulse) {
-        FMApplyOrbLineAnimation(line, redPulse, bluePulse);
-    }
+    UIView *dot=FMOrbUpdateDot(body.bounds);
+    [body addSubview:dot];
+    BOOL redPulse=BoolPref(@"autoCheckUpdate",YES) && BoolPref(@"redBreathingLight",YES) && self.orbUpdateAvailable;
+    BOOL bluePulse=BoolPref(@"blueBreathingLight",NO) && !redPulse;
+    dot.hidden=!(redPulse || bluePulse);
+    if(redPulse || bluePulse) FMApplyOrbLineAnimation(dot,redPulse,bluePulse);
     CGFloat alpha=BoolPref([@"override." stringByAppendingString:GuestID()],NO)?
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
@@ -5397,15 +4704,13 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)refreshOrbPreview {
     UIView *host=self.orbPreviewHost;if(!host) return;
-    host.hidden=self.dimensionsPreview!=nil;
-    if(host.hidden) return;
     if(self.settingsWindow) host.frame=self.settingsWindow.bounds;
     for(UIView *view in [host.subviews copy]) [view removeFromSuperview];
     CGFloat w=self.orbWidth,h=self.orbHeight;
     CGFloat position=Clamp(FloatPref(@"orbY",self.orbY>0?self.orbY:.5),.1,.9);
     CGFloat y=Clamp(host.bounds.size.height*position-h*.5,0,MAX(0,host.bounds.size.height-h));
     BOOL left=BoolPref(@"onLeft",self.left);
-    [host addSubview:[self orbPreviewWithFrame:CGRectMake(left?0:host.bounds.size.width-w,y,w,h) left:left]];
+    [host addSubview:[self orbPreviewWithFrame:CGRectMake(left?8:host.bounds.size.width-w-8,y,w,h) left:left]];
 }
 - (void)updateSettingsContent {
     [self refreshOrbPreview];
@@ -5420,8 +4725,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [(FMSettingsSectionController*)controller rebuild];
         else if([controller isKindOfClass:FMSettingsRootController.class])
             [(FMSettingsRootController*)controller rebuild];
-        else if([controller isKindOfClass:FMDockSettingsController.class])
-            [(FMDockSettingsController*)controller rebuild];
         else if([controller isKindOfClass:LCOrbitSharedTweaksViewController.class])
             [(LCOrbitSharedTweaksViewController*)controller
                 updateBackground:FMThemeColor(FMColorBackground)
@@ -5435,36 +4738,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"appearance"]) {
         [self section:@"微珠：外观" sub:FMHostUI()?@"仅调整悬浮菜单，不影响 LC 主界面。":@"仅调整悬浮菜单，不影响 Guest App。" in:s];
         [self appearanceModeControl:s];
-        [self spacer:s size:14];
-        [self section:@"微珠：把手与转盘" sub:nil in:s];
-        [self addRow:FMSettingsNavigationRow(@"把手与转盘",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
-        [self spacer:s size:16];
-        [self diyPage:s];
     } else if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。" in:s];
+            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回），长按悬浮球进设置。" in:s];
             [self settingSwitch:s title:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
-            [self section:@"多任务切换模式" sub:@"iPhone 和 iPad 都可选用阶梯卡片或 iPad 布局。iPad 布局在支持多窗口时交给系统，单窗口宿主中以 LC 网格呈现。" in:s];
-            UISegmentedControl *mode=[[UISegmentedControl alloc] initWithItems:@[@"系统（LC）",@"微珠",@"自适应"]];
-            mode.selectedSegmentIndex=[LCOrbitMultitask usesAdaptiveSwitcher]?2:([LCOrbitMultitask usesSystemMenu]?0:1);
-            mode.enabled=FMHostUI() && [LCOrbitMultitask isEnabled];
-            mode.accessibilityLabel=@"多任务切换菜单";
-            [mode addTarget:self action:@selector(multitaskModeChanged:) forControlEvents:UIControlEventValueChanged];
-            [self addRow:mode height:38 to:s];
-            if([LCOrbitMultitask usesAdaptiveSwitcher]) {
-                UISegmentedControl *presentation=[[UISegmentedControl alloc] initWithItems:@[@"iPhone",@"iPad"]];
-                presentation.selectedSegmentIndex=[LCOrbitMultitask taskSwitcherPresentation];
-                presentation.accessibilityLabel=@"自适应任务切换呈现方式";
-                [presentation addTarget:self action:@selector(multitaskPresentationChanged:) forControlEvents:UIControlEventValueChanged];
-                [self addRow:presentation height:38 to:s];
-                if(![LCOrbitMultitask usesNativeTaskWindows]) {
-                    [self spacer:s size:10];
-                    [self settingSwitch:s title:@"仅当前任务显示实时画面" key:@"adaptiveActivePreviewOnly" defaultValue:NO tag:27];
-                    [self spacer:s size:10];
-                    [self section:@"自适应 Dock 位置" sub:@"向右移动滑块可将 Dock 上移，0 为最贴近底部安全区；重新打开切换界面后生效。" in:s];
-                    [self settingSlider:s title:@"距底部距离" key:@"adaptiveDockBottomGap" min:0 max:80 def:4 tag:112];
-                }
-            }
+            [self settingSwitch:s title:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
@@ -5590,7 +4868,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)detachFromScene {
     _isPanning=NO;
-    [self stopDropletPull];
     _panOrb=nil;
     [self.orbUpdateTimer invalidate];
     self.orbUpdateTimer=nil;
@@ -5609,7 +4886,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     BOOL restoreKey=settings.isKeyWindow && prior && !prior.hidden &&
         prior.windowScene==settings.windowScene &&
         settings.windowScene.activationState==UISceneActivationStateForegroundActive;
-    [self.orbPreviewHost removeFromSuperview];self.orbPreviewHost=nil;self.dimensionsPreview=nil;
+    [self.orbPreviewHost removeFromSuperview];self.orbPreviewHost=nil;
     self.settingsWindow=nil;
     self.settingsNavigation=nil;
     self.settingsScreen=nil;
@@ -5732,16 +5009,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(sub.length) [self note:sub in:stack];
 }
 - (void)settingsPage:(UIStackView*)s {
-    [self section:@"微珠：把手与转盘" sub:nil in:s];
-    [self addRow:FMSettingsNavigationRow(@"侧边栏",@"微珠形态、展开栏布局、透明度与回弹动画",nil,nil,self,@selector(openDock)) height:60 to:s];
-    [self spacer:s size:8];
     [self section:@"微珠：切换手势" sub:nil in:s];
     [self settingSwitch:s title:@"最近打开的 App 置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
     [self settingSwitch:s title:@"切换前二次确认" key:@"confirm" defaultValue:YES tag:2];
-    [self spacer:s size:10];
-    [self diyPage:s];
     [self spacer:s size:10];
     [self managePage:s];
     [self spacer:s size:10];
@@ -6081,82 +5353,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [control addTarget:self action:@selector(appearanceModeSegmentChanged:) forControlEvents:UIControlEventValueChanged];
     [self addRow:control height:38 to:stack];
 }
-- (void)themeColorChanged:(UIColorWell *)well {
-    BOOL dark=well.tag==201;
-    NSString *hex=FMHex(well.selectedColor);
-    if(!hex) return;
-    NSArray *before=FMSettingsPalette();
-    SetPref(dark?@"accentDark":@"accentLight",hex);
-    if(self.settingsWindow) {
-        NSArray *after=FMSettingsPalette();
-        self.settingsWindow.backgroundColor=FMThemeColor(FMColorBackground);
-        FMApplyNavigationTheme(self.settingsNavigation);
-        for(UIViewController *controller in self.settingsNavigation.viewControllers)
-            if(controller.isViewLoaded) FMRefreshSettingsColors(controller.view,before,after);
-        [self refreshOrbPreview];
-    } else [self draw];
-    FMLog(@"theme-color",[NSString stringWithFormat:@"%@=%@",dark?@"dark":@"light",hex]);
-}
-- (void)customThemeColorRow:(UIStackView *)stack title:(NSString *)title dark:(BOOL)dark {
-    UIView *row=[UIView new];
-    row.backgroundColor=FMThemeColor(FMColorSurface);
-    row.layer.cornerRadius=13;
-    UILabel *label=[self label:title size:14 weight:UIFontWeightMedium];
-    label.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:label];
-    UIColorWell *well=[UIColorWell new];
-    well.translatesAutoresizingMaskIntoConstraints=NO;
-    well.title=title;
-    well.tag=dark?201:200;
-    well.supportsAlpha=NO;
-    well.selectedColor=FMAccentFor(dark);
-    [well addTarget:self action:@selector(themeColorChanged:)
-      forControlEvents:UIControlEventValueChanged];
-    [row addSubview:well];
-    [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:14],
-        [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [well.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
-        [well.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [well.widthAnchor constraintEqualToConstant:64],
-        [well.heightAnchor constraintEqualToConstant:42],
-        [label.trailingAnchor constraintLessThanOrEqualToAnchor:well.leadingAnchor constant:-8]
-    ]];
-    if(dark) self.darkColorWell=well; else self.lightColorWell=well;
-    [self addRow:row height:54 to:stack];
-}
-- (void)diyPage:(UIStackView*)s {
-    [self section:@"自定义主题配色"
-        sub:@"日间与夜间分别选择颜色，菜单会自动生成配套颜色。" in:s];
-    [self customThemeColorRow:s title:@"日间主题色" dark:NO];
-    [self customThemeColorRow:s title:@"夜间主题色" dark:YES];
-}
-- (void)openDock {
-    FMDockSettingsController *controller=[FMDockSettingsController new];
-    __weak typeof(self) weakSelf=self;
-    controller.dockSettingsChanged=^{
-        // The settings page keeps a window of its own, so the bead behind it is
-        // redrawn on the next close. Rebuild it now anyway so reopening shows the
-        // new shape, size and colours instead of the ones from before the edit.
-        // One redraw per burst, not one per control event.
-        FMManager *manager=weakSelf;
-        if(!manager || manager.settingsDockRedrawScheduled) return;
-        manager.settingsDockRedrawScheduled=YES;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-            manager.settingsDockRedrawScheduled=NO;
-            [manager drawOrb];
-            [manager applyOrbUpdateIndicator];
-            [manager refreshOrbPreview];
-        });
-    };
-    [self.settingsNavigation pushViewController:controller animated:YES];
-}
-// Everything the sidebar page edits, back to its default.
+// Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     for(NSDictionary *option in FMMenuStyleOptions()) SetPref(option[@"key"],option[@"default"]);
-    SetPref(@"orbHandleStyle",@0);SetPref(@"orbScale",@(1.0));
-    SetPref(@"orbDropletPull",@NO);
+    SetPref(@"orbScale",@(1.0));
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@NO);SetPref(@"panelScale",@(1.0));
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);SetPref(@"glowLine",@YES);
@@ -6573,28 +5774,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self showMessage:@"设置未保存" details:error.localizedDescription?:@"无法设置此 App 的自动画中画。"];
     }
 }
-- (void)multitaskModeChanged:(UISegmentedControl *)control {
-    NSError *error=nil;
-    BOOL saved=control.selectedSegmentIndex==2?[LCOrbitMultitask setUseAdaptiveSwitcher:YES error:&error]:
-        [LCOrbitMultitask setUseSystemMenu:control.selectedSegmentIndex==0 error:&error];
-    if(!saved) {
-        control.selectedSegmentIndex=[LCOrbitMultitask usesAdaptiveSwitcher]?2:([LCOrbitMultitask usesSystemMenu]?0:1);
-        [self showMessage:@"无法切换多任务菜单" details:error.localizedDescription?:@"当前 LC 不支持此功能。"];
-    } else {
-        FMLog(@"multitask-mode",control.selectedSegmentIndex==2?@"adaptive":(control.selectedSegmentIndex==1?@"bead-fullscreen":@"lc-system"));
-        [self refreshUI];
-    }
-}
-- (void)multitaskPresentationChanged:(UISegmentedControl *)control {
-    NSError *error=nil;NSInteger presentation=control.selectedSegmentIndex==1?1:0;
-    if(![LCOrbitMultitask setTaskSwitcherPresentation:presentation error:&error]) {
-        control.selectedSegmentIndex=[LCOrbitMultitask taskSwitcherPresentation];
-        [self showMessage:@"无法切换任务呈现方式" details:error.localizedDescription?:@"当前 LC 宿主暂不支持此模式。"];
-    } else {
-        FMLog(@"multitask-presentation",presentation==1?@"ipad":@"iphone");
-        [self refreshUI];
-    }
-}
 - (void)switchChanged:(UISwitch*)sw {
     if(sw.tag==19) {
         NSError *error=nil;
@@ -6617,11 +5796,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 24:key=@"lockBanRightLandscape";break;
         case 25:key=@"autoCheckUpdate";break;
         case 26:key=@"autoLaunchLastApp";break;
-        case 27:key=@"adaptiveActivePreviewOnly";break;
         case 41:key=@"fmHideInLandscape";break;
         case 42:key=@"fmKeepAliveEnabled";break;
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
+        case 45:key=@"fmShowDock";break;
         case 4:key=AppPref();break;
         default:return;
     }
@@ -6643,9 +5822,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(sw.tag==26) {
         FMLog(@"auto-launch-last-app",sw.isOn?@"on":@"off");
     }
-    if(sw.tag==27) {
-        FMLog(@"adaptive-active-preview-only",sw.isOn?@"on":@"off");
-    }
     if(sw.tag==23) {
         [self syncScreenAwakeState];
         FMLog(@"keep-screen-awake",sw.isOn?@"on":@"off");
@@ -6663,13 +5839,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // Follow the thumb so the percent tracks it, but leave the write to release.
         CGFloat strength=round(Clamp(slider.value,0,1)*20)/20; // 5% steps keep the middle a real midpoint
         ((UILabel *)[slider.superview viewWithTag:1113]).text=FMHapticPercent(strength);
-        return;
-    }
-    if(slider.tag==112) {
-        CGFloat bottomGap=round(Clamp(slider.value,0,80));
-        slider.value=bottomGap;
-        SetPref(@"adaptiveDockBottomGap",@(bottomGap));
-        FMLog(@"adaptive-dock-position",[NSString stringWithFormat:@"bottom-gap=%.0f",bottomGap]);
         return;
     }
     if(slider.tag==114) {
@@ -6799,7 +5968,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"悬浮微珠、展开栏布局、透明度、主题配色及基础交互等所有设置都会恢复为初始默认值。"
+        message:@"悬浮微珠、展开栏布局、透明度及基础交互等所有设置都会恢复为初始默认值。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -7071,7 +6240,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     BOOL compact=BoolPref(@"compactMode",NO);
     // Adaptive Dock is a different surface from the legacy drawer. Its icon
     // size follows the dedicated slider, regardless of compact/list mode.
-    CGFloat iconSize=FMMenuStyleValue(@"adaptiveDockIconSize");
+    CGFloat iconSize=36;
     UIColor *iconFrameColor=compact&&BoolPref(@"iconFrame",NO)?
         [FMThemeColor(FMColorRow) colorWithAlphaComponent:FMClearGlassEnabled()?.64:.74]:nil;
     __weak typeof(self) weakSelf=self;
@@ -7369,7 +6538,7 @@ static BOOL sHasAttemptedAutoLaunch=NO;
         [[FMManager shared] triggerEasterEggConfetti];
     }
     
-    NSString *msg=newState ? @"已启用 iOS 原生风格主题，并开启动态屏保。\n\n一缕烟花，赠君欢喜；\n一场飞雪，为君而来。" : @"已恢复用户自定义主题配色！";
+    NSString *msg=newState ? @"已启用 iOS 原生风格主题，并开启动态屏保。\n\n一缕烟花，赠君欢喜；\n一场飞雪，为君而来。" : @"已恢复默认主题配色！";
     [self presentAlertTitle:newState ? @"彩蛋已开启 🎉" : @"彩蛋已关闭" message:msg];
 }
 - (void)presentAlertTitle:(NSString *)title message:(NSString *)message {
@@ -8129,1193 +7298,6 @@ static BOOL sHasAttemptedAutoLaunch=NO;
 }
 @end
 
-// ---------------------------------------------------------------------------
-// The sidebar settings page, after the wloc dock's: a preview card stays pinned
-// on top and the options below it come in groups, one open at a time.
-
-typedef NS_ENUM(NSInteger, FMDockGroup) {
-    FMDockGroupPosition,FMDockGroupHandle,FMDockGroupOpacity,FMDockGroupTray,FMDockGroupCount
-};
-// When a row shows inside its open group.
-typedef NS_ENUM(NSInteger, FMDockWhen) {
-    FMDockWhenAlways,FMDockWhenCapsule,FMDockWhenDroplet,FMDockWhenFade,FMDockWhenCompact,FMDockWhenList,FMDockWhenAdaptive
-};
-
-@interface FMDockSlider : UISlider
-@property(nonatomic,copy) NSDictionary *option;
-@property(nonatomic,weak) UILabel *valueLabel;
-@end
-@implementation FMDockSlider
-@end
-@interface FMDockSwitch : UISwitch
-@property(nonatomic,copy) NSString *key;
-@end
-@implementation FMDockSwitch
-@end
-@interface FMDockSegments : UISegmentedControl
-@property(nonatomic,copy) NSString *key;
-@end
-@implementation FMDockSegments
-@end
-
-// The settings this page adds to the two option tables, in the same form.
-static NSArray<NSDictionary *> *FMDockExtraOptions(void) {
-    return @[
-        @{@"key":@"orbScale",@"title":@"微珠缩放",@"min":@.7,@"max":@1.9,@"default":@1,@"unit":@"%",@"step":@.05},
-        @{@"key":@"idleAlpha",@"title":@"平时的透明度",@"min":@.25,@"max":@1,@"default":@.72,@"unit":@"%",@"step":@.05},
-        @{@"key":@"panelScale",@"title":@"弹出菜单缩放",@"min":@.5,@"max":@1.2,@"default":@1,@"unit":@"%",@"step":@.05},
-        @{@"key":@"glassTint",@"title":@"玻璃主题着色增强",@"min":@0,@"max":@.15,@"default":@0,@"unit":@"%",@"step":@.01}
-    ];
-}
-// One setting by key, optionally under another title.
-static NSDictionary *FMDockOption(NSString *key,NSString *title) {
-    NSArray<NSArray<NSDictionary *> *> *tables=@[FMOrbStyleOptions(),FMMenuStyleOptions(),FMDockExtraOptions()];
-    for(NSArray<NSDictionary *> *table in tables) for(NSDictionary *option in table) if([option[@"key"] isEqualToString:key]) {
-        if(!title) return option;
-        NSMutableDictionary *renamed=[option mutableCopy];
-        renamed[@"title"]=title;
-        return renamed;
-    }
-    return nil;
-}
-static CGFloat FMDockStoredValue(NSDictionary *option) {
-    // The bead size may still come from the old width setting; show what is in use.
-    if([option[@"key"] isEqualToString:@"orbScale"]) return FMOrbScale();
-    CGFloat fallback=[option[@"default"] doubleValue],value=FloatPref(option[@"key"],fallback);
-    return Clamp(isfinite(value)?value:fallback,[option[@"min"] doubleValue],[option[@"max"] doubleValue]);
-}
-// "22 pt", "83%", "5 秒" (two decimals when the step is finer than a second).
-static NSString *FMDockValueText(NSDictionary *option,CGFloat value) {
-    NSString *unit=option[@"unit"];
-    if([unit isEqualToString:@"%"]) return [NSString stringWithFormat:@"%ld%%",lround(value*100)];
-    if([unit isEqualToString:@"秒"])
-        return [option[@"step"] doubleValue]<1?[NSString stringWithFormat:@"%.2f 秒",value]:[NSString stringWithFormat:@"%ld 秒",lround(value)];
-    return [NSString stringWithFormat:@"%ld pt",lround(value)];
-}
-static UILabel *FMDockLabelWithWeight(NSString *text,CGFloat size,UIFontWeight weight,UIColor *color) {
-    UILabel *label=[UILabel new];
-    label.text=text;
-    label.font=[UIFont systemFontOfSize:size weight:weight];
-    label.textColor=color;
-    label.numberOfLines=0;
-    return label;
-}
-static CGFloat FMDockCardRadius(void) {
-    if(@available(iOS 26.0,*)) return 26;
-    return 14;
-}
-// One row of a group: the content inset like a list row, a hairline above it and at
-// least minHeight tall. A row is only ever in the stack while it is on show (closing a
-// group takes it out), so its own height can be stated outright.
-static UIView *FMDockRow(UIView *content,CGFloat padding,BOOL separator,CGFloat minHeight) {
-    UIView *row=[UIView new];
-    content.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:content];
-    // The content decides the height; the minimum wins for a short one.
-    NSLayoutConstraint *natural=[row.heightAnchor constraintEqualToAnchor:content.heightAnchor constant:2*padding];
-    natural.priority=250;
-    [NSLayoutConstraint activateConstraints:@[
-        [content.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:20],
-        [content.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-20],
-        [content.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [content.topAnchor constraintGreaterThanOrEqualToAnchor:row.topAnchor constant:padding],
-        [content.bottomAnchor constraintLessThanOrEqualToAnchor:row.bottomAnchor constant:-padding],
-        [row.heightAnchor constraintGreaterThanOrEqualToConstant:minHeight],
-        natural
-    ]];
-    if(separator) {
-        UIView *line=[UIView new];
-        line.translatesAutoresizingMaskIntoConstraints=NO;
-        line.backgroundColor=[FMThemeColor(FMColorBorder) colorWithAlphaComponent:.38];
-        line.userInteractionEnabled=NO;
-        [row addSubview:line];
-        [NSLayoutConstraint activateConstraints:@[
-            [line.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:20],
-            [line.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-20],
-            [line.topAnchor constraintEqualToAnchor:row.topAnchor],
-            [line.heightAnchor constraintEqualToConstant:1/UIScreen.mainScreen.scale]
-        ]];
-    }
-    return row;
-}
-// A group's rounded container: the same glass the drawer is made of, so the page has the
-// material rather than a painted copy of it. The rows sit above the glass instead of inside
-// its content view, because their height is what gives the card its own, and a view the
-// effect positions by itself cannot carry that.
-static UIView *FMDockCard(UIStackView *rows) {
-    UIView *card=[UIView new];
-    card.translatesAutoresizingMaskIntoConstraints=NO;
-    card.backgroundColor=FMThemeColor(FMColorSurface);
-    card.layer.cornerRadius=FMDockCardRadius();
-    card.layer.cornerCurve=kCACornerCurveContinuous;
-    card.clipsToBounds=YES;
-    card.layer.masksToBounds=YES;
-    rows.translatesAutoresizingMaskIntoConstraints=NO;
-    [card addSubview:rows];
-    [NSLayoutConstraint activateConstraints:@[
-        [rows.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-        [rows.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-        [rows.topAnchor constraintEqualToAnchor:card.topAnchor],
-        [rows.bottomAnchor constraintEqualToAnchor:card.bottomAnchor]
-    ]];
-    return card;
-}
-
-// The card pinned at the top of the page: the drawer and its bead as the settings
-// would draw them, on the dock's own pastel gradient. It is built like the real
-// thing (glass shell clipped to the same morph outline, same contents), moves with
-// the same springs and pops its contents in the way the setting says. Tapping it
-// opens and closes it.
-@interface FMDockPreviewView : UIView
-@property(nonatomic,weak) NSLayoutConstraint *heightConstraint;
-@property(nonatomic,assign) CGFloat maxHeight;
-@property(nonatomic,copy) void (^onToggle)(BOOL open);
-@property(nonatomic,readonly) BOOL isOpen;
-- (void)reload;
-- (void)setOpen:(BOOL)open animated:(BOOL)animated;
-- (void)replay;
-@end
-@implementation FMDockPreviewView {
-    UIView *_scene,*_drawer,*_glass,*_content,*_bead,*_edge;
-    NSArray<NSDictionary *> *_popItems;
-    NSArray<UIView *> *_popDividers;
-    FMNotchParams _beadParams,_dropletParams,_drawerParams;
-    NSArray<NSDictionary *> *_favorites;
-    BOOL _dirty,_placed,_left,_compact,_open,_revealed,_started,_faded,_rebuildScheduled,_slideActive;
-    NSUInteger _slideGeneration;
-    CGFloat _pw,_ph,_actual,_fit,_closedHeight,_openHeight,_beadW,_beadH,_shadow,_builtWidth,_listTop,_headroom;
-    CGFloat _idleAlpha,_fadedAlpha;
-    CGFloat _progress,_velocity,_omega,_zeta,_outlineProgress;
-    CFTimeInterval _tick,_elapsed,_builtAt;
-    CADisplayLink *_link;
-    NSTimer *_fadeTimer;
-}
-+ (Class)layerClass { return CAGradientLayer.class; }
-- (instancetype)initWithFrame:(CGRect)frame {
-    if(!(self=[super initWithFrame:frame])) return nil;
-    CAGradientLayer *gradient=(CAGradientLayer *)self.layer;
-    [self applyScene];
-    gradient.startPoint=CGPointMake(0,0);
-    gradient.endPoint=CGPointMake(1,1);
-    gradient.cornerRadius=22;
-    gradient.cornerCurve=kCACornerCurveContinuous;
-    self.clipsToBounds=YES;
-    self.isAccessibilityElement=YES;
-    self.accessibilityLabel=@"侧边栏预览";
-    self.accessibilityHint=@"轻点展开或收起";
-    self.accessibilityTraits=UIAccessibilityTraitButton;
-    [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
-    return self;
-}
-// The card stands in for the screen behind the dock, so following the chosen appearance
-// shows the glass over something like what it will really sit on. The dock's own settings
-// page keeps its light wash whatever the mode, which is why this is a setting.
-- (void)applyScene {
-    BOOL night=BoolPref(@"previewFollowsMode",YES) && FMMenuDark();
-    ((CAGradientLayer *)self.layer).colors=night?
-        @[(id)RGBA(.17,.20,.25,1).CGColor,(id)RGBA(.06,.08,.12,1).CGColor]:
-        @[(id)RGBA(.74,.86,.78,1).CGColor,(id)RGBA(.62,.78,.92,1).CGColor];
-}
-- (BOOL)isOpen { return _open; }
-- (void)setMaxHeight:(CGFloat)maxHeight {
-    _maxHeight=maxHeight;
-    [self reload];
-}
-- (void)dealloc {
-    [_link invalidate];
-    [_fadeTimer invalidate];
-}
-- (void)willMoveToWindow:(UIWindow *)newWindow {
-    [super willMoveToWindow:newWindow];
-    if(newWindow) return;
-    [self stopLink];
-    [_fadeTimer invalidate];
-    _fadeTimer=nil;
-}
-- (void)didMoveToWindow {
-    [super didMoveToWindow];
-    if(!self.window) return;
-    // A spring stopped by leaving the window must not leave the card half open.
-    if(!_link && fabs(_progress-(_open?1:0))>.001 && _glass) {
-        _velocity=0;
-        [self applyProgress:_open?1:0];
-    }
-    [self scheduleFade];
-}
-// The drawer's size from the current settings, exactly as the real drawer lays out
-// three apps, and how tall the card is closed and open.
-- (void)measure {
-    FMBeginPreferenceSnapshot();
-    FMManager *manager=[FMManager shared];
-    _left=BoolPref(@"onLeft",manager.left);
-    _compact=BoolPref(@"compactMode",NO);
-    _actual=Clamp(FloatPref(@"panelScale",1.0),.50,1.20);
-    CGFloat shoulder=FMMenuStyleValue(@"menuExtension")*(_compact?22./28:1);
-    CGFloat headroom=[manager menuHeadroom:_compact];
-    CGFloat rowHeight=_compact?63:MAX(56,48/MAX(.50,_actual));
-    CGFloat footer=_compact?76:44;
-    _pw=_compact?76:240;
-    NSArray<NSDictionary *> *pinned=[manager pinnedApps];
-    if(!pinned.count) {
-        NSArray<NSDictionary *> *allApps=[manager orderedAppsForMenu];
-        if(allApps.count) pinned=[allApps subarrayWithRange:NSMakeRange(0,MIN(allApps.count,4))];
-    }
-    _favorites=_compact?@[]:pinned;
-    _headroom=headroom;
-    _listTop=headroom+(_compact?0:[manager menuHeaderDepth]);
-    _ph=_listTop+(footer+6+shoulder)+(_compact?3*65+18:3*(rowHeight+4));
-    _closedHeight=MAX([manager orbHeight]+100,190);
-    // A short window cannot spare that much: the card gives way before the options do.
-    if(_maxHeight>0) _closedHeight=MIN(_closedHeight,MAX(_maxHeight,[manager orbHeight]+24));
-    CGFloat opened=MIN(_ph*_actual+24,420);
-    if(_maxHeight>0) opened=MIN(opened,MAX(_maxHeight,_closedHeight));
-    _openHeight=opened;
-    // Read once here: every frame of a spring needs them.
-    _idleAlpha=Clamp(FloatPref(@"idleAlpha",.72),.25,1);
-    _fadedAlpha=FMOrbStyleValue(@"fadedOpacity");
-    FMEndPreferenceSnapshot();
-}
-- (void)syncHeight {
-    CGFloat height=_closedHeight+(_openHeight-_closedHeight)*Clamp(_progress,-.03,1.1);
-    NSLayoutConstraint *constraint=self.heightConstraint;
-    if(constraint && fabs(constraint.constant-height)>.01) constraint.constant=height;
-}
-// Settings changed: measure again now (the card's height follows) and redraw at the
-// next layout, however many changes arrive before it.
-- (void)reload {
-    if(_slideActive) {
-        _slideActive=NO;_slideGeneration++;
-        [_drawer.layer removeAllAnimations];
-    }
-    [self applyScene];
-    [self measure];
-    [self syncHeight];
-    _dirty=YES;
-    [self setNeedsLayout];
-}
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    CGFloat width=CGRectGetWidth(self.bounds);
-    if(width<1) return;
-    // A drag moves a slider many times a second: the picture is rebuilt at most about twenty
-    // times a second, and the last value always gets its turn.
-    BOOL due=CACurrentMediaTime()-_builtAt>=.05;
-    BOOL rebuild=!_scene || fabs(width-_builtWidth)>.5 || (_dirty && due);
-    // Nothing in the card may ride on an animation that happens to be running around it
-    // (the page's groups unfolding lays this view out too).
-    [UIView performWithoutAnimation:^{
-        if(rebuild) {
-            if(self->_pw<=0) [self measure];
-            self->_dirty=NO;
-            self->_builtWidth=width;
-            [self build];
-        } else if(self->_dirty) [self rebuildSoon];
-        [self placeScene];
-    }];
-}
-- (void)rebuildSoon {
-    if(_rebuildScheduled) return;
-    _rebuildScheduled=YES;
-    __weak typeof(self) weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.05*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        typeof(self) strongSelf=weakSelf;
-        if(!strongSelf) return;
-        strongSelf->_rebuildScheduled=NO;
-        [strongSelf setNeedsLayout];
-    });
-}
-- (UIView *)iconForSlot:(NSUInteger)slot size:(CGFloat)size apps:(NSArray<NSDictionary *> *)apps {
-    if(slot<apps.count) return [[FMManager shared] iconViewForApp:apps[slot] size:size];
-    UIView *box=[[UIView alloc] initWithFrame:CGRectMake(0,0,size,size)];
-    box.layer.cornerRadius=size*.225;
-    if (@available(iOS 13.0, *)) {
-        box.layer.cornerCurve=kCACornerCurveContinuous;
-    }
-    box.clipsToBounds=YES;
-    box.layer.masksToBounds=YES;
-    box.backgroundColor=[FMThemeColor(FMColorRow) colorWithAlphaComponent:.50];
-    UIImageView *glyph=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"app.fill"]];
-    glyph.tintColor=FMAccent();
-    glyph.contentMode=UIViewContentModeScaleAspectFit;
-    glyph.frame=CGRectInset(box.bounds,size*.26,size*.26);
-    [box addSubview:glyph];
-    return box;
-}
-// A footer button as the drawer draws it, without the action.
-- (UIView *)footerTile:(NSString *)symbol compact:(BOOL)compact size:(CGFloat)size {
-    BOOL dark=FMMenuDark();
-    UIView *tile=[[UIView alloc] initWithFrame:CGRectMake(0,0,size,size)];
-    tile.layer.cornerRadius=size*.26;
-    tile.layer.cornerCurve=kCACornerCurveContinuous;
-    tile.backgroundColor=compact?[UIColor.whiteColor colorWithAlphaComponent:dark?.10:.18]:FMClearGlassEnabled()?
-        [FMThemeColor(FMColorTool) colorWithAlphaComponent:UIAccessibilityIsReduceTransparencyEnabled()?.94:.48]:
-        FMThemeColor(FMColorTool);
-    tile.layer.borderWidth=.8;
-    tile.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:dark?.55:.28].CGColor;
-    tile.layer.shadowColor=UIColor.blackColor.CGColor;
-    tile.layer.shadowOpacity=dark?.20:.09;
-    tile.layer.shadowRadius=3;
-    UIImageSymbolConfiguration *configuration=[UIImageSymbolConfiguration
-        configurationWithPointSize:compact?23:22 weight:UIImageSymbolWeightSemibold];
-    UIImageView *glyph=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbol withConfiguration:configuration]];
-    glyph.frame=CGRectInset(tile.bounds,compact?12:7,compact?12:7);
-    glyph.contentMode=UIViewContentModeScaleAspectFit;
-    BOOL easterEgg=BoolPref(@"easterEggIOSTheme",NO);
-    glyph.tintColor=compact?FMThemeColor(FMColorText):(FMClearGlassEnabled()||easterEgg)?FMThemeColor(FMColorText):FMAccent();
-    [tile addSubview:glyph];
-    return tile;
-}
-// Three apps (a strip of favorites on top in the list layout), the footer buttons and
-// the dividers, at the positions buildPanel and its helpers give them.
-- (void)buildContents {
-    FMManager *manager=[FMManager shared];
-    NSArray<NSDictionary *> *apps=[manager orderedAppsForMenu];
-    _content=[[UIView alloc] initWithFrame:_glass.bounds];
-    [FMGlassContent(_glass) addSubview:_content];
-    NSMutableArray<UIView *> *items=[NSMutableArray array],*dividers=[NSMutableArray array];
-    CGFloat pw=_pw,ph=_ph,hairline=1/UIScreen.mainScreen.scale;
-    CGFloat shoulder=FMMenuStyleValue(@"menuExtension")*(_compact?22./28:1);
-    UIColor *rule=[FMThemeColor(FMColorBorder) colorWithAlphaComponent:.55];
-    BOOL dark=FMMenuDark();
-    if(_compact) {
-        CGFloat top=_listTop,size=FMMenuStyleValue(@"menuCompactIconSize"),width=pw-6;
-        for(NSUInteger index=0;index<3;index++) {
-            UIView *row=[[UIView alloc] initWithFrame:CGRectMake(3,top+index*66,width,63)];
-            if(FMHostUI() && BoolPref(@"iconFrame",NO)) {
-                CGFloat backingSize=round(size+8);
-                UIView *backing=[[UIView alloc] initWithFrame:CGRectMake((width-backingSize)*.5,(63-backingSize)*.5,backingSize,backingSize)];
-                backing.backgroundColor=[FMThemeColor(FMColorRow) colorWithAlphaComponent:FMClearGlassEnabled()?.64:.74];
-                backing.layer.cornerRadius=round(backingSize*0.26);
-                backing.layer.cornerCurve=kCACornerCurveContinuous;
-                [row addSubview:backing];
-            }
-            UIView *icon=[self iconForSlot:index size:size apps:apps];
-            icon.center=CGPointMake(width*.5,63*.5);
-            [row addSubview:icon];
-            [_content addSubview:row];
-            [items addObject:row];
-        }
-        UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(3,ph-76-6-22,width,76)];
-        [_content addSubview:bar];
-        UIView *divider=FMMakeGlowSeparator(CGRectMake(13,0,width-26,1.0));
-        [bar addSubview:divider];
-        [dividers addObject:divider];
-        UIView *home=[self footerTile:@"house.fill" compact:YES size:50];
-        home.center=CGPointMake(width*.5,4+(76-4)*.5);
-        [bar addSubview:home];
-        [items addObject:home];
-    } else {
-        CGFloat inner=pw-24,gap=4,cell=(inner-gap*3)/4;
-        NSUInteger pins=_favorites.count?_favorites.count:4;
-        CGFloat strip=12+(inner-(cell*pins+gap*(pins?pins-1:0)))*.5;
-        for(NSUInteger index=0;index<pins;index++) {
-            UIView *tile=[[UIView alloc] initWithFrame:CGRectMake(strip+index*(cell+gap),_headroom+2,cell,40)];
-            UIView *icon=[self iconForSlot:index size:32 apps:_favorites.count?_favorites:apps];
-            icon.frame=CGRectMake((cell-32)*.5,4,32,32);
-            [tile addSubview:icon];
-            [_content addSubview:tile];
-            [items addObject:tile];
-        }
-        UIView *divider=FMMakeGlowSeparator(CGRectMake(12,_headroom+50,inner,1.0));
-        [_content addSubview:divider];
-        [dividers addObject:divider];
-        CGFloat top=_listTop,rowHeight=MAX(56,48/MAX(.50,_actual)),size=FMMenuStyleValue(@"menuListIconSize");
-        for(NSUInteger index=0;index<3;index++) {
-            UIView *row=[[UIView alloc] initWithFrame:CGRectMake(12,top+index*(rowHeight+4),inner,rowHeight)];
-            row.backgroundColor=[FMThemeColor(FMColorRow) colorWithAlphaComponent:
-                FMHostUI()?(FMClearGlassEnabled()?.79:.88):FMReadableRowAlpha()];
-            row.layer.cornerRadius=17;
-            UIView *icon=[self iconForSlot:index size:size apps:apps];
-            icon.frame=CGRectMake(12,(rowHeight-size)*.5,size,size);
-            [row addSubview:icon];
-            NSString *name=index<apps.count?FMAppCaption(apps[index]):[NSString stringWithFormat:@"应用 %lu",(unsigned long)index+1];
-            UILabel *title=[manager label:name size:13 weight:UIFontWeightSemibold];
-            title.numberOfLines=1;
-            title.lineBreakMode=NSLineBreakByTruncatingTail;
-            title.frame=CGRectMake(12+size+8,0,inner-12-size-8-26,rowHeight);
-            [row addSubview:title];
-            UIImageView *arrow=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
-            arrow.tintColor=FMThemeColor(FMColorText);
-            arrow.contentMode=UIViewContentModeScaleAspectFit;
-            arrow.frame=CGRectMake(inner-4-18,(rowHeight-18)*.5,18,18);
-            [row addSubview:arrow];
-            [_content addSubview:row];
-            [items addObject:row];
-        }
-        UIView *bar=[[UIView alloc] initWithFrame:CGRectMake(12,ph-44-6-28,inner,44)];
-        [_content addSubview:bar];
-        NSArray<NSString *> *glyphs=@[@"house.fill",@"gearshape.fill",_left?@"chevron.compact.left":@"chevron.compact.right"];
-        CGFloat slot=inner/glyphs.count;
-        for(NSUInteger index=0;index<glyphs.count;index++) {
-            UIView *tile=[self footerTile:glyphs[index] compact:NO size:36];
-            tile.frame=CGRectMake(index*slot+(slot-36)*.5,(44-36)*.5,36,36);
-            [bar addSubview:tile];
-            [items addObject:tile];
-        }
-    }
-    // The pop-in order: lowest row first, and within a row the one nearest the wall.
-    NSMutableArray<NSDictionary *> *entries=[NSMutableArray array];
-    CGFloat wall=_left?0:pw;
-    for(UIView *view in items) {
-        CGRect frame=[view convertRect:view.bounds toView:_content];
-        [entries addObject:@{@"view":view,@"row":@(lround(CGRectGetMidY(frame)/8)),
-                             @"gap":@(fabs(CGRectGetMidX(frame)-wall))}];
-    }
-    _popItems=entries;
-    _popDividers=dividers;
-}
-// The whole picture again: the drawer as a real glass shell, then the docked bead over
-// it, both at real size inside a scene that is scaled to fit the card.
-- (void)build {
-    FMBeginPreferenceSnapshot();
-    FMManager *manager=[FMManager shared];
-    [_fadeTimer invalidate];
-    _fadeTimer=nil;
-    [_scene removeFromSuperview];
-    _scene=[UIView new];
-    _scene.userInteractionEnabled=NO;
-    [self addSubview:_scene];
-    _fit=Clamp(MIN((_openHeight-24)/MAX(1,_ph*_actual),(CGRectGetWidth(self.bounds)-16)/MAX(1,_pw*_actual)),.3,1);
-    _drawer=[[UIView alloc] initWithFrame:CGRectMake(0,0,_pw,_ph)];
-    _shadow=FMMenuDark()?.30:.18;
-    _drawer.layer.shadowColor=UIColor.blackColor.CGColor;
-    _drawer.layer.shadowRadius=18;
-    _drawer.layer.shadowOffset=CGSizeMake(0,3);
-    FMAddOrbBackdrop(_drawer,_left);
-    _edge=[_drawer viewWithTag:9204];
-    _glass=[manager glass:_drawer.bounds radius:_compact?MIN(25,_pw*.33):29 strong:YES];
-    FMApplySideNotch(_glass,_drawer.layer,_left,_compact,NO);
-    for(CALayer *layer in _glass.layer.sublayers)
-        if([layer isKindOfClass:CAShapeLayer.class]) layer.name=@"fm.panel.rim";
-    [_drawer addSubview:_glass];
-    [_scene addSubview:_drawer];
-    [self buildContents];
-    _beadW=[manager orbWidth];
-    _beadH=[manager orbHeight];
-    _bead=[manager orbPreviewWithFrame:CGRectMake(0,0,_beadW,_beadH) left:_left];
-    [_scene addSubview:_bead];
-    CGFloat shift=0;
-    _outlineProgress=-1;
-    _placed=FMPlaceHandles(FMOrbHandleMetrics(YES),FMOrbHandleMetrics(NO),FMOrbHandleIsCapsule(),1/_actual,_pw,_ph,
-                           _ph*.5,&_beadParams,&_dropletParams,&shift);
-    _drawerParams=FMDrawerNotchParams(_pw,_ph,_compact);
-    _faded=NO;
-    // A rebuild mid-way keeps what is on show; it must not pop the contents in again.
-    _revealed=_started=_progress>=.5;
-    [self applyProgress:_progress];
-    [self scheduleFade];
-    _builtAt=CACurrentMediaTime();
-    FMEndPreferenceSnapshot();
-}
-- (void)placeScene {
-    if(!_scene) return;
-    CGFloat width=CGRectGetWidth(self.bounds),height=CGRectGetHeight(self.bounds);
-    CGFloat sceneWidth=width/_fit,sceneHeight=height/_fit;
-    _scene.transform=CGAffineTransformIdentity;
-    _scene.bounds=CGRectMake(0,0,sceneWidth,sceneHeight);
-    _scene.center=CGPointMake(width*.5,height*.5);
-    _scene.transform=CGAffineTransformMakeScale(_fit,_fit);
-    // Past fully open the drawer stretches toward the screen about its wall.
-    CGFloat stretch=Clamp(MAX(_progress,0)-1,0,.08),visible=_pw*_actual;
-    _drawer.transform=CGAffineTransformMakeScale(_actual*(1+stretch),_actual);
-    CGFloat rest=_left?visible*.5:sceneWidth-visible*.5;
-    if(!_slideActive)
-        _drawer.center=CGPointMake(rest+(_left?1:-1)*stretch*visible*.5,sceneHeight*.5);
-    _bead.frame=CGRectMake(_left?0:sceneWidth-_beadW,(sceneHeight-_beadH)*.5,_beadW,_beadH);
-}
-- (CGFloat)restAlpha { return _faded?_fadedAlpha:_idleAlpha; }
-// One frame at progress 0 (the docked bead) to 1 (the open drawer), as the real drawer's
-// applyMorphProgress: draws it.
-- (void)applyProgress:(CGFloat)progress {
-    _progress=progress;
-    [self syncHeight];
-    if(!_glass) return;
-    CGFloat raw=MAX(progress,0),t=MIN(raw,1);
-    CGFloat outlineProgress=_placed?t:0;
-    [CATransaction begin];
-    [CATransaction setDisableActions:YES];
-    if(_outlineProgress!=outlineProgress) {
-        UIBezierPath *outline=_placed?
-            FMDrawerMorphPath(_glass.bounds,_beadParams,_dropletParams,_drawerParams,_left,_compact,t):
-            FMSideNotchPath(_glass.bounds,_left,_compact,NO);
-        FMSetDrawerOutline(_glass,_drawer.layer,outline);
-        _outlineProgress=outlineProgress;
-    }
-    _drawer.layer.shadowOpacity=_shadow*FMSmooth(t/.5);
-    [CATransaction commit];
-    BOOL reveal=_revealed?t>=.42:t>=.5,flipped=reveal!=_revealed,still=UIAccessibilityIsReduceMotionEnabled();
-    _revealed=reveal;
-    if(reveal) _started=YES;
-    if(flipped) {
-        // With the pop-in off, or no motion wanted, the contents leave with the shell instead of waiting for it to shrink around them.
-        if(!reveal && (FMPopMode()==2 || still)) _started=NO;
-        if(!still) FMPopItems(_popItems,_popDividers,_left,reveal);
-    }
-    // Closed, nothing of the contents may remain, whatever became of their animations.
-    if(raw<=.001) _started=NO;
-    _content.alpha=_started?1:0;
-    _edge.alpha=FMSmooth((t-.1)/.5);
-    // At rest the bead is all there is: a shell clipped to its outline would show through
-    // when the bead fades. Without room for the morph the two cross-fade instead.
-    _drawer.hidden=raw<=.001;
-    _drawer.alpha=_placed?1:FMSmooth(t);
-    _bead.alpha=[self restAlpha]*(1-FMSmooth(t/.3));
-    [self setNeedsLayout];
-}
-- (void)stopLink {
-    [_link invalidate];
-    _link=nil;
-}
-- (void)setOpen:(BOOL)open animated:(BOOL)animated {
-    _slideGeneration++;
-    if(_slideActive) {
-        _slideActive=NO;
-        [_drawer.layer removeAllAnimations];
-    }
-    [self wake];
-    _open=open;
-    CGFloat target=open?1:0;
-    if(open && !FMOrbHandleIsCapsule()) {
-        [self stopLink];
-        _velocity=0;_revealed=YES;_started=YES;
-        [CATransaction begin];
-        [CATransaction setDisableActions:YES];
-        for(NSDictionary *entry in _popItems) {
-            CALayer *layer=((UIView *)entry[@"view"]).layer;
-            [layer removeAnimationForKey:@"fm.pop.in"];
-            [layer removeAnimationForKey:@"fm.pop.out"];
-            layer.opacity=1;layer.transform=CATransform3DIdentity;
-        }
-        for(UIView *divider in _popDividers) {
-            [divider.layer removeAnimationForKey:@"fm.pop.in"];
-            [divider.layer removeAnimationForKey:@"fm.pop.out"];
-            divider.layer.opacity=1;divider.layer.transform=CATransform3DIdentity;
-        }
-        [CATransaction commit];
-        [self applyProgress:1];
-        [self layoutIfNeeded];
-        if(!animated || FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled() || !self.window) return;
-        UIView *drawer=_drawer;
-        CGPoint destination=drawer.center;
-        CGFloat travel=CGRectGetWidth(drawer.frame)+1;
-        drawer.center=CGPointMake(destination.x+(_left?-travel:travel),destination.y);
-        _slideActive=YES;
-        NSUInteger generation=_slideGeneration;
-        [UIView animateWithDuration:.36 delay:0 usingSpringWithDamping:.86
-            initialSpringVelocity:.3 options:UIViewAnimationOptionBeginFromCurrentState
-            animations:^{drawer.center=destination;}
-            completion:^(BOOL finished) {
-                if(self->_drawer==drawer && generation==self->_slideGeneration) {
-                    self->_slideActive=NO;
-                    [self setNeedsLayout];
-                }
-            }];
-        return;
-    }
-    if(!animated || FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled() || !self.window) {
-        [self stopLink];
-        _velocity=0;
-        [self applyProgress:target];
-        if(!open) [self scheduleFade];
-        return;
-    }
-    [_bead.layer removeAnimationForKey:@"opacity"];
-    // The dock's springs: opening bounces, closing is firmer so it does not hang around.
-    _omega=2*M_PI/(open?.46:.40);
-    _zeta=open?.68:.82;
-    _tick=0;
-    _elapsed=0;
-    if(_link) return;
-    _link=[CADisplayLink displayLinkWithTarget:self selector:@selector(springFrame:)];
-    [_link addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-- (void)springFrame:(CADisplayLink *)link {
-    CFTimeInterval dt=_tick>0?MIN(link.timestamp-_tick,1/20.):1/60.;
-    _tick=link.timestamp;
-    _elapsed+=dt;
-    CGFloat target=_open?1:0,x=_progress,v=_velocity;
-    FMSpringStep(&x,&v,target,_omega,_zeta,dt);
-    _velocity=v;
-    BOOL arrived=(fabs(x-target)<.004 && fabs(v)<.15) || _elapsed>1.2;
-    [self applyProgress:arrived?target:x];
-    if(!arrived) return;
-    _velocity=0;
-    [self stopLink];
-    if(!_open) [self scheduleFade];
-}
-- (void)tapped {
-    BOOL open=!_open;
-    [self setOpen:open animated:YES];
-    if(self.onToggle) self.onToggle(open);
-}
-// Closes without ceremony, then opens with the animation: to show what a setting does.
-- (void)replay {
-    [self setOpen:NO animated:NO];
-    [self setOpen:YES animated:YES];
-    if(self.onToggle) self.onToggle(YES);
-}
-// Left alone the bead fades after the set time to the set opacity, and a touch brings it
-// back, like the real one.
-- (void)scheduleFade {
-    [_fadeTimer invalidate];
-    _fadeTimer=nil;
-    if(!BoolPref(@"idleFade",YES) || _open || !self.window) return;
-    __weak typeof(self) weakSelf=self;
-    _fadeTimer=[NSTimer scheduledTimerWithTimeInterval:FMOrbStyleValue(@"fadeDelay") repeats:NO block:^(NSTimer *timer) {
-        [weakSelf fade];
-    }];
-}
-- (void)fade {
-    if(_open || _link || _faded) return;
-    _faded=YES;
-    [UIView animateWithDuration:.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction
-        animations:^{ self->_bead.alpha=[self restAlpha]; } completion:nil];
-}
-- (void)wake {
-    [_fadeTimer invalidate];
-    _fadeTimer=nil;
-    if(!_faded) return;
-    _faded=NO;
-    CGFloat t=Clamp(_progress,0,1);
-    [UIView animateWithDuration:.2 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction
-        animations:^{ self->_bead.alpha=[self restAlpha]*(1-FMSmooth(t/.3)); } completion:nil];
-}
-@end
-
-@interface FMDockSettingsController ()
-@property(nonatomic,strong) FMDockPreviewView *preview;
-@property(nonatomic,strong) UISegmentedControl *stateControl;
-@property(nonatomic,strong) UIScrollView *scroll;
-@property(nonatomic,strong) UIStackView *stack;
-@property(nonatomic,strong) NSLayoutConstraint *previewHeight;
-@property(nonatomic,strong) NSMutableArray<NSDictionary *> *bodyRows;
-@property(nonatomic,strong) NSMutableArray<UIStackView *> *groupStacks;
-@property(nonatomic,strong) NSMutableArray<UIImageView *> *chevrons;
-@property(nonatomic,strong) NSMutableArray<UIControl *> *headers;
-@property(nonatomic,strong) UILabel *handleNote;
-@property(nonatomic,weak) CAGradientLayer *backdrop;
-@property(nonatomic,assign) NSInteger openGroup;
-@end
-
-@implementation FMDockSettingsController
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title=@"侧边栏";
-    self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
-    self.view.backgroundColor=FMThemeColor(FMColorBackground);
-    self.bodyRows=[NSMutableArray array];
-    self.groupStacks=[NSMutableArray array];
-    self.chevrons=[NSMutableArray array];
-    self.headers=[NSMutableArray array];
-    // Default closed to avoid visual clutter until the user chooses a group.
-    self.openGroup=-1;
-    FMDockPreviewView *preview=[FMDockPreviewView new];
-    preview.translatesAutoresizingMaskIntoConstraints=NO;
-    self.previewHeight=[preview.heightAnchor constraintEqualToConstant:190];
-    preview.heightConstraint=self.previewHeight;
-    __weak typeof(self) weakSelf=self;
-    preview.onToggle=^(BOOL open) {
-        weakSelf.stateControl.selectedSegmentIndex=open?1:0;
-    };
-    UISegmentedControl *state=[[UISegmentedControl alloc] initWithItems:@[@"收起",@"展开"]];
-    state.translatesAutoresizingMaskIntoConstraints=NO;
-    state.selectedSegmentIndex=0;
-    state.accessibilityLabel=@"预览状态";
-    [state addTarget:self action:@selector(previewStateChanged:) forControlEvents:UIControlEventValueChanged];
-    UIScrollView *scroll=[UIScrollView new];
-    scroll.translatesAutoresizingMaskIntoConstraints=NO;
-    scroll.alwaysBounceVertical=YES;
-    scroll.backgroundColor=UIColor.clearColor;
-    [self.view addSubview:scroll];
-    [self.view addSubview:preview];
-    [self.view addSubview:state];
-    UILayoutGuide *safe=self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [preview.topAnchor constraintEqualToAnchor:safe.topAnchor constant:8],
-        [preview.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
-        [preview.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
-        self.previewHeight,
-        [state.topAnchor constraintEqualToAnchor:preview.bottomAnchor constant:10],
-        [state.leadingAnchor constraintEqualToAnchor:preview.leadingAnchor],
-        [state.trailingAnchor constraintEqualToAnchor:preview.trailingAnchor],
-        [scroll.topAnchor constraintEqualToAnchor:state.bottomAnchor constant:6],
-        [scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor]
-    ]];
-    self.preview=preview;
-    self.stateControl=state;
-    self.scroll=scroll;
-    [self rebuild];
-}
-// The card may take about half of the room, so the options stay in reach on a small phone.
-- (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];
-    [self applyBackdrop];
-    BOOL wide=CGRectGetWidth(self.view.bounds)>CGRectGetHeight(self.view.bounds);
-    CGFloat cap=Clamp(self.view.safeAreaLayoutGuide.layoutFrame.size.height*(wide?.45:.55),120,420);
-    if(fabs(self.preview.maxHeight-cap)>.5) self.preview.maxHeight=cap;
-}
-// Glass has to have something behind it, and a page painted one flat colour gives it
-// nothing: a gentle wash of the theme is enough for the cards to read as the material
-// rather than as a drawing of it.
-- (void)applyBackdrop {
-    if(self.backdrop) {
-        [self.backdrop removeFromSuperlayer];
-        self.backdrop=nil;
-    }
-}
-// The page shows the bead itself, so the one floating over the settings steps aside.
-- (void)viewWillAppear:(BOOL)animated {
-    [super viewWillAppear:animated];
-    FMManager *manager=[FMManager shared];
-    manager.dimensionsPreview=self.preview;
-    manager.orbPreviewHost.hidden=YES;
-}
-- (void)viewWillDisappear:(BOOL)animated {
-    [super viewWillDisappear:animated];
-    // A slider can still have its last value staged when the settings page
-    // closes. Commit it now so the next adaptive Dock reads the chosen size.
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(commitStagedSlider) object:nil];
-    [self commitStagedSlider];
-    FMManager *manager=[FMManager shared];
-    if(manager.dimensionsPreview!=self.preview) return;
-    manager.dimensionsPreview=nil;
-    manager.orbPreviewHost.hidden=NO;
-    [manager refreshOrbPreview];
-}
-- (void)rebuild {
-    if(!self.isViewLoaded) return;
-    self.view.backgroundColor=FMThemeColor(FMColorBackground);
-    [self applyBackdrop];
-    UIScrollView *scroll=self.scroll;
-    CGFloat offset=scroll.contentOffset.y;
-    [self.stack removeFromSuperview];
-    [self.bodyRows removeAllObjects];
-    [self.groupStacks removeAllObjects];
-    [self.chevrons removeAllObjects];
-    [self.headers removeAllObjects];
-    UIStackView *stack=[UIStackView new];
-    stack.axis=UILayoutConstraintAxisVertical;
-    stack.spacing=20;
-    stack.translatesAutoresizingMaskIntoConstraints=NO;
-    [scroll addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor constant:16],
-        [stack.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor constant:-16],
-        [stack.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:24],
-        [stack.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-32],
-        [stack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor constant:-32]
-    ]];
-    self.stack=stack;
-    FMBeginPreferenceSnapshot();
-    for(NSInteger group=0;group<FMDockGroupCount;group++) [self addGroup:(FMDockGroup)group];
-    [self addResetCard];
-    FMEndPreferenceSnapshot();
-    [self applyVisibilityAnimated:NO];
-    [self.preview reload];
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if(self.scroll!=scroll || !scroll.window) return;
-        [scroll layoutIfNeeded];
-        CGFloat maxY=MAX(0,scroll.contentSize.height-scroll.bounds.size.height);
-        [scroll setContentOffset:CGPointMake(0,MIN(offset,maxY)) animated:NO];
-    });
-}
-
-// ---- rows
-- (UIControl *)headerForGroup:(FMDockGroup)group {
-    NSArray<NSString *> *titles=@[@"回弹",@"微珠",@"透明度",@"展开栏"];
-    NSArray<NSString *> *symbols=@[@"arrow.left.and.right",@"capsule.portrait",@"circle.lefthalf.filled",@"square.grid.2x2"];
-    UIControl *row=[UIControl new];
-    row.tag=group;
-    UIImageSymbolConfiguration *regular=[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
-    UIImageSymbolConfiguration *small=[UIImageSymbolConfiguration configurationWithPointSize:13 weight:UIImageSymbolWeightSemibold];
-    UIImageView *icon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:symbols[group] withConfiguration:regular]];
-    icon.tintColor=FMThemeColor(FMColorText);
-    icon.contentMode=UIViewContentModeScaleAspectFit;
-    UILabel *title=FMDockLabelWithWeight(titles[group],16,UIFontWeightSemibold,FMThemeColor(FMColorText));
-    UIImageView *chevron=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right" withConfiguration:small]];
-    chevron.tintColor=FMThemeColor(FMColorSecondary);
-    for(UIView *view in @[icon,title,chevron]) {
-        view.translatesAutoresizingMaskIntoConstraints=NO;
-        view.userInteractionEnabled=NO;
-        [row addSubview:view];
-    }
-    [NSLayoutConstraint activateConstraints:@[
-        [row.heightAnchor constraintEqualToConstant:52],
-        [icon.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:20],
-        [icon.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [icon.widthAnchor constraintEqualToConstant:26],
-        [title.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:10],
-        [title.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [title.trailingAnchor constraintLessThanOrEqualToAnchor:chevron.leadingAnchor constant:-8],
-        [chevron.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-20],
-        [chevron.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-    ]];
-    row.accessibilityLabel=titles[group];
-    row.accessibilityTraits=UIAccessibilityTraitButton;
-    [row addTarget:self action:@selector(headerTapped:) forControlEvents:UIControlEventTouchUpInside];
-    [self.chevrons addObject:chevron];
-    [self.headers addObject:row];
-    return row;
-}
-- (UIView *)sliderRow:(NSDictionary *)option {
-    UILabel *title=FMDockLabelWithWeight(option[@"title"],14.5,UIFontWeightMedium,FMThemeColor(FMColorText));
-    UILabel *value=FMDockLabelWithWeight(nil,13,UIFontWeightMedium,FMThemeColor(FMColorSecondary));
-    value.font=[UIFont monospacedDigitSystemFontOfSize:13 weight:UIFontWeightMedium];
-    value.textAlignment=NSTextAlignmentRight;
-    [value setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [value setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *line=[[UIStackView alloc] initWithArrangedSubviews:@[title,value]];
-    line.axis=UILayoutConstraintAxisHorizontal;
-    line.spacing=12;
-    FMDockSlider *slider=[FMDockSlider new];
-    [slider addTarget:self action:@selector(commitStagedSlider)
-     forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-    slider.option=option;
-    slider.valueLabel=value;
-    slider.minimumValue=[option[@"min"] floatValue];
-    slider.maximumValue=[option[@"max"] floatValue];
-    CGFloat current=FMDockStoredValue(option);
-    slider.value=current;
-    slider.tintColor=FMAccent();
-    value.text=FMDockValueText(option,current);
-    slider.accessibilityLabel=option[@"title"];
-    slider.accessibilityValue=value.text;
-    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *column=[[UIStackView alloc] initWithArrangedSubviews:@[line,slider]];
-    column.axis=UILayoutConstraintAxisVertical;
-    column.spacing=6;
-    return FMDockRow(column,11,YES,0);
-}
-- (UIView *)switchRow:(NSString *)title key:(NSString *)key defaultValue:(BOOL)defaultValue {
-    UILabel *label=FMDockLabelWithWeight(title,14.5,UIFontWeightMedium,FMThemeColor(FMColorText));
-    FMDockSwitch *toggle=[FMDockSwitch new];
-    toggle.key=key;
-    toggle.on=BoolPref(key,defaultValue);
-    toggle.onTintColor=FMSwitchGreen();
-    toggle.accessibilityLabel=title;
-    [toggle setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    [toggle addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
-    UIStackView *line=[[UIStackView alloc] initWithArrangedSubviews:@[label,toggle]];
-    line.axis=UILayoutConstraintAxisHorizontal;
-    line.alignment=UIStackViewAlignmentCenter;
-    line.spacing=12;
-    return FMDockRow(line,10,YES,52);
-}
-- (UIView *)colorRow:(NSString *)title key:(NSString *)key defaultHex:(NSString *)defaultHex {
-    UILabel *label=FMDockLabelWithWeight(title,14.5,UIFontWeightMedium,FMThemeColor(FMColorText));
-    UIColorWell *well=[UIColorWell new];
-    well.title=title;
-    well.supportsAlpha=NO;
-    NSString *hex=StringPref(key,defaultHex);
-    well.selectedColor=FMFromHex(hex,0x3899FF);
-    objc_setAssociatedObject(well,"FMColorKey",key,OBJC_ASSOCIATION_COPY_NONATOMIC);
-    [well addTarget:self action:@selector(colorWellChanged:) forControlEvents:UIControlEventValueChanged];
-    [well setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
-    UIStackView *line=[[UIStackView alloc] initWithArrangedSubviews:@[label,well]];
-    line.axis=UILayoutConstraintAxisHorizontal;
-    line.alignment=UIStackViewAlignmentCenter;
-    line.spacing=12;
-    return FMDockRow(line,10,YES,52);
-}
-- (void)colorWellChanged:(UIColorWell *)well {
-    NSString *key=objc_getAssociatedObject(well,"FMColorKey");
-    if(!key) return;
-    NSString *hex=FMHex(well.selectedColor);
-    if(hex) SetPref(key,hex);
-    [self.preview reload];
-    if(self.dockSettingsChanged) self.dockSettingsChanged();
-}
-// A segmented choice under an optional title; the stored number is the chosen index.
-- (UIView *)segmentRow:(NSString *)title items:(NSArray<NSString *> *)items key:(NSString *)key selected:(NSInteger)selected {
-    FMDockSegments *control=[[FMDockSegments alloc] initWithItems:items];
-    control.key=key;
-    control.selectedSegmentIndex=selected;
-    control.accessibilityLabel=title?:key;
-    [control addTarget:self action:@selector(segmentChanged:) forControlEvents:UIControlEventValueChanged];
-    if(!title) return FMDockRow(control,10,YES,52);
-    UIStackView *column=[[UIStackView alloc] initWithArrangedSubviews:@[FMDockLabelWithWeight(title,14.5,UIFontWeightMedium,FMThemeColor(FMColorText)),control]];
-    column.axis=UILayoutConstraintAxisVertical;
-    column.spacing=8;
-    return FMDockRow(column,10,YES,52);
-}
-// Rows are recorded in the order they are written and go into their group's stack only
-// while that group is open (see applyVisibilityAnimated:).
-- (void)add:(UIView *)row to:(UIStackView *)rows group:(FMDockGroup)group when:(FMDockWhen)when {
-    [self.bodyRows addObject:@{@"view":row,@"stack":rows,@"group":@(group),@"when":@(when)}];
-}
-- (void)addNote:(NSString *)text to:(UIStackView *)rows group:(FMDockGroup)group {
-    [self add:FMDockRow(FMDockLabelWithWeight(text,12,UIFontWeightRegular,FMThemeColor(FMColorSecondary)),10,YES,0) to:rows group:group when:FMDockWhenAlways];
-}
-- (void)addSlider:(NSDictionary *)option to:(UIStackView *)rows group:(FMDockGroup)group when:(FMDockWhen)when {
-    [self add:[self sliderRow:option] to:rows group:group when:when];
-}
-
-// ---- groups
-- (void)addGroup:(FMDockGroup)group {
-    UIStackView *rows=[UIStackView new];
-    rows.axis=UILayoutConstraintAxisVertical;
-    [rows addArrangedSubview:[self headerForGroup:group]];
-    [self.groupStacks addObject:rows];
-    switch(group) {
-        case FMDockGroupPosition: [self addPositionRows:rows]; break;
-        case FMDockGroupHandle: [self addHandleRows:rows]; break;
-        case FMDockGroupOpacity: [self addOpacityRows:rows]; break;
-        default: [self addTrayRows:rows]; break;
-    }
-    [self.stack addArrangedSubview:FMDockCard(rows)];
-}
-// The bead has no place to set here: it is dragged on the screen itself.
-- (void)addPositionRows:(UIStackView *)rows {
-    FMDockGroup group=FMDockGroupPosition;
-    [self addSlider:FMDockOption(@"orbSnapDuration",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbSnapDamping",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addNote:@"微珠的位置不在这里调：在屏幕上直接把它拖到想放的地方，松手会吸到最近的一边。上面两项管松手吸边时的快慢和回弹。" to:rows group:group];
-}
-- (UIView *)handleCombinedRow {
-    NSInteger selected = 0;
-    if(BoolPref(@"orbDropletPull", NO)) {
-        selected = 2;
-    } else {
-        selected = FMOrbHandleIsCapsule() ? 0 : 1;
-    }
-    return [self segmentRow:nil items:@[@"胶囊",@"水滴",@"拉动水滴"] key:@"orbHandleCombined" selected:selected];
-}
-- (void)addHandleRows:(UIStackView *)rows {
-    FMDockGroup group=FMDockGroupHandle;
-    [self add:[self handleCombinedRow] to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbHandleReach",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbDropletCurve",nil) to:rows group:group when:FMDockWhenDroplet];
-    [self addSlider:FMDockOption(@"orbDropletExtend",nil) to:rows group:group when:FMDockWhenDroplet];
-    [self addSlider:FMDockOption(@"orbDropletBase",nil) to:rows group:group when:FMDockWhenDroplet];
-    [self addSlider:FMDockOption(@"orbHandleLength",nil) to:rows group:group when:FMDockWhenAlways];
-    // Only the capsule has a corner setting.
-    [self addSlider:FMDockOption(@"orbCapsuleCorner",nil) to:rows group:group when:FMDockWhenCapsule];
-    [self addSlider:FMDockOption(@"orbSoftness",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbScale",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbGlowLength",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"orbGlowBrightness",nil) to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"发光呼吸灯" key:@"glowLine" defaultValue:YES] to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"红色呼吸灯" key:@"redBreathingLight" defaultValue:YES] to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"装饰呼吸灯" key:@"blueBreathingLight" defaultValue:NO] to:rows group:group when:FMDockWhenAlways];
-    [self add:[self colorRow:@"呼吸灯颜色" key:@"orbGlowColor" defaultHex:@"#3899FF"] to:rows group:group when:FMDockWhenAlways];
-    UILabel *note=FMDockLabelWithWeight(nil,12,UIFontWeightRegular,FMThemeColor(FMColorSecondary));
-    self.handleNote=note;
-    [self applyHandleNote];
-    [self add:FMDockRow(note,10,YES,0) to:rows group:group when:FMDockWhenAlways];
-}
-- (void)applyHandleNote {
-    NSString *shape=FMOrbHandleIsCapsule()?
-        @"圆角越小，顶边越平越方，调到最大接近正半圆；柔和度决定拉出时它和屏幕边缘之间那截水滴颈的长短。":
-        @"凹角弧度与上下延长度控制水滴微珠两端与屏幕贴合的弧度与延展；柔和度越大，微珠和屏幕边缘连得越平缓。";
-    NSString *lightNote=@"\n拉动水滴：向内拉时微珠会拉成水滴，拉够后松手展开菜单；未拉够会回弹。关闭后使用菜单跟手展开。\n发光呼吸灯：开启后线条带有发光光晕效果，关闭不影响呼吸灯闪烁。\n红色呼吸灯：开启时检测到新版本会红灯呼吸闪烁提醒，关闭后哪怕有新版本也不闪烁（默认开启）。\n装饰呼吸灯：开启后微珠把手线条会一直呼吸闪烁，纯装饰美观（默认关闭）。\n呼吸灯颜色：自定义呼吸灯与光条线条的颜色，支持网格、光谱、滑块自由选取。";
-    self.handleNote.text=[shape stringByAppendingString:lightNote];
-}
-- (void)addOpacityRows:(UIStackView *)rows {
-    FMDockGroup group=FMDockGroupOpacity;
-    [self addSlider:FMDockOption(@"idleAlpha",nil) to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"停手后自动淡化" key:@"idleFade" defaultValue:YES] to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"fadeDelay",nil) to:rows group:group when:FMDockWhenFade];
-    [self addSlider:FMDockOption(@"fadedOpacity",nil) to:rows group:group when:FMDockWhenFade];
-    [self addNote:@"停手一阵后，收起的微珠会慢慢淡到很淡，不挡视线；手一碰就亮回来。" to:rows group:group];
-}
-- (void)addTrayRows:(UIStackView *)rows {
-    FMDockGroup group=FMDockGroupTray;
-    [self add:[self switchRow:@"精简模式（单列图标）" key:@"compactMode" defaultValue:NO] to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"图标玻璃底座" key:@"iconFrame" defaultValue:NO] to:rows group:group when:FMDockWhenCompact];
-    [self add:[self switchRow:@"上方常规圆角" key:@"roundedTop" defaultValue:YES] to:rows group:group when:FMDockWhenAlways];
-    [self add:[self switchRow:@"预览底色跟随深浅" key:@"previewFollowsMode" defaultValue:YES] to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"panelScale",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"menuTopPadding",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"menuExtension",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"menuCornerRadius",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addSlider:FMDockOption(@"menuCurveSoftness",nil) to:rows group:group when:FMDockWhenAlways];
-    // The two layouts each keep their own icon size; only the one in use shows.
-    [self addSlider:FMDockOption(@"menuCompactIconSize",@"图标大小") to:rows group:group when:FMDockWhenCompact];
-    [self addSlider:FMDockOption(@"menuListIconSize",@"图标大小") to:rows group:group when:FMDockWhenList];
-    [self addSlider:FMDockOption(@"adaptiveDockIconSize",@"Dock 图标大小") to:rows group:group when:FMDockWhenAdaptive];
-    [self add:[self segmentRow:@"弹出动画" items:@[@"逐个",@"一起",@"关"] key:@"popAnimation" selected:FMPopMode()]
-           to:rows group:group when:FMDockWhenAlways];
-    if(@available(iOS 26.0,*)) {
-        [self add:[self segmentRow:@"材质" items:@[@"标准玻璃",@"透明玻璃"] key:@"clearGlass" selected:BoolPref(@"clearGlass",NO)?1:0]
-               to:rows group:group when:FMDockWhenAlways];
-    }
-    [self addSlider:FMDockOption(@"glassTint",nil) to:rows group:group when:FMDockWhenAlways];
-    [self addNote:@"「上方常规圆角」开着时菜单上方是普通圆角、只有下方顺着屏幕边缘扫出去；关掉则上下都是对称的贴合弧。「上方留白」默认是 0，也就是只让开头部本身；想松一点往右调，嫌这点也多就往左调成负数，整块内容会往上提，一直提到贴着顶边。「预览底色跟随深浅」让上面那张预览卡在夜间换成深色底，看玻璃更接近真机；关掉就一直是浅色。\n展开后，长按某个 App 再上下滑，一块玻璃镜片会跟着手指走，松手切换，拖出菜单外松手则取消。App 很多时，把手指推到列表上下边缘，列表会自己滚动。" to:rows group:group];
-}
-- (void)addResetCard {
-    UIControl *button=[UIControl new];
-    UIImageSymbolConfiguration *regular=[UIImageSymbolConfiguration configurationWithPointSize:17 weight:UIImageSymbolWeightRegular];
-    UIImageView *icon=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"arrow.counterclockwise" withConfiguration:regular]];
-    icon.tintColor=UIColor.systemRedColor;
-    icon.contentMode=UIViewContentModeScaleAspectFit;
-    icon.translatesAutoresizingMaskIntoConstraints=NO;
-    icon.userInteractionEnabled=NO;
-    [button addSubview:icon];
-
-    UILabel *label=FMDockLabelWithWeight(@"恢复默认",16,UIFontWeightSemibold,UIColor.systemRedColor);
-    label.translatesAutoresizingMaskIntoConstraints=NO;
-    label.userInteractionEnabled=NO;
-    [button addSubview:label];
-
-    [NSLayoutConstraint activateConstraints:@[
-        [button.heightAnchor constraintEqualToConstant:52],
-        [icon.leadingAnchor constraintEqualToAnchor:button.leadingAnchor constant:20],
-        [icon.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
-        [icon.widthAnchor constraintEqualToConstant:26],
-        [label.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:10],
-        [label.trailingAnchor constraintLessThanOrEqualToAnchor:button.trailingAnchor constant:-20],
-        [label.centerYAnchor constraintEqualToAnchor:button.centerYAnchor]
-    ]];
-    button.accessibilityLabel=@"恢复默认";
-    button.accessibilityTraits=UIAccessibilityTraitButton;
-    [button addTarget:self action:@selector(confirmReset) forControlEvents:UIControlEventTouchUpInside];
-    UIStackView *rows=[UIStackView new];
-    rows.axis=UILayoutConstraintAxisVertical;
-    [rows addArrangedSubview:button];
-    [self.stack addArrangedSubview:FMDockCard(rows)];
-}
-
-// ---- what shows
-- (BOOL)whenHolds:(FMDockWhen)when {
-    switch(when) {
-        case FMDockWhenCapsule: return FMOrbHandleIsCapsule();
-        case FMDockWhenDroplet: return !FMOrbHandleIsCapsule();
-        case FMDockWhenFade: return BoolPref(@"idleFade",YES);
-        case FMDockWhenCompact: return ![LCOrbitMultitask usesAdaptiveSwitcher] && BoolPref(@"compactMode",NO);
-        case FMDockWhenList: return ![LCOrbitMultitask usesAdaptiveSwitcher] && !BoolPref(@"compactMode",NO);
-        case FMDockWhenAdaptive: return [LCOrbitMultitask usesAdaptiveSwitcher];
-        default: return YES;
-    }
-}
-// Puts the rows of the open group that apply into their card, takes every other row out,
-// and turns the chevrons. Rows are added and removed rather than hidden: hiding the same
-// arranged subview twice leaves a stack view holding it at no height for good.
-- (void)applyVisibilityAnimated:(BOOL)animated {
-    void (^apply)(void)=^{
-        FMBeginPreferenceSnapshot();
-        for(UIStackView *rows in self.groupStacks)
-            while(rows.arrangedSubviews.count>1) [rows.arrangedSubviews.lastObject removeFromSuperview];
-        for(NSDictionary *entry in self.bodyRows) {
-            if([entry[@"group"] integerValue]!=self.openGroup) continue;
-            if(![self whenHolds:(FMDockWhen)[entry[@"when"] integerValue]]) continue;
-            UIStackView *rows=entry[@"stack"];
-            UIView *row=entry[@"view"];
-            row.alpha=1;
-            [rows addArrangedSubview:row];
-        }
-        FMEndPreferenceSnapshot();
-        for(NSUInteger index=0;index<self.chevrons.count;index++) {
-            BOOL open=(NSInteger)index==self.openGroup;
-            self.chevrons[index].transform=open?CGAffineTransformMakeRotation(M_PI_2):CGAffineTransformIdentity;
-            self.headers[index].accessibilityValue=open?@"已展开":@"已收起";
-        }
-        if(animated) [self.view layoutIfNeeded];
-    };
-    if(!animated) {
-        apply();
-        return;
-    }
-    [UIView animateWithDuration:.32 delay:0 usingSpringWithDamping:.9 initialSpringVelocity:0
-        options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-        animations:apply completion:nil];
-}
-
-// ---- actions
-// Opening a group shows the state it is about: the tray group the open drawer, the rest the docked bead.
-- (void)headerTapped:(UIControl *)header {
-    NSInteger group=header.tag;
-    BOOL opening=self.openGroup!=group;
-    self.openGroup=opening?group:-1;
-    [self applyVisibilityAnimated:YES];
-    if(!opening) return;
-    BOOL wantsOpen=group==FMDockGroupTray;
-    [self.preview setOpen:wantsOpen animated:YES];
-    self.stateControl.selectedSegmentIndex=wantsOpen?1:0;
-}
-- (void)previewStateChanged:(UISegmentedControl *)control {
-    [self.preview setOpen:control.selectedSegmentIndex==1 animated:YES];
-}
-- (void)sliderChanged:(FMDockSlider *)slider {
-    NSDictionary *option=slider.option;
-    CGFloat step=[option[@"step"] doubleValue],value=slider.value;
-    if(step>0) value=round(value/step)*step;
-    value=Clamp(value,[option[@"min"] doubleValue],[option[@"max"] doubleValue]);
-    slider.value=value;
-    slider.valueLabel.text=FMDockValueText(option,value);
-    slider.accessibilityValue=slider.valueLabel.text;
-    // The preview is what has to follow the finger, and it throttles its own rebuilds. The
-    // bead and the rest of the page wait for the drag to end.
-    FMStagePreference(option[@"key"],@(value));
-    [self.preview reload];
-    [self scheduleSliderCommit];
-}
-// The finger has stopped: the value reaches the configuration file and the bead is redrawn.
-- (void)scheduleSliderCommit {
-    [NSObject cancelPreviousPerformRequestsWithTarget:self selector:@selector(commitStagedSlider) object:nil];
-    [self performSelector:@selector(commitStagedSlider) withObject:nil afterDelay:.18];
-}
-- (void)commitStagedSlider {
-    if(!FMHasStagedPreferences()) return;
-    FMCommitStagedPreferences();
-    if(self.dockSettingsChanged) self.dockSettingsChanged();
-}
-- (void)switchChanged:(FMDockSwitch *)toggle {
-    SetPref(toggle.key,@(toggle.isOn));
-    if([toggle.key isEqualToString:@"compactMode"]) FMLog(@"display-mode",toggle.isOn?@"icons":@"list");
-    // The fade settings and the icon size follow these switches.
-    [self applyVisibilityAnimated:YES];
-    [self.preview reload];
-    if(self.dockSettingsChanged) self.dockSettingsChanged();
-}
-- (void)segmentChanged:(FMDockSegments *)control {
-    if([control.key isEqualToString:@"orbHandleCombined"]) {
-        NSInteger idx = control.selectedSegmentIndex;
-        if(idx == 0) {
-            SetPref(@"orbHandleStyle", @0);
-            SetPref(@"orbDropletPull", @NO);
-        } else if(idx == 1) {
-            SetPref(@"orbHandleStyle", @1);
-            SetPref(@"orbDropletPull", @NO);
-        } else {
-            SetPref(@"orbHandleStyle", @1);
-            SetPref(@"orbDropletPull", @YES);
-        }
-        [self applyHandleNote];
-        [self applyVisibilityAnimated:YES];
-        [self.preview reload];
-        if(self.dockSettingsChanged) self.dockSettingsChanged();
-        return;
-    }
-    SetPref(control.key,@(control.selectedSegmentIndex));
-    if([control.key isEqualToString:@"orbHandleStyle"]) {
-        [self applyHandleNote];
-        [self applyVisibilityAnimated:YES];
-    }
-    [self.preview reload];
-    if(self.dockSettingsChanged) self.dockSettingsChanged();
-    // Show what the pop-in setting does.
-    if([control.key isEqualToString:@"popAnimation"]) {
-        [self.preview replay];
-        self.stateControl.selectedSegmentIndex=1;
-    }
-}
-- (void)confirmReset {
-    if(self.presentedViewController) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复侧边栏的默认设置？"
-        message:@"微珠、展开菜单、透明度和弹出动画都会回到默认，主题配色和其他设置不受影响。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
-        [[FMManager shared] resetDockSettings];
-        [weakSelf rebuild];
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
-}
-@end
-
 // The old standalone entrypoint is now one Orbit module. Core owns lifecycle notifications.
 @interface LCFloatingMenuModule : NSObject <LCOrbitModule>
 @property(nonatomic,strong) id launchFailureObserver;
@@ -9389,7 +7371,6 @@ static UIView *FMDockCard(UIStackView *rows) {
        [event isEqualToString:UISceneWillDeactivateNotification]) {
         UIApplication.sharedApplication.idleTimerDisabled=NO;
         if(!scene || scene==manager.window.windowScene || scene==manager.settingsWindow.windowScene) {
-            [manager cancelDropletInteraction];
             [manager invalidatePendingLaunch];
             if(manager.appsScroll) [manager persistAppsScroll];
             [manager cancelAppearanceCheck];

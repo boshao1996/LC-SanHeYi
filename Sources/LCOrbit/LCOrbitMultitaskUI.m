@@ -836,11 +836,11 @@ static void Initialized(UIViewController *window,SEL selector,id scene,NSError *
 // Native LC Swift calls showDock() directly from its own task registration.
 // Those calls can bypass ObjC IMP replacement, and dispatch later. We only
 // suppress the actual SwiftUI dock view, never the task manager or scene host.
-static BOOL BeadMenu(void) {
-    return Fullscreen() && ![LCOrbitMultitask usesSystemMenu];
+static BOOL AdaptiveMenu(void) {
+    return Fullscreen() && [LCOrbitMultitask usesAdaptiveSwitcher];
 }
-static BOOL OrbitDockShouldSuppress(BOOL bead,NSString *name,BOOL rootView) {
-    if(!bead || rootView || ![name isKindOfClass:NSString.class]) return NO;
+static BOOL OrbitDockShouldSuppress(BOOL adaptive,NSString *name,BOOL rootView) {
+    if(!adaptive || rootView || ![name isKindOfClass:NSString.class]) return NO;
     return [name rangeOfString:@"HostingView"].location!=NSNotFound &&
            [name rangeOfString:@"AnyView"].location!=NSNotFound;
 }
@@ -877,28 +877,28 @@ static void SyncNativeDockSurface(void) {
             if(NativeDockSurface) break;
         }
     }
-    ApplyDockSurfaceVisibility(NativeDockSurface,BeadMenu());
+    ApplyDockSurfaceVisibility(NativeDockSurface,AdaptiveMenu());
 }
 static void WindowDidAddSubview(UIWindow *window,SEL selector,UIView *subview) {
     ((void(*)(id,SEL,id))OriginalWindowDidAddSubview)(window,selector,subview);
     if([LCOrbitHost isHostUI] && IsNativeDockSurface(subview,window)) {
         NativeDockSurface=subview;
         SyncNativeDockSurface();
-        [LCOrbitLog appendEvent:@"native-dock-attached" details:@{@"microbead":@(BeadMenu())} kind:@"runtime"];
+        [LCOrbitLog appendEvent:@"native-dock-attached" details:@{@"adaptive":@(AdaptiveMenu())} kind:@"runtime"];
     }
 }
 static void ShowDock(id dock,SEL selector) {
-    if(BeadMenu()) {
+    if(AdaptiveMenu()) {
         // Task registration should not open another menu or show LC's Dock.
         SyncNativeDockSurface();
     } else ((void(*)(id,SEL))OriginalShowDock)(dock,selector);
 }
 static void ShowHidden(id dock,SEL selector) {
-    if(BeadMenu()) [LCOrbitMultitask requestMenu];
+    if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
     else ((void(*)(id,SEL))OriginalShowHidden)(dock,selector);
 }
 static void ToggleDock(id dock,SEL selector) {
-    if(BeadMenu()) [LCOrbitMultitask requestMenu];
+    if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
     else ((void(*)(id,SEL))OriginalToggleDock)(dock,selector);
 }
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {

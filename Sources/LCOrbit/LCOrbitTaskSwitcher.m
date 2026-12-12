@@ -8,19 +8,6 @@
 static id TaskObject(id object,SEL selector) {
     return [object respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(object,selector):nil;
 }
-// 0 means closest to the home-indicator safe area; larger values lift the Dock.
-// Read once when the overview opens instead of loading preferences during layout.
-// A low-power switcher option. One real scene stays live; other cards render
-// static app icons without ever un-hiding or resizing their remote windows.
-static BOOL TaskActivePreviewOnly(void) {
-    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.adaptiveActivePreviewOnly"];
-    return stored?[stored boolValue]:NO;
-}
-static CGFloat TaskDockBottomGap(void) {
-    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.adaptiveDockBottomGap"];
-    CGFloat gap=stored?[stored doubleValue]:4;
-    return isfinite(gap)?fmax(0,fmin(80,gap)):4;
-}
 // The drawer's 弹出动画 setting, read the same way the drawer itself reads it:
 // 0 = one after another, 1 = all at once, 2 = no animation at all.
 static NSInteger TaskPopMode(void) {
@@ -40,6 +27,12 @@ static void TaskFadeInLayer(CALayer *layer,CFTimeInterval delay) {
     fade.beginTime=[layer convertTime:CACurrentMediaTime() fromLayer:nil]+delay;
     fade.fillMode=kCAFillModeBackwards;
     [layer addAnimation:fade forKey:@"task.stagger.in"];
+}
+// 「显示 Dock 栏」开关（默认开）：关掉后自适应切换界面不建底部 Dock，
+// 卡片区回收 Dock 预留的底部空间。
+static BOOL TaskShowDock(void) {
+    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmShowDock"];
+    return stored?[stored boolValue]:YES;
 }
 static BOOL TaskUsesPiP(UIViewController *window) {
     id scene=TaskObject(window,NSSelectorFromString(@"appSceneVC"));
@@ -292,6 +285,7 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic) BOOL gridPresentation;
 @property(nonatomic) BOOL activePreviewOnly;
 @property(nonatomic) BOOL initialDockVisible;
+@property(nonatomic) BOOL dockEnabled;
 @property(nonatomic) NSUInteger cardsPerPage;
 @property(nonatomic,strong) UIView *dock;
 @property(nonatomic,strong) UIVisualEffectView *dockGlass;
@@ -369,7 +363,7 @@ static UIWindow *OverviewWindow;
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
-    if(self.apps.count) {
+    if(self.apps.count && self.dockEnabled) {
         // The icons must not live inside UIVisualEffectView.contentView. On
         // newer UIKit glass implementations its internal content tree can
         // change when the effect is animated to nil, leaving a visible rail
@@ -749,11 +743,12 @@ static UIWindow *OverviewWindow;
 - (void)cardTapped:(UITapGestureRecognizer *)tap { if(tap.state==UIGestureRecognizerStateEnded)[self activateCard:(id)tap.view]; }
 - (void)backgroundTapped:(UITapGestureRecognizer *)tap { if(tap.state==UIGestureRecognizerStateEnded)[LCOrbitTaskSwitcher dismissAnimatedWithHome]; }
 - (void)setDockVisible:(BOOL)visible {
+    visible=visible && self.dockEnabled;
     self.lastDockVisibilityReason=visible?@"visible":@"hidden";
     self.dock.transform=visible?CGAffineTransformIdentity:CGAffineTransformMakeTranslation(0,32);
     self.dockGlass.effect=visible?[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]:nil;
     self.dockScroll.alpha=visible?1:0;
-    self.emptyLabel.alpha=visible?1:0;
+    self.emptyLabel.alpha=(visible || !self.dockEnabled)?1:0;
 }
 - (void)alignPreviewOfCard:(LCOrbitTaskCard *)card toFrame:(CGRect)frame {
     if(CGRectIsEmpty(frame)||CGRectIsEmpty(card.preview.bounds))return;
@@ -1233,7 +1228,7 @@ static UIWindow *OverviewWindow;
         if(controller.isViewLoaded&&controller.view.superview&&controller.view.window.windowScene==scene)[tasks addObject:task];
     }
     if(!tasks.count&&!apps.count){[LCOrbitMultitask showHome];return YES;}
-    BOOL activePreviewOnly=TaskActivePreviewOnly();
+    BOOL activePreviewOnly=NO;
     UIViewController *liveWindow=[LCOrbitMultitask activeWindow];
     BOOL isTracked=NO;
     for(NSDictionary *task in tasks)if(task[@"window"]==liveWindow){isTracked=YES;break;}
@@ -1250,9 +1245,10 @@ static UIWindow *OverviewWindow;
     LCOrbitTaskOverviewController *controller=[LCOrbitTaskOverviewController new];controller.hostScene=scene;controller.tasks=tasks;controller.apps=[apps copy];controller.launchHandler=handler;controller.placements=placements;controller.sceneBounds=scene.coordinateSpace.bounds;
     controller.gridPresentation=[LCOrbitMultitask taskSwitcherPresentation]==1;
     controller.activePreviewOnly=activePreviewOnly;
-    controller.initialDockVisible=restoredDock;
+    controller.dockEnabled=TaskShowDock();
+    controller.initialDockVisible=restoredDock && controller.dockEnabled;
     controller.dockIconSize=MIN(50,MAX(24,size));
-    controller.dockBottomGap=TaskDockBottomGap();
+    controller.dockBottomGap=4;
     controller.iconProvider=provider;
     for(NSUInteger index=0;index<tasks.count;index++)if([tasks[index][@"active"] boolValue]){controller.selectedIndex=index;break;}
     if(focusToken)for(NSUInteger index=0;index<tasks.count;index++)if([tasks[index][@"token"] isEqual:focusToken]){controller.selectedIndex=index;break;}

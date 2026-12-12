@@ -11,10 +11,10 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 // System mode never participates in window geometry/visibility enforcement.
 + (BOOL)isManagingWindows;
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError * _Nullable * _Nullable)error;
+// The switcher is always the adaptive layout; there is no system-menu mode
+// or settings entry. Layout is chosen by orb gestures (see FloatingMenu).
 + (BOOL)usesSystemMenu;
-+ (BOOL)setUseSystemMenu:(BOOL)system error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)usesAdaptiveSwitcher;
-+ (BOOL)setUseAdaptiveSwitcher:(BOOL)enabled error:(NSError * _Nullable * _Nullable)error;
 // 0 = iPhone cards, 1 = iPad layout. The latter uses native system windows
 // when available, and the LC grid on hosts with a single system scene.
 + (NSInteger)taskSwitcherPresentation;
