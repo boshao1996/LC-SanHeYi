@@ -422,37 +422,17 @@ static void ApplyGeometry(UIViewController *window,id settings,CGRect frame,UIIn
         }
         [settings setDeviceOrientation:dev];
     }
-    // Decorated LC windows disable the Guest status bar. Fullscreen Guests
-    // need normal status-bar layout as well as safe-area insets and host metrics.
-    // Landscape is the exception: iOS draws no status bar there, so a portrait-
-    // shaped bar copied from the host would land on the right edge as stray
-    // battery/signal/time glyphs inside the Guest window.
-    BOOL landscape=UIInterfaceOrientationIsLandscape(orientation);
-    if([settings respondsToSelector:@selector(setStatusBarDisabled:)]) [settings setStatusBarDisabled:landscape];
-    if(landscape) {
-        if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:0];
-        if([settings respondsToSelector:@selector(setStatusBarAvoidanceFrame:)]) [settings setStatusBarAvoidanceFrame:CGRectZero];
-    }
-    UIWindow *host=window.view.window ?: window.parentViewController.view.window;
-    UIStatusBarManager *manager=host.windowScene.statusBarManager;
-    if(manager) {
-        CGRect avoidance=CGRectZero;
-        CGRect bar=manager.statusBarFrame;
-        if(!manager.statusBarHidden && !landscape && OrbitValidFrame(bar)) {
-            avoidance=[host convertRect:bar fromCoordinateSpace:host.windowScene.coordinateSpace];
-            UIView *hosting=[(id)SceneController(window) contentView];
-            if(hosting.window==host && OrbitValidFrame(hosting.bounds) && CGAffineTransformIsIdentity(hosting.transform))
-                avoidance=[hosting convertRect:avoidance fromView:host];
-            CGRect viewport=UIInterfaceOrientationIsLandscape(orientation)?
-                CGRectMake(0,0,frame.size.height,frame.size.width):frame;
-            avoidance=CGRectIntersection(avoidance,viewport);
-            if(!OrbitValidFrame(avoidance)) avoidance=CGRectZero;
-        }
-        // Enabling the flag alone leaves LC's zero statusbar geometry intact.
-        // Copy real host metrics at the same final boundary as safe-area data.
-        if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:CGRectGetHeight(avoidance)];
-        if([settings respondsToSelector:@selector(setStatusBarAvoidanceFrame:)]) [settings setStatusBarAvoidanceFrame:avoidance];
-    }
+    // Top inset is delivered once, via periphery/safe-area insets below
+    // (host safe-area top already includes the status-bar/Dynamic Island
+    // height). Copying the host status-bar height + avoidance frame on top
+    // of that double-counts ~54pt: Guest content is pushed down by a blank
+    // strip and the bottom menu is pushed off by the same amount (device
+    // screenshots 2026-12-12, Reloc/Facet cards). Keep LC's native decorated
+    // behaviour instead: Guest status bar disabled, zero height/avoidance;
+    // the host status bar remains visible above the fullscreen Guest.
+    if([settings respondsToSelector:@selector(setStatusBarDisabled:)]) [settings setStatusBarDisabled:YES];
+    if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:0];
+    if([settings respondsToSelector:@selector(setStatusBarAvoidanceFrame:)]) [settings setStatusBarAvoidanceFrame:CGRectZero];
     [settings setFrame:frame];
     [settings setPeripheryInsets:insets];
     [settings setSafeAreaInsetsPortrait:PortraitInsets(insets,orientation)];
@@ -520,13 +500,11 @@ static void LayoutFullscreen(UIViewController *window) {
 }
 static NSString *UIKitGeometrySignature(UIViewController *window) {
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return nil;
-    // All modes need this, not only the UIKit experiment: LayoutFullscreen
-    // can move/shrink the decorated view (physical top avoidance, or a host
-    // safe-area change such as the native search bar being restored when a
-    // Guest opens) without pushing new FBScene settings. The Guest then
-    // keeps laying out at the old full height inside a view that starts
-    // below the top safe area: blank strip on top, bottom menu pushed
-    // off-screen by the same amount.
+    // UIKit experiment only. Resyncing in the default/physical modes made
+    // the top blank worse on device (2026-12-12): a later host safe-area
+    // resolution was resent as a larger top inset and pushed the Guest
+    // further down. Do not widen this again without device isolation.
+    if(!UIKitTopInsetEnhanced([(id)SceneController(window) bundleId])) return nil;
     if(![objc_getAssociatedObject(window,&ViewportReadyKey) boolValue]) return nil;
     UIWindow *host=window.view.window ?: window.parentViewController.view.window;
     if(!host || window.view.hidden || !window.view.window) return nil;
@@ -535,8 +513,8 @@ static NSString *UIKitGeometrySignature(UIViewController *window) {
     UIStatusBarManager *bar=host.windowScene.statusBarManager;
     // Include status-bar geometry because UIKit may resolve it independently
     // from the ordinary safeAreaInsets callback.
-    return [NSString stringWithFormat:@"host=%p frame=%@ view=%@ orientation=%ld insets=%@ status=%@ hidden=%d",
-        host,NSStringFromCGRect(frame),NSStringFromCGRect(window.view.frame),
+    return [NSString stringWithFormat:@"host=%p frame=%@ orientation=%ld insets=%@ status=%@ hidden=%d",
+        host,NSStringFromCGRect(frame),
         (long)orientation,NSStringFromUIEdgeInsets(insets),
         NSStringFromCGRect(bar?bar.statusBarFrame:CGRectZero),bar?bar.statusBarHidden:YES];
 }
@@ -549,10 +527,11 @@ static void UpdateScene(UIViewController *window,id baseSettings) {
     RecordGeometry(@"layout",window,nil);
     UIViewController *scene=SceneController(window);
     if(!scene) return;
-    // Remember the resolved geometry in every mode. A later host safe-area
-    // or viewport change can then be resent once without spinning on
-    // layout callbacks.
-    if([objc_getAssociatedObject(window,&ViewportReadyKey) boolValue])
+    // Remember the resolved geometry (UIKit experiment only; the signature
+    // is nil in other modes) so a later host safe-area change can be resent
+    // once without spinning on layout callbacks.
+    if(UIKitTopInsetEnhanced([(id)scene bundleId]) &&
+       [objc_getAssociatedObject(window,&ViewportReadyKey) boolValue])
         objc_setAssociatedObject(window,&UIKitSyncSignatureKey,
             UIKitGeometrySignature(window),OBJC_ASSOCIATION_COPY_NONATOMIC);
     __weak UIViewController *weakWindow=window;
@@ -590,6 +569,7 @@ static void UIKitResyncIfChanged(UIViewController *window,NSString *trigger) {
 }
 static void UIKitScheduleGeometryProbe(UIViewController *window,NSTimeInterval delay,NSString *trigger) {
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return;
+    if(!UIKitTopInsetEnhanced([(id)SceneController(window) bundleId])) return;
     if(delay<=0 && objc_getAssociatedObject(window,&UIKitSyncPendingKey)) return;
     if(delay<=0) objc_setAssociatedObject(window,&UIKitSyncPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     __weak UIViewController *weakWindow=window;
@@ -684,7 +664,7 @@ static void PresenterReady(id scene,SEL selector) {
         UpdateScene(window,nil);
         // On iOS 27 the host UIWindow may resolve its Dynamic Island safe
         // area after FBScene's first configure/activation transaction.
-        // Bounded rechecks in every mode; unchanged geometry is a no-op.
+        // Bounded rechecks (UIKit experiment only); unchanged is a no-op.
         UIKitScheduleGeometryProbe(window,.2,@"presenter+0.2s");
         UIKitScheduleGeometryProbe(window,.8,@"presenter+0.8s");
         UIKitScheduleGeometryProbe(window,2.0,@"presenter+2.0s");
@@ -787,12 +767,7 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
 static void Setup(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalSetup)(window,selector);
     HideResizeHandle(window);
-    if(Fullscreen()) {
-        LayoutFullscreen(window);
-        // Setup may be the pass that first mounts/shrinks the view; make
-        // sure the Guest scene size is resent to match it.
-        UIKitScheduleGeometryProbe(window,0,@"setup");
-    }
+    if(Fullscreen()) LayoutFullscreen(window);
 }
 static void Vertical(UIViewController *window,SEL selector) {
     if(!NSThread.isMainThread || !Fullscreen()) { ((void(*)(id,SEL))OriginalVertical)(window,selector);return; }
