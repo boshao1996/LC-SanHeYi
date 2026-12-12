@@ -186,6 +186,57 @@ static void FMEndPreferenceSnapshot(void) {
 static NSDictionary *GuestInfo(void) { return [LCOrbitHost guestInfo]; }
 static BOOL FMHostUI(void) { return [LCOrbitHost isHostUI]; }
 static NSString *GuestID(void) { return [LCOrbitHost guestIdentifier]; }
+
+// LC 宿主底部导航（源/App/模块/设置）：微珠只在 App 界面显示。
+// guest 进程（单开应用内）不受此门控；宿主内多任务 guest 覆盖时也显示。
+static UITabBarController *FMFindHostTabBarController(UIViewController *vc) {
+    if(!vc) return nil;
+    // 我们自己的五标签管理页不是宿主导航。
+    if([vc.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) return nil;
+    if([vc isKindOfClass:UITabBarController.class]) return (UITabBarController *)vc;
+    for(UIViewController *child in vc.childViewControllers) {
+        UITabBarController *found=FMFindHostTabBarController(child);
+        if(found) return found;
+    }
+    return nil;
+}
+static BOOL FMHasMultitaskGuestVC(UIViewController *vc, NSUInteger depth) {
+    if(!vc || depth>8 || !vc.isViewLoaded || vc.view.hidden || !vc.view.window) return NO;
+    NSString *cls=NSStringFromClass(vc.class);
+    if([cls containsString:@"DecoratedAppScene"]) return YES;
+    for(UIViewController *child in vc.childViewControllers)
+        if(FMHasMultitaskGuestVC(child,depth+1)) return YES;
+    if(vc.presentedViewController && FMHasMultitaskGuestVC(vc.presentedViewController,depth+1)) return YES;
+    return NO;
+}
+static BOOL FMHostTabAllowsBead(UIWindowScene *scene) {
+    if(!FMHostUI()) return YES; // guest 应用内正常显示
+    if(!scene) return YES;
+    UITabBarController *tabs=nil;
+    for(UIWindow *window in scene.windows) {
+        if(window.hidden || window.alpha<0.01 || window.windowLevel!=UIWindowLevelNormal) continue;
+        if(FMHasMultitaskGuestVC(window.rootViewController,0)) return YES;
+        if(!tabs) tabs=FMFindHostTabBarController(window.rootViewController);
+    }
+    if(!tabs || tabs.viewControllers.count<2) return YES; // 结构未知不误藏
+    // 优先按标签标题判定（源/App/模块/设置，含英文）
+    NSSet<NSString *> *appTitles=[NSSet setWithObjects:@"app",@"apps",@"我的应用",nil];
+    BOOL sawKnownTitle=NO;
+    for(UIViewController *vc in tabs.viewControllers) {
+        NSString *title=(vc.tabBarItem.title?:@"").lowercaseString;
+        if([appTitles containsObject:title] ||
+           [title isEqualToString:@"源"] || [title isEqualToString:@"模块"] ||
+           [title isEqualToString:@"设置"] || [title isEqualToString:@"sources"] ||
+           [title isEqualToString:@"tweaks"] || [title isEqualToString:@"settings"])
+            sawKnownTitle=YES;
+    }
+    NSString *selected=(tabs.tabBar.selectedItem.title ?:
+                        tabs.selectedViewController.tabBarItem.title ?: @"").lowercaseString;
+    if(sawKnownTitle && selected.length) return [appTitles containsObject:selected];
+    // 标题不可辨时按 LC 3.8.x 四标签顺序：0=源 1=App 2=模块 3=设置
+    if(tabs.viewControllers.count==4) return tabs.selectedIndex==1;
+    return YES;
+}
 static NSString *FMAppKey(NSDictionary *app) { return app[@"identity"] ?: app[@"path"] ?: @""; }
 static NSString *FMAppStatus(NSDictionary *app,BOOL current) {
     NSString *state=current?@"当前":app[@"status"];
@@ -2228,6 +2279,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL orbUpdateAvailable;
 @property(nonatomic,assign) BOOL orbUpdateChecking;
 @property(nonatomic,strong) NSTimer *orbUpdateTimer;
+@property(nonatomic,strong) NSTimer *hostTabPollTimer;
+@property(nonatomic,assign) NSInteger lastHostTabAllowsBead;
 @property(nonatomic,copy) NSString *page;
 @property(nonatomic,strong) NSArray<NSDictionary*> *apps;
 // visibleApps sorts a copy on every call and one drawer build calls it seven
@@ -2238,6 +2291,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)syncAutomaticUpdateTimer;
 - (void)applyOrbUpdateIndicator;
 - (void)draw;
+- (void)startHostTabPollingIfNeeded;
 - (void)refreshSystemAppearance;
 - (void)scheduleAppearanceCheck;
 - (void)cancelAppearanceCheck;
@@ -2364,6 +2418,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     return nil;
 }
 - (void)installIfPossible {
+    [self startHostTabPollingIfNeeded];
     UIWindowScene *scene=[self foregroundScene];
     if(!scene || (!GuestInfo() && !FMHostUI())) return;
     // During scene transitions UIKit can briefly report invalid geometry.
@@ -2888,6 +2943,22 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     FMLog(@"settings-gesture",@"panel-long-press");
     [self openSettings];
 }
+- (void)startHostTabPollingIfNeeded {
+    if(self.hostTabPollTimer || !FMHostUI()) return;
+    self.lastHostTabAllowsBead=-1;
+    __weak typeof(self) weakSelf=self;
+    // 与源页协调器相同的 0.25s 轮询节奏；只在显隐状态变化时重绘。
+    self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self=weakSelf;
+        if(!self || self.settingsWindow) return;
+        UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
+        NSInteger allows=FMHostTabAllowsBead(scene) ? 1 : 0;
+        if(allows!=self.lastHostTabAllowsBead) {
+            self.lastHostTabAllowsBead=allows;
+            if(self.window) [self draw];
+        }
+    }];
+}
 - (void)draw {
     FMBeginPreferenceSnapshot();
     @try {
@@ -2902,7 +2973,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
     });
-    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden;
+    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden &&
+                 FMHostTabAllowsBead(self.window.windowScene); // 宿主只在 App 标签显示
     if(visible && BoolPref(@"fmHideInLandscape",NO) &&
        self.window.bounds.size.width>self.window.bounds.size.height) visible=NO; // 横屏自动隐藏悬浮控件
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
@@ -5184,7 +5256,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     self.previousKeyWindow=nil;
     old.hidden=YES;
     old.rootViewController=nil;
-    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu];
+    BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && FMHostTabAllowsBead(scene);
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
     if(prior && prior!=old && !prior.hidden) [prior makeKeyWindow];
     else {
@@ -6997,15 +7069,37 @@ static BOOL sHasAttemptedAutoLaunch=NO;
 - (void)closeAllApps {
     [self confirmTitle:@"关闭全部 App？" action:^{
         NSUInteger closed=0,failed=0;
+        // Record pre-existing LC multitask windows even if fullscreen
+        // takeover was never enabled, then scan a fresh app inventory.
+        NSError *hooksError=nil;
+        [LCOrbitMultitask installHooksWithError:&hooksError];
+        [LCOrbitMultitask refreshPresentation];
+        self.apps=InstalledApps();
+        NSMutableSet<NSString *> *handled=[NSMutableSet set];
         for(NSDictionary *task in [LCOrbitMultitask runningTasks]) {
+            NSString *key=[NSString stringWithFormat:@"%@/%@",task[@"path"],task[@"uuid"]];
+            if([handled containsObject:key]) continue;
+            [handled addObject:key];
             NSError *error=nil;
             if([LCOrbitMultitask closeTask:task error:&error]) closed++; else failed++;
         }
-        if(closed==0) {
+        for(NSDictionary *app in self.apps) {
+            NSString *key=[NSString stringWithFormat:@"%@/%@",app[@"path"],app[@"uuid"]];
+            if([handled containsObject:key]) continue;
+            if(![LCOrbitMultitask isRunningGuest:app]) continue;
+            [handled addObject:key];
+            NSError *error=nil;
+            if([LCOrbitMultitask closeGuest:app error:&error]) closed++; else failed++;
+        }
+        if(closed==0 && failed==0 && !FMHostUI()) {
+            // Classic single-open guest runs in this process; returning to
+            // the LC home is what closes it.
             for(NSDictionary *app in self.apps) {
-                if(![LCOrbitMultitask isRunningGuest:app]) continue;
+                if(![LCOrbitGuestService isCurrentGuest:app]) continue;
                 NSError *error=nil;
-                if([LCOrbitMultitask closeGuest:app error:&error]) closed++; else failed++;
+                if([LCOrbitGuestService launchGuestPath:@"ui" uuid:nil error:&error]) closed++;
+                else failed++;
+                break;
             }
         }
         FMLog(@"fm-close-all",[NSString stringWithFormat:@"closed=%lu failed=%lu",
@@ -9209,7 +9303,7 @@ static UIView *FMDockCard(UIStackView *rows) {
                     [event isEqualToString:@"orbit.retry"])) {
         NSError *error=nil;
         if(![LCOrbitStorage reloadWithError:&error]) FMLog(@"configuration-invalid",error.localizedDescription);
-        if([LCOrbitMultitask isEnabled]) {
+        {
             NSError *hooksError=nil;
             if(![LCOrbitMultitask installHooksWithError:&hooksError]) FMLog(@"multitask-unavailable",hooksError.localizedDescription);
         }

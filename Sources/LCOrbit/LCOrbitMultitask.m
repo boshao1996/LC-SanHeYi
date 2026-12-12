@@ -259,12 +259,12 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return windows;
 }
 + (NSArray<NSDictionary *> *)runningTasks {
-    if(!NSThread.isMainThread || ![self isEnabled]) return @[];
+    if(!NSThread.isMainThread) return @[];
     NSArray *inventory=Call(NSClassFromString(@"LCOrbitGuestService"),@"installedApps");
     return [self runningTasksForApps:inventory?:@[]];
 }
 + (NSArray<NSDictionary *> *)runningTasksForApps:(NSArray<NSDictionary *> *)inventory {
-    if(!NSThread.isMainThread || ![self isEnabled]) return @[];
+    if(!NSThread.isMainThread) return @[];
     NSMutableArray *tasks=[NSMutableArray array];
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window,scene=Call(window,@"appSceneVC");
@@ -454,7 +454,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     RefreshAutomaticPiP();
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
-    if(!NSThread.isMainThread || ![self isEnabled] || ![guest isKindOfClass:NSDictionary.class] ||
+    if(!NSThread.isMainThread || ![guest isKindOfClass:NSDictionary.class] ||
        !TaskPathComponent(guest[@"path"]) || !TaskPathComponent(guest[@"uuid"])) return NO;
     NSString *folder=CanonicalFolder(guest[@"folder"]);
     if(!folder.length) return NO;

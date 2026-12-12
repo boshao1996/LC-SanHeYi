@@ -903,6 +903,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         app.name = appName;
         app.bundleIdentifier = bundle;
         app.developerName = LCSafeString(dict[@"developerName"]);
+        app.subtitle = LCSafeString(dict[@"subtitle"]) ?: LCSafeString(dict[@"localizedDescription"]);
+        app.tintColorHex = LCSafeString(dict[@"tintColor"]);
         app.iconURL = LCSafeURL(dict[@"iconURL"], baseURL);
         app.versions = versions;
         app.latestVersion = versions.firstObject;

@@ -214,7 +214,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
     self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-    [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
     self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerScrollView addSubview:self.settingsButton];
@@ -668,12 +668,12 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     CGFloat w = self.headerGlassBar.bounds.size.width;
     CGFloat h = self.headerGlassBar.bounds.size.height;
     self.headerScrollView.frame = self.headerGlassBar.bounds;
-    BOOL hideNative = LCATIsBuiltInHostManagedMode();
-    self.nativeButton.hidden = hideNative;
+    self.nativeButton.hidden = YES;
+    self.sideStoreButton.hidden = YES;
     [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
+    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
     NSMutableArray<UIButton *> *btns = [NSMutableArray array];
-    if (!hideNative) [btns addObject:self.nativeButton];
-    [btns addObjectsFromArray:@[self.layoutButton, self.sortButton, self.jitButton, self.sideStoreButton, self.settingsButton]];
+    [btns addObjectsFromArray:@[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]];
     CGFloat gap = 10.0;
     CGFloat btnW = floor((w - gap * 2.0) / 3.0);
     CGFloat btnH = h - 8.0;
@@ -791,6 +791,10 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     // 顶部按钮彩色胶囊样式，整条灰色底色去掉
     self.headerGlassBar.backgroundColor = UIColor.clearColor;
     self.headerGlassBar.layer.shadowOpacity = 0;
+    for (UIView *sub in self.headerGlassBar.subviews) {
+        if (sub != self.headerGlassBar.contentView) sub.hidden = YES;
+    }
+    self.headerGlassBar.contentView.backgroundColor = UIColor.clearColor;
     NSArray<UIColor *> *capsuleColors = @[
         [UIColor colorWithRed:0.78 green:0.90 blue:1.00 alpha:0.92],
         [UIColor colorWithRed:0.82 green:0.78 blue:1.00 alpha:0.92],
@@ -831,10 +835,10 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
             }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         }
         [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-        [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
     } else {
         [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-        [self.settingsButton setTitle:@" 主题美化" forState:UIControlStateNormal];
+        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
     }
     LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.consoleEditBtn, s.buttonStyle, primary, textColor, preset.isDark);

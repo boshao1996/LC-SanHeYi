@@ -83,6 +83,8 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy, nullable) NSString *bundleIdentifier;
 @property (nonatomic, copy, nullable) NSString *developerName;
+@property (nonatomic, copy, nullable) NSString *subtitle;
+@property (nonatomic, copy, nullable) NSString *tintColorHex;
 @property (nonatomic, strong, nullable) NSURL *iconURL;
 @property (nonatomic, copy) NSArray<LCSourceVersion *> *versions; // newest first
 @property (nonatomic, strong, nullable) LCSourceVersion *latestVersion;
