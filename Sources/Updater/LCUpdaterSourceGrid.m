@@ -777,11 +777,11 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 @property (nonatomic, strong) UILabel *sourcePillLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
 @property (nonatomic, strong) UILabel *descLabel;
-@property (nonatomic, strong) UIButton *copyButton;
+@property (nonatomic, strong) UIButton *duplicateButton;
 @property (nonatomic, strong) UIButton *installButton;
 @property (nonatomic, strong) UILabel *versionLabel;
 @property (nonatomic, copy) NSString *currentIconURL;
-@property (nonatomic, copy) NSString *copyText;
+@property (nonatomic, copy) NSString *duplicateText;
 @property (nonatomic, copy) void (^onInstallTap)(void);
 - (void)configureWithApp:(LCSGAppItem *)app installedVersion:(NSString *)installedVersion;
 @end
@@ -827,11 +827,11 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _descLabel.numberOfLines = 1;
         _descLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
-        _copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-        _copyButton.accessibilityLabel = @"复制包名";
-        _copyButton.translatesAutoresizingMaskIntoConstraints = NO;
-        [_copyButton addTarget:self action:@selector(handleCopyTap) forControlEvents:UIControlEventTouchUpInside];
+        _duplicateButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_duplicateButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+        _duplicateButton.accessibilityLabel = @"复制包名";
+        _duplicateButton.translatesAutoresizingMaskIntoConstraints = NO;
+        [_duplicateButton addTarget:self action:@selector(handleCopyTap) forControlEvents:UIControlEventTouchUpInside];
 
         _installButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_installButton setTitle:@"获取" forState:UIControlStateNormal];
@@ -849,7 +849,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         for (UIView *v in @[_iconView, _nameLabel, _sourcePillLabel, _metaLabel, _descLabel,
-                            _copyButton, _installButton, _versionLabel]) {
+                            _duplicateButton, _installButton, _versionLabel]) {
             [self.contentView addSubview:v];
         }
 
@@ -868,26 +868,26 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             [_versionLabel.leadingAnchor constraintEqualToAnchor:_installButton.leadingAnchor],
             [_versionLabel.trailingAnchor constraintEqualToAnchor:_installButton.trailingAnchor],
 
-            [_copyButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-12],
-            [_copyButton.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
-            [_copyButton.widthAnchor constraintEqualToConstant:30],
-            [_copyButton.heightAnchor constraintEqualToConstant:30],
+            [_duplicateButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-12],
+            [_duplicateButton.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
+            [_duplicateButton.widthAnchor constraintEqualToConstant:30],
+            [_duplicateButton.heightAnchor constraintEqualToConstant:30],
 
             [_nameLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:14],
-            [_nameLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_nameLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
             [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
 
             [_sourcePillLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
-            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
             [_sourcePillLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:5],
             [_sourcePillLabel.heightAnchor constraintEqualToConstant:18],
 
             [_metaLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
-            [_metaLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_metaLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
             [_metaLabel.topAnchor constraintEqualToAnchor:_sourcePillLabel.bottomAnchor constant:6],
 
             [_descLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
-            [_descLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_descLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
             [_descLabel.topAnchor constraintEqualToAnchor:_metaLabel.bottomAnchor constant:3]
         ]];
     }
@@ -899,8 +899,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)handleCopyTap {
-    if (self.copyText.length) {
-        [UIPasteboard generalPasteboard].string = self.copyText;
+    if (self.duplicateText.length) {
+        [UIPasteboard generalPasteboard].string = self.duplicateText;
         [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     }
 }
@@ -918,7 +918,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     _descLabel.text = app.subtitle.length ? app.subtitle
         : (app.localizedDescription.length ? app.localizedDescription : app.developerName);
     _versionLabel.text = app.version;
-    self.copyText = app.bundleIdentifier.length ? app.bundleIdentifier : app.downloadURL;
+    self.duplicateText = app.bundleIdentifier.length ? app.bundleIdentifier : app.downloadURL;
 
     BOOL hasUpdate = installedVersion.length && app.version.length &&
         LCVersionIsOlder(installedVersion, nil, app.version, nil);
@@ -928,7 +928,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     LCSGCardPalette(app, &bg, &btn);
     self.contentView.backgroundColor = bg;
     _installButton.backgroundColor = btn;
-    _copyButton.tintColor = [btn colorWithAlphaComponent:0.75];
+    _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.75];
     _iconView.tintColor = btn;
 
     self.currentIconURL = app.iconURL;
