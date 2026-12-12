@@ -122,6 +122,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL iconGlowEnabled;
 @property (nonatomic) CGFloat cardOpacity;            // 0.12..1.0
 @property (nonatomic) BOOL showAppNames;
+@property (nonatomic, copy, nullable) NSString *appTextColorHex; // nil = 跟随主题/原样式
 @property (nonatomic) CGFloat fontSize;               // 10..20
 @property (nonatomic) BOOL showJITBadge;
 + (instancetype)defaultConfigForMode:(LCATLayoutMode)mode;
@@ -152,6 +153,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL iconGlowEnabled;
 @property (nonatomic) CGFloat cardOpacity;            // 0.12..1.0
 @property (nonatomic) BOOL showAppNames;
+@property (nonatomic, copy, nullable) NSString *appTextColorHex; // 当前模式应用文字颜色
 @property (nonatomic) CGFloat fontSize;               // 10..20
 @property (nonatomic) BOOL showJITBadge;
 @property (nonatomic) BOOL autoSwitchThemePerGame;
@@ -206,6 +208,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (UIColor *)resolvedAccentColor;
 - (UIColor *)resolvedTextColor;
 - (UIColor *)resolvedSecondaryTextColor;
+- (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback;
 - (UIColor *)resolvedCardBorderColor;
 
 // Apply preset (keeps media unless overridden)

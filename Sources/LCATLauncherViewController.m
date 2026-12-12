@@ -86,7 +86,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
-// 微珠胶囊弹出面板（悬浮球大小/闪烁间隔/颜色 + 设置入口）
+// 微珠胶囊弹出面板（悬浮球大小/小圆点闪烁间隔/小圆点颜色 + 设置入口）
 @property (nonatomic, strong) UIControl *beadPanelBackdrop;
 @property (nonatomic, strong) LCATGlassView *beadPanel;
 @property (nonatomic) NSTimeInterval beadPanelLastWrite;
@@ -1576,7 +1576,8 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 
 #pragma mark - 微珠胶囊弹出面板
 
-// 悬浮球大小/闪烁间隔/颜色与微珠模块共用同一份偏好
+// 悬浮球大小/小圆点闪烁间隔/小圆点颜色与微珠模块共用同一份偏好
+// （外层球透明，颜色与闪烁只作用于中心小圆点）
 // （LCFloatingMenu.*，经 LCOrbitStorage 读写），改完发通知让微珠实时刷新。
 // 这三项只放在这里，微珠设置里不再重复。
 static CGFloat LCATBeadPref(NSString *key, CGFloat def) {
@@ -1713,7 +1714,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
         tag:116 min:40 max:72 current:diameter
         textColor:textColor secondary:secondary primary:primary]];
     CGFloat blink = MIN(3.0, MAX(0.0, LCATBeadPref(@"fmOrbBlinkInterval", 0)));
-    [stack addArrangedSubview:[self beadPanelSliderRow:@"闪烁间隔"
+    [stack addArrangedSubview:[self beadPanelSliderRow:@"小圆点闪烁间隔"
         value:LCATBeadBlinkText(blink) tag:117 min:0 max:3 current:blink
         textColor:textColor secondary:secondary primary:primary]];
 
@@ -1721,7 +1722,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     colorRow.translatesAutoresizingMaskIntoConstraints = NO;
     [colorRow.heightAnchor constraintEqualToConstant:76].active = YES;
     UILabel *colorName = [UILabel new];
-    colorName.text = @"悬浮球颜色";
+    colorName.text = @"小圆点颜色";
     colorName.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
     colorName.textColor = textColor;
     colorName.translatesAutoresizingMaskIntoConstraints = NO;

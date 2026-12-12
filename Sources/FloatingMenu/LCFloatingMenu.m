@@ -145,8 +145,11 @@ static NSDictionary *FMCacheUpdateRelease(NSDictionary *candidate,NSUInteger seq
         [NSNotificationCenter.defaultCenter postNotificationName:FMUpdateReleaseAvailable object:nil];
     return accepted;
 }
-static NSTimeInterval const FMUpdateRefreshInterval=6*60*60;
-static NSTimeInterval const FMUpdateRetryInterval=15*60;
+// 30 min, matching the unified checker: the old 6 h refresh meant a
+// release published after the last successful check stayed invisible
+// to automatic detection for hours ("auto-check on but nothing").
+static NSTimeInterval const FMUpdateRefreshInterval=30*60;
+static NSTimeInterval const FMUpdateRetryInterval=5*60;
 static NSString *FMCommitSummary(void) {
     NSString *hash=FM_BUILD_COMMIT;
     if(hash.length!=40) return @"LC-SanHeYi";
@@ -349,12 +352,12 @@ static BOOL BoolPref(NSString *key,BOOL def) {
     return v?[v boolValue]:def;
 }
 BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
-// 0 关闭，0.5 是此前版本固定的手感，1 为两倍。旧版本只存开/关布尔，缺少
-// hapticStrength 时回退读 haptic：关 → 0，开 → 0.5，于是升级后的默认手感不变。
+// 0 关闭，1 为 100%（默认）。旧版本只存开/关布尔，缺少 hapticStrength 时
+// 回退读 haptic：没存过或开 → 1（100%），明确关过 → 0，保留用户选择。
 static CGFloat HapticStrength(void) {
     id v=FMStaged[Pref(@"hapticStrength")] ?: [HostDefaults() objectForKey:Pref(@"hapticStrength")];
     if([v isKindOfClass:NSNumber.class]) return Clamp([v doubleValue],0,1);
-    return BoolPref(@"haptic",NO)?.5:0;
+    return BoolPref(@"haptic",YES)?1:0;
 }
 // The row shows the raw percentage only; the midpoint is where the old fixed
 // feel sat, so 50% always means "same as before" without extra words.
@@ -475,10 +478,10 @@ static void FMKeepAliveStop(void) {
         withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
 static void FMKeepAliveStart(void) {
-    if(!BoolPref(@"fmKeepAliveEnabled",NO)) return;
+    if(!BoolPref(@"fmKeepAliveEnabled",YES)) return;
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) return;
     // 最小化省电保护：开着时没有运行任务就不保活，避免白耗电。
-    if(BoolPref(@"fmKeepAlivePowerSave",NO) && FMHostUI() &&
+    if(BoolPref(@"fmKeepAlivePowerSave",YES) && FMHostUI() &&
        [LCOrbitMultitask runningTasks].count==0) return;
     if(FMKeepAlivePlayer.isPlaying) return;
     AVAudioSession *session=[AVAudioSession sharedInstance];
@@ -507,7 +510,7 @@ static void FMKeepAliveStart(void) {
     FMLog(@"fm-keepalive-start",nil);
 }
 static void FMKeepAliveSync(void) {
-    if(!BoolPref(@"fmKeepAliveEnabled",NO)) { FMKeepAliveStop(); return; }
+    if(!BoolPref(@"fmKeepAliveEnabled",YES)) { FMKeepAliveStop(); return; }
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) FMKeepAliveStop();
     else FMKeepAliveStart();
 }
@@ -1124,20 +1127,22 @@ static CGFloat FMReadableRowAlpha(void) {
     if(UIAccessibilityDarkerSystemColorsEnabled()) return FMClearGlassEnabled()?.72:.90;
     return FMClearGlassEnabled()?(FMMenuDark()?.55:.52):.84;
 }
-// AssistiveTouch-style liquid-glass ball drawn over the native glass material:
-// one solid circle in the centre, like the system ball. No concentric
-// inner disc and no top highlight bar: glass outer ball + solid core only.
+// Transparent outer ball with one small dot nested in the centre. The
+// shell carries no fill/tint (see the transparent glass variant below);
+// only the dot takes the colour/blink settings. A faint neutral rim is
+// kept so the transparent ball's edge stays findable.
 static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
     if(d<=0) return;
     BOOL dark=FMMenuDark();
-    // Solid circle core, like the iPhone AssistiveTouch ball; colour and
-    // blink come from the long-press settings (white / no blink by default).
+    // Small centre dot (~20% of the ball diameter); colour and blink from
+    // the bead capsule panel apply to this dot only (white / no blink by
+    // default), never to the transparent shell or its rim.
     CAShapeLayer *core=[CAShapeLayer layer];
-    core.name=@"fm.orb.core";
+    core.name=@"fm.orb.dot";
     core.frame=glass.bounds;
-    CGFloat coreInset=d*.30;
+    CGFloat coreInset=d*.40;
     core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,coreInset,coreInset)].CGPath;
     core.fillColor=[FMOrbColors()[FMOrbColorIndex()] colorWithAlphaComponent:.95].CGColor;
     core.strokeColor=UIColor.clearColor.CGColor;
@@ -1977,6 +1982,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 + (instancetype)shared;
 - (void)installIfPossible;
 - (void)checkOrbUpdateIfNeeded;
+- (void)checkOrbUpdateForced;
 - (void)syncAutomaticUpdateTimer;
 - (void)draw;
 - (void)startHostTabPollingIfNeeded;
@@ -2246,6 +2252,12 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 // One native glass shell owns the foreground via contentView. Rows and tools
 // use ordinary fills, avoiding nested refraction behind small text and symbols.
 - (UIView *)glass:(CGRect)frame radius:(CGFloat)radius strong:(BOOL)strong {
+    return [self glass:frame radius:radius strong:strong transparent:NO];
+}
+// transparent=YES is the floating ball shell: clear glass with no tint,
+// backing or scrim, so the ball reads as transparent around its centre
+// dot. On iOS without native glass it is simply a clear view (rim only).
+- (UIView *)glass:(CGRect)frame radius:(CGFloat)radius strong:(BOOL)strong transparent:(BOOL)transparent {
     UIView *surface=[[UIView alloc] initWithFrame:frame];
     // A Guest can force Light globally. Pin the glass subtree's UIKit traits
     // to our selected theme instead of trusting the parent window or scene.
@@ -2255,7 +2267,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     surface.clipsToBounds=YES;
     UIVisualEffect *effect=nil;
     BOOL nativeGlass=NO;
-    BOOL clear=FMClearGlassEnabled();
+    BOOL clear=transparent || FMClearGlassEnabled();
     if(@available(iOS 26.0,*)) {
         // Resolve native UIKit glass at runtime: macOS 15 GitHub runners ship
         // an older iOS SDK without UIGlassEffect declarations. This retains
@@ -2272,9 +2284,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
                     ((void(*)(id,SEL,BOOL))objc_msgSend)(glassEffect,setInteractive,!strong);
                 SEL setTint=NSSelectorFromString(@"setTintColor:");
                 if([glassEffect respondsToSelector:setTint]) {
-                    BOOL easterEgg=BoolPref(@"easterEggIOSTheme",NO);
+                    BOOL easterEgg=!transparent && BoolPref(@"easterEggIOSTheme",NO);
                     UIColor *tintBase=(clear && !easterEgg)?FMAccent():FMThemeColor(FMColorGlass);
-                    CGFloat strength=(clear && !easterEgg)?FMClearGlassTintStrength():FMGlassTintStrength();
+                    CGFloat strength=transparent?0:((clear && !easterEgg)?FMClearGlassTintStrength():FMGlassTintStrength());
                     UIColor *tint=[tintBase colorWithAlphaComponent:strength];
                     ((void(*)(id,SEL,id))objc_msgSend)(glassEffect,setTint,tint);
                 }
@@ -2283,14 +2295,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             }
         }
     }
-    if(!effect) {
+    if(!effect && !transparent) {
         BOOL dark=FMMenuDark();
         UIBlurEffectStyle style=strong?
             (dark?UIBlurEffectStyleSystemMaterialDark:UIBlurEffectStyleSystemMaterialLight):
             (dark?UIBlurEffectStyleSystemThinMaterialDark:UIBlurEffectStyleSystemThinMaterialLight);
         effect=[UIBlurEffect effectWithStyle:style];
     }
-    if(nativeGlass && clear && UIAccessibilityIsReduceTransparencyEnabled()) {
+    if(!transparent && nativeGlass && clear && UIAccessibilityIsReduceTransparencyEnabled()) {
         // Accessibility is the only case for a whole-surface backing.
         // The normal Clear path must not sample a mostly opaque flat panel.
         UIView *backing=[[UIView alloc] initWithFrame:surface.bounds];
@@ -2299,13 +2311,16 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         backing.userInteractionEnabled=NO;
         [surface addSubview:backing];
     }
-    UIVisualEffectView *material=[[UIVisualEffectView alloc] initWithEffect:effect];
-    material.overrideUserInterfaceStyle=FMMenuOverride();
-    material.frame=surface.bounds;
-    material.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    material.userInteractionEnabled=YES;
-    [surface addSubview:material];
-    if(nativeGlass && !strong && FMMenuDark()) {
+    UIVisualEffectView *material=nil;
+    if(effect) {
+        material=[[UIVisualEffectView alloc] initWithEffect:effect];
+        material.overrideUserInterfaceStyle=FMMenuOverride();
+        material.frame=surface.bounds;
+        material.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        material.userInteractionEnabled=YES;
+        [surface addSubview:material];
+    }
+    if(!transparent && nativeGlass && !strong && FMMenuDark()) {
         // iOS 26+ glass adapts optically to the background even when the
         // effect view has a Dark trait. In a forced-Light Guest its thin bead
         // consequently becomes nearly white while the expanded menu is dark.
@@ -2326,7 +2341,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     // 精简模式保持原样：窄抽屉里那层不透明的夜间底把磨砂压成了实心色块，
     // 拖拽时尤其明显。这一档只做宿主界面原有的轻微底衬。
     BOOL compactDrawer=BoolPref(@"compactMode",NO);
-    BOOL wantsBacking=strong && (FMHostUI() || (nativeGlass && FMMenuDark() && !compactDrawer));
+    BOOL wantsBacking=!transparent && strong && (FMHostUI() || (nativeGlass && FMMenuDark() && !compactDrawer));
     if(wantsBacking) {
         UIView *backing=[[UIView alloc] initWithFrame:material.contentView.bounds];
         backing.tag=9231; // Material backing, not content: the drawer morph leaves it alone.
@@ -2338,7 +2353,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         backing.userInteractionEnabled=NO;
         [material.contentView addSubview:backing];
     }
-    if(!nativeGlass) {
+    if(!transparent && !nativeGlass) {
         // Only older iOS receives the limited compatibility approximation.
         UIView *scrim=[[UIView alloc] initWithFrame:surface.bounds];
         scrim.tag=9231;
@@ -2418,12 +2433,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }
     if(!self.orbUpdateTimer) {
         __weak typeof(self) weakSelf=self;
-        self.orbUpdateTimer=[NSTimer scheduledTimerWithTimeInterval:60*60 repeats:YES block:^(NSTimer *timer) {
+        self.orbUpdateTimer=[NSTimer scheduledTimerWithTimeInterval:FMUpdateRefreshInterval repeats:YES block:^(NSTimer *timer) {
             [weakSelf checkOrbUpdateIfNeeded];
         }];
     }
 }
-- (void)checkOrbUpdateIfNeeded {
+- (void)checkOrbUpdateIfNeeded { [self checkOrbUpdateForced:NO]; }
+- (void)checkOrbUpdateForced { [self checkOrbUpdateForced:YES]; }
+- (void)checkOrbUpdateForced:(BOOL)forced {
     [self syncAutomaticUpdateTimer];
     if(!BoolPref(@"autoCheckUpdate",YES)) return;
     if(self.orbUpdateChecking || !self.window || UIApplication.sharedApplication.applicationState!=UIApplicationStateActive)
@@ -2432,7 +2449,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     NSTimeInterval now=NSDate.date.timeIntervalSince1970;
     NSTimeInterval last=[defaults doubleForKey:FMUpdateCacheTime];
     NSTimeInterval success=[defaults doubleForKey:FMUpdateCacheSuccess];
-    if(last>0 && now>=last && now-last<(success>=last?FMUpdateRefreshInterval:FMUpdateRetryInterval)) return;
+    // Forced (switch just turned on) ignores the throttle: turning
+    // auto-check on must check now, not after the refresh interval.
+    if(!forced && last>0 && now>=last && now-last<(success>=last?FMUpdateRefreshInterval:FMUpdateRetryInterval)) return;
     self.orbUpdateChecking=YES;
     [defaults setDouble:now forKey:FMUpdateCacheTime];
     __weak typeof(self) weakSelf=self;
@@ -2443,8 +2462,11 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             if(!BoolPref(@"autoCheckUpdate",YES)) return;
             if(!release) return; // failures never clear a known update
             // Cache only: the settings page offers the update; the ball
-            // itself carries no red-dot indicator.
+            // itself carries no red-dot indicator. Notify even when the
+            // cached release is unchanged, or an already-known update
+            // would never be offered to an open settings page.
             FMCacheUpdateRelease(release,sequence);
+            [NSNotificationCenter.defaultCenter postNotificationName:FMUpdateReleaseAvailable object:nil];
         });
     });
 }
@@ -2498,10 +2520,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     button.tag=9200;
     button.docksLeft=self.left;
     button.frame=f;
-    button.layer.shadowColor=FMAccent().CGColor;
-    button.layer.shadowOpacity=.24;button.layer.shadowRadius=6;
-    button.layer.shadowOffset=CGSizeMake(0,1);
-    UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO];
+    // Transparent shell: no accent glow shadow, or the clear ball would
+    // still read as a coloured blob. The dot carries its own small shadow.
+    button.layer.shadowOpacity=0;
+    UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO transparent:YES];
     FMAddOrbBall(bead);
     button.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:button.bounds].CGPath;
     bead.userInteractionEnabled=NO;
@@ -4548,10 +4570,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (UIView *)orbPreviewWithFrame:(CGRect)frame left:(BOOL)left {
     UIView *body=[[UIView alloc] initWithFrame:frame];
     body.tag=9211;body.userInteractionEnabled=NO;
-    UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO];
-    body.layer.shadowColor=FMAccent().CGColor;
-    body.layer.shadowOpacity=.24;body.layer.shadowRadius=6;
-    body.layer.shadowOffset=CGSizeMake(0,1);
+    UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO transparent:YES];
+    body.layer.shadowOpacity=0;
     body.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:body.bounds].CGPath;
     FMAddOrbBall(glass);
     [body addSubview:glass];
@@ -4663,9 +4683,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:YES tag:41];
         [self spacer:s size:14];
         [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。" in:s];
-        [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:NO tag:42];
+        [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:YES tag:42];
         [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:0 tag:114];
-        [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:NO tag:43];
+        [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:YES tag:43];
         [self spacer:s size:14];
         [self section:@"应用切换" sub:nil in:s];
         // Two rows of two equal-width columns; FillEqually adapts to width.
@@ -5756,7 +5776,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(key,@(sw.isOn));
     if(sw.tag==25) {
         [self syncAutomaticUpdateTimer];
-        if(sw.isOn) [self checkOrbUpdateIfNeeded];
+        if(sw.isOn) [self checkOrbUpdateForced];
         [self refreshOrbPreview];
         FMLog(@"auto-check-update",sw.isOn?@"on":@"off");
     }
@@ -5906,15 +5926,15 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"unlockOrientation",@YES);
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
-    SetPref(@"haptic",@NO);
-    FMStagePreference(@"hapticStrength",@0);
+    SetPref(@"haptic",@YES);
+    FMStagePreference(@"hapticStrength",@1);
     FMCommitStagedPreferences();
     SetPref(@"fmLongPressDuration",@(.3));
     SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
-    SetPref(@"fmKeepAliveEnabled",@NO);
+    SetPref(@"fmKeepAliveEnabled",@YES);
     SetPref(@"fmKeepAliveMinutes",@0);
-    SetPref(@"fmKeepAlivePowerSave",@NO);
+    SetPref(@"fmKeepAlivePowerSave",@YES);
     SetPref(@"recentAppsFirst",@NO);
     SetPref(@"autoLaunchLastApp",@NO);
     SetPref(@"showRestart",@YES);
@@ -6596,15 +6616,23 @@ static BOOL sHasAttemptedAutoLaunch=NO;
 - (void)tryAutomaticUpdatePrompt {
     if(!BoolPref(@"autoCheckUpdate",YES)) return;
     if(!FMHostUI() || ![self isSettingsRootVisible] || self.presentedViewController || self.checkingUpdate) return;
+    id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+    NSString *skippedVersion=[skipped isKindOfClass:NSString.class]?skipped:nil;
     NSDictionary *release=[LCOrbitUpdateRelease validatedRelease:
         [NSUserDefaults.standardUserDefaults objectForKey:FMUpdateCacheRelease] error:nil];
-    if(release) {
-        id skipped=[HostDefaults() objectForKey:Pref(@"skippedUpdateVersion")] ?: [NSUserDefaults.standardUserDefaults stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
-        if([LCOrbitUpdateRelease shouldOfferRelease:release installedVersion:FM_MENU_VERSION
-            skippedVersion:[skipped isKindOfClass:NSString.class]?skipped:nil])
-            [self offerUpdateRelease:release automatic:YES];
+    if(release && [LCOrbitUpdateRelease shouldOfferRelease:release installedVersion:FM_MENU_VERSION
+        skippedVersion:skippedVersion]) {
+        [self offerUpdateRelease:release automatic:YES];
         return;
     }
+    // No offerable cache: a stale cache (older/equal/skipped version)
+    // must not end the check here. The old code returned whenever any
+    // cache existed, so a release published after the cache was written
+    // was never detected on this page. Fetch fresh instead.
+    // requestedAutomaticUpdate is only an in-flight latch (viewDidAppear
+    // + DidBecomeActive + cache notification can all fire together); it
+    // is cleared on completion so a failed check retries next time
+    // instead of latching off for the life of this controller.
     if(self.requestedAutomaticUpdate) return;
     self.requestedAutomaticUpdate=YES;
     self.checkingUpdate=YES;
@@ -6612,11 +6640,21 @@ static BOOL sHasAttemptedAutoLaunch=NO;
     FMFetchUpdateRelease(15,^(NSDictionary *fetched,NSError *error,NSUInteger sequence) {
         dispatch_async(dispatch_get_main_queue(),^{
             typeof(self) owner=weakSelf;
+            if(!owner) return;
             // Cache even if Settings was closed; only a currently visible
-            // root may offer it. Keep the checking guard during notification.
+            // root may offer it. Keep the checking guard during the cache
+            // notification so it cannot re-enter and fetch again, then
+            // evaluate the fetched release directly (no recursion: a
+            // not-newer result must not trigger another fetch).
             if(fetched && BoolPref(@"autoCheckUpdate",YES)) FMCacheUpdateRelease(fetched,sequence);
             owner.checkingUpdate=NO;
-            [owner tryAutomaticUpdatePrompt];
+            owner.requestedAutomaticUpdate=NO;
+            if(!fetched || !BoolPref(@"autoCheckUpdate",YES)) return;
+            if(!FMHostUI() || ![owner isSettingsRootVisible] || owner.presentedViewController) return;
+            NSDictionary *valid=[LCOrbitUpdateRelease validatedRelease:fetched error:nil];
+            if(valid && [LCOrbitUpdateRelease shouldOfferRelease:valid installedVersion:FM_MENU_VERSION
+                skippedVersion:skippedVersion])
+                [owner offerUpdateRelease:valid automatic:YES];
         });
     });
 }

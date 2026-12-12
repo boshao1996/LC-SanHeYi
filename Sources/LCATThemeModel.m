@@ -237,7 +237,7 @@
 }
 
 - (NSDictionary *)toDictionary {
-    return @{
+    NSMutableDictionary *d = [@{
         @"columnsPerRow": @(self.columnsPerRow),
         @"iconSize": @(self.iconSize),
         @"itemSpacing": @(self.itemSpacing),
@@ -248,7 +248,9 @@
         @"showAppNames": @(self.showAppNames),
         @"fontSize": @(self.fontSize),
         @"showJITBadge": @(self.showJITBadge),
-    };
+    } mutableCopy];
+    if (self.appTextColorHex.length) d[@"appTextColorHex"] = self.appTextColorHex;
+    return d;
 }
 
 - (void)applyDictionary:(NSDictionary *)d {
@@ -274,6 +276,8 @@
         self.fontSize = (CGFloat)LCATClamp([v doubleValue], 10.0, 20.0);
     if ((v = d[@"showJITBadge"]) && [v respondsToSelector:@selector(boolValue)])
         self.showJITBadge = [v boolValue];
+    if ([d[@"appTextColorHex"] isKindOfClass:NSString.class] && [d[@"appTextColorHex"] length])
+        self.appTextColorHex = d[@"appTextColorHex"];
 }
 
 @end
@@ -324,6 +328,8 @@
 - (void)setCardOpacity:(CGFloat)v { self.currentLayoutConfig.cardOpacity = v; }
 - (BOOL)showAppNames { return self.currentLayoutConfig.showAppNames; }
 - (void)setShowAppNames:(BOOL)v { self.currentLayoutConfig.showAppNames = v; }
+- (NSString *)appTextColorHex { return self.currentLayoutConfig.appTextColorHex; }
+- (void)setAppTextColorHex:(NSString *)v { self.currentLayoutConfig.appTextColorHex = v; }
 - (CGFloat)fontSize { return self.currentLayoutConfig.fontSize; }
 - (void)setFontSize:(CGFloat)v { self.currentLayoutConfig.fontSize = v; }
 - (BOOL)showJITBadge { return self.currentLayoutConfig.showJITBadge; }
@@ -630,6 +636,12 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 }
 
 - (UIColor *)resolvedSecondaryTextColor { return self.activePreset.secondaryTextColor; }
+
+- (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback {
+    NSString *hex = [self layoutConfigForMode:mode].appTextColorHex;
+    if (hex.length) return [LCATSettingsStore colorFromHex:hex fallback:fallback];
+    return fallback;
+}
 
 - (UIColor *)resolvedCardBorderColor {
     if (self.customCardBorderColorHex.length) {

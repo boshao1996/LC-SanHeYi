@@ -17,7 +17,8 @@ typedef NS_ENUM(NSInteger, LCATPickerTarget) {
 typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATColorTargetPrimary = 0,
     LCATColorTargetText = 1,
-    LCATColorTargetCardBorder = 2
+    LCATColorTargetCardBorder = 2,
+    LCATColorTargetAppText = 3
 };
 
 #pragma mark - Live Interactive Mini-Preview Header
@@ -232,7 +233,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     switch (section) {
         case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
-        case 2: return 17; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
+        case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
         case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
         case 4: return 4;  // LowPower / UltraMinimal / GameController / ResetDefaults
         default: return 0;
@@ -293,7 +294,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
     if (indexPath.section == 1 && indexPath.row >= 2 && indexPath.row <= 7) return 64.0;
-    if (indexPath.section == 2 && (indexPath.row == 1 || indexPath.row == 2 || indexPath.row == 3 || indexPath.row == 4 || indexPath.row == 7 || indexPath.row == 10)) return 64.0;
+    if (indexPath.section == 2 && (indexPath.row == 1 || indexPath.row == 2 || indexPath.row == 3 || indexPath.row == 4 || indexPath.row == 7 || indexPath.row == 11)) return 64.0;
     if (indexPath.section == 3 && indexPath.row == 2) return 64.0;
 
     return UITableViewAutomaticDimension;
@@ -358,13 +359,14 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 6) return [self switchCellTitle:@"图标柔和发光效果" value:s.iconGlowEnabled tag:103 action:@selector(switchChanged:)];
         if (row == 7) return [self sliderCellTitle:@"游戏卡片透明度" valueString:[NSString stringWithFormat:@"%d%%", (int)lround(s.cardOpacity * 100)] value:(float)s.cardOpacity min:0.12f max:1.0f tag:214];
         if (row == 8) return [self switchCellTitle:@"显示应用名称" value:s.showAppNames tag:104 action:@selector(switchChanged:)];
-        if (row == 9) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
-        if (row == 10) return [self sliderCellTitle:@"文字大小（当前模式）" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
-        if (row == 11) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
-        if (row == 12) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
-        if (row == 13) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
-        if (row == 14) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
-        if (row == 15) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
+        if (row == 9) return [self valueCellTitle:@"文字颜色（当前模式）" detail:s.appTextColorHex ?: @"跟随主题" colorDot:[s resolvedAppTextColorForMode:s.layoutMode fallback:[s resolvedTextColor]]];
+        if (row == 10) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
+        if (row == 11) return [self sliderCellTitle:@"文字大小（当前模式）" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
+        if (row == 12) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
+        if (row == 13) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
+        if (row == 14) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
+        if (row == 15) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
+        if (row == 16) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
         return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
     }
     if (sec == 3) {
@@ -503,8 +505,10 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
                 [self.tableView reloadData];
             }];
         } else if (row == 9) {
+            [self pickColorForTarget:LCATColorTargetAppText title:@"文字颜色（当前模式）"];
+        } else if (row == 10) {
             [self showFontPicker];
-        } else if (row == 13) {
+        } else if (row == 14) {
             NSMutableArray *modes = [NSMutableArray array];
             for (NSInteger i = 0; i <= 3; i++) [modes addObject:[LCATSettingsStore nameForSortMode:(LCATSortMode)i]];
             [self showOptionsTitle:@"选择应用排序方式" items:modes handler:^(NSInteger idx) {
@@ -565,12 +569,14 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         cp.supportsAlpha = NO;
         if (target == LCATColorTargetPrimary) cp.selectedColor = [s resolvedPrimaryColor];
         else if (target == LCATColorTargetText) cp.selectedColor = [s resolvedTextColor];
+        else if (target == LCATColorTargetAppText) cp.selectedColor = [s resolvedAppTextColorForMode:s.layoutMode fallback:[s resolvedTextColor]];
         else cp.selectedColor = [s resolvedCardBorderColor];
         [self presentViewController:cp animated:YES completion:nil];
     }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"恢复跟随当前主题预设" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         if (target == LCATColorTargetPrimary) s.customPrimaryColorHex = nil;
         else if (target == LCATColorTargetText) s.customTextColorHex = nil;
+        else if (target == LCATColorTargetAppText) s.appTextColorHex = nil;
         else s.customCardBorderColorHex = nil;
         [s saveAndNotify];
         [self.tableView reloadData];
@@ -585,6 +591,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSString *hex = [LCATSettingsStore hexFromColor:viewController.selectedColor];
     if (self.pendingColorTarget == LCATColorTargetPrimary) s.customPrimaryColorHex = hex;
     else if (self.pendingColorTarget == LCATColorTargetText) s.customTextColorHex = hex;
+    else if (self.pendingColorTarget == LCATColorTargetAppText) s.appTextColorHex = hex;
     else s.customCardBorderColorHex = hex;
     [s saveAndNotify];
     [self.tableView reloadData];
