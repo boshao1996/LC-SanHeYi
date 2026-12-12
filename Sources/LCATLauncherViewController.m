@@ -85,6 +85,7 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
 @property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
+@property (nonatomic, strong) NSArray<LCATGlassView *> *headerCapsuleGlasses; // 与 主题/布局/排序/JIT 一一对应
 
 @property (nonatomic, strong) LCATGlassView *searchGlassWrap;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -218,6 +219,25 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerScrollView addSubview:self.settingsButton];
+
+    // 导航四胶囊 Liquid Glass 底：原生 UIGlassEffect 交互折射（旧系统降级模糊+染色+高光 rim）
+    NSMutableArray<LCATGlassView *> *capsuleGlasses = [NSMutableArray array];
+    for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton]) {
+        LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:22.0];
+        glass.interactiveGlass = YES;
+        glass.enhancedRim = YES;
+        glass.specularBoost = 1.25;
+        glass.userInteractionEnabled = NO;
+        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        [btn insertSubview:glass atIndex:0];
+        btn.clipsToBounds = YES;
+        btn.layer.cornerRadius = 22.0;
+        btn.layer.cornerCurve = kCACornerCurveContinuous;
+        [btn addTarget:self action:@selector(headerCapsuleTouchDown:) forControlEvents:UIControlEventTouchDown];
+        [btn addTarget:self action:@selector(headerCapsuleTouchUp:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
+        [capsuleGlasses addObject:glass];
+    }
+    self.headerCapsuleGlasses = capsuleGlasses;
 
     self.doneEditingButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.doneEditingButton setTitle:@"完成" forState:UIControlStateNormal];
@@ -678,13 +698,48 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
     CGFloat btnW = floor((w - gap * 3.0) / 4.0);
     CGFloat btnH = h - 8.0;
     CGFloat x = 0.0;
+    NSUInteger capsuleIndex = 0;
     for (UIButton *btn in btns) {
         btn.hidden = NO;
         btn.frame = CGRectMake(x, 4.0, btnW, btnH);
+        if (capsuleIndex < self.headerCapsuleGlasses.count) {
+            self.headerCapsuleGlasses[capsuleIndex].frame = btn.bounds;
+        }
+        capsuleIndex++;
         x += btnW + gap;
     }
     self.headerScrollView.contentSize = CGSizeMake(MAX(w, x - gap), h);
     self.doneEditingButton.frame = CGRectMake(MAX(0, w - 70.0), 4.0, 66.0, btnH);
+}
+
+- (void)headerCapsuleTouchDown:(UIButton *)btn {
+    NSUInteger idx = [@[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton] indexOfObject:btn];
+    if (idx != NSNotFound && idx < self.headerCapsuleGlasses.count) {
+        [self.headerCapsuleGlasses[idx] setGlassPressed:YES animated:YES];
+    }
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    if (![store effectiveAnimationsEnabled] || UIAccessibilityIsReduceMotionEnabled()) return;
+    [UIView animateWithDuration:[store effectiveDuration:0.18] delay:0
+         usingSpringWithDamping:0.72 initialSpringVelocity:0.4
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ btn.transform = CGAffineTransformMakeScale(0.94, 0.94); } completion:nil];
+}
+
+- (void)headerCapsuleTouchUp:(UIButton *)btn {
+    NSUInteger idx = [@[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton] indexOfObject:btn];
+    if (idx != NSNotFound && idx < self.headerCapsuleGlasses.count) {
+        [self.headerCapsuleGlasses[idx] setGlassPressed:NO animated:YES];
+    }
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    if (![store effectiveAnimationsEnabled] || UIAccessibilityIsReduceMotionEnabled()) {
+        btn.transform = CGAffineTransformIdentity;
+        return;
+    }
+    // 松开回弹微过冲，液态玻璃的“膨胀- settle”感
+    [UIView animateWithDuration:[store effectiveDuration:0.42] delay:0
+         usingSpringWithDamping:0.48 initialSpringVelocity:0.9
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ btn.transform = CGAffineTransformIdentity; } completion:nil];
 }
 
 - (void)layoutConsoleDock {
@@ -795,21 +850,34 @@ static UITextField * _Nullable LCATFindNativeSearchTextField(UIView *view, UIVie
         if (sub != self.headerGlassBar.contentView) sub.hidden = YES;
     }
     self.headerGlassBar.contentView.backgroundColor = UIColor.clearColor;
-    NSArray<UIColor *> *capsuleColors = @[[UIColor colorWithRed:0.78 green:0.90 blue:1.00 alpha:0.92]];
-    NSUInteger capsuleIdx = 0;
-    for (UIButton *btn in @[self.nativeButton, self.layoutButton, self.sortButton,
-                            self.jitButton, self.sideStoreButton, self.settingsButton]) {
-        btn.backgroundColor = capsuleColors[capsuleIdx++ % capsuleColors.count];
+    self.headerGlassBar.layer.borderWidth = 0;
+    for (CALayer *layer in self.headerGlassBar.layer.sublayers) {
+        if (layer != self.headerGlassBar.contentView.layer) layer.hidden = YES;
+    }
+    self.headerScrollView.scrollEnabled = NO;
+    self.headerScrollView.alwaysBounceHorizontal = NO;
+    // 导航四胶囊统一蓝色 Liquid Glass：玻璃底承担折射/模糊/高光，按钮本身透明、无灰底无阴影
+    UIColor *capsuleBlue = [UIColor colorWithRed:0.42 green:0.70 blue:1.00 alpha:1.0];
+    NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.sortButton, self.jitButton];
+    for (NSUInteger i = 0; i < capsuleButtons.count; i++) {
+        UIButton *btn = capsuleButtons[i];
+        btn.backgroundColor = UIColor.clearColor;
         btn.layer.cornerRadius = 22.0;
         btn.layer.cornerCurve = kCACornerCurveContinuous;
-        btn.layer.borderWidth = 0.8;
-        btn.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.9].CGColor;
-        btn.layer.shadowColor = [UIColor colorWithWhite:0 alpha:1].CGColor;
-        btn.layer.shadowOpacity = 0.08;
-        btn.layer.shadowRadius = 6.0;
-        btn.layer.shadowOffset = CGSizeMake(0, 2);
-        [btn setTitleColor:[UIColor colorWithWhite:0.08 alpha:0.92] forState:UIControlStateNormal];
-        if (btn != self.jitButton) btn.tintColor = [UIColor colorWithWhite:0.08 alpha:0.92];
+        btn.layer.borderWidth = 0;
+        btn.layer.shadowOpacity = 0;
+        UIColor *glyph = preset.isDark ? UIColor.whiteColor : [UIColor colorWithWhite:0.08 alpha:0.92];
+        [btn setTitleColor:glyph forState:UIControlStateNormal];
+        if (btn != self.jitButton) btn.tintColor = glyph;
+        if (i < self.headerCapsuleGlasses.count) {
+            [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleBlue
+                                                 borderColor:[UIColor colorWithWhite:1.0 alpha:0.6]
+                                                     opacity:0.85
+                                                      isDark:preset.isDark
+                                                glassEnabled:s.liquidGlassEnabled
+                                           preferNativeGlass:s.preferNativeLiquidGlass
+                                              glassIntensity:MAX(0.8, s.glassIntensity)];
+        }
     }
     self.searchBar.backgroundImage = [UIImage new];
     self.searchBar.layer.borderWidth = 0.0;

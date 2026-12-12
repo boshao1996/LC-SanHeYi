@@ -90,6 +90,12 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
 - (void)prepareForReuse {
     [super prepareForReuse];
+    self.contentView.transform = CGAffineTransformIdentity;
+    self.contentView.alpha = 1.0;
+    UIView *target = [self contextMenuPreviewTargetView];
+    if ([target isKindOfClass:LCATGlassView.class]) {
+        [(LCATGlassView *)target setGlassPressed:NO animated:NO];
+    }
     [self setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];
 }
 
@@ -202,19 +208,27 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 - (void)setHighlighted:(BOOL)highlighted {
     [super setHighlighted:highlighted];
     if (self.jiggleActive) return;
+    UIView *target = [self contextMenuPreviewTargetView];
+    if ([target isKindOfClass:LCATGlassView.class]) {
+        [(LCATGlassView *)target setGlassPressed:highlighted animated:YES];
+    }
     LCATSettingsStore *store = [LCATSettingsStore shared];
-    if (![store effectiveAnimationsEnabled] || !store.animIconBounceEnabled) {
-        self.contentView.alpha = highlighted ? 0.72 : 1.0;
+    if (![store effectiveAnimationsEnabled] || !store.animIconBounceEnabled || UIAccessibilityIsReduceMotionEnabled()) {
+        self.contentView.transform = CGAffineTransformIdentity;
+        self.contentView.alpha = highlighted ? 0.82 : 1.0;
         return;
     }
-    CGFloat dur = [store effectiveDuration:highlighted ? 0.14 : 0.34];
+    // Liquid Glass 按压：轻微收缩 + 高光增强，松开弹簧回弹（不做重型逐卡效果，保滚动性能）
+    CGFloat dur = [store effectiveDuration:highlighted ? 0.16 : 0.40];
     if (highlighted) {
-        [UIView animateWithDuration:dur delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionCurveEaseOut animations:^{
-            self.contentView.transform = CGAffineTransformMakeScale(0.92, 0.92);
-            self.contentView.alpha = 0.88;
+        [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.75 initialSpringVelocity:0.3
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            self.contentView.transform = CGAffineTransformMakeScale(0.97, 0.97);
+            self.contentView.alpha = 0.97;
         } completion:nil];
     } else {
-        [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.55 initialSpringVelocity:0.7 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        [UIView animateWithDuration:dur delay:0 usingSpringWithDamping:0.50 initialSpringVelocity:0.8
+                            options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
             self.contentView.transform = CGAffineTransformIdentity;
             self.contentView.alpha = 1.0;
         } completion:nil];
@@ -245,7 +259,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
         self.contentView.backgroundColor = UIColor.clearColor;
 
         _glassCard = [[LCATGlassView alloc] initWithCornerRadius:26.0];
-        _glassCard.interactiveGlass = NO;
+        _glassCard.interactiveGlass = NO; // 卡片多：不逐卡开交互折射，靠模糊+染色+rim 高光，保性能
+        _glassCard.enhancedRim = YES;
+        _glassCard.specularBoost = 1.3;
         [self.contentView addSubview:_glassCard];
 
         _iconShadowWrap = [UIView new];
@@ -297,11 +313,11 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     LCATThemePreset *preset = [settings activePreset];
     [self.glassCard applyThemeWithTint:iconTint
                            borderColor:[UIColor colorWithWhite:1.0 alpha:0.55]
-                               opacity:0.55
+                               opacity:0.50
                                 isDark:preset.isDark
                           glassEnabled:YES
                      preferNativeGlass:settings.preferNativeLiquidGlass
-                        glassIntensity:MAX(0.65, settings.glassIntensity)];
+                        glassIntensity:MAX(0.75, settings.glassIntensity)];
 
     self.cachedIconSize = settings.iconSize;
     self.cachedShowName = settings.showAppNames;

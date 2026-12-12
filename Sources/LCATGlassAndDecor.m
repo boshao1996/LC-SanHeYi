@@ -224,6 +224,9 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
 @property (nonatomic, strong) UIVisualEffectView *effectView;
 @property (nonatomic, strong) UIView *tintOverlayView;
 @property (nonatomic, strong) CAGradientLayer *specularRimLayer;
+@property (nonatomic, strong) CAGradientLayer *rimGradientLayer;
+@property (nonatomic, strong) CAShapeLayer *rimMaskLayer;
+@property (nonatomic) BOOL glassPressed;
 @property (nonatomic, strong) UIView *innerContentView;
 @property (nonatomic) BOOL usingNativeGlass;
 @end
@@ -238,6 +241,7 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     if ((self = [super initWithFrame:CGRectZero])) {
         _cornerRadius = cornerRadius;
         _interactiveGlass = NO;
+        _specularBoost = 1.0;
         self.backgroundColor = UIColor.clearColor;
         self.clipsToBounds = YES;
         self.layer.cornerCurve = kCACornerCurveContinuous;
@@ -253,9 +257,23 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         [self addSubview:_tintOverlayView];
 
         _specularRimLayer = [CAGradientLayer layer];
+        _specularRimLayer.opacity = 0.85f;
         _specularRimLayer.startPoint = CGPointMake(0.15, 0.0);
         _specularRimLayer.endPoint = CGPointMake(0.85, 1.0);
         [self.layer addSublayer:_specularRimLayer];
+
+        // 边缘折射高光：渐变描边（顶部亮、底部微亮），enhancedRim 时才显示
+        _rimGradientLayer = [CAGradientLayer layer];
+        _rimGradientLayer.startPoint = CGPointMake(0.5, 0.0);
+        _rimGradientLayer.endPoint = CGPointMake(0.5, 1.0);
+        _rimGradientLayer.opacity = 0.8f;
+        _rimGradientLayer.hidden = YES;
+        _rimMaskLayer = [CAShapeLayer layer];
+        _rimMaskLayer.fillColor = UIColor.clearColor.CGColor;
+        _rimMaskLayer.strokeColor = UIColor.whiteColor.CGColor;
+        _rimMaskLayer.lineWidth = 1.0;
+        _rimGradientLayer.mask = _rimMaskLayer;
+        [self.layer addSublayer:_rimGradientLayer];
 
         _innerContentView = [UIView new];
         _innerContentView.backgroundColor = UIColor.clearColor;
@@ -281,6 +299,32 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     self.innerContentView.frame = self.bounds;
     self.specularRimLayer.frame = self.bounds;
     self.specularRimLayer.cornerRadius = self.cornerRadius;
+    self.rimGradientLayer.frame = self.bounds;
+    self.rimMaskLayer.frame = self.bounds;
+    CGRect rimRect = CGRectInset(self.bounds, 0.5, 0.5);
+    self.rimMaskLayer.path = [UIBezierPath bezierPathWithRoundedRect:rimRect
+                                                        cornerRadius:MAX(0.0, self.cornerRadius - 0.5)].CGPath;
+}
+
+- (void)setGlassPressed:(BOOL)pressed animated:(BOOL)animated {
+    if (self.glassPressed == pressed) return;
+    self.glassPressed = pressed;
+    float rimOpacity = pressed ? 1.0f : 0.8f;
+    float sheenOpacity = pressed ? 1.0f : 0.85f;
+    if (!animated || UIAccessibilityIsReduceMotionEnabled()) {
+        [CATransaction begin];
+        [CATransaction setDisableActions:YES];
+        self.rimGradientLayer.opacity = rimOpacity;
+        self.specularRimLayer.opacity = sheenOpacity;
+        [CATransaction commit];
+        return;
+    }
+    [CATransaction begin];
+    [CATransaction setAnimationDuration:pressed ? 0.12 : 0.30];
+    [CATransaction setAnimationTimingFunction:[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut]];
+    self.rimGradientLayer.opacity = rimOpacity;
+    self.specularRimLayer.opacity = sheenOpacity;
+    [CATransaction commit];
 }
 
 - (nullable UIVisualEffect *)createNativeGlassEffectWithTint:(nullable UIColor *)tint {
@@ -349,7 +393,7 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     // Specular optical sheen only when glass shader is explicitly active
     if (glassEnabled && clampedGlass >= 0.35) {
         self.specularRimLayer.hidden = NO;
-        CGFloat topHighlight = isDark ? 0.12 * clampedGlass : 0.30 * clampedGlass;
+        CGFloat topHighlight = MIN(0.55, (isDark ? 0.12 : 0.30) * clampedGlass * MAX(0.5, self.specularBoost));
         CGFloat botHighlight = isDark ? 0.02 : 0.05;
         self.specularRimLayer.colors = @[
             (id)[UIColor.whiteColor colorWithAlphaComponent:topHighlight].CGColor,
@@ -361,12 +405,26 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         self.specularRimLayer.hidden = YES;
     }
 
+    if (self.enhancedRim && glassEnabled && !self.borderless) {
+        self.rimGradientLayer.hidden = NO;
+        CGFloat rimTop = (isDark ? 0.55 : 0.85) * clampedGlass;
+        self.rimGradientLayer.colors = @[
+            (id)[UIColor.whiteColor colorWithAlphaComponent:rimTop].CGColor,
+            (id)[UIColor.whiteColor colorWithAlphaComponent:0.08].CGColor,
+            (id)[UIColor.whiteColor colorWithAlphaComponent:isDark ? 0.18 : 0.32].CGColor
+        ];
+        self.rimGradientLayer.locations = @[@0.0, @0.5, @1.0];
+    } else {
+        self.rimGradientLayer.hidden = YES;
+    }
+
     if (self.borderless) {
         // 去描边优化：无边框线、无 specular 高光、底色再弱一档、去阴影
         self.layer.borderWidth = 0.0;
         self.layer.borderColor = nil;
         self.layer.shadowOpacity = 0.0;
         self.specularRimLayer.hidden = YES;
+        self.rimGradientLayer.hidden = YES;
         self.tintOverlayView.backgroundColor = [baseTint colorWithAlphaComponent:tintAlpha * 0.55];
         return;
     }
