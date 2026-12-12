@@ -44,6 +44,7 @@ BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host);
 #ifndef FM_BUILD_COMMIT
 #define FM_BUILD_COMMIT @"unknown"
 #endif
+static UIView *FMMakeGlowSeparator(CGRect frame){UIView *v=[[UIView alloc]initWithFrame:frame];v.backgroundColor=[UIColor colorWithWhite:0.5 alpha:0.25];return v;}
 static NSString *const FMRepositoryURL=@"https://github.com/boshao1996/LC-SanHeYi";
 static NSString *const FMUpdateAPI=@"https://api.github.com/repos/boshao1996/LC-SanHeYi/releases/latest";
 static NSString *const FMUpdateCacheVersion=@"LCFloatingMenu.updateIndicator.latestVersion";
