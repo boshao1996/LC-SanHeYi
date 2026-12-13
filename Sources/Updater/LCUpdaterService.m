@@ -1632,17 +1632,30 @@ static NSDate *LCDownloadBarDeadline = nil;
 static NSDate *LCDownloadBarLastSeen = nil;
 static const NSInteger kLCDownloadBarIconTag = 0x4C434449; // 'LCDI'
 
-static void LCCollectLabels(UIView *view, NSMutableArray<UILabel *> *out) {
-    if ([view isKindOfClass:[UILabel class]]) { [out addObject:(UILabel *)view]; }
+// SwiftUI Text is not always a UILabel (iOS 26 hosting views), so
+// collect any view carrying visible/accessibility text.
+static void LCCollectLabels(UIView *view, NSMutableArray<UIView *> *out) {
+    NSString *text = nil;
+    if ([view isKindOfClass:[UILabel class]]) { text = ((UILabel *)view).text; }
+    if (!text.length) { text = view.accessibilityLabel; }
+    if (text.length) { [out addObject:view]; }
     for (UIView *sub in view.subviews) { LCCollectLabels(sub, out); }
 }
+static NSString *LCDownloadBarText(UIView *view) {
+    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
+        return ((UILabel *)view).text;
+    }
+    return view.accessibilityLabel ?: @"";
+}
 
-static UIView *LCDownloadBarAncestor(UILabel *label, UIWindow *window) {
+static UIView *LCDownloadBarAncestor(UIView *label, UIWindow *window) {
     UIView *best = nil;
     for (UIView *v = label.superview; v && v != window; v = v.superview) {
         CGRect r = [v convertRect:v.bounds toView:window];
-        if (r.size.width >= window.bounds.size.width * 0.8 &&
-            r.size.height >= 50 && r.size.height <= 120) {
+        // The native capsule is not full-width on every device/layout;
+        // the old 80% floor missed it and the arrow stayed.
+        if (r.size.width >= window.bounds.size.width * 0.55 &&
+            r.size.height >= 40 && r.size.height <= 140) {
             best = v; // keep walking: outermost matching container is the bar
         }
     }
@@ -1689,12 +1702,14 @@ static BOOL LCApplyDownloadBarIcon(void) {
         if (![scene isKindOfClass:[UIWindowScene class]]) { continue; }
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
             if (window.hidden) { continue; }
-            NSMutableArray<UILabel *> *labels = [NSMutableArray array];
+            NSMutableArray<UIView *> *labels = [NSMutableArray array];
             LCCollectLabels(window, labels);
-            for (UILabel *label in labels) {
-                NSString *text = label.text ?: @"";
-                if (![text containsString:@"下载中"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"downloading"]) {
+            for (UIView *label in labels) {
+                NSString *text = LCDownloadBarText(label);
+                if (![text containsString:@"下载"] && ![text containsString:@"下載"] &&
+                    ![text containsString:@"安装"] && ![text containsString:@"安裝"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"downloading"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"installing"]) {
                     continue;
                 }
                 UIView *bar = LCDownloadBarAncestor(label, window);
@@ -1754,58 +1769,64 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
             }
         }];
     LCDownloadBarTimer.tolerance = 0.1;
+    [[NSRunLoop mainRunLoop] addTimer:LCDownloadBarTimer forMode:NSRunLoopCommonModes];
+    LCApplyDownloadBarIcon();
 }
 
 - (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme {
     if (![downloadURL isKindOfClass:[NSURL class]]) {
         return;
     }
-    void (^postNotification)(void) = ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterInstallNotificationName
-                                                            object:@{@"url": downloadURL}
-                                                          userInfo:nil];
-    };
-    void (^openScheme)(void) = ^{
-        NSURLComponents *components = [[NSURLComponents alloc] init];
-        components.scheme = LCUpdaterHostURLScheme();
-        components.host = @"install";
-        components.queryItems = @[
-            [NSURLQueryItem queryItemWithName:@"url" value:downloadURL.absoluteString]
-        ];
-        NSURL *openURL = components.URL;
-        if (!openURL) {
-            postNotification();
-            return;
-        }
-        [[UIApplication sharedApplication] openURL:openURL options:@{} completionHandler:^(BOOL success) {
-            if (!success) {
-                postNotification();
-            }
-        }];
-    };
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [self triggerInstallOfURL:downloadURL preferURLScheme:preferURLScheme];
         });
         return;
     }
-    // Show this app's icon on LiveContainer's download bar instead of
-    // the generic arrow: match the download URL against the library,
-    // prefer the installed app's icon, else fetch the source icon.
+    // Match the download URL against the library. Exact NSURL equality
+    // missed real installs (percent-escaping / query differences after
+    // the URL round-trips through the queue or source grid), leaving
+    // the native capsule on its generic arrow. Compare normalized
+    // forms, then host+filename, across library and update matches.
+    NSString *(^norm)(NSURL *) = ^NSString *(NSURL *u) {
+        NSString *str = u.absoluteString ?: @"";
+        str = [str stringByRemovingPercentEncoding] ?: str;
+        NSRange q = [str rangeOfString:@"?"];
+        if (q.location != NSNotFound) { str = [str substringToIndex:q.location]; }
+        return str.lowercaseString;
+    };
+    NSString *target = norm(downloadURL);
+    NSString *targetFile = downloadURL.lastPathComponent.lowercaseString ?: @"";
+    NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
+    [candidates addObjectsFromArray:self.latestSnapshot.library ?: @[]];
+    for (LCAppUpdateMatch *m in self.latestSnapshot.updates ?: @[]) {
+        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+    }
+    for (LCAppUpdateMatch *m in self.latestSnapshot.upToDate ?: @[]) {
+        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+    }
     LCSourceApp *matched = nil;
-    for (LCSourceApp *app in self.latestSnapshot.library) {
+    LCSourceApp *fileMatched = nil;
+    for (LCSourceApp *app in candidates) {
         for (LCSourceVersion *version in app.versions) {
-            if ([version.downloadURL isEqual:downloadURL]) { matched = app; break; }
+            if (!version.downloadURL) { continue; }
+            if ([norm(version.downloadURL) isEqualToString:target]) { matched = app; break; }
+            if (!fileMatched && targetFile.length &&
+                [version.downloadURL.lastPathComponent.lowercaseString isEqualToString:targetFile] &&
+                [version.downloadURL.host.lowercaseString isEqualToString:downloadURL.host.lowercaseString ?: @""]) {
+                fileMatched = app;
+            }
         }
         if (matched) { break; }
     }
+    if (!matched) { matched = fileMatched; }
     UIImage *installedIcon = nil;
-    if (matched.bundleIdentifier.length) {
-        for (LCInstalledApp *app in self.latestSnapshot.installedApps) {
-            if ([app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
-                installedIcon = app.icon;
-                break;
-            }
+    for (LCInstalledApp *app in self.latestSnapshot.installedApps ?: @[]) {
+        if ((matched.bundleIdentifier.length &&
+             [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
+            (matched.name.length && [app.displayName isEqualToString:matched.name])) {
+            installedIcon = app.icon;
+            if (installedIcon) { break; }
         }
     }
     if (installedIcon) {
@@ -1822,11 +1843,52 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
             });
         }] resume];
     }
-    if (preferURLScheme) {
-        openScheme();
-    } else {
-        postNotification();
+    // Native DownloadHelper has downloadName/downloadIconURL; hand
+    // them over too so the capsule can show the app icon itself.
+    NSMutableDictionary *payload = [@{@"url": downloadURL} mutableCopy];
+    if (matched.name.length) {
+        payload[@"name"] = matched.name;
+        payload[@"downloadName"] = matched.name;
     }
+    if (matched.iconURL) {
+        payload[@"iconURL"] = matched.iconURL;
+        payload[@"downloadIconURL"] = matched.iconURL;
+    }
+    if (matched.bundleIdentifier.length) {
+        payload[@"bundleIdentifier"] = matched.bundleIdentifier;
+    }
+    void (^postNotification)(void) = ^{
+        [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterInstallNotificationName
+                                                            object:payload
+                                                          userInfo:nil];
+    };
+    if (!preferURLScheme) {
+        postNotification();
+        return;
+    }
+    NSURLComponents *components = [[NSURLComponents alloc] init];
+    components.scheme = LCUpdaterHostURLScheme();
+    components.host = @"install";
+    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray arrayWithObject:
+        [NSURLQueryItem queryItemWithName:@"url" value:downloadURL.absoluteString]];
+    if (matched.name.length) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"name" value:matched.name]];
+    }
+    if (matched.iconURL) {
+        [items addObject:[NSURLQueryItem queryItemWithName:@"iconURL"
+                                                      value:matched.iconURL.absoluteString]];
+    }
+    components.queryItems = items;
+    NSURL *openURL = components.URL;
+    if (!openURL) {
+        postNotification();
+        return;
+    }
+    [[UIApplication sharedApplication] openURL:openURL options:@{} completionHandler:^(BOOL success) {
+        if (!success) {
+            postNotification();
+        }
+    }];
 }
 
 @end

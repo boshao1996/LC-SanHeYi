@@ -624,8 +624,10 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (void)applyPresetWithId:(NSString *)presetId {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
     self.activePresetId = p.presetId;
-    // 手动选的主题同步记入日/夜槽位，自动模式下选浅色改日间、选深色改夜间。
-    if (p.isDark) self.darkPresetId = p.presetId;
+    // 手动选的主题同步记入日/夜槽位：自动模式下记入当前时段槽位，
+    // 保证选完立即生效且与日间/夜间行对应；非自动模式按主题深浅记入。
+    BOOL darkSlot = self.autoDayNightThemeEnabled ? [self isSystemDarkAppearance] : p.isDark;
+    if (darkSlot) self.darkPresetId = p.presetId;
     else self.lightPresetId = p.presetId;
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
@@ -633,24 +635,57 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     [self saveAndNotify];
 }
 
-- (LCATThemePreset *)presetForId:(NSString *)presetId dark:(BOOL)dark fallbackId:(NSString *)fallbackId {
-    for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
-        if ([p.presetId isEqualToString:presetId] && p.isDark == dark) return p;
+- (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot {
+    LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
+    // 日间、夜间都可从 9 套中任选，不再按深浅过滤或回退默认。
+    if (darkSlot) self.darkPresetId = p.presetId;
+    else self.lightPresetId = p.presetId;
+    // 正处该时段且自动模式开启时立即生效；否则只保存，
+    // 不改当前主题与自定义颜色，避免改夜间却把日间画面也动了。
+    if (self.autoDayNightThemeEnabled && darkSlot == [self isSystemDarkAppearance]) {
+        self.activePresetId = p.presetId;
+        self.customPrimaryColorHex = nil;
+        self.customTextColorHex = nil;
+        self.customCardBorderColorHex = nil;
     }
-    return [LCATThemePreset presetForId:fallbackId];
+    [self saveAndNotify];
 }
 
 - (LCATThemePreset *)lightPreset {
-    return [self presetForId:self.lightPresetId dark:NO fallbackId:@"rana_matcha"];
+    return [LCATThemePreset presetForId:self.lightPresetId];
 }
 
 - (LCATThemePreset *)darkPreset {
-    return [self presetForId:self.darkPresetId dark:YES fallbackId:@"star_sea"];
+    return [LCATThemePreset presetForId:self.darkPresetId];
 }
 
 - (BOOL)isSystemDarkAppearance {
-    // UIScreen 是设备本身的深浅选择，不受客体/宿主强制外观影响。
-    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    // UIScreen 的 userInterfaceStyle 经常是 Unspecified，只读它会永远判成日间，
+    // 与系统深色对不上（微珠 FMSystemAppearance 同样要回退场景）。
+    // 顺序：屏幕有效值 → 前台场景 → 其他已连接场景 → 保留上次判定。
+    static UIUserInterfaceStyle lastResolvedStyle = UIUserInterfaceStyleLight;
+    UIUserInterfaceStyle style = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
+    if (style != UIUserInterfaceStyleLight && style != UIUserInterfaceStyleDark) {
+        style = UIUserInterfaceStyleUnspecified;
+        for (NSInteger pass = 0; pass < 3 && style == UIUserInterfaceStyleUnspecified; pass++) {
+            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+                if (![scene isKindOfClass:UIWindowScene.class]) continue;
+                BOOL wanted = (pass == 0 && scene.activationState == UISceneActivationStateForegroundActive) ||
+                              (pass == 1 && scene.activationState == UISceneActivationStateForegroundInactive) ||
+                              (pass == 2 && scene.activationState != UISceneActivationStateUnattached);
+                if (!wanted) continue;
+                UIUserInterfaceStyle sceneStyle = ((UIWindowScene *)scene).traitCollection.userInterfaceStyle;
+                if (sceneStyle == UIUserInterfaceStyleLight || sceneStyle == UIUserInterfaceStyleDark) {
+                    style = sceneStyle;
+                    break;
+                }
+            }
+        }
+    }
+    if (style == UIUserInterfaceStyleLight || style == UIUserInterfaceStyleDark) {
+        lastResolvedStyle = style;
+    }
+    return lastResolvedStyle == UIUserInterfaceStyleDark;
 }
 
 - (LCATThemePreset *)activePreset {
@@ -663,8 +698,10 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (void)applyAutoDayNightThemeEnabled:(BOOL)enabled {
     if (enabled == self.autoDayNightThemeEnabled) return;
     if (enabled) {
+        // 当前主题记入当前时段槽位（不按主题深浅分），开启瞬间画面不跳变，
+        // 另一时段保留此前选好的那套。
         LCATThemePreset *current = [LCATThemePreset presetForId:self.activePresetId];
-        if (current.isDark) self.darkPresetId = current.presetId;
+        if ([self isSystemDarkAppearance]) self.darkPresetId = current.presetId;
         else self.lightPresetId = current.presetId;
         self.autoDayNightThemeEnabled = YES;
     } else {

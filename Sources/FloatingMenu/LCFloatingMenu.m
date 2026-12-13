@@ -772,13 +772,8 @@ static CGFloat FMDockWidth(void) {
     CGFloat value=FloatPref(@"fmDockWidth",80);
     return Clamp(isfinite(value)?value:80,64,96);
 }
-static CGFloat FMDockIconSize(void) { return Clamp(FMDockWidth()-26,38,58); }
-static CGFloat FMDockRowHeight(void) { return MAX(63,FMDockIconSize()+12); }
-// Backdrop blur behind the expanded dock, 0...1 (screenshot default 100%).
-static CGFloat FMDockBlur(void) {
-    CGFloat value=FloatPref(@"fmDockBlur",1);
-    return Clamp(isfinite(value)?value:1,0,1);
-}
+static CGFloat FMDockIconSize(void) { return Clamp(FMDockWidth()-24,40,60); }
+static CGFloat FMDockRowHeight(void) { return MAX(63,FMDockIconSize()+10); }
 // 侧滑速切: slide across the dock icons to pick, release to switch.
 static BOOL FMDockSideSwipe(void) { return BoolPref(@"fmDockSideSwipe",YES); }
 static NSArray<UIColor *> *FMDockBreathColors(void) {
@@ -2112,6 +2107,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CFTimeInterval _scrubScrollTick;
     NSInteger _scrubIndex;
     BOOL _scrubActive,_scrubCancelling;
+    CFTimeInterval _scrubEndedAt;
     BOOL _hiddenAppsExpanded;
 }
 + (instancetype)shared {
@@ -3494,8 +3490,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     if(g.state==UIGestureRecognizerStateBegan) [self beginScrub:g];
     else if(!_scrubActive) return;
     else if(g.state==UIGestureRecognizerStateChanged) [self moveScrub:g];
-    else if(g.state==UIGestureRecognizerStateEnded) [self finishScrub:YES];
-    else if(g.state==UIGestureRecognizerStateCancelled || g.state==UIGestureRecognizerStateFailed) [self finishScrub:NO];
+    else if(g.state==UIGestureRecognizerStateEnded) { _scrubEndedAt=CACurrentMediaTime(); [self finishScrub:YES]; }
+    else if(g.state==UIGestureRecognizerStateCancelled || g.state==UIGestureRecognizerStateFailed) { _scrubEndedAt=CACurrentMediaTime(); [self finishScrub:NO]; }
 }
 - (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight {
     UILabel *l=[UILabel new]; l.text=text; l.font=[UIFont systemFontOfSize:size weight:weight];
@@ -3685,6 +3681,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
 }
 - (void)appIconHold:(UILongPressGestureRecognizer *)g {
+    // 侧滑速切按住滑动时，图标长按不能误触隐藏。
+    if(_scrubActive || CACurrentMediaTime()-_scrubEndedAt<0.8) return;
     if(g.state==UIGestureRecognizerStateBegan) {
         NSDictionary *app=objc_getAssociatedObject(g, @selector(appIconHold:));
         [self toggleAppHide:app];
@@ -3856,22 +3854,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                    :safeTop+(available-visualH)*.5;
     CGFloat centerY=topY+visualH*.5;
     UIControl *under=[[UIControl alloc] initWithFrame:bounds];
-    under.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.06];
-    if(small && FMDockBlur()>0) {
-        // 展开模糊: expanding the dock blurs everything behind it; the
-        // setting is the blur view's opacity. It rides on the dismiss layer
-        // so it leaves with the panel on every close path.
-        UIVisualEffectView *backdrop=[[UIVisualEffectView alloc]
-            initWithEffect:[UIBlurEffect effectWithStyle:
-                FMMenuDark()?UIBlurEffectStyleSystemUltraThinMaterialDark
-                           :UIBlurEffectStyleSystemUltraThinMaterialLight]];
-        backdrop.frame=bounds;
-        backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-        backdrop.userInteractionEnabled=NO;
-        backdrop.alpha=FMDockBlur();
-        backdrop.accessibilityIdentifier=@"fm.dock.backdrop-blur";
-        [under addSubview:backdrop];
-    }
+    // The dock must not cover the page: its dismiss layer stays fully
+    // transparent (no fullscreen blur or dim), so the page behind it
+    // remains clear; tapping outside still closes the dock.
+    under.backgroundColor=small?UIColor.clearColor
+                               :[UIColor.blackColor colorWithAlphaComponent:.06];
     [under addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
     [self.overlayView addSubview:under];
     self.dismissLayer=under;
@@ -4130,9 +4117,19 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     NSArray<NSDictionary*> *apps=[self orderedAppsForMenu];
     NSMutableArray<NSDictionary *> *normalApps=[NSMutableArray array];
     NSMutableArray<NSDictionary *> *hiddenApps=[NSMutableArray array];
+    // 同一应用私有/共享两份时，一份旧副本带 isHidden 不能把正常那份
+    // 误判成隐藏堆叠：有可见副本的隐藏副本直接不显示。
+    NSMutableSet<NSString *> *visibleKeys=[NSMutableSet set];
+    for(NSDictionary *app in apps) if(![app[@"hidden"] boolValue]) {
+        if([app[@"path"] length]) [visibleKeys addObject:app[@"path"]];
+        if([app[@"bundle"] length]) [visibleKeys addObject:app[@"bundle"]];
+    }
     for(NSDictionary *app in apps) {
-        if([app[@"hidden"] boolValue]) [hiddenApps addObject:app];
-        else [normalApps addObject:app];
+        if([app[@"hidden"] boolValue]) {
+            if(([app[@"path"] length] && [visibleKeys containsObject:app[@"path"]]) ||
+               ([app[@"bundle"] length] && [visibleKeys containsObject:app[@"bundle"]])) continue;
+            [hiddenApps addObject:app];
+        } else [normalApps addObject:app];
     }
     NSArray<NSDictionary *> *displayApps = apps;
     if(hiddenApps.count > 1 && !_hiddenAppsExpanded) {
@@ -4219,7 +4216,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         }
         if(hiddenApps.count >= 2 && !_hiddenAppsExpanded) {
             CGFloat iconSize=FMDockIconSize();
-            CGFloat totalHeight=(hiddenApps.count - 1) * 14.0 + iconSize;
+            CGFloat totalHeight=MIN((hiddenApps.count - 1) * 14.0,66.0) + iconSize;
             UIView *deck=[self compactHiddenAppsStackView:hiddenApps];
             [self addRow:deck height:totalHeight to:stack];
         }
@@ -4292,7 +4289,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 
 - (UIView *)compactHiddenAppsStackView:(NSArray<NSDictionary *> *)hiddenApps {
     CGFloat iconSize=FMDockIconSize();
-    CGFloat step=14.0;
+    CGFloat step=hiddenApps.count>1?MIN(14.0,66.0/(hiddenApps.count-1)):14.0;
     UIControl *stackControl=[UIControl new];
     stackControl.translatesAutoresizingMaskIntoConstraints=NO;
     stackControl.backgroundColor=UIColor.clearColor;
@@ -4752,8 +4749,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                             value:@[@"逐个弹出",@"同时弹出",@"关闭"][FMPopMode()] dot:nil
                            action:@selector(dockAnimationTapped)];
         [self settingSwitch:s title:@"侧滑速切" key:@"fmDockSideSwipe" defaultValue:YES tag:46];
-        [self settingDockSlider:s title:@"展开模糊程度" tag:117 min:0 max:100
-                          value:FMDockBlur()*100 text:[NSString stringWithFormat:@"%d%%",(int)lround(FMDockBlur()*100)]];
         [self spacer:s size:14];
         [self section:@"屏幕与旋转" sub:@"开启后跟随设备自由进入横屏自适应，播放视频时可保持屏幕常亮防息屏。" in:s];
         UIView *sw1=[self switchColumnWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:YES tag:22];
@@ -5549,7 +5544,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
-    SetPref(@"fmDockWidth",@80);SetPref(@"fmDockBlur",@1);
+    SetPref(@"fmDockWidth",@80);
     SetPref(@"fmDockBreathColor",@0);SetPref(@"fmDockSideSwipe",@YES);
     SetPref(@"fmHideNativeDock",@YES);
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
@@ -6066,10 +6061,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FloatPref(@"idleAlpha",.72);
     self.orb.alpha=alpha;
 }
-// Dock width/blur sliders write once, on release.
+// Dock width slider writes once, on release.
 - (void)dockSliderReleased:(UISlider *)slider {
     if(slider.tag==116) SetPref(@"fmDockWidth",@(round(Clamp(slider.value,64,96))));
-    else if(slider.tag==117) SetPref(@"fmDockBlur",@(round(Clamp(slider.value,0,100))/100));
 }
 // Settle the haptic strength slider: snap to the 5% grid, store it, preview it.
 - (void)hapticSliderReleased:(UISlider*)slider {

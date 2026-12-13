@@ -80,6 +80,7 @@ static Class WindowClass, DockClass;
 static IMP OriginalInit, OriginalSetup, OriginalVertical, OriginalFrame;
 static IMP OriginalSafeArea, OriginalSettings, OriginalExit, OriginalInitialized;
 static IMP OriginalLayout, OriginalShowDock, OriginalShowHidden, OriginalToggleDock;
+static IMP OriginalHideDockToSide, OriginalExpandDock, OriginalToggleCollapse;
 static IMP OriginalBringToFront;
 static IMP OriginalMinimize;
 static IMP OriginalPiPStopped;
@@ -1089,31 +1090,35 @@ static void ApplyDockSurfaceVisibility(UIView *view,BOOL suppress) {
         objc_setAssociatedObject(view,&DockVisibilityKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
 }
+static BOOL IsNativeDockHandle(UIView *view) {
+    // LC's collapsed edge handle is a plain UIKit view, not part of the
+    // SwiftUI HostingView surface: LCHiddenDockHandleView (seen in the
+    // LiveContainerSwiftUI binary). Hiding only the hosting surface left
+    // this handle visible on the screen edge.
+    return view && [NSStringFromClass(view.class) rangeOfString:@"LCHiddenDockHandleView"].location!=NSNotFound;
+}
+static void CollectNativeDockViews(UIView *view,UIWindow *window,NSMutableArray *found) {
+    if(!view) return;
+    if(IsNativeDockSurface(view,window) || IsNativeDockHandle(view)) [found addObject:view];
+    for(UIView *sub in view.subviews) CollectNativeDockViews(sub,window,found);
+}
 static void SyncNativeDockSurface(void) {
     if(![LCOrbitHost isHostUI] || !DockClass) return;
-    if(!NativeDockSurface || !NativeDockSurface.superview) {
-        NativeDockSurface=nil;
-        for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-            if(![scene isKindOfClass:UIWindowScene.class]) continue;
-            for(UIWindow *window in ((UIWindowScene *)scene).windows) {
-                if(window.windowLevel!=UIWindowLevelNormal) continue;
-                for(UIView *view in window.subviews) if(IsNativeDockSurface(view,window)) {
-                    NativeDockSurface=view;
-                    break;
-                }
-                if(NativeDockSurface) break;
-            }
-            if(NativeDockSurface) break;
+    NSMutableArray *found=[NSMutableArray array];
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class]) continue;
+        for(UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if(window.windowLevel!=UIWindowLevelNormal) continue;
+            for(UIView *view in window.subviews) CollectNativeDockViews(view,window,found);
         }
     }
+    NativeDockSurface=found.firstObject;
     BOOL suppress=NativeDockSuppressed();
-    ApplyDockSurfaceVisibility(NativeDockSurface,suppress);
+    for(UIView *view in found) ApplyDockSurfaceVisibility(view,suppress);
     if(suppress) {
         NativeDockSuppressionActive=YES;
     } else if(NativeDockSuppressionActive) {
         NativeDockSuppressionActive=NO;
-        // If showDock was suppressed before LC attached its surface, merely
-        // restoring saved visibility cannot bring the native dock back.
         if(OriginalShowDock && Dock() && [LCOrbitMultitask windows].count) {
             dispatch_async(dispatch_get_main_queue(),^{
                 if(!NativeDockSuppressed() && OriginalShowDock && Dock())
@@ -1124,8 +1129,9 @@ static void SyncNativeDockSurface(void) {
 }
 static void WindowDidAddSubview(UIWindow *window,SEL selector,UIView *subview) {
     ((void(*)(id,SEL,id))OriginalWindowDidAddSubview)(window,selector,subview);
-    if([LCOrbitHost isHostUI] && IsNativeDockSurface(subview,window)) {
-        NativeDockSurface=subview;
+    NSMutableArray *found=[NSMutableArray array];
+    if([LCOrbitHost isHostUI]) CollectNativeDockViews(subview,window,found);
+    if(found.count) {
         SyncNativeDockSurface();
         [LCOrbitLog appendEvent:@"native-dock-attached"
                         details:@{@"adaptive":@(AdaptiveMenu()),
@@ -1149,6 +1155,19 @@ static void ToggleDock(id dock,SEL selector) {
     if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
     else if(HideNativeDockEnabled()) SyncNativeDockSurface();
     else ((void(*)(id,SEL))OriginalToggleDock)(dock,selector);
+}
+static void HideDockToSide(id dock,SEL selector) {
+    ((void(*)(id,SEL))OriginalHideDockToSide)(dock,selector);
+    // Collapsing creates the edge handle; suppress it right away.
+    if(NativeDockSuppressed()) SyncNativeDockSurface();
+}
+static void ExpandDock(id dock,SEL selector) {
+    if(NativeDockSuppressed()) SyncNativeDockSurface();
+    else ((void(*)(id,SEL))OriginalExpandDock)(dock,selector);
+}
+static void ToggleCollapse(id dock,SEL selector) {
+    if(NativeDockSuppressed()) SyncNativeDockSurface();
+    else ((void(*)(id,SEL))OriginalToggleCollapse)(dock,selector);
 }
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
     ((void(*)(id,SEL,id))OriginalBringToFront)(hosting,selector,view);
@@ -1321,6 +1340,12 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     Replace(DockClass,@"showDock",(IMP)ShowDock,&OriginalShowDock);
     Replace(DockClass,@"showDockFromHidden",(IMP)ShowHidden,&OriginalShowHidden);
     Replace(DockClass,@"toggleDockVisibility",(IMP)ToggleDock,&OriginalToggleDock);
+    if(OrbitMethodMatches(DockClass,@"hideDockToSide",@encode(void),@[]))
+        Replace(DockClass,@"hideDockToSide",(IMP)HideDockToSide,&OriginalHideDockToSide);
+    if(OrbitMethodMatches(DockClass,@"expandDockFromHidden",@encode(void),@[]))
+        Replace(DockClass,@"expandDockFromHidden",(IMP)ExpandDock,&OriginalExpandDock);
+    if(OrbitMethodMatches(DockClass,@"toggleDockCollapse",@encode(void),@[]))
+        Replace(DockClass,@"toggleDockCollapse",(IMP)ToggleCollapse,&OriginalToggleCollapse);
     Replace(UIWindow.class,@"didAddSubview:",(IMP)WindowDidAddSubview,&OriginalWindowDidAddSubview);
     Replace(hostingClass,@"bringSubviewToFront:",(IMP)HostingBringToFront,&OriginalBringToFront);
     Replace(sceneClass,@"updateSettingsWithBlock:",(IMP)SceneSettings,&OriginalSceneSettings);

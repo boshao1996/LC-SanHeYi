@@ -21,6 +21,66 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATColorTargetAppText = 3
 };
 
+#pragma mark - Preset Picker (9 套统一字号)
+
+// 不用 UIAlertController 动作表选主题：第一套「乐奈·抹茶」文案最长，
+// 系统会把那一行字体自动缩小，与其余 8 套大小不一、排版不对称。
+// 自绘列表固定字号：标题 16、副标题 12.5，9 套完全一致。
+@interface LCATPresetPickerViewController : UITableViewController
+@property (nonatomic, copy) NSString *selectedPresetId;
+@property (nonatomic, copy) NSString *footerText;
+@property (nonatomic, copy) void (^onSelect)(LCATThemePreset *preset);
+@end
+
+@implementation LCATPresetPickerViewController
+
+- (instancetype)init {
+    return [super initWithStyle:UITableViewStyleInsetGrouped];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.tableView.rowHeight = 56.0;
+}
+
+- (void)dismissSelf {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    return (NSInteger)[LCATThemePreset allPresets].count;
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return self.footerText;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    LCATThemePreset *p = [LCATThemePreset allPresets][(NSUInteger)indexPath.row];
+    UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    cell.textLabel.text = [NSString stringWithFormat:@"%@（%@）", p.displayName, p.isDark ? @"深色" : @"浅色"];
+    cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightMedium];
+    cell.detailTextLabel.text = p.subtitle;
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
+    cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    cell.accessoryType = [p.presetId isEqualToString:self.selectedPresetId]
+        ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    LCATThemePreset *p = [LCATThemePreset allPresets][(NSUInteger)indexPath.row];
+    if (self.onSelect) self.onSelect(p);
+    if (self.navigationController.viewControllers.firstObject != self) {
+        [self.navigationController popViewControllerAnimated:YES];
+    } else {
+        [self dismissSelf];
+    }
+}
+
+@end
+
 #pragma mark - Live Interactive Mini-Preview Header
 
 @interface LCATLivePreviewHeader : UIView
@@ -570,28 +630,52 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)showPresetPicker {
-    [self showPresetPickerTitle:@"内置二次元主题（9 套）" darkFilter:nil];
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    __weak typeof(self) weakSelf = self;
+    [self presentPresetPickerTitle:@"内置二次元主题（9 套）"
+                  selectedPresetId:s.activePreset.presetId
+                        footerText:@"选择后立即生效，无需重启"
+                           handler:^(LCATThemePreset *p) {
+        [[LCATSettingsStore shared] applyPresetWithId:p.presetId];
+        [weakSelf.tableView reloadData];
+        [weakSelf.previewHeader refreshPreview];
+    }];
 }
 
 - (void)showPresetPickerDark:(BOOL)dark {
-    [self showPresetPickerTitle:dark ? @"夜间主题（深色）" : @"日间主题（浅色）"
-                     darkFilter:@(dark)];
+    // 日间、夜间都列满 9 套任选，不再只给浅色 5 套 / 深色 4 套。
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    __weak typeof(self) weakSelf = self;
+    [self presentPresetPickerTitle:dark ? @"夜间主题（9 套）" : @"日间主题（9 套）"
+                  selectedPresetId:dark ? s.darkPreset.presetId : s.lightPreset.presetId
+                        footerText:dark ? @"9 套任选，系统切换到深色时对应生效"
+                                        : @"9 套任选，系统切换到浅色时对应生效"
+                           handler:^(LCATThemePreset *p) {
+        [[LCATSettingsStore shared] applyDayNightPresetWithId:p.presetId darkSlot:dark];
+        [weakSelf.tableView reloadData];
+        [weakSelf.previewHeader refreshPreview];
+    }];
 }
 
-- (void)showPresetPickerTitle:(NSString *)title darkFilter:(NSNumber *)darkFilter {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:@"选择后立即生效，无需重启" preferredStyle:UIAlertControllerStyleActionSheet];
-    for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
-        if (darkFilter && p.isDark != darkFilter.boolValue) continue;
-        NSString *label = [NSString stringWithFormat:@"%@ — %@", p.displayName, p.subtitle];
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
-            [[LCATSettingsStore shared] applyPresetWithId:p.presetId];
-            [self.tableView reloadData];
-            [self.previewHeader refreshPreview];
-        }]];
+- (void)presentPresetPickerTitle:(NSString *)title
+                selectedPresetId:(NSString *)selectedPresetId
+                      footerText:(NSString *)footerText
+                         handler:(void (^)(LCATThemePreset *preset))handler {
+    LCATPresetPickerViewController *picker = [LCATPresetPickerViewController new];
+    picker.title = title;
+    picker.selectedPresetId = selectedPresetId;
+    picker.footerText = footerText;
+    picker.onSelect = handler;
+    if (self.navigationController) {
+        [self.navigationController pushViewController:picker animated:YES];
+    } else {
+        picker.navigationItem.leftBarButtonItem =
+            [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel
+                                                          target:picker
+                                                          action:@selector(dismissSelf)];
+        UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:picker];
+        [self presentViewController:nav animated:YES completion:nil];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
-    sheet.popoverPresentationController.sourceView = self.view;
-    [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)pickColorForTarget:(LCATColorTarget)target title:(NSString *)title {
