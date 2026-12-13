@@ -4623,7 +4623,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     [super viewDidLoad];
     self.title = LCLocalized(@"设置");
     self.navigationItem.leftBarButtonItem = LCSymbolBarItem(@"xmark", LCLocalized(@"关闭"), self, @selector(close));
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(strengthenCheckEnded) name:@"LCStrengthenUpdateCheckDidEnd" object:nil];
     // 1.3.0: no Save button. Settings save instantly, so closing with X
     // can never silently lose an edit.
     self.tableView.rowHeight = UITableViewAutomaticDimension;
@@ -4632,12 +4631,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(selfUpdateChanged) name:LCUpdaterSourcesDidChangeNotification object:nil];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(selfUpdateChanged) name:LCUpdaterSnapshotDidRefreshNotification object:nil];
 }
-- (void)strengthenCheckEnded {
-    if (!_checkingStrengthen) return;
-    _checkingStrengthen = NO;
-    [self.tableView reloadData];
-}
-
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [self refreshHeaderCard];

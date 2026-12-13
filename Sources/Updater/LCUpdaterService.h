@@ -49,10 +49,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 - (void)saveAppBinding:(NSDictionary *)binding forBundleIdentifier:(NSString *)bundleIdentifier;
 - (void)removeAppBindingForBundleIdentifier:(NSString *)bundleIdentifier;
 
-/// Resolve a binding to a library source app, or nil when there is no
-/// binding or the bound source is gone.
-- (nullable LCSourceApp *)boundSourceAppForInstalledApp:(LCInstalledApp *)app
-                                              inLibrary:(NSArray<LCSourceApp *> *)library;
 
 /// Auto-detect: GitHub repo URL / `owner/repo` → GitHub source; otherwise JSON.
 - (nullable NSError *)addSourceFromInput:(NSString *)input;

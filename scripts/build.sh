@@ -56,7 +56,6 @@ main() {
   shasum -a 256 "$OUTPUT"
   cp "$OUTPUT" "dist/${NAME}.dylib"
   ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
-  if [ -d assets/KanameRana_Default ]; then python3 scripts/pack_default_theme.py assets/KanameRana_Default dist/KanameRana_Default.lctheme; fi
   set +x
   echo "BUILD VERIFIED -> dist/${NAME}.dylib"
 }
