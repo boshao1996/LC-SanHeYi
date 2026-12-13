@@ -2134,6 +2134,18 @@ static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
     return best;
 }
 
+static void LCRemoveDownloadBarIcons(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) { continue; }
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            UIView *stale;
+            while ((stale = [window viewWithTag:kLCDownloadBarIconTag])) {
+                [stale removeFromSuperview];
+            }
+        }
+    }
+}
+
 static BOOL LCApplyDownloadBarIcon(void) {
     if (!LCDownloadBarIcon) { return NO; }
     BOOL seen = NO;
@@ -2143,42 +2155,71 @@ static BOOL LCApplyDownloadBarIcon(void) {
             if (window.hidden) { continue; }
             NSMutableArray<UIView *> *labels = [NSMutableArray array];
             LCCollectLabels(window, labels);
+            UIView *foundBar = nil;
             for (UIView *label in labels) {
                 NSString *text = LCDownloadBarText(label);
-                if (![text containsString:@"下载"] && ![text containsString:@"下載"] &&
-                    ![text containsString:@"安装"] && ![text containsString:@"安裝"] &&
+                // Only the native bar's status line ("正在安装" / "正在下载…").
+                // Bare "安装"/"下载" also matches the same-bundle alert
+                // (title, "安装为新 App", "终止安装"), which used to get an
+                // icon stamped on each of those three rows.
+                if (![text containsString:@"正在下载"] && ![text containsString:@"正在下載"] &&
+                    ![text containsString:@"正在安装"] && ![text containsString:@"正在安裝"] &&
+                    ![text containsString:@"下载中"] && ![text containsString:@"下載中"] &&
+                    ![text containsString:@"安装中"] && ![text containsString:@"安裝中"] &&
                     ![text localizedCaseInsensitiveContainsString:@"downloading"] &&
                     ![text localizedCaseInsensitiveContainsString:@"installing"]) {
                     continue;
                 }
-                UIView *bar = LCDownloadBarAncestor(label, window);
-                if (!bar) { continue; }
-                seen = YES;
-                UIImageView *iconView = [bar viewWithTag:kLCDownloadBarIconTag];
-                if (![iconView isKindOfClass:[UIImageView class]]) {
-                    iconView = [[UIImageView alloc] init];
-                    iconView.tag = kLCDownloadBarIconTag;
-                    iconView.contentMode = UIViewContentModeScaleAspectFill;
-                    iconView.clipsToBounds = YES;
-                    iconView.backgroundColor = [UIColor tertiarySystemFillColor];
-                    iconView.layer.borderWidth = 0.5;
-                    iconView.layer.borderColor = [UIColor separatorColor].CGColor;
-                    iconView.userInteractionEnabled = NO;
-                    [bar addSubview:iconView];
+                // Never stamp a button/control (alert actions included).
+                BOOL inControl = NO;
+                for (UIView *v = label; v && v != window; v = v.superview) {
+                    if ([v isKindOfClass:[UIControl class]]) { inControl = YES; break; }
                 }
-                iconView.frame = LCDownloadBarPlaceholderFrame(bar);
-                iconView.layer.cornerRadius = MIN(iconView.frame.size.width,
-                                                  iconView.frame.size.height) * 0.28;
-                iconView.layer.cornerCurve = kCACornerCurveContinuous;
-                iconView.image = LCDownloadBarIcon;
-                [bar bringSubviewToFront:iconView];
+                if (inControl) { continue; }
+                foundBar = LCDownloadBarAncestor(label, window);
+                if (foundBar) { break; }
             }
+            // One overlay per window, parented to the window itself:
+            // a foreign subview inside the SwiftUI bar gets dropped /
+            // re-laid-out on progress updates, so the arrow came back.
+            UIImageView *iconView = nil;
+            for (UIView *sub in window.subviews) {
+                if (sub.tag == kLCDownloadBarIconTag &&
+                    [sub isKindOfClass:[UIImageView class]]) {
+                    iconView = (UIImageView *)sub;
+                    break;
+                }
+            }
+            if (!foundBar) {
+                [iconView removeFromSuperview];
+                continue;
+            }
+            seen = YES;
+            if (!iconView) {
+                iconView = [[UIImageView alloc] init];
+                iconView.tag = kLCDownloadBarIconTag;
+                iconView.contentMode = UIViewContentModeScaleAspectFill;
+                iconView.clipsToBounds = YES;
+                iconView.backgroundColor = [UIColor tertiarySystemFillColor];
+                iconView.layer.borderWidth = 0.5;
+                iconView.layer.borderColor = [UIColor separatorColor].CGColor;
+                iconView.userInteractionEnabled = NO;
+                [window addSubview:iconView];
+            }
+            CGRect frame = LCDownloadBarPlaceholderFrame(foundBar);
+            iconView.frame = [foundBar convertRect:frame toView:window];
+            iconView.layer.cornerRadius = MIN(iconView.frame.size.width,
+                                              iconView.frame.size.height) * 0.28;
+            iconView.layer.cornerCurve = kCACornerCurveContinuous;
+            iconView.image = LCDownloadBarIcon;
+            [window bringSubviewToFront:iconView];
         }
     }
     return seen;
 }
 
 static void LCStopDownloadBarWatch(void) {
+    LCRemoveDownloadBarIcons();
     [LCDownloadBarTimer invalidate];
     LCDownloadBarTimer = nil;
     LCDownloadBarIcon = nil;
