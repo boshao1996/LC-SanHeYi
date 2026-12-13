@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.5"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -2283,7 +2283,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 - (CGFloat)orbHeight { return FMOrbDiameter(); }
 - (CGRect)orbFrame {
     CGRect b=self.window.bounds;
-    CGFloat w=self.orbWidth,h=self.orbHeight;
+    CGFloat w=self.orbWidth*.85,h=self.orbHeight*.85; // Settings preview only, ~15% smaller.
     CGFloat x=self.left?8:b.size.width-w-8;
     CGFloat top=MAX(25,self.window.safeAreaInsets.top+6);
     CGFloat bottom=MAX(24,self.window.safeAreaInsets.bottom+8);
@@ -4496,7 +4496,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"默认关闭，没开就是严格单任务：坞里点应用窗口滑入打开、只保留当前一个任务，其他任务自动关闭，不退桌面。开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
+            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局；未开启时单击开悬浮坞、双击或长按进设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
@@ -4570,40 +4570,44 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:0 tag:114];
         [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:YES tag:43];
         [self spacer:s size:14];
-        [self section:@"应用切换" sub:nil in:s];
-        // One row of three equal-width columns; FillEqually adapts to width.
+        [self section:@"悬浮管理" sub:nil in:s];
+        // Two rows of two equal-width columns; FillEqually adapts to width.
         UIView *sw4=[self switchColumnWithTitle:@"最近app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIStackView *appRow=[UIStackView new];
-        appRow.translatesAutoresizingMaskIntoConstraints=NO;
-        appRow.axis=UILayoutConstraintAxisHorizontal;
-        appRow.alignment=UIStackViewAlignmentFill;
-        appRow.distribution=UIStackViewDistributionFillEqually;
-        appRow.spacing=0;
-        [appRow addArrangedSubview:sw4];
-        [appRow addArrangedSubview:sw7];
-        [appRow addArrangedSubview:swShake];
-        // Vertical hairlines between the three columns.
+        UIView *swIdle=[self switchColumnWithTitle:@"闲置淡出" key:@"idleFade" defaultValue:YES tag:46];
         BOOL appDark=FMMenuDark();
-        for(int i=1;i<3;i++) {
+        UIColor *appSepColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+        NSMutableArray<UIView *> *appRows=[NSMutableArray array];
+        for(NSArray<UIView *> *pair in @[@[sw4,sw7],@[swShake,swIdle]]) {
+            UIStackView *appRow=[UIStackView new];
+            appRow.translatesAutoresizingMaskIntoConstraints=NO;
+            appRow.axis=UILayoutConstraintAxisHorizontal;
+            appRow.alignment=UIStackViewAlignmentFill;
+            appRow.distribution=UIStackViewDistributionFillEqually;
+            appRow.spacing=0;
+            [appRow addArrangedSubview:pair[0]];
+            [appRow addArrangedSubview:pair[1]];
+            // Vertical hairline between the two columns.
             UIView *sep=[UIView new];
             sep.translatesAutoresizingMaskIntoConstraints=NO;
-            sep.backgroundColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+            sep.backgroundColor=appSepColor;
             [appRow addSubview:sep];
             [NSLayoutConstraint activateConstraints:@[
                 [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
                 [sep.topAnchor constraintEqualToAnchor:appRow.topAnchor constant:12],
-                [sep.bottomAnchor constraintEqualToAnchor:appRow.bottomAnchor constant:-12]
+                [sep.bottomAnchor constraintEqualToAnchor:appRow.bottomAnchor constant:-12],
+                [sep.centerXAnchor constraintEqualToAnchor:appRow.centerXAnchor]
             ]];
-            // Proportional position: centerX at 1/3 and 2/3 of the row width.
-            [NSLayoutConstraint constraintWithItem:sep
-                attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
-                toItem:appRow attribute:NSLayoutAttributeTrailing
-                multiplier:(CGFloat)i/3.0 constant:0].active=YES;
+            [appRows addObject:appRow];
         }
-        UIView *appCard=FMCreateGroupedCard(@[appRow],16);
+        // Horizontal hairline between the two rows.
+        UIView *rowSep=[UIView new];
+        rowSep.translatesAutoresizingMaskIntoConstraints=NO;
+        rowSep.backgroundColor=appSepColor;
+        [rowSep.heightAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale].active=YES;
+        UIView *appCard=FMCreateGroupedCard(@[appRows[0],rowSep,appRows[1]],16);
         if(appCard) [s addArrangedSubview:appCard];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -4880,11 +4884,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                            current:(float)current {
     UIView *row=[UIView new];
     row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:74].active=YES;
-    UILabel *name=[self label:title size:15 weight:UIFontWeightMedium];
+    [row.heightAnchor constraintEqualToConstant:62].active=YES;
+    UILabel *name=[self label:title size:13 weight:UIFontWeightMedium];
     name.translatesAutoresizingMaskIntoConstraints=NO;
     [row addSubview:name];
-    UILabel *val=[self label:value size:12 weight:UIFontWeightMedium];
+    UILabel *val=[self label:value size:11 weight:UIFontWeightMedium];
     val.tag=tag+1000;
     val.textAlignment=NSTextAlignmentRight;
     val.textColor=FMThemeColor(FMColorSecondary);
@@ -4896,19 +4900,27 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     slider.minimumValue=min;slider.maximumValue=max;slider.value=current;
     slider.tag=tag;slider.continuous=YES;
     slider.tintColor=FMAccent();
+    {   // Smaller thumb (~22pt vs system ~28) to match the compact rows.
+        UIGraphicsBeginImageContextWithOptions(CGSizeMake(22,22),NO,0);
+        UIBezierPath *thumb=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(1,1,20,20)];
+        [UIColor.whiteColor setFill];[thumb fill];
+        [[UIColor.blackColor colorWithAlphaComponent:.18] setStroke];thumb.lineWidth=1;[thumb stroke];
+        [slider setThumbImage:UIGraphicsGetImageFromCurrentImageContext() forState:UIControlStateNormal];
+        UIGraphicsEndImageContext();
+    }
     slider.accessibilityLabel=title;
     slider.translatesAutoresizingMaskIntoConstraints=NO;
     [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
     [row addSubview:slider];
     [NSLayoutConstraint activateConstraints:@[
-        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
+        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
         [val.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
         [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:name.trailingAnchor constant:8],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:8]
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
+        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:6]
     ]];
     return row;
 }
@@ -4922,8 +4934,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         value:FMOrbBlinkText(blink) tag:118 min:0 max:3 current:blink];
     UIView *colorRow=[UIView new];
     colorRow.translatesAutoresizingMaskIntoConstraints=NO;
-    [colorRow.heightAnchor constraintEqualToConstant:82].active=YES;
-    UILabel *colorName=[self label:@"小圆点颜色" size:15 weight:UIFontWeightMedium];
+    [colorRow.heightAnchor constraintEqualToConstant:68].active=YES;
+    UILabel *colorName=[self label:@"小圆点颜色" size:13 weight:UIFontWeightMedium];
     colorName.translatesAutoresizingMaskIntoConstraints=NO;
     [colorRow addSubview:colorName];
     UIStackView *dots=[UIStackView new];
@@ -4938,24 +4950,24 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIButton *dot=[UIButton buttonWithType:UIButtonTypeCustom];
         dot.tag=2100+i;
         dot.backgroundColor=FMOrbColors()[i];
-        dot.layer.cornerRadius=17;
+        dot.layer.cornerRadius=14;
         dot.layer.borderWidth=i==selected?3:.8;
         dot.layer.borderColor=(i==selected?FMThemeColor(FMColorText)
             :[FMThemeColor(FMColorSecondary) colorWithAlphaComponent:.45]).CGColor;
         dot.accessibilityLabel=names[i];
         dot.translatesAutoresizingMaskIntoConstraints=NO;
-        [dot.widthAnchor constraintEqualToConstant:34].active=YES;
-        [dot.heightAnchor constraintEqualToConstant:34].active=YES;
+        [dot.widthAnchor constraintEqualToConstant:28].active=YES;
+        [dot.heightAnchor constraintEqualToConstant:28].active=YES;
         [dot addTarget:self action:@selector(orbColorTapped:) forControlEvents:UIControlEventTouchUpInside];
         [dots addArrangedSubview:dot];
     }
     [NSLayoutConstraint activateConstraints:@[
-        [colorName.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
-        [colorName.topAnchor constraintEqualToAnchor:colorRow.topAnchor constant:12],
-        [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
-        [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-16],
-        [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:8],
-        [dots.heightAnchor constraintEqualToConstant:34]
+        [colorName.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:13],
+        [colorName.topAnchor constraintEqualToAnchor:colorRow.topAnchor constant:10],
+        [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:13],
+        [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-13],
+        [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:6],
+        [dots.heightAnchor constraintEqualToConstant:28]
     ]];
     UIView *card=FMCreateGroupedCard(@[sizeRow,blinkRow,colorRow],16);
     if(card) [s addArrangedSubview:card];
@@ -5756,6 +5768,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
+        case 46:key=@"idleFade";break;
         default:return;
     }
     SetPref(key,@(sw.isOn));
@@ -5781,6 +5794,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     if(sw.tag==3||sw.tag==7||sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
+    if(sw.tag==46) { if(sw.isOn) [self scheduleOrbFade]; else [self wakeOrb]; }
 }
 // The per-app bead opacity slider.
 - (void)sliderChanged:(UISlider*)slider {
@@ -5904,7 +5918,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"触控球、多任务与 Dock、手势、保活及应用切换等现存设置都会恢复为初始默认值。"
+        message:@"触控球、多任务与 Dock、手势、保活及悬浮管理等现存设置都会恢复为初始默认值。"
         preferredStyle:UIAlertControllerStyleAlert];
     [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
