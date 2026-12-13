@@ -798,6 +798,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 // 4. App Horizontal Card Cell（彩色染色大圆角卡片，参照用户图）
 @interface LCSGAppCardCell : UICollectionViewCell
+@property (nonatomic, strong) LCATGlassView *glassView;
+@property (nonatomic, copy) NSString *lastGlassKey;
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *sourcePillLabel;
@@ -818,6 +820,19 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (self) {
         self.contentView.layer.cornerRadius = 24;
         self.contentView.layer.masksToBounds = YES;
+        self.contentView.backgroundColor = [UIColor clearColor];
+        _glassView = [[LCATGlassView alloc] initWithCornerRadius:24];
+        _glassView.interactiveGlass = NO;
+        _glassView.enhancedRim = YES;
+        _glassView.userInteractionEnabled = NO;
+        _glassView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:_glassView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_glassView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+            [_glassView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+            [_glassView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+            [_glassView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor]
+        ]];
 
         _iconView = [[UIImageView alloc] init];
         _iconView.contentMode = UIViewContentModeScaleAspectFill;
@@ -970,9 +985,19 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     UIColor *bg = nil, *btn = nil;
     LCSGCardPalette(app, &bg, &btn);
-    self.contentView.backgroundColor = bg;
-    _installButton.backgroundColor = btn;
-    _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.75];
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
+    if (![glassKey isEqualToString:self.lastGlassKey]) {
+        self.lastGlassKey = glassKey;
+        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.9 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.85];
+    }
+    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.28];
+    _installButton.layer.borderWidth = 1;
+    _installButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
+    [_installButton setTitleColor:btn forState:UIControlStateNormal];
+    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.22];
+    _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.85];
     _iconView.tintColor = btn;
 
     self.currentIconURL = app.iconURL;
@@ -992,6 +1017,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 // 4b. App Two-Column Card Cell（两列卡片，参照用户第四张图）
 @interface LCSGAppTwoColCardCell : UICollectionViewCell
+@property (nonatomic, strong) LCATGlassView *glassView;
+@property (nonatomic, copy) NSString *lastGlassKey;
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *nameLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
@@ -1011,6 +1038,19 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (self) {
         self.contentView.layer.cornerRadius = 20;
         self.contentView.layer.masksToBounds = YES;
+        self.contentView.backgroundColor = [UIColor clearColor];
+        _glassView = [[LCATGlassView alloc] initWithCornerRadius:20];
+        _glassView.interactiveGlass = NO;
+        _glassView.enhancedRim = YES;
+        _glassView.userInteractionEnabled = NO;
+        _glassView.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:_glassView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_glassView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor],
+            [_glassView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor],
+            [_glassView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor],
+            [_glassView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor]
+        ]];
 
         _iconView = [[UIImageView alloc] init];
         _iconView.contentMode = UIViewContentModeScaleAspectFill;
@@ -1125,9 +1165,18 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             bg = [UIColor colorWithHue:h saturation:MIN(sat + 0.15, 0.65) brightness:0.22 alpha:1.0];
         }
     }
-    self.contentView.backgroundColor = bg;
-    _installButton.backgroundColor = btn;
-    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.85];
+    NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
+    if (![glassKey isEqualToString:self.lastGlassKey]) {
+        self.lastGlassKey = glassKey;
+        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.9 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.85];
+    }
+    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.28];
+    _installButton.layer.borderWidth = 1;
+    _installButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
+    [_installButton setTitleColor:btn forState:UIControlStateNormal];
+    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.30];
+    _sourcePillLabel.textColor = dark ? [UIColor whiteColor] : btn;
     _iconView.tintColor = btn;
 
     self.currentIconURL = app.iconURL;

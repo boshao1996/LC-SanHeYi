@@ -28,6 +28,7 @@
 - (NSDictionary<NSString *, NSString *> *)validatorsForKey:(NSString *)key;
 - (void)saveValidatorsFromResponse:(NSHTTPURLResponse *)response key:(NSString *)key;
 - (void)runBuildForced:(BOOL)forced;
+- (NSArray<LCInstalledApp *> *)scanInstalledApps;
 @end
 
 NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
@@ -2070,6 +2071,35 @@ static NSTimer *LCDownloadBarTimer = nil;
 static NSDate *LCDownloadBarDeadline = nil;
 static NSDate *LCDownloadBarLastSeen = nil;
 static const NSInteger kLCDownloadBarIconTag = 0x4C434449; // 'LCDI'
+// The overlay icon is bound to the task it belongs to by name. A
+// share-import install never goes through triggerInstallOfURL, so
+// without this binding the previous app's icon stayed stamped on
+// the new task's bar. Title mismatch now clears the icon at once
+// (native arrow shows) and tries to resolve the new task's own
+// icon from installed apps / the source library instead.
+static NSSet<NSString *> *LCDownloadBarExpectedNames = nil;
+static NSString *LCDownloadBarResolvedName = nil;
+static NSUInteger LCDownloadBarGeneration = 0;
+
+static NSString *LCDownloadBarNormalizedName(NSString *name) {
+    NSString *text = [name stringByTrimmingCharactersInSet:
+        NSCharacterSet.whitespaceAndNewlineCharacterSet].lowercaseString ?: @"";
+    if ([text hasSuffix:@".ipa"]) {
+        text = [text substringToIndex:text.length - 4];
+    }
+    text = [[text componentsSeparatedByCharactersInSet:
+        NSCharacterSet.whitespaceCharacterSet] componentsJoinedByString:@""];
+    return text;
+}
+
+static NSSet<NSString *> *LCDownloadBarNormalizedNames(NSArray<NSString *> *names) {
+    NSMutableSet<NSString *> *out = [NSMutableSet set];
+    for (NSString *name in names ?: @[]) {
+        NSString *normalized = LCDownloadBarNormalizedName(name);
+        if (normalized.length) { [out addObject:normalized]; }
+    }
+    return out.count ? [out copy] : nil;
+}
 
 // SwiftUI Text is not always a UILabel (iOS 26 hosting views), so
 // collect any view carrying visible/accessibility text.
@@ -2146,8 +2176,124 @@ static void LCRemoveDownloadBarIcons(void) {
     }
 }
 
+// Only the native bar's status line, in every state it shows:
+// downloading / paused ("已暂停 9%") / installing, plus the
+// waiting/verifying/signing steps between them. Bare "安装"/"下载"
+// also matches the same-bundle alert (title, "安装为新 App",
+// "终止安装"), which used to get an icon stamped on each of those
+// three rows, so every keyword here is a full status phrase, never
+// a bare verb. Paused must match too: otherwise the overlay is
+// removed and the watch stops 5s later, so resuming never brings
+// the icon back either.
+static BOOL LCIsDownloadBarStatusText(NSString *text) {
+    return [text containsString:@"正在下载"] || [text containsString:@"正在下載"] ||
+        [text containsString:@"正在安装"] || [text containsString:@"正在安裝"] ||
+        [text containsString:@"下载中"] || [text containsString:@"下載中"] ||
+        [text containsString:@"安装中"] || [text containsString:@"安裝中"] ||
+        [text containsString:@"已暂停"] || [text containsString:@"已暫停"] ||
+        [text containsString:@"暂停中"] || [text containsString:@"暫停中"] ||
+        [text containsString:@"等待下载"] || [text containsString:@"等待下載"] ||
+        [text containsString:@"等待安装"] || [text containsString:@"等待安裝"] ||
+        [text containsString:@"正在校验"] || [text containsString:@"正在校驗"] ||
+        [text containsString:@"正在签名"] || [text containsString:@"正在簽名"] ||
+        [text localizedCaseInsensitiveContainsString:@"downloading"] ||
+        [text localizedCaseInsensitiveContainsString:@"installing"] ||
+        [text localizedCaseInsensitiveContainsString:@"paused"] ||
+        [text localizedCaseInsensitiveContainsString:@"waiting to download"] ||
+        [text localizedCaseInsensitiveContainsString:@"waiting to install"] ||
+        [text localizedCaseInsensitiveContainsString:@"verifying"] ||
+        [text localizedCaseInsensitiveContainsString:@"signing"];
+}
+
+// The bar's task title: topmost non-status, non-size label inside
+// the capsule, never a button/control (alert actions included).
+static NSString *LCDownloadBarTitle(UIView *bar, UIWindow *window) {
+    NSMutableArray<UIView *> *labels = [NSMutableArray array];
+    LCCollectLabels(bar, labels);
+    NSString *best = nil;
+    CGFloat bestY = CGFLOAT_MAX;
+    for (UIView *label in labels) {
+        BOOL inControl = NO;
+        for (UIView *v = label; v && v != window; v = v.superview) {
+            if ([v isKindOfClass:[UIControl class]]) { inControl = YES; break; }
+        }
+        if (inControl) { continue; }
+        NSString *text = [LCDownloadBarText(label)
+            stringByTrimmingCharactersInSet:
+                NSCharacterSet.whitespaceAndNewlineCharacterSet];
+        if (!text.length || LCIsDownloadBarStatusText(text)) { continue; }
+        if ([text containsString:@"%"]) { continue; }
+        if ([text containsString:@" / "] &&
+            ([text containsString:@"KB"] || [text containsString:@"MB"] ||
+             [text containsString:@"GB"])) { continue; }
+        CGFloat y = [label convertRect:label.bounds toView:window].origin.y;
+        if (y < bestY) { bestY = y; best = text; }
+    }
+    return best;
+}
+
+static BOOL LCApplyDownloadBarIcon(void);
+
+// A task this plugin did not trigger (share import, downloads
+// library): try its own icon — an already-installed app of the
+// same name (the same-bundle replace case) first, then a source
+// library entry of the same name. No match leaves the native
+// arrow; a wrong icon is never stamped. Runs once per task name.
+static void LCResolveForeignDownloadBarIcon(NSString *normalizedTitle) {
+    if (!normalizedTitle.length ||
+        [LCDownloadBarResolvedName isEqualToString:normalizedTitle]) {
+        return;
+    }
+    LCDownloadBarResolvedName = [normalizedTitle copy];
+    NSUInteger generation = LCDownloadBarGeneration;
+    LCUpdaterService *service = [LCUpdaterService sharedService];
+    // Scanning installed apps touches disk; keep it off the main
+    // thread so the install capsule never hitches.
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_UTILITY, 0), ^{
+        UIImage *icon = nil;
+        for (LCInstalledApp *app in [service scanInstalledApps]) {
+            if (app.icon &&
+                [LCDownloadBarNormalizedName(app.displayName)
+                    isEqualToString:normalizedTitle]) {
+                icon = app.icon;
+                break;
+            }
+        }
+        if (!icon) {
+            NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
+            [candidates addObjectsFromArray:service.latestSnapshot.library ?: @[]];
+            for (LCAppUpdateMatch *m in service.latestSnapshot.updates ?: @[]) {
+                if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+            }
+            for (LCAppUpdateMatch *m in service.latestSnapshot.upToDate ?: @[]) {
+                if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+            }
+            for (LCSourceApp *app in candidates) {
+                if (!app.iconURL ||
+                    ![LCDownloadBarNormalizedName(app.name)
+                        isEqualToString:normalizedTitle]) {
+                    continue;
+                }
+                NSData *data = [NSData dataWithContentsOfURL:app.iconURL];
+                icon = data.length ? [UIImage imageWithData:data] : nil;
+                break;
+            }
+        }
+        if (!icon) { return; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            // Task may have changed again while resolving.
+            if (generation != LCDownloadBarGeneration ||
+                ![LCDownloadBarResolvedName isEqualToString:normalizedTitle]) {
+                return;
+            }
+            LCDownloadBarIcon = icon;
+            LCDownloadBarExpectedNames = [NSSet setWithObject:normalizedTitle];
+            LCApplyDownloadBarIcon();
+        });
+    });
+}
+
 static BOOL LCApplyDownloadBarIcon(void) {
-    if (!LCDownloadBarIcon) { return NO; }
     BOOL seen = NO;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:[UIWindowScene class]]) { continue; }
@@ -2158,35 +2304,7 @@ static BOOL LCApplyDownloadBarIcon(void) {
             UIView *foundBar = nil;
             for (UIView *label in labels) {
                 NSString *text = LCDownloadBarText(label);
-                // Only the native bar's status line, in every state it
-                // shows: downloading / paused ("已暂停 9%") / installing,
-                // plus the waiting/verifying/signing steps between them.
-                // Bare "安装"/"下载" also matches the same-bundle alert
-                // (title, "安装为新 App", "终止安装"), which used to get an
-                // icon stamped on each of those three rows, so every
-                // keyword here is a full status phrase, never a bare verb.
-                // Paused must match too: otherwise the overlay is removed
-                // and the watch stops 5s later, so resuming never brings
-                // the icon back either.
-                if (![text containsString:@"正在下载"] && ![text containsString:@"正在下載"] &&
-                    ![text containsString:@"正在安装"] && ![text containsString:@"正在安裝"] &&
-                    ![text containsString:@"下载中"] && ![text containsString:@"下載中"] &&
-                    ![text containsString:@"安装中"] && ![text containsString:@"安裝中"] &&
-                    ![text containsString:@"已暂停"] && ![text containsString:@"已暫停"] &&
-                    ![text containsString:@"暂停中"] && ![text containsString:@"暫停中"] &&
-                    ![text containsString:@"等待下载"] && ![text containsString:@"等待下載"] &&
-                    ![text containsString:@"等待安装"] && ![text containsString:@"等待安裝"] &&
-                    ![text containsString:@"正在校验"] && ![text containsString:@"正在校驗"] &&
-                    ![text containsString:@"正在签名"] && ![text containsString:@"正在簽名"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"downloading"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"installing"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"paused"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"waiting to download"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"waiting to install"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"verifying"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"signing"]) {
-                    continue;
-                }
+                if (!LCIsDownloadBarStatusText(text)) { continue; }
                 // Never stamp a button/control (alert actions included).
                 BOOL inControl = NO;
                 for (UIView *v = label; v && v != window; v = v.superview) {
@@ -2212,6 +2330,34 @@ static BOOL LCApplyDownloadBarIcon(void) {
                 continue;
             }
             seen = YES;
+            // Identity gate: only stamp when the bar's title is the
+            // task this icon belongs to. A different title means a
+            // new task (share import / next queued job) — clear the
+            // old icon immediately so it can never linger on the
+            // wrong app, then try to resolve the new task's own.
+            NSString *title = LCDownloadBarTitle(foundBar, window);
+            NSString *normalizedTitle = LCDownloadBarNormalizedName(title);
+            if (!normalizedTitle.length) {
+                [iconView removeFromSuperview];
+                continue;
+            }
+            if (![LCDownloadBarExpectedNames containsObject:normalizedTitle]) {
+                if (LCDownloadBarIcon || LCDownloadBarExpectedNames.count) {
+                    LCDownloadBarIcon = nil;
+                    LCDownloadBarExpectedNames = nil;
+                    LCDownloadBarGeneration++;
+                }
+                [iconView removeFromSuperview];
+                LCResolveForeignDownloadBarIcon(normalizedTitle);
+                if (!LCDownloadBarIcon ||
+                    ![LCDownloadBarExpectedNames containsObject:normalizedTitle]) {
+                    continue;
+                }
+            }
+            if (!LCDownloadBarIcon) {
+                [iconView removeFromSuperview];
+                continue;
+            }
             if (!iconView) {
                 iconView = [[UIImageView alloc] init];
                 iconView.tag = kLCDownloadBarIconTag;
@@ -2242,14 +2388,23 @@ static void LCStopDownloadBarWatch(void) {
     LCDownloadBarIcon = nil;
     LCDownloadBarDeadline = nil;
     LCDownloadBarLastSeen = nil;
+    LCDownloadBarExpectedNames = nil;
+    LCDownloadBarResolvedName = nil;
+    LCDownloadBarGeneration++;
 }
 
-static void LCStartDownloadBarWatch(UIImage *icon) {
-    if (!icon) { return; }
+// Starts (or rebinds) the watch for one task. icon may be nil
+// while it is still being fetched: the watch still runs so a
+// previous task's overlay is cleared and identity is tracked.
+static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
+    LCDownloadBarGeneration++;
     LCDownloadBarIcon = icon;
+    LCDownloadBarExpectedNames = LCDownloadBarNormalizedNames(names);
+    LCDownloadBarResolvedName = nil;
     LCDownloadBarDeadline = [NSDate dateWithTimeIntervalSinceNow:15 * 60];
     LCDownloadBarLastSeen = nil;
-    if (LCDownloadBarTimer) { return; }
+    LCRemoveDownloadBarIcons();
+    if (LCDownloadBarTimer) { LCApplyDownloadBarIcon(); return; }
     LCDownloadBarTimer = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES
         block:^(__unused NSTimer *timer) {
             if ([NSDate date].timeIntervalSince1970 >
@@ -2330,17 +2485,31 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
             if (installedIcon) { break; }
         }
     }
-    if (installedIcon) {
-        LCStartDownloadBarWatch(installedIcon);
-    } else if (matched.iconURL) {
+    // Bind the overlay to this task's names (source name and/or
+    // the download file name, whichever the native bar shows) so
+    // a later share-import task can never inherit this icon.
+    NSMutableArray<NSString *> *taskNames = [NSMutableArray array];
+    if (matched.name.length) { [taskNames addObject:matched.name]; }
+    if (downloadURL.lastPathComponent.length) {
+        [taskNames addObject:downloadURL.lastPathComponent];
+        [taskNames addObject:downloadURL.lastPathComponent
+            .stringByDeletingPathExtension];
+    }
+    LCStartDownloadBarWatch(installedIcon, taskNames);
+    if (!installedIcon && matched.iconURL) {
         NSURL *iconURL = matched.iconURL;
+        NSSet<NSString *> *expected = LCDownloadBarNormalizedNames(taskNames);
         [[_session dataTaskWithURL:iconURL
                  completionHandler:^(NSData *data, __unused NSURLResponse *response,
                                      NSError *error) {
             UIImage *icon = (!error && data.length) ? [UIImage imageWithData:data] : nil;
             if (!icon) { return; }
             dispatch_async(dispatch_get_main_queue(), ^{
-                LCStartDownloadBarWatch(icon);
+                // Only if this task is still the watched one.
+                if ([LCDownloadBarExpectedNames isEqualToSet:expected]) {
+                    LCDownloadBarIcon = icon;
+                    LCApplyDownloadBarIcon();
+                }
             });
         }] resume];
     }
