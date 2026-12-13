@@ -105,7 +105,14 @@ static void LCATDiscoveryTick(BOOL forceSync) {
 
     NSHashTable<LCATLauncherViewController *> *visibleLaunchers = [NSHashTable weakObjectsHashTable];
     BOOL multitaskGuestOnScreen = NO;
+    BOOL builtInManaged = LCATIsBuiltInHostManaged();
     BOOL builtInEnabled = LCATIsBuiltInThemeEnabled();
+    // Idle power saving (LCAnimeTheme v1.4.3): with the built-in theme
+    // switched back to the vanilla UI and no launcher alive, there is
+    // nothing to suspend or resume, so skip the multitask guest scan.
+    // A pending suspend/resume transition still scans until it settles.
+    BOOL checkMultitask = (!builtInManaged || builtInEnabled ||
+                           LCATActiveLaunchers.count > 0 || LCATMultitaskSuspended);
 
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -113,22 +120,29 @@ static void LCATDiscoveryTick(BOOL forceSync) {
         UIWindowScene *ws = (UIWindowScene *)scene;
         for (UIWindow *window in ws.windows) {
             if (window.hidden || window.alpha < 0.01 || window.windowLevel != UIWindowLevelNormal) continue;
-            if ([LCATHostBridge isMultitaskGuestVisibleInWindow:window]) {
+            if (checkMultitask && [LCATHostBridge isMultitaskGuestVisibleInWindow:window]) {
                 multitaskGuestOnScreen = YES;
             }
-            UIViewController *host = LCATFindMyAppsHostController(window.rootViewController);
             UIViewController *leaf = LCATActiveLeafController(window.rootViewController);
-            if (!multitaskGuestOnScreen && (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState)) {
+            BOOL needsBeautifyRefresh = (forceSync || leaf != LCATLastObservedLeafVC || builtInEnabled != LCATLastObservedBeautifyState);
+            // Skip the redundant host-controller tree search in built-in
+            // mode when nothing changed; standalone mode still needs the
+            // host every tick to keep the overlay mounted on top.
+            UIViewController *host = (!builtInManaged || needsBeautifyRefresh)
+                ? LCATFindMyAppsHostController(window.rootViewController)
+                : nil;
+            if (!multitaskGuestOnScreen && needsBeautifyRefresh) {
                 LCATLastObservedLeafVC = leaf;
                 LCATLastObservedBeautifyState = builtInEnabled;
                 // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
                 [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
             }
 
-            if (LCATIsBuiltInHostManaged()) {
+            if (builtInManaged) {
                 // LiveContainer Ultimate-ThemeMod natively embeds LCATLauncherViewController on Frame 0
                 // inside LCAppListView (zero vanilla flash). Never mount a duplicate overlay.
-                LCATLauncherViewController *nativeLauncher = LCATFindExistingLauncher(window.rootViewController);
+                // Theme switched back to vanilla: skip the launcher search too.
+                LCATLauncherViewController *nativeLauncher = builtInEnabled ? LCATFindExistingLauncher(window.rootViewController) : nil;
                 if (nativeLauncher && builtInEnabled) {
                     [LCATActiveLaunchers addObject:nativeLauncher];
                     [visibleLaunchers addObject:nativeLauncher];
@@ -237,11 +251,20 @@ static void LCATScheduleSettleBurst(void) {
         LCATSettleBurstRemaining--;
         if (LCATSettleBurstRemaining <= 0) {
             [t invalidate];
-            // Transition to low-power 0.5s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
-            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *idleTimer) {
+            LCATSteadyTimer = nil;
+            // Switched back to the vanilla UI with no launcher alive:
+            // stop steady polling entirely (LCAnimeTheme v1.4.3). The
+            // burst above and the window/scene notifications still run
+            // an immediate tick, so re-enabling the theme or switching
+            // layout stays same-frame; only the idle guard slows down.
+            if (LCATIsBuiltInHostManaged() && !LCATIsBuiltInThemeEnabled() && LCATActiveLaunchers.count == 0) {
+                return;
+            }
+            // Transition to low-power 1.2s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
+            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *idleTimer) {
                 LCATDiscoveryTick(NO);
             }];
-            LCATSteadyTimer.tolerance = 0.2;
+            LCATSteadyTimer.tolerance = 0.4;
         }
     }];
     LCATSteadyTimer.tolerance = 0.05;

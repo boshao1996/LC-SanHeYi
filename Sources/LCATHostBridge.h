@@ -45,6 +45,9 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)isSecondaryLiveContainer; // Live2 / Live3 (scheme != "livecontainer")
 + (BOOL)isBuiltInSideStoreAvailable;
 + (nullable NSUserDefaults *)appGroupDefaults;
+// Host (LiveContainer) localized string lookup with Chinese fallback; used by
+// the v1.4.2/v1.4.3 standalone-fallback menu items synced from LCAnimeTheme.
++ (NSString *)localizedHostStringForKey:(NSString *)key fallback:(NSString *)fallback;
 + (NSString *)localizedMyAppsTitle;
 + (NSString *)localizedAppCounterForCount:(NSUInteger)count;
 
@@ -83,6 +86,22 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry jitLaunchScriptJs:(nullable NSString *)scriptJs error:(NSError * _Nullable * _Nullable)error;
 + (NSArray<NSString *> *)availableTweakFolders;
+// Add-to-Home-Screen / native-settings standalone fallbacks (LCAnimeTheme
+// v1.4.2/v1.4.3 items 2-3; no LCBuiltInThemeHostBridge class is implemented
+// or required -- these always take the independent-mode path).
++ (void)openNativeAppSettingsForEntry:(LCATAppEntry *)entry
+                   fromViewController:(UIViewController *)presenter
+                      fallbackHandler:(nullable void (^)(void))fallbackHandler;
++ (void)saveAppIconForEntry:(LCATAppEntry *)entry
+         fromViewController:(UIViewController *)presenter
+            completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
++ (void)createAppClipForEntry:(LCATAppEntry *)entry
+                containerUUID:(nullable NSString *)containerUUID
+           fromViewController:(UIViewController *)presenter
+              completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
+// Uninstall; when deleteContainers is YES the data containers are deleted
+// and their keychain items (alias = container folder name, same labelling
+// LiveContainer uses) are removed as well.
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError * _Nullable * _Nullable)error;
 + (void)syncCustomSortOrderToLiveContainerIfEnabled:(NSArray<LCATAppEntry *> *)orderedEntries;
 

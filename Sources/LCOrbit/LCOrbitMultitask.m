@@ -118,11 +118,50 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         object:LCOrbitMultitask.class userInfo:@{@"error":error}];
 }
 @implementation LCOrbitMultitask
-+ (BOOL)isEnabled {
++ (BOOL)isUserMultitaskEnabled {
     LCOrbitPreferences *defaults=[LCOrbitStorage preferences];
     id module=[defaults objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
     id enabled=[defaults objectForKey:EnabledKey];
-    return [LCOrbitHost isHostUI] && (!module || [module boolValue]) && (!enabled || [enabled boolValue]);
+    // 没开过就是单任务：开关缺省不再当开启。旧版缺省开启让宿主默认
+    // 走多任务窗口、guest 里却判定为假，两边口径不一致（真机反馈）。
+    return (!module || [module boolValue]) && enabled && [enabled boolValue];
+}
++ (BOOL)isEnabled {
+    return [LCOrbitHost isHostUI] && [self isUserMultitaskEnabled];
+}
++ (BOOL)hasVisibleTaskWindow {
+    // 任务窗口只存在于宿主进程；guest 里直接返回，避免每次重绘都
+    // 全量扫描窗口与类表。
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return NO;
+    // 先看已登记窗口；一个可见的都没有时才扫一遍现有窗口
+    // （列表原生启动的窗口可能没走插件登记）。
+    for(int pass=0;pass<2;pass++) {
+        for(id window in [self windows]) {
+            id view=Call(window,@"view");
+            SEL hidden=NSSelectorFromString(@"isHidden");
+            SEL alpha=NSSelectorFromString(@"alpha");
+            if(view && [view respondsToSelector:hidden] &&
+               !((BOOL(*)(id,SEL))objc_msgSend)(view,hidden) &&
+               (![view respondsToSelector:alpha] ||
+                ((double(*)(id,SEL))objc_msgSend)(view,alpha)>.01))
+                return YES;
+        }
+        if(pass==0 && [self respondsToSelector:@selector(recordExistingWindows)]) {
+            // 扫描限频：已登记窗口的可见判定不受影响，未登记窗口
+            // 最多晚 1 秒被认出，不拖慢每次重绘。
+            static NSTimeInterval lastScan=0;
+            NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+            if(now-lastScan>=1) { lastScan=now;[self recordExistingWindows]; }
+        }
+    }
+    // 原生系统窗口只认 active：任务保留运行但已回列表时 running
+    // 仍为真，认 running 会让回家意图永远不清、页签被锁死。
+    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+    if([nativeTasks isKindOfClass:NSArray.class])
+        for(id task in nativeTasks)
+            if([task isKindOfClass:NSDictionary.class] && [task[@"active"] boolValue])
+                return YES;
+    return NO;
 }
 + (BOOL)isManagingWindows {
     return [self isEnabled] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
@@ -130,7 +169,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 }
 + (BOOL)usesAdaptiveSwitcher { return ![self usesSystemMenu]; }
 + (BOOL)usesNativeTaskWindows {
-    if(![self usesAdaptiveSwitcher]||[self taskSwitcherPresentation]!=1) return NO;
+    // 呈现方式判定必须带开关：旧版不带，iPad 布局时没开多任务也恒为
+    // 真，残留坞判定把 hasActiveGuest 永远当真、坞收不掉。
+    if(![self isEnabled]||![self usesAdaptiveSwitcher]||[self taskSwitcherPresentation]!=1) return NO;
     Class manager=NativeManager();SEL capability=NSSelectorFromString(@"orbitSupportsNativeTaskWindows");
     return [manager respondsToSelector:capability]&&((BOOL(*)(id,SEL))objc_msgSend)(manager,capability);
 }
@@ -161,7 +202,17 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return (!module || [module boolValue]) && !([self isEnabled] && [self usesSystemMenu]);
 }
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError **)error {
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return Fail(error,@"请在 LC 主界面调整全屏多任务。");
+    if(!NSThread.isMainThread) return Fail(error,@"请在 LC 主界面调整全屏多任务。");
+    if(![LCOrbitHost isHostUI]) {
+        // guest 里改开关只写用户设置（与宿主同一份配置文件，跨进程
+        // 一致）；窗口钩子等回宿主时由生命周期安装/刷新接管。旧版
+        // 直接报错且开关被刷回假，guest 与宿主看到的状态对不上。
+        [[LCOrbitStorage preferences] setBool:enabled forKey:EnabledKey];
+        NSError *writeError=[LCOrbitStorage lastError];
+        if(writeError) { if(error) *error=writeError;return NO; }
+        [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskConfigurationChangedNotification object:self];
+        return YES;
+    }
     if(PendingLaunch) return Fail(error,@"应用正在启动，请稍后再调整多任务模式。");
     DismissTaskOverview();
     LCOrbitPreferences *defaults=[LCOrbitStorage preferences];
@@ -282,6 +333,8 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return nil;
 }
 + (BOOL)activateTask:(NSDictionary *)handle error:(NSError **)error {
+    // 没开多任务绝不激活多任务窗口（关闭任务不受此限，仍可清理）。
+    if(![self isEnabled]) return Fail(error,@"未开启多任务，不切换多任务窗口。");
     NSDictionary *task=[self currentTaskMatchingHandle:handle];
     if(!task) return Fail(error,@"这个任务已退出或重新启动，请重新打开任务切换。");
     DismissTaskOverview();
@@ -303,7 +356,11 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(!task || [task[@"native"] boolValue]) return Fail(error,@"这个任务已退出或发生变化。");
     return [self closeGuest:task dismissOverview:NO error:error];
 }
-+ (id)activeWindow { return [self isEnabled]?ActiveWindow:nil; }
++ (id)activeWindow {
+    // 返回真实活动窗口，不带开关门控：没开多任务时列表打开的窗口
+    // 同样是当前应用，关闭/回家判定要认它。滑入动画另有开关门控。
+    return ActiveWindow;
+}
 + (void)recordWindow:(id)window bundle:(NSString *)bundle container:(NSString *)container {
     if(!window || !TaskPathComponent(bundle) || !TaskPathComponent(container)) return;
     if(!TaskWindows) TaskWindows=[NSMutableArray array];
@@ -311,7 +368,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         if(!entry.window) [TaskWindows removeObject:entry];
         else if(entry.window==window) return;
     }
-    LCOrbitTaskWindow *entry=[LCOrbitTaskWindow new];entry.window=window;entry.token=NSUUID.UUID.UUIDString;
+    LCOrbitTaskWindow *entry=[LCOrbitTaskWindow new];entry.window=window;[entry setToken:NSUUID.UUID.UUIDString];
     // Identity folder must match the inventory folder isRunningGuest:
     // compares against; findBundleWithBundleId: can resolve a different
     // root (private vs shared), which silently hid the red close button.
@@ -356,9 +413,11 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     }
 }
 + (void)didActivateWindow:(id)window {
+    // 活动窗口登记不带开关（当前应用判定跨模式一致）；隐藏其他
+    // 窗口与通知收坞只在多任务开启时做，没开不播窗口切换。
+    ActiveWindow=window;
     if(![self isEnabled]) return;
     if([self isManagingWindows]) for(id other in [self windows]) if(other!=window) SetVisible(other,NO);
-    ActiveWindow=window;
     RefreshAutomaticPiP();
     [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
@@ -376,7 +435,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         object:self userInfo:@{@"expanded":@YES}];
 }
 + (BOOL)isCurrentGuest:(NSDictionary *)guest {
-    if(![self isEnabled] || [guest[@"builtin"] boolValue]) return NO;
+    // 不带开关门控：没开多任务时宿主里列表打开的窗口也是当前应用，
+    // 否则红叉/房子认不出当前应用、点了没反应。
+    if([guest[@"builtin"] boolValue]) return NO;
     NSDictionary *native=NativeTask(guest);
     if(MatchingNativeTask(guest,native)) return [native[@"active"] boolValue];
     for(LCOrbitTaskWindow *entry in TaskWindows)
@@ -423,10 +484,17 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return YES;
 }
 + (void)showHome {
-    if(![self isEnabled]) return;
+    // 回家不看开关：没开多任务时列表打开的窗口盖着列表，旧版在这里
+    // 直接返回，房子点了毫无反应。只要有窗口就隐藏它回列表。
     // 回首页要落到 LC 的 App 列表，不是停在源/模块/设置页：
     // 记意图，微珠宿主轮询消费并选中 App 标签（经典房子按钮同口径）。
     [[LCOrbitStorage preferences] setBool:YES forKey:@"LCFloatingMenu.fmReturnAppTab"];
+    // 清掉列表原生启动留下的残留启动链接，否则之后重启/回宿主会被
+    // 它带回原应用，表现为点房子没回去列表。
+    NSUserDefaults *host=[LCOrbitHost hostDefaults];
+    [host removeObjectForKey:@"launchAppUrlScheme"];
+    [host setBool:NO forKey:@"LCOpenSideStore"];
+    [host synchronize];
     DismissTaskOverview();
     // 从 App 列表点软件与坞点不一样：窗口可能没走插件启动登记
     // （列表走 LC 原生启动），回家前先扫一遍现有窗口再隐藏，

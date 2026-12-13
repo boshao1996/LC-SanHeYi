@@ -1,6 +1,8 @@
 #import "LCATHostBridge.h"
 #import "LCATCommon.h"
 #import "LCOrbit/LCOrbitStorage.h"
+#import <Security/Security.h>
+#import <dlfcn.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -8,6 +10,32 @@
 @end
 
 @implementation LCATScanStats
+@end
+
+// Export-picker delegate for the standalone "save app icon" fallback
+// (LCAnimeTheme v1.4.2): owns the temp directory until the picker finishes.
+static const void *kLCATExportDelegateAssocKey = &kLCATExportDelegateAssocKey;
+
+@interface LCATStandaloneExportDelegate : NSObject <UIDocumentPickerDelegate, UIAdaptivePresentationControllerDelegate>
+@property (nonatomic, strong) NSURL *tempDirectoryURL;
+@end
+
+@implementation LCATStandaloneExportDelegate
+- (void)cleanup {
+    if (self.tempDirectoryURL) {
+        [NSFileManager.defaultManager removeItemAtURL:self.tempDirectoryURL error:nil];
+        self.tempDirectoryURL = nil;
+    }
+}
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    [self cleanup];
+}
+- (void)documentPickerWasCancelled:(UIDocumentPickerViewController *)controller {
+    [self cleanup];
+}
+- (void)presentationControllerDidDismiss:(UIPresentationController *)presentationController {
+    [self cleanup];
+}
 @end
 
 static NSString *LCATCachedLCVersion = nil;
@@ -163,14 +191,18 @@ static NSString *LCATSafeString(id val) {
         case 5: return @"StosDebug";
         case 6: return @"StosDebug (LiveContainer 内)";
         case 7: return @"内置 StikJIT (免跳转)";
+        case 8: return @"内置 StikDebug (3.3.0)";
         default: return [NSString stringWithFormat:@"JIT 引擎 #%ld", (long)raw];
     }
 }
 
 + (NSString *)displayLabelForJITScript:(nullable NSString *)scriptJs {
     if (scriptJs.length == 0) return @"默认 (universal.js)";
+    if ([scriptJs isEqualToString:@"auto"]) return @"自动匹配 (StikDebug 规则)";
     if ([scriptJs isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"]) return @"universal.js";
     if ([scriptJs isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"]) return @"legacy.js";
+    if ([scriptJs isEqualToString:@"/Geode.js"]) return @"Geode.js";
+    if ([scriptJs isEqualToString:@"/maciOS.js"]) return @"maciOS.js";
     return @"自定义脚本 (.js)";
 }
 
@@ -210,10 +242,27 @@ static NSString *LCATSafeString(id val) {
     return [[NSUserDefaults alloc] initWithSuiteName:groupID] ?: NSUserDefaults.standardUserDefaults;
 }
 
-+ (NSString *)localizedMyAppsTitle {
++ (NSString *)localizedHostStringForKey:(NSString *)key fallback:(NSString *)fallback {
+    if (key.length == 0) return fallback ?: @"";
+    Class utilsCls = NSClassFromString(@"LCSharedUtils");
+    SEL locSel = NSSelectorFromString(@"localizedAppStringForKey:");
+    if (utilsCls && [utilsCls respondsToSelector:locSel]) {
+        NSString *val = ((id (*)(id, SEL, id))objc_msgSend)(utilsCls, locSel, key);
+        if ([val isKindOfClass:NSString.class] && val.length > 0 && ![val isEqualToString:key]) {
+            return val;
+        }
+    }
     NSBundle *bundle = LCATSendId(NSUserDefaults.class, @"lcMainBundle") ?: NSBundle.mainBundle;
-    NSString *title = [bundle localizedStringForKey:@"lc.appList.myApps" value:@"My Apps" table:nil];
-    return title.length > 0 ? title : @"My Apps";
+    NSString *missing = @"__LCATMissingLoc__";
+    NSString *val = [bundle localizedStringForKey:key value:missing table:nil];
+    if (val.length > 0 && ![val isEqualToString:missing] && ![val isEqualToString:key]) {
+        return val;
+    }
+    return fallback ?: key;
+}
+
++ (NSString *)localizedMyAppsTitle {
+    return [self localizedHostStringForKey:@"lc.appList.myApps" fallback:@"My Apps"];
 }
 
 + (NSString *)localizedAppCounterForCount:(NSUInteger)count {
@@ -821,18 +870,52 @@ static NSString *LCATSafeString(id val) {
     return [folders.array sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
 }
 
+// LiveContainer labels a guest app's keychain items with the data
+// container folder name in the alias attribute ("alis"); deleting by that
+// label across all five item classes mirrors LCUtils.removeAppKeychain
+// without needing the Swift-only host API.
++ (void)removeKeychainItemsForContainerFolder:(NSString *)folder {
+    if (folder.length == 0) return;
+    NSArray *classes = @[
+        (__bridge id)kSecClassGenericPassword,
+        (__bridge id)kSecClassInternetPassword,
+        (__bridge id)kSecClassCertificate,
+        (__bridge id)kSecClassKey,
+        (__bridge id)kSecClassIdentity,
+    ];
+    for (id secClass in classes) {
+        NSDictionary *query = @{
+            (__bridge id)kSecClass: secClass,
+            (__bridge id)kSecAttrAlias: folder,
+        };
+        OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
+        if (status != errSecSuccess && status != errSecItemNotFound) {
+            LCATLog(@"Keychain cleanup for container %@ class %@ failed: %d", folder, secClass, (int)status);
+        }
+    }
+}
+
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
     if (!entry.bundleURL || entry.isShared) return NO;
     NSFileManager *fm = NSFileManager.defaultManager;
     if (![fm removeItemAtURL:entry.bundleURL error:error]) return NO;
-    if (deleteContainers && entry.containers.count > 0) {
+    if (deleteContainers) {
         NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
         NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
+        NSMutableSet<NSString *> *cleanedFolders = [NSMutableSet set];
         for (NSDictionary *c in entry.containers) {
             NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
             if (folder.length > 0 && LCATIsSafeRelativePath(folder)) {
                 [fm removeItemAtURL:[dataRoot URLByAppendingPathComponent:folder] error:nil];
+                [self removeKeychainItemsForContainerFolder:folder];
+                [cleanedFolders addObject:folder];
             }
+        }
+        // The active data UUID may not be listed in containers; its
+        // keychain label still belongs to this app's deleted data.
+        if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID) &&
+            ![cleanedFolders containsObject:entry.dataUUID]) {
+            [self removeKeychainItemsForContainerFolder:entry.dataUUID];
         }
     }
     return YES;
@@ -860,6 +943,148 @@ static NSString *LCATSafeString(id val) {
         if (folder.length > 0 && LCATIsSafeRelativePath(folder)) return folder;
     }
     return nil;
+}
+
+// Standalone (no host bridge) fallbacks synced from LCAnimeTheme
+// v1.4.2/v1.4.3 items 2-3. LCBuiltInThemeHostBridge is deliberately not
+// implemented or consulted here; these always run the independent path.
+
++ (id _Nullable)standaloneAppInfoForEntry:(LCATAppEntry *)entry {
+    if (!entry.bundleURL.path.length) return nil;
+    Class cls = NSClassFromString(@"LCAppInfo");
+    if (!cls) return nil;
+    id infoObj = [cls alloc];
+    SEL initSel = NSSelectorFromString(@"initWithBundlePath:");
+    if (![infoObj respondsToSelector:initSel]) return nil;
+    infoObj = ((id (*)(id, SEL, id))objc_msgSend)(infoObj, initSel, entry.bundleURL.path);
+    if (!infoObj) return nil;
+    SEL sharedSel = NSSelectorFromString(@"setIsShared:");
+    if ([infoObj respondsToSelector:sharedSel]) {
+        ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sharedSel, entry.isShared);
+    }
+    return infoObj;
+}
+
++ (void)promptStandaloneIconStyleFromPresenter:(UIViewController *)presenter
+                                    completion:(void (^)(NSInteger style))completion {
+    if (@available(iOS 18.0, *)) {
+        NSString *title = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.title" fallback:@"选择图标样式"];
+        NSString *lightTitle = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.light" fallback:@"浅色"];
+        NSString *darkTitle = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.dark" fallback:@"深色"];
+        NSString *origTitle = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.original" fallback:@"原始"];
+        NSString *cancelTitle = [self localizedHostStringForKey:@"lc.common.cancel" fallback:@"取消"];
+        UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
+        [al addAction:[UIAlertAction actionWithTitle:lightTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(0); }]];
+        [al addAction:[UIAlertAction actionWithTitle:darkTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(1); }]];
+        [al addAction:[UIAlertAction actionWithTitle:origTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(-1); }]];
+        [al addAction:[UIAlertAction actionWithTitle:cancelTitle style:UIAlertActionStyleCancel handler:nil]];
+        [presenter presentViewController:al animated:YES completion:nil];
+    } else {
+        completion(0);
+    }
+}
+
++ (void)openNativeAppSettingsForEntry:(LCATAppEntry *)entry
+                   fromViewController:(UIViewController *)presenter
+                      fallbackHandler:(nullable void (^)(void))fallbackHandler {
+    // No host bridge in this build: LiveContainer's native per-app settings
+    // page cannot be presented from the plugin, so run the caller's
+    // fallback (the theme game-detail sheet) instead of guessing a route.
+    (void)entry;
+    (void)presenter;
+    if (fallbackHandler) fallbackHandler();
+}
+
++ (void)saveAppIconForEntry:(LCATAppEntry *)entry
+         fromViewController:(UIViewController *)presenter
+            completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError {
+    if (!entry) return;
+    [self promptStandaloneIconStyleFromPresenter:presenter completion:^(NSInteger style) {
+        id infoObj = [self standaloneAppInfoForEntry:entry];
+        SEL genSel = NSSelectorFromString(@"generateLiveContainerWrappedIconWithStyle:");
+        if (!infoObj || ![infoObj respondsToSelector:genSel]) {
+            if (completionError) completionError(@"无法读取应用信息，请切回原版列表尝试。");
+            return;
+        }
+        UIImage *img = ((id (*)(id, SEL, NSInteger))objc_msgSend)(infoObj, genSel, style);
+        NSData *pngData = img ? UIImagePNGRepresentation(img) : nil;
+        if (!pngData.length) {
+            if (completionError) completionError(@"生成应用图标失败。");
+            return;
+        }
+        NSURL *tmpDir = [NSFileManager.defaultManager.temporaryDirectory URLByAppendingPathComponent:NSUUID.UUID.UUIDString isDirectory:YES];
+        NSError *err = nil;
+        if (![NSFileManager.defaultManager createDirectoryAtURL:tmpDir withIntermediateDirectories:YES attributes:nil error:&err]) {
+            if (completionError) completionError(err.localizedDescription);
+            return;
+        }
+        NSString *safeName = [(entry.originalName.length ? entry.originalName : @"App") stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
+        NSURL *fileURL = [tmpDir URLByAppendingPathComponent:[NSString stringWithFormat:@"%@ Icon.png", safeName]];
+        if (![pngData writeToURL:fileURL options:NSDataWritingAtomic error:&err]) {
+            [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
+            if (completionError) completionError(err.localizedDescription);
+            return;
+        }
+        if (!presenter.viewIfLoaded.window || presenter.presentedViewController) {
+            [NSFileManager.defaultManager removeItemAtURL:tmpDir error:nil];
+            return;
+        }
+        LCATStandaloneExportDelegate *del = [LCATStandaloneExportDelegate new];
+        del.tempDirectoryURL = tmpDir;
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initForExportingURLs:@[fileURL] asCopy:YES];
+        picker.delegate = del;
+        picker.presentationController.delegate = del;
+        objc_setAssociatedObject(picker, kLCATExportDelegateAssocKey, del, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        [presenter presentViewController:picker animated:YES completion:nil];
+    }];
+}
+
++ (void)createAppClipForEntry:(LCATAppEntry *)entry
+                containerUUID:(nullable NSString *)containerUUID
+           fromViewController:(UIViewController *)presenter
+              completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError {
+    if (!entry) return;
+    NSString *resolvedContainer = [self resolvedContainerFolderForEntry:entry explicitUUID:containerUUID];
+    [self promptStandaloneIconStyleFromPresenter:presenter completion:^(NSInteger style) {
+        id infoObj = [self standaloneAppInfoForEntry:entry];
+        SEL clipSel = NSSelectorFromString(@"generateWebClipConfigWithContainerId:iconStyle:");
+        if (!infoObj || ![infoObj respondsToSelector:clipSel]) {
+            if (completionError) completionError(@"无法生成应用剪辑描述文件，请切回原版列表尝试。");
+            return;
+        }
+        NSDictionary *profile = ((id (*)(id, SEL, id, NSInteger))objc_msgSend)(infoObj, clipSel, resolvedContainer, style);
+        if (![profile isKindOfClass:NSDictionary.class]) {
+            if (completionError) completionError(@"生成应用剪辑配置失败。");
+            return;
+        }
+        NSError *err = nil;
+        NSData *plistData = [NSPropertyListSerialization dataWithPropertyList:profile format:NSPropertyListXMLFormat_v1_0 options:0 error:&err];
+        if (!plistData.length) {
+            if (completionError) completionError(err.localizedDescription ?: @"编码配置失败。");
+            return;
+        }
+        NSString *b64 = [plistData base64EncodedStringWithOptions:0];
+        NSURL *dataURL = [NSURL URLWithString:[@"data:application/x-apple-aspen-config;base64," stringByAppendingString:b64]];
+        if (!dataURL) {
+            if (completionError) completionError(@"构造描述文件链接失败。");
+            return;
+        }
+        // SafariServices is not linked into this dylib; load it on demand
+        // instead of adding a link dependency for this one presentation.
+        dlopen("/System/Library/Frameworks/SafariServices.framework/SafariServices", RTLD_NOW);
+        Class safariCls = NSClassFromString(@"SFSafariViewController");
+        SEL initSel = NSSelectorFromString(@"initWithURL:");
+        if (!safariCls || ![safariCls instancesRespondToSelector:initSel]) {
+            if (completionError) completionError(@"无法打开 Safari 安装描述文件，请切回原版列表尝试。");
+            return;
+        }
+        UIViewController *safari = ((id (*)(id, SEL, id))objc_msgSend)([safariCls alloc], initSel, dataURL);
+        if (!safari) {
+            if (completionError) completionError(@"无法打开 Safari 安装描述文件，请切回原版列表尝试。");
+            return;
+        }
+        [presenter presentViewController:safari animated:YES completion:nil];
+    }];
 }
 
 + (nullable NSURL *)dataFolderURLForEntry:(LCATAppEntry *)entry containerUUID:(nullable NSString *)containerUUID {

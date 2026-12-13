@@ -3525,7 +3525,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             return;
         }
         UIAlertController *data = [UIAlertController alertControllerWithTitle:LCLocalized(@"同时删除应用数据？")
-                                                                      message:LCLocalizedFormat(@"找到 %lu 个数据目录（存档、设置等）。删除后无法恢复；钥匙串里的残留项无法从插件中清除。", (unsigned long)containers.count)
+                                                                      message:LCLocalizedFormat(@"找到 %lu 个数据目录（存档、设置等）。删除后无法恢复，并会清理对应容器的钥匙串项。", (unsigned long)containers.count)
                                                                preferredStyle:UIAlertControllerStyleAlert];
         [data addAction:[UIAlertAction actionWithTitle:LCLocalized(@"保留数据") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
             LCUpdaterInstalledManageViewController *controller = weakSelf;

@@ -838,7 +838,10 @@ static UIWindow *WindowSwitchWindow;
                 [placement restoreConstraints];
             }
             [self removeClosedTaskWithToken:task[@"token"]];
-            if(!self.cards.count && !self.apps.count) {
+            // 关掉最后一个运行任务就回 LC 列表收起切换器：旧版还要求
+            // 坞应用列表为空才回家，坞里永远有应用，于是关完 app
+            // 回到列表坞的列表还展开着。还有其他任务时留在切换器。
+            if(!self.cards.count) {
                 [LCOrbitTaskSwitcher dismissAnimatedWithHome];
                 return;
             }

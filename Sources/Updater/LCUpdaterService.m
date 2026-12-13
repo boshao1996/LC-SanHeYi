@@ -4,6 +4,7 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
+#import <Security/Security.h>
 #import <UIKit/UIKit.h>
 
 @interface LCUpdaterService ()
@@ -288,6 +289,26 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                 if (![fm removeItemAtPath:path error:&dataError]) {
                     [failed addObject:path.lastPathComponent];
                 }
+                // Keychain items are labelled with the container folder
+                // name in the alias attribute (LiveContainer's own
+                // labelling); clear all five classes for this container.
+                NSString *label = path.lastPathComponent;
+                if (label.length > 0) {
+                    NSArray *classes = @[
+                        (__bridge id)kSecClassGenericPassword,
+                        (__bridge id)kSecClassInternetPassword,
+                        (__bridge id)kSecClassCertificate,
+                        (__bridge id)kSecClassKey,
+                        (__bridge id)kSecClassIdentity,
+                    ];
+                    for (id secClass in classes) {
+                        NSDictionary *query = @{
+                            (__bridge id)kSecClass: secClass,
+                            (__bridge id)kSecAttrAlias: label,
+                        };
+                        (void)SecItemDelete((__bridge CFDictionaryRef)query);
+                    }
+                }
             }
         }
         // Refresh the snapshot so the list no longer shows the app; LC's
@@ -297,12 +318,12 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }];
         NSString *message;
         if (failed.count) {
-            message = LCLocalizedFormat(@"应用已卸载，但以下数据目录删除失败：%@。钥匙串里的残留项无法从插件中清除。", [failed componentsJoinedByString:@"、"]);
+            message = LCLocalizedFormat(@"应用已卸载，但以下数据目录删除失败：%@。对应容器的钥匙串项已清理。", [failed componentsJoinedByString:@"、"]);
             dispatch_async(dispatch_get_main_queue(), ^{ completion(YES, message); });
             return;
         }
         message = deleteData
-            ? LCLocalized(@"应用及数据已卸载。钥匙串里的残留项无法从插件中清除；LiveContainer 的应用列表在下次打开时刷新。")
+            ? LCLocalized(@"应用及数据已卸载，钥匙串项已清理；LiveContainer 的应用列表在下次打开时刷新。")
             : LCLocalized(@"应用已卸载，数据已保留。LiveContainer 的应用列表在下次打开时刷新。");
         dispatch_async(dispatch_get_main_queue(), ^{ completion(YES, message); });
     });

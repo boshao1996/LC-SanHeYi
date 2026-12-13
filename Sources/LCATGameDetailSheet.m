@@ -525,12 +525,21 @@
     [sheet addAction:[UIAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"auto"] ? @"✓ 自动匹配 (StikDebug 规则)" : @"自动匹配 (StikDebug 规则)")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(@"auto", @"自动匹配 (StikDebug 规则)"); }]];
     [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
     [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Geode.js"] ? @"✓ Geode.js" : @"Geode.js")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(@"/Geode.js", @"Geode.js"); }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/maciOS.js"] ? @"✓ maciOS.js" : @"maciOS.js")
+                                              style:UIAlertActionStyleDefault
+                                            handler:^(UIAlertAction *a) { applyScript(@"/maciOS.js", @"maciOS.js"); }]];
     [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入 .js 脚本…"
                                               style:UIAlertActionStyleDefault
                                             handler:^(UIAlertAction *a) {

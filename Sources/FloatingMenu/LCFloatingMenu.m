@@ -2045,6 +2045,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)appendResetStyleRow:(UIStackView *)stack;
 - (void)launchApp:(NSDictionary *)app;
 - (void)closeDockImmediately;
+- (void)goHome;
+- (void)landOnAppList;
 - (void)switchToApp:(NSDictionary *)app;
 - (void)invalidatePendingLaunch;
 - (void)showMessage:(NSString *)title details:(NSString *)detail;
@@ -2711,8 +2713,11 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self=weakSelf;
         if(!self || self.settingsWindow) return;
-        // 经典单开从应用内点房子切回 LC 后，落到 APP 界面。
-        if(BoolPref(@"fmReturnAppTab",NO) && FMSelectAppTab())
+        // 经典单开从应用内点房子切回 LC 后，落到 APP 界面。意图只能
+        // 在没有任务窗口盖着列表时消费：旧版窗口还盖着就选中页签并
+        // 清意图，用户看到的仍是应用，表现为点房子没反应。
+        if(BoolPref(@"fmReturnAppTab",NO) && FMSelectAppTab() &&
+           ![LCOrbitMultitask hasVisibleTaskWindow])
             SetPref(@"fmReturnAppTab",@NO);
         UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
         NSInteger allows=FMHostTabAllowsBead(scene) ? 1 : 0;
@@ -2755,8 +2760,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     // 界面本来就没有活动 Guest 窗口，无条件收会把单击开坞直接吞掉。
     // 只收残留坞——开坞时见过活动 Guest、回到宿主后活动 Guest 已消失
     // 的那一次；主动在列表里打开的坞（开坞时无活动 Guest）保留。
-    BOOL hasActiveGuest=[LCOrbitMultitask activeWindow]!=nil ||
-                        [LCOrbitMultitask usesNativeTaskWindows];
+    // 以真实可见窗口为准：activeWindow 旧版带开关门控、原生窗口
+    // 判定旧版不带开关，两种口径都让残留坞收不掉。
+    BOOL hasActiveGuest=[LCOrbitMultitask hasVisibleTaskWindow];
     if(FMHostUI() && self.isOpen && !hasActiveGuest && _dockSawActiveGuest) {
         self.isOpen=NO;
         _dockSawActiveGuest=NO;
@@ -2893,8 +2899,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.isOpen=opening; self.page=@"apps";
     // 主动开坞时记下当下有没有活动 Guest：列表里单击开坞为 NO，draw
     // 不会误收；应用里开坞为 YES，回列表后残留坞会被收掉。
-    _dockSawActiveGuest=opening && ([LCOrbitMultitask activeWindow]!=nil ||
-                                     [LCOrbitMultitask usesNativeTaskWindows]);
+    _dockSawActiveGuest=opening && [LCOrbitMultitask hasVisibleTaskWindow];
     if(self.isOpen) {
         self.apps=InstalledAppsCached();
         [self rememberCurrentApp];
@@ -3762,7 +3767,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 // 记录当前活跃页面状态：若处于子 App 则记录该 App；若处于 LiveContainer 主页则记录 @"ui"
 - (void)rememberCurrentApp {
     if(FMHostUI()) {
-        if([LCOrbitMultitask isEnabled]) {
+        if([LCOrbitMultitask isEnabled] || [LCOrbitMultitask hasVisibleTaskWindow]) {
             id activeWin=[LCOrbitMultitask activeWindow];
             if(!activeWin) {
                 // 无活跃子窗口时分两种情况，必须区分：
@@ -4198,14 +4203,17 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if([LCOrbitMultitask isPiPActive])
             [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
     } else {
-        if([LCOrbitMultitask isEnabled]) {
-            [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 LC，保留运行任务"]];
+        // 房子/关闭当前按真实状态给：没开多任务但列表打开的窗口盖着
+        // 列表时也要有房子可点（旧版宿主没开多任务就没有房子入口）。
+        BOOL taskWindowVisible=FMHostUI() && [LCOrbitMultitask hasVisibleTaskWindow];
+        if([LCOrbitMultitask isEnabled] || taskWindowVisible || !FMHostUI()) {
+            [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),
+                [LCOrbitMultitask isEnabled]?@"返回 LC，保留运行任务":@"返回 APP 界面"]];
+        }
+        if([LCOrbitMultitask isEnabled] || taskWindowVisible) {
             [items addObject:@[@"xmark.circle",NSStringFromSelector(@selector(closeMultitaskGuest)),@"关闭当前任务"]];
             if([LCOrbitMultitask isPiPActive])
                 [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
-        }
-        if(!FMHostUI()) {
-            [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 APP 界面"]];
         }
         [items addObjectsFromArray:@[
             @[@"gearshape.fill",NSStringFromSelector(@selector(openSettings)),@"设置"],
@@ -4484,8 +4492,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
-            UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
+            [self section:@"多任务" sub:@"默认关闭，没开就是严格单任务：坞里点应用经典单开直达，不创建多任务窗口。开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
+            UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
@@ -5721,7 +5729,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(sw.tag==19) {
         NSError *error=nil;
         if(![LCOrbitMultitask setEnabled:sw.isOn error:&error]) {
-            sw.on=[LCOrbitMultitask isEnabled];
+            // 失败时按用户开关真实状态恢复（guest 里 isEnabled 恒假，
+            // 旧版会把开关刷成关，与宿主看到的状态不一致）。
+            sw.on=[LCOrbitMultitask isUserMultitaskEnabled];
             [self showMessage:@"无法调整多任务" details:error.localizedDescription];
         }
         [self refreshUI];return;
@@ -5910,11 +5920,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self resetDockSettings];
     SetPref(@"onLeft",@NO);SetPref(@"orbY",@(.5));
     self.left=NO;self.orbY=.5;
+    // 多任务默认关闭（没开严格单任务），恢复默认也回到关闭。
     if(FMHostUI()) {
         NSError *multitaskError=nil;
-        if(![LCOrbitMultitask setEnabled:YES error:&multitaskError])
-            [LCOrbitMultitask setEnabled:NO error:nil];
-    } else SetPref(@"fullscreenMultitask",@YES);
+        if(![LCOrbitMultitask setEnabled:NO error:&multitaskError])
+            SetPref(@"fullscreenMultitask",@NO);
+    } else SetPref(@"fullscreenMultitask",@NO);
     // No stored presentation = device default (with multitask on, single tap
     // iPhone layout and double tap toggles iPad), so clear the choice instead
     // of pinning one.
@@ -5970,7 +5981,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // A mode change must cancel this request rather than choose a new backend.
     NSUInteger generation=++self.launchGeneration;
     self.launchPending=YES;
-    BOOL multitask=[LCOrbitMultitask isEnabled],systemMenu=[LCOrbitMultitask usesSystemMenu];
+    // 模式以用户开关为准：guest 里 isEnabled 恒假，旧版在 guest
+    // 启动时把多任务误记成经典，模式变化也取消不了待启动请求。
+    BOOL multitask=[LCOrbitMultitask isUserMultitaskEnabled],systemMenu=[LCOrbitMultitask usesSystemMenu];
     self.launchMultitaskMode=multitask;
     self.launchSystemMenuMode=systemMenu;
     BOOL hostUI=FMHostUI();
@@ -5996,7 +6009,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
            scene.activationState!=UISceneActivationStateForegroundActive ||
            UIApplication.sharedApplication.applicationState!=UIApplicationStateActive ||
            ![[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"] ||
-           [LCOrbitMultitask isEnabled]!=multitask || [LCOrbitMultitask usesSystemMenu]!=systemMenu ||
+           [LCOrbitMultitask isUserMultitaskEnabled]!=multitask || [LCOrbitMultitask usesSystemMenu]!=systemMenu ||
            FMHostUI()!=hostUI || ![(GuestID()?:@"") isEqualToString:guestID]) {
             [manager invalidatePendingLaunch];
             FMLog(@"switch-cancelled",@"launch-context-changed");
@@ -6020,6 +6033,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 - (void)showMultitaskMenuExpanded:(BOOL)expanded {
     FMBeginPreferenceSnapshot();
     @try {
+    if(!expanded) {
+        // 窗口激活/隐藏发来的收起通知必须真收坞：旧版只刷新内容，
+        // 关 app 回列表后坞的列表还展开着。设置页打开时不打扰。
+        if(!self.settingsWindow) { [self closeDockImmediately];[self draw]; }
+        return;
+    }
     if(![LCOrbitMultitask isEnabled]) return;
     [self installIfPossible];
     if(!self.window || self.settingsWindow) return;
@@ -6030,8 +6049,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(expanded && !self.isOpen) {
         [self loadAppsScroll];
         self.isOpen=YES;
-        _dockSawActiveGuest=[LCOrbitMultitask activeWindow]!=nil ||
-                            [LCOrbitMultitask usesNativeTaskWindows];
+        _dockSawActiveGuest=[LCOrbitMultitask hasVisibleTaskWindow];
     }
     if(self.isOpen && self.appsScroll && self.panel) [self requestAppsRefresh];
     else [self draw];
@@ -6150,30 +6168,22 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self removePanel];
 }
 - (void)compactReturnHome {
-    // 房子按钮回 LC 的 APP 界面：多任务/宿主直接切 APP 页签；
-    // 经典单开在应用内先记意图，切回 LC 后由轮询落到 APP 页。
-    [self persistAppsScroll];
+    // 紧凑坞房子与列表坞房子同一条回家路径，不再各走一套判定。
     FMLog(@"compact-home",FMHostUI()?@"host":@"guest");
+    [self goHome];
+}
+// 回到 LC APP 列表的统一落点（宿主进程）：先收坞只剩悬浮球，再隐藏
+// 任务窗口（不看多任务开关）、清残留启动链接，最后落 APP 页签。
+// 意图只在窗口确实不再盖着列表时才清，否则留给轮询继续落页签。
+- (void)landOnAppList {
     SetPref(@"lastActiveAppKey",@"ui");
     SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
     [self closeDockImmediately];
-    if([LCOrbitMultitask isEnabled]) {
-        // 视频回列表效果：旧窗缩小并向右滑出，列表在底下露出。
-        if(!FMHostUI())
-            [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
-        [LCOrbitMultitask showHome];
-        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
-        [self draw];
-        return;
-    }
-    if(FMHostUI()) {
-        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
-        [self draw];
-        return;
-    }
+    [LCOrbitMultitask showHome];
+    if(FMSelectAppTab() && ![LCOrbitMultitask hasVisibleTaskWindow])
+        SetPref(@"fmReturnAppTab",@NO);
     [self draw];
-    [self launchPath:@"ui" uuid:nil];
 }
 - (BOOL)usesAdaptiveDrawer {
     return [LCOrbitMultitask isEnabled] && [LCOrbitMultitask usesAdaptiveSwitcher] && ![LCOrbitMultitask usesNativeTaskWindows];
@@ -6229,24 +6239,24 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     return YES;
 }
 - (void)goHome {
+    [self persistAppsScroll];
+    FMLog(@"home",FMHostUI()?@"host":@"guest");
+    if(FMHostUI()) {
+        // 宿主里回家不看开关：没开多任务时列表打开的窗口同样要隐藏。
+        // 旧版没开多任务只切页签，窗口还盖着，房子点了没反应；开
+        // 多任务的滑出效果旧版还被 !FMHostUI 死条件挡住从没播过。
+        if([LCOrbitMultitask isUserMultitaskEnabled] &&
+           [LCOrbitMultitask hasVisibleTaskWindow])
+            [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
+        [self landOnAppList];
+        return;
+    }
+    // 经典单开 guest：记意图后切回 LC，宿主轮询落到 APP 页签；
+    // launchPath:@"ui" 内部清残留启动链接，不会被带回原应用。
     SetPref(@"lastActiveAppKey",@"ui");
     SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
     [self closeDockImmediately];
-    if([LCOrbitMultitask isEnabled]) {
-        // 视频回列表效果：旧窗缩小并向右滑出，列表在底下露出。
-        if(!FMHostUI())
-            [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
-        [LCOrbitMultitask showHome];
-        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
-        [self draw];
-        return;
-    }
-    if(FMHostUI()) {
-        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
-        [self draw];
-        return;
-    }
     [self draw];
     [self launchPath:@"ui" uuid:nil];
 }
@@ -6268,11 +6278,15 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         sender.enabled=NO;
         FMLog(@"task-close-requested",FMAppKey(target));
         SetPref(@"lastActiveAppKey",@"ui");
+        // 关闭当前回列表也要记落 APP 页签意图（旧版只记 lastActive，
+        // 回宿主可能停在源/模块/设置页）。
+        SetPref(@"fmReturnAppTab",@YES);
         sHasAttemptedAutoLaunch=YES;
         [self closeDockImmediately];[self draw];
         [self launchPath:@"ui" uuid:nil];
         return;
     }
+    BOOL hadVisibleWindow=FMHostUI() && [LCOrbitMultitask hasVisibleTaskWindow];
     NSError *error=nil;
     if(![LCOrbitMultitask closeGuest:target error:&error]) {
         // 关的是当前/最后活跃应用却因身份对不上失败时，直接回 LC 列表，
@@ -6294,12 +6308,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     sender.enabled=NO;
     FMLog(@"task-close-requested",FMAppKey(target));
-    if(current) {
-        // Multitask host: after closing the active task, land on LC home
-        // the same way tapping blank space in the switcher does.
-        [self closeDockImmediately];
-        [LCOrbitMultitask showHome];
-        [self draw];
+    if(current || (hadVisibleWindow && ![LCOrbitMultitask hasVisibleTaskWindow])) {
+        // 关的是当前应用、或关完已回到列表：收坞只剩悬浮球并落
+        // APP 页签。旧版红叉 collapse=NO 且当前判定对不上时坞还
+        // 展开盖在列表上。已在列表里关后台任务（关前无可见窗口、
+        // 非当前）则保留坞，可连续关多个。
+        [self landOnAppList];
     } else if(collapse) { [self closeDockImmediately];[self draw]; }
 }
 - (void)closeTaskFromButton:(UIControl *)sender {
@@ -6318,19 +6332,26 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self draw];
 }
 - (void)closeMultitaskGuest {
-    if([LCOrbitMultitask usesNativeTaskWindows]) {
+    // 原生窗口按真实任务判定，不按呈现方式：没开多任务时列表打开的
+    // 原生窗口也要能关、关完回列表收坞。
+    BOOL hasNativeTask=NO;
+    for(NSDictionary *task in [LCOrbitMultitask runningTasks])
+        if([task[@"native"] boolValue]) { hasNativeTask=YES;break; }
+    if(hasNativeTask) {
         NSString *sceneIdentifier=self.window.windowScene.session.persistentIdentifier;
         for(NSDictionary *task in [LCOrbitMultitask runningTasks]) {
-            if(!sceneIdentifier || ![task[@"sceneIdentifier"] isEqual:sceneIdentifier]) continue;
+            if(![task[@"native"] boolValue]) continue;
+            if(sceneIdentifier && task[@"sceneIdentifier"] &&
+               ![task[@"sceneIdentifier"] isEqual:sceneIdentifier]) continue;
             NSError *error=nil;
-            if([LCOrbitMultitask closeTask:task error:&error]) {self.isOpen=NO;[self draw];}
+            if([LCOrbitMultitask closeTask:task error:&error]) [self landOnAppList];
             else [self showMessage:@"关闭任务失败" details:error.localizedDescription];
             return;
         }
         [self showMessage:@"没有当前任务" details:@"当前窗口没有正在运行的 App。"];return;
     }
     for(NSDictionary *app in self.apps)
-        if([LCOrbitMultitask isCurrentGuest:app]) {
+        if([LCOrbitGuestService isCurrentGuest:app] || [LCOrbitMultitask isCurrentGuest:app]) {
             [self closeApp:app sender:nil collapse:YES];return;
         }
     [self showMessage:@"没有当前任务" details:@"先从微珠打开或切回一个 App。"];
@@ -6855,7 +6876,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         self.configurationObserver=[NSNotificationCenter.defaultCenter addObserverForName:LCOrbitMultitaskConfigurationChangedNotification
             object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 if(manager.launchPending &&
-                   (manager.launchMultitaskMode!=[LCOrbitMultitask isEnabled] ||
+                   (manager.launchMultitaskMode!=[LCOrbitMultitask isUserMultitaskEnabled] ||
                     manager.launchSystemMenuMode!=[LCOrbitMultitask usesSystemMenu] ||
                     ![[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"]))
                     [manager invalidatePendingLaunch];

@@ -59,6 +59,6 @@ CoreHaptics  ImageIO  AVKit  AVFoundation  UniformTypeIdentifiers  libz
 - 作者：123huaiyy（<https://github.com/123huaiyy>）
 - 仓库：<https://github.com/123huaiyy/LCAnimeTheme>
 - 许可：MIT License（见 LICENSE-LCAnimeTheme）
-- 本仓库采用的版本：1.4.1
+- 本仓库采用的版本：以 1.4.1 为融合基底，另选择性同步 1.4.2/1.4.3 的第 2–7 项（添加到主屏幕保存图标/应用剪辑、原生设置兜底、卸载钥匙串清理、JIT 脚本 auto/Geode.js/maciOS.js、StikDebug 3.3.0 显示名称、空闲巡检省电）；未同步第 1 项长按多任务/启动，未实现 LCBuiltInThemeHostBridge 桥类，相关功能使用上游独立模式兜底实现
 
 对应源码：`Sources/LCAT*.h`、`Sources/LCAT*.m`，主题资源在 `assets/`，文档在 `docs/LCAnimeTheme/`。类名保留 `LCAT*` 前缀，未改名。

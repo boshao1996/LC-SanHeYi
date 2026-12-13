@@ -5,9 +5,19 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskLaunchFailedNotification;
 FOUNDATION_EXPORT NSString *const LCOrbitMultitaskMenuRequestedNotification;
 FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotification;
 
-// Runs in the injected LC host. Guest processes keep the classic launch path.
+// The user switch is the single source of truth in every process (host and
+// guest read the same LCOrbit config file). Window management itself only
+// runs in the injected LC host; isEnabled is that narrower host state.
 @interface LCOrbitMultitask : NSObject
+// User setting only, identical in host and guest. Absent = never turned on
+// = strict classic single-task.
++ (BOOL)isUserMultitaskEnabled;
+// Host process is actively managing multitask windows right now.
 + (BOOL)isEnabled;
+// A task window is actually covering the LC list right now, whatever the
+// user switch says (e.g. opened from the list while the switch is off).
+// Home/close paths key off this, never off the switch alone.
++ (BOOL)hasVisibleTaskWindow;
 // System mode never participates in window geometry/visibility enforcement.
 + (BOOL)isManagingWindows;
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError * _Nullable * _Nullable)error;

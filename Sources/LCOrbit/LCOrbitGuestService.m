@@ -62,7 +62,9 @@ static NSString *Status(NSString *reason) {
 }
 static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *diagnostics) {
     NSMutableArray<NSDictionary *> *list=[NSMutableArray array];
-    BOOL hostMultitask=[LCOrbitMultitask isEnabled];
+    // 以用户开关为准（跨进程一致），不用宿主窗口管理判定：
+    // guest 里 isEnabled 恒假，旧版在 guest 扫描时误判多任务未开。
+    BOOL hostMultitask=[LCOrbitMultitask isUserMultitaskEnabled];
     const char *raw=getenv("LC_HOME_PATH");
     NSString *home=(raw && raw[0])?[NSString stringWithUTF8String:raw]:nil;
     if(!home.length) { [diagnostics addObject:@"inventory-error reason=missing-host-home"]; return list; }
@@ -172,17 +174,19 @@ static NSDictionary *LegacyTarget(NSString *path,NSString *uuid) {
 static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
     if(!Flag(target[@"launchable"]))
         return Fail(error,LCOrbitGuestErrorIneligible,@"请先从 LC 启动此 App。");
-    if([LCOrbitMultitask isEnabled]) {
+    // 启动分流只认用户开关，宿主/guest 同一口径：
+    // 开多任务：宿主走窗口启动，guest 交原生链接回宿主切窗口；
+    // 没开多任务：严格经典单开直达，绝不走原生链接——链接把模式
+    // 交给 LC 原生设置决定，会绕过开关创建/激活多任务窗口，
+    // 这正是单任务下坞点应用却能多任务切换的根源。
+    BOOL userMultitask=[LCOrbitMultitask isUserMultitaskEnabled];
+    if(userMultitask) {
         if(Flag(target[@"classicOnly"]))
             return Fail(error,LCOrbitGuestErrorIneligible,@"此 App 使用经典兼容模式，请从 LC 原入口启动。");
-        return [LCOrbitMultitask launchGuest:target error:error];
+        if([LCOrbitMultitask isEnabled])
+            return [LCOrbitMultitask launchGuest:target error:error];
     }
-    // 与 App 列表点开完全同一条路：livecontainer-launch 原生链接。
-    // 视频实测：列表点开直接进，坞里旧逻辑调
-    // launchToGuestAppWithClassicMode: 强制经典重启、黑屏像重开 LC；
-    // 且在多任务窗口的 Guest 进程里 isEnabled 为假，也会落到经典重启。
-    // 原生链接交回 LC 宿主处理（多任务切窗口/经典直开都由 LC 决定），
-    // 与第一次从列表打开的效果一致。
+    if(userMultitask) {
     NSURLComponents *url=[NSURLComponents new];
     url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
     if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
@@ -207,7 +211,10 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
             return YES;
         }
     }
-    // 拿不到 Scheme 的老版本才走经典直达兜底。
+    }
+    // 没开多任务走这里：经典单开直达（selected + 经典模式启动），
+    // 不创建/激活多任务窗口、不播多任务滑入；开多任务但拿不到
+    // Scheme 的老版本也以此兜底。
     Class utils=NSClassFromString(@"LCSharedUtils");
     SEL direct=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
     if([utils respondsToSelector:direct]) {
@@ -233,7 +240,10 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
     NSMutableArray *lines=[NSMutableArray array];ScanInstalledApps(lines);return lines;
 }
 + (BOOL)isCurrentGuest:(NSDictionary *)app {
-    if([LCOrbitMultitask isEnabled]) return [LCOrbitMultitask isCurrentGuest:app];
+    // 先认宿主窗口里的当前应用（不带开关门控），再认经典单开的
+    // 当前 guest。旧版按 isEnabled 分流：没开多任务时宿主窗口
+    // 里的应用两边都认不出，红叉/房子失效。
+    if([LCOrbitMultitask isCurrentGuest:app]) return YES;
     if(![app isKindOfClass:NSDictionary.class] || Flag(app[@"builtin"]) || ![LCOrbitHost guestInfo]) return NO;
     NSString *folder=String(app[@"folder"]);
     if(folder.length && [Canonical(folder) isEqualToString:Canonical(NSBundle.mainBundle.bundlePath)]) return YES;
@@ -297,7 +307,9 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 }
 + (BOOL)launchBuiltInSideStoreWithError:(NSError **)error {
     if(![self isBuiltInSideStoreAvailable]) return Fail(error,LCOrbitGuestErrorSideStoreMissing,@"当前 LC+SS 没有可用的内置 SideStore。");
-    // 与列表点 SideStore 同一条原生链接，不再经典重启。
+    // 与坞点应用同口径：开多任务才走原生链接，没开严格经典直达，
+    // 不让链接绕过开关把 SideStore 开成多任务窗口。
+    if([LCOrbitMultitask isUserMultitaskEnabled]) {
     NSURLComponents *url=[NSURLComponents new];
     url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
     if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
@@ -308,6 +320,7 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
             [UIApplication.sharedApplication openURL:url.URL options:@{} completionHandler:nil];
             return YES;
         }
+    }
     }
     Class utils=NSClassFromString(@"LCSharedUtils");
     SEL launch=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");

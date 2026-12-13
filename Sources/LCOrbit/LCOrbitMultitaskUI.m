@@ -1033,7 +1033,9 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
                 UpdateScene(strongWindow,nil);
             });
         }
-        else if([LCOrbitMultitask isEnabled]) [LCOrbitMultitask didActivateWindow:window];
+        // 没开多任务也登记活动窗口（当前应用判定要用），但不激活
+        // 滑入：didActivateWindow 内部按开关门控隐藏与通知。
+        else [LCOrbitMultitask didActivateWindow:window];
     }
     return window;
 }
@@ -1176,7 +1178,7 @@ static void Initialized(UIViewController *window,SEL selector,id scene,NSError *
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
     ((void(*)(id,SEL,id))OriginalBringToFront)(hosting,selector,view);
     if(DockSwitchBringingToFront) return;
-    if(![LCOrbitMultitask isEnabled]) return;
+    // 没开多任务不播卡片展开，只登记活动窗口（见下方 didActivate）。
     // LC's Swift Dock reorders the task view directly, bypassing orbit_activate.
     for(UIViewController *window in [LCOrbitMultitask windows]) {
         if(window.view!=view) continue;
@@ -1190,7 +1192,8 @@ static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
 }
 static void Minimize(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalMinimize)(window,selector);
-    if([LCOrbitMultitask isEnabled]) [LCOrbitMultitask didHideWindow:window];
+    // 活动窗口清理不带开关；通知收坞在 didHideWindow 内按开关门控。
+    [LCOrbitMultitask didHideWindow:window];
 }
 
 static void Replace(Class cls,NSString *name,IMP replacement,IMP *original) {

@@ -19,9 +19,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (NSArray<NSString *> *)dataContainerPathsForApp:(LCInstalledApp *)app;
 
 /// Uninstalls an installed app: deletes the .app bundle, and when
-/// deleteData is YES also its data containers. Keychain items are NOT
-/// removed — LCUtils.removeAppKeychain is Swift-only and not callable
-/// from ObjC; the result message says so.
+/// deleteData is YES also its data containers and their keychain items
+/// (alias = container folder name, all five item classes, mirroring
+/// LiveContainer's LCUtils.removeAppKeychain labelling).
 - (void)uninstallInstalledApp:(LCInstalledApp *)app deleteData:(BOOL)deleteData completion:(void (^)(BOOL success, NSString *message))completion;
 
 - (NSArray<NSURL *> *)jsonSourceURLs;

@@ -43,45 +43,46 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
     return @"square.grid.3x3.fill";
 }
 
-// 立即同步布局按钮图标：真机确认菜单按钮自带 imageView 会被系统菜单
-// 呈现/关闭动画吞掉——点开菜单那刻图标就消失，切完约一秒才冒出来，
-// 所有状态写同一张图也救不回来。所以图标不走按钮自带 imageView，
-// 改挂独立 UIImageView 子层居中显示：系统只动画按钮自己的图层，
-// 独立层不受高亮/菜单动画影响，点开、点选、关闭全程都在。
-static void LCATUpdateLayoutButtonIcon(UIButton *button, LCATLayoutMode mode) {
-    if (!button) return;
-    UIImage *icon = [[UIImage systemImageNamed:LCATLayoutIconName(mode)]
-        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    // 按钮自带图全清，避免与独立层叠双影。
-    [button setImage:nil forState:UIControlStateNormal];
-    [button setImage:nil forState:UIControlStateHighlighted];
-    [button setImage:nil forState:UIControlStateSelected];
-    [button setImage:nil forState:UIControlStateHighlighted | UIControlStateSelected];
-    button.tintColor = UIColor.whiteColor;
+// 布局图标预渲染成白色位图并缓存：切换时只是换一张现成图片的指针，
+// 不在点选当帧做符号生成/染色/解码，避免图标晚于圆按钮上屏。
+static UIImage *LCATLayoutButtonIconImage(LCATLayoutMode mode) {
+    static NSMutableDictionary<NSNumber *, UIImage *> *cache = nil;
+    if (!cache) cache = [NSMutableDictionary dictionary];
+    UIImage *cached = cache[@(mode)];
+    if (cached) return cached;
+    UIImage *symbol = [[UIImage systemImageNamed:LCATLayoutIconName(mode)]
+        imageWithTintColor:UIColor.whiteColor
+             renderingMode:UIImageRenderingModeAlwaysOriginal];
+    if (!symbol) return nil;
+    UIGraphicsImageRendererFormat *format = [UIGraphicsImageRendererFormat defaultFormat];
+    format.opaque = NO;
+    UIGraphicsImageRenderer *renderer =
+        [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(24.0, 24.0) format:format];
+    UIImage *rendered = [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGSize s = symbol.size;
+        CGFloat scale = MIN(24.0 / MAX(s.width, 1.0), 24.0 / MAX(s.height, 1.0));
+        CGSize fitted = CGSizeMake(s.width * scale, s.height * scale);
+        [symbol drawInRect:CGRectMake((24.0 - fitted.width) * 0.5,
+                                      (24.0 - fitted.height) * 0.5,
+                                      fitted.width, fitted.height)];
+    }];
+    if (rendered) cache[@(mode)] = rendered;
+    return rendered;
+}
+
+// 立即同步布局按钮图标。真机两轮确认：图标只要还在菜单按钮子树里
+// （按钮自带 imageView、或挂进按钮的独立子层），菜单呈现/关闭时系统
+// 接管按钮内容做快照/形变，图标就被吞掉，切完布局蓝圆空几秒才回来。
+// 所以图标彻底移出按钮：做按钮的同级覆盖层压在圆按钮正上方，系统
+// 动画/隐藏按钮子树都碰不到它，点开、点选、关闭全程都在。此函数
+// 只换覆盖层图片与无障碍文案，绝不改按钮图片/颜色/菜单，避免在
+// 菜单关闭动画中途再触发按钮内容重建。覆盖层显隐由调用方按
+// 原生列表模式管理，这里不强制显示。
+static void LCATUpdateLayoutButtonIcon(UIImageView *iconView, UIButton *button, LCATLayoutMode mode) {
+    if (!iconView) return;
+    iconView.image = LCATLayoutButtonIconImage(mode);
     button.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
         [LCATSettingsStore nameForLayoutMode:mode]];
-    static const NSInteger kLayoutIconTag = 0x4C4159; // "LAY"
-    UIImageView *iconView = [button viewWithTag:kLayoutIconTag];
-    if (![iconView isKindOfClass:UIImageView.class]) {
-        iconView = [UIImageView new];
-        iconView.tag = kLayoutIconTag;
-        iconView.userInteractionEnabled = NO;
-        iconView.contentMode = UIViewContentModeScaleAspectFit;
-        iconView.translatesAutoresizingMaskIntoConstraints = NO;
-        [button addSubview:iconView];
-        [NSLayoutConstraint activateConstraints:@[
-            [iconView.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
-            [iconView.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
-            [iconView.widthAnchor constraintEqualToConstant:24.0],
-            [iconView.heightAnchor constraintEqualToConstant:24.0],
-        ]];
-    }
-    iconView.image = icon;
-    iconView.tintColor = UIColor.whiteColor;
-    iconView.alpha = 1.0;
-    iconView.hidden = NO;
-    [iconView.layer removeAllAnimations];
-    [button bringSubviewToFront:iconView];
 }
 
 // APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
@@ -152,6 +153,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 @property (nonatomic, strong) UILabel *appTitleLabel;
 @property (nonatomic, strong) UIButton *layoutButton;
+// 布局图标覆盖层：与 layoutButton 同级压在其正上方，不进按钮子树，
+// 菜单呈现/关闭动画接管按钮时图标不受影响（见图标同步函数注释）。
+@property (nonatomic, strong) UIImageView *layoutIconView;
+// 布局菜单只建一次，选中态原地更新，不在菜单关闭中途替换整个菜单。
+@property (nonatomic, strong) NSArray<UIAction *> *layoutMenuActions;
+@property (nonatomic) NSInteger layoutMenuStartIndex;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
 
@@ -251,9 +258,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     // 布局按钮移右下角：蓝色圆按钮样式，图标随当前选中布局（白色），
     // 点按仍弹出布局菜单（菜单与图标在 applyThemeAndSettings 里同步）。
-    self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    LCATUpdateLayoutButtonIcon(self.layoutButton, [LCATSettingsStore shared].layoutMode);
+    // 用 Custom 类型：不让系统按钮配置接管内容重建；图标是同级覆盖层，
+    // 不进按钮子树，菜单动画吞不掉它。
+    self.layoutButton = [UIButton buttonWithType:UIButtonTypeCustom];
     self.layoutButton.showsMenuAsPrimaryAction = YES;
+    self.layoutIconView = [UIImageView new];
+    self.layoutIconView.userInteractionEnabled = NO;
+    self.layoutIconView.contentMode = UIViewContentModeScaleAspectFit;
+    LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton,
+                               [LCATSettingsStore shared].layoutMode);
 
     // 主题按钮移左下角（原隐藏按钮的位置）：蓝色圆按钮样式，
     // 只保留原主题图标，点按直接进主题设置。
@@ -431,6 +444,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     LCATStyleCornerButton(self.layoutButton);
     [self.view addSubview:self.settingsButton];
     [self.view addSubview:self.layoutButton];
+    // 图标覆盖层最后加，压在布局圆按钮正上方（位置见 viewDidLayoutSubviews）。
+    [self.view addSubview:self.layoutIconView];
 
     // Observers
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -821,8 +836,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.settingsButton.frame = CGRectMake(safe.left + 18.0, cornerY, cornerD, cornerD);
     self.layoutButton.frame = CGRectMake(MAX(safe.left + 18.0, w - safe.right - cornerD - 18.0),
                                          cornerY, cornerD, cornerD);
+    // 图标覆盖层与圆按钮同心（24 图标居中于 48 圆），随按钮一起排版、
+    // 一起置顶，任何一帧都不会出现按钮已就位而图标还没跟上的空圆。
+    self.layoutIconView.frame = CGRectMake(CGRectGetMidX(self.layoutButton.frame) - 12.0,
+                                           CGRectGetMidY(self.layoutButton.frame) - 12.0,
+                                           24.0, 24.0);
     [self.view bringSubviewToFront:self.settingsButton];
     [self.view bringSubviewToFront:self.layoutButton];
+    [self.view bringSubviewToFront:self.layoutIconView];
     [self.launcherPanel bringSubviewToFront:self.doneEditingButton];
 }
 
@@ -928,8 +949,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 原生列表模式没有主题桌面，左右下角主题/布局圆按钮一并隐藏
     self.settingsButton.hidden = native || self.jiggleEditMode;
     self.layoutButton.hidden = native;
+    self.layoutIconView.hidden = native;
     LCATStyleCornerButton(self.settingsButton);
-    LCATStyleCornerButton(self.layoutButton);
+    // 布局圆按钮样式创建时已定死，这里不再重刷：设置广播常发生在
+    // 菜单关闭动画中途，改按钮外观会触发其内容重建、拖慢图标恢复。
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -977,10 +1000,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色模板图，
-    // 独立图标层显示，避免菜单动画期间先空圆后出图标。
-    LCATUpdateLayoutButtonIcon(self.layoutButton, s.layoutMode);
-    self.layoutButton.menu = [self buildLayoutMenu];
+    // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色显示，
+    // 同级覆盖层承载，菜单动画期间不先空圆后出图标。菜单只建一次，
+    // 之后原地更新选中态，不在关闭动画中途替换整个菜单。
+    LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, s.layoutMode);
+    if (!self.layoutButton.menu) {
+        self.layoutButton.menu = [self buildLayoutMenu];
+    } else {
+        [self syncLayoutMenuSelection];
+    }
     [self updateEditingButtonsVisibility];
 
     [self.statusPillGlass applyThemeWithTint:preset.cardTintColor borderColor:border opacity:MIN(0.88, s.cardOpacity + 0.08)
@@ -1463,7 +1491,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)returnFromNativeMode {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.layoutMode = LCATLayoutModeAnimeCard;
-    LCATUpdateLayoutButtonIcon(self.layoutButton, LCATLayoutModeAnimeCard);
+    LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, LCATLayoutModeAnimeCard);
+    // 先把图标这一帧提交上屏，再广播整页刷新，避免刷新重活压住图标。
+    [CATransaction flush];
     [s saveAndNotify];
     [self resumeForForeground];
     [self refreshApps];
@@ -1483,9 +1513,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                           handler:^(UIAction *a) {
             LCATSettingsStore *st = [LCATSettingsStore shared];
             st.layoutMode = (LCATLayoutMode)i;
-            // 先当帧换图标再广播刷新：广播会整页重排，等它跑完才换
-            // 图标就会先空圆后出图标。
-            LCATUpdateLayoutButtonIcon(weakSelf.layoutButton, (LCATLayoutMode)i);
+            // 先当帧换图标并提交上屏，再广播整页刷新：广播同步重排
+            // 整页，若图标改动压在同一帧事务里等它跑完才呈现，
+            // 就会先空圆、过几秒才出图标。
+            LCATUpdateLayoutButtonIcon(weakSelf.layoutIconView, weakSelf.layoutButton, (LCATLayoutMode)i);
+            [CATransaction flush];
             [st saveAndNotify];
             if (i != LCATLayoutModeNativeList) {
                 [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
@@ -1494,7 +1526,19 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         act.state = (i == s.layoutMode) ? UIMenuElementStateOn : UIMenuElementStateOff;
         [actions addObject:act];
     }
+    self.layoutMenuActions = actions;
+    self.layoutMenuStartIndex = startIdx;
     return [UIMenu menuWithTitle:@"启动器布局" children:actions];
+}
+
+// 菜单选中态原地同步：只改已有动作的勾选状态，不重建/替换菜单，
+// 设置广播发生在菜单关闭中途时也不打断关闭动画与按钮恢复。
+- (void)syncLayoutMenuSelection {
+    LCATLayoutMode current = [LCATSettingsStore shared].layoutMode;
+    [self.layoutMenuActions enumerateObjectsUsingBlock:^(UIAction *act, NSUInteger idx, BOOL *stop) {
+        act.state = ((LCATLayoutMode)(self.layoutMenuStartIndex + (NSInteger)idx) == current)
+            ? UIMenuElementStateOn : UIMenuElementStateOff;
+    }];
 }
 
 - (UIMenu *)buildCategoryManageMenu {
@@ -1721,7 +1765,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         NSInteger next = s.layoutMode + 1;
         if (next > LCATLayoutModeMinimalIcon) next = LCATLayoutModeDesktopGrid;
         s.layoutMode = (LCATLayoutMode)next;
-        LCATUpdateLayoutButtonIcon(self.layoutButton, (LCATLayoutMode)next);
+        LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, (LCATLayoutMode)next);
+        [CATransaction flush];
         [s saveAndNotify];
         return;
     }
@@ -1804,6 +1849,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 左下角主题圆按钮：编辑模式与原生列表模式都不显示
     self.settingsButton.hidden = editing || native;
     self.layoutButton.hidden = native;
+    self.layoutIconView.hidden = native;
 }
 
 - (void)enterJiggleEditMode {
@@ -2099,6 +2145,17 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         }];
         defScript.state = (curScript.length == 0) ? UIMenuElementStateOn : UIMenuElementStateOff;
 
+        UIAction *autoScript = [UIAction actionWithTitle:@"自动匹配 (StikDebug 规则)"
+                                                  image:[UIImage systemImageNamed:@"wand.and.stars"]
+                                             identifier:nil
+                                                handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"auto" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"wand.and.stars" message:@"JIT 脚本已设为自动匹配 (StikDebug 规则)"];
+            }
+        }];
+        autoScript.state = [curScript isEqualToString:@"auto"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
         UIAction *univScript = [UIAction actionWithTitle:@"universal.js"
                                                    image:[UIImage systemImageNamed:@"doc.text"]
                                               identifier:nil
@@ -2121,6 +2178,28 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         }];
         legacyScript.state = [curScript isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
 
+        UIAction *geodeScript = [UIAction actionWithTitle:@"Geode.js"
+                                                   image:[UIImage systemImageNamed:@"doc.text"]
+                                              identifier:nil
+                                                 handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/Geode.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 Geode.js"];
+            }
+        }];
+        geodeScript.state = [curScript isEqualToString:@"/Geode.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
+        UIAction *maciOSScript = [UIAction actionWithTitle:@"maciOS.js"
+                                                    image:[UIImage systemImageNamed:@"doc.text"]
+                                               identifier:nil
+                                                  handler:^(UIAction *a) {
+            if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:@"/maciOS.js" error:nil]) {
+                [weakSelf refreshApps];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已设为 maciOS.js"];
+            }
+        }];
+        maciOSScript.state = [curScript isEqualToString:@"/maciOS.js"] ? UIMenuElementStateOn : UIMenuElementStateOff;
+
         UIAction *importScript = [UIAction actionWithTitle:@"从「文件」导入自定义 .js…"
                                                      image:[UIImage systemImageNamed:@"folder.badge.plus"]
                                                 identifier:nil
@@ -2137,7 +2216,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                              image:[UIImage systemImageNamed:@"doc.text"]
                                         identifier:nil
                                            options:0
-                                          children:@[defScript, univScript, legacyScript, importScript]]];
+                                          children:@[defScript, autoScript, univScript, legacyScript, geodeScript, maciOSScript, importScript]]];
     }
 
     if (entry.containers.count > 1) {
@@ -2179,18 +2258,54 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             [weakSelf presentViewController:al animated:YES completion:nil];
         }];
     }];
-    UIAction *copyURL = [UIAction actionWithTitle:@"复制启动 URL" image:[UIImage systemImageNamed:@"link"] identifier:nil handler:^(UIAction *a) {
+    UIAction *copyURL = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.copyLaunchUrl" fallback:@"复制启动 URL"]
+                                            image:[UIImage systemImageNamed:@"link"]
+                                       identifier:nil
+                                          handler:^(UIAction *a) {
         NSString *u = [LCATHostBridge launchURLStringForEntry:entry containerUUID:nil forceJIT:nil];
         if (u.length) {
             UIPasteboard.generalPasteboard.string = u;
             [LCATToastBannerView showInView:weakSelf.view symbolName:@"link" message:@"已复制启动 URL"];
         }
     }];
+    UIAction *saveIconAct = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.saveAppIcon" fallback:@"保存应用图标"]
+                                                image:[UIImage systemImageNamed:@"square.and.arrow.down"]
+                                           identifier:nil
+                                              handler:^(UIAction *a) {
+        [LCATHostBridge saveAppIconForEntry:entry fromViewController:weakSelf completionError:^(NSString * _Nullable errorMessage) {
+            if (errorMessage.length) {
+                [weakSelf showAlertTitle:@"保存应用图标失败" message:errorMessage];
+            }
+        }];
+    }];
+    UIAction *appClipAct = [UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.createAppClip" fallback:@"创建应用剪辑"]
+                                               image:[UIImage systemImageNamed:@"appclip"]
+                                          identifier:nil
+                                             handler:^(UIAction *a) {
+        [LCATHostBridge createAppClipForEntry:entry containerUUID:nil fromViewController:weakSelf completionError:^(NSString * _Nullable errorMessage) {
+            if (errorMessage.length) {
+                [weakSelf showAlertTitle:@"创建应用剪辑失败" message:errorMessage];
+            }
+        }];
+    }];
+    [fileItems addObject:[UIMenu menuWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.appBanner.addToHomeScreen" fallback:@"添加到主屏幕"]
+                                         image:[UIImage systemImageNamed:@"plus.app"]
+                                    identifier:nil
+                                       options:0
+                                      children:@[copyURL, saveIconAct, appClipAct]]];
+    [fileItems addObject:[UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.tabView.settings" fallback:@"设置"]
+                                              image:[UIImage systemImageNamed:@"gear"]
+                                         identifier:nil
+                                            handler:^(UIAction *a) {
+        [LCATHostBridge openNativeAppSettingsForEntry:entry fromViewController:weakSelf fallbackHandler:^{
+            [weakSelf openGameDetailSheetForEntry:entry];
+        }];
+    }]];
     [fileItems addObject:[UIMenu menuWithTitle:@"文件与链接"
                                          image:[UIImage systemImageNamed:@"folder"]
                                     identifier:nil
                                        options:0
-                                      children:@[openData, openBundle, copyURL]]];
+                                      children:@[openData, openBundle]]];
     UIMenu *fileGroup = [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:fileItems];
 
     // Group 4: Hide / Uninstall
@@ -2512,7 +2627,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)confirmUninstallEntry:(LCATAppEntry *)entry {
     UIAlertController *al = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
-                                                                message:@"将删除该应用包。如需彻底清理钥匙串或管理多容器，建议使用原版列表。"
+                                                                message:@"将删除该应用包。「仅卸载」保留存档与钥匙串；「卸载并删除数据容器」会同时删除数据容器并清理其钥匙串项。"
                                                          preferredStyle:UIAlertControllerStyleAlert];
     [al addAction:[UIAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
         NSError *err = nil;
