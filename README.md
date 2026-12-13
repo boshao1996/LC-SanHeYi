@@ -86,7 +86,7 @@ LiveContainer 里有三件事一直别扭：
 
 要求：**LiveContainer 3.8.0+**、**iOS 16.0+**、arm64。
 
-1. Actions 页下载 artifact，取出 `LC三合一_v<版本>.dylib`
+1. Actions 页下载 artifact，取出 `LC-SanHeYi_v<版本>.dylib`
 2. LC → **Tweaks** → 全局根目录 → **Import Tweak** 导入
 3. 点 Tweaks 页的**签名按钮**，用当前证书重签
 4. **Settings** 拉到最底部连点版本号 5 次 → **Developer Settings** → 打开 **Load Tweaks to LiveContainer Itself**
@@ -103,7 +103,7 @@ LiveContainer 里有三件事一直别扭：
 
 ```bash
 bash scripts/build.sh
-# 产物 dist/LC三合一_v<版本>.dylib，完整日志 logs/build.log
+# 产物 dist/LC-SanHeYi_v<版本>.dylib，完整日志 logs/build.log
 ```
 
 脚本要求完整 Xcode 及其 iPhoneOS SDK，并且只在编译、签名校验、Mach-O 平台/架构/依赖检查全部通过后才复制产物；任一步失败即退出。CI 用 `.github/workflows/build.yml`（`macos-26-intel`）自动构建，推送到 `main` 产出 artifact，手动运行可选择同时创建 Release。
@@ -144,14 +144,6 @@ VERSION                   版本号（决定产物文件名）
 
 ---
 
-## 使用统计与隐私
-
-- **上报内容**：随机生成的安装 UUID（首次启动时创建，存在 App 组 defaults）、版本号、日期。仅此三项。
-- **不上报**：IP（服务端不落库）、机型、系统版本、已安装应用、任何账号信息。
-- **频率**：每次冷启动最多一次，按本地日期去重；失败静默，不影响使用。
-- **关闭方式**：设置 → 诊断 → 关闭「匿名使用统计」；关闭后不再发送任何请求。
-- **用途**：只用于「今日/累计使用人数」一个数字，展示在设置页。
-- **服务端**：Cloudflare Worker + D1，源码在 `server/`，可自行核对；数据按 `(日期, 安装 UUID)` 去重，无法反推个人。
 
 ## 许可与来源
 
