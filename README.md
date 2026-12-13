@@ -2,12 +2,9 @@
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 悬浮坞，带应用更新与软件源管理，并融合了桌面网格布局主题（二次元液态玻璃美化、九套内置主题）。
 
-融合 [wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 管理与更新（应用更新与软件源管理）、[dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) 二次元液态玻璃美化模块（以 v1.4.1 为融合基底，另选择性同步 v1.4.2/v1.4.3 的第 2、4–7 项，见下）。
-
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
 许可：[AGPL-3.0](LICENSE) · 当前正式版 **v2.5** · 测试版 **v2.6** · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
-
 
 ---
 
@@ -96,7 +93,6 @@ LiveContainer 里有三件事一直别扭：
 >
 > 从原版 LCAppUpdater / LCFloatingMenu / LCAnimeTheme 过来：**先把旧 dylib 删掉再装这一个**，否则同一份代码会被加载多次。
 
-
 ---
 
 ## 构建
@@ -120,7 +116,6 @@ scripts/verify_macho.py   Mach-O 平台/架构/依赖/签名校验
 VERSION                   版本号（决定产物文件名）
 ```
 
-
 ---
 
 ## 与原版的区别
@@ -143,7 +138,6 @@ VERSION                   版本号（决定产物文件名）
 - 替换发布不升版：删旧 Release 与同名标签后同标签重发，刷新发布时间
 
 ---
-
 
 ## 许可与来源
 
