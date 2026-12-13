@@ -8,7 +8,7 @@
 //  - Mode B (Two-Level): Styled Source cards/grid -> tap into repo -> full IPA grid/cards
 //  - Switchable IPA layout: 2-col Cards / 4-col Grid / App Store-style List Cards
 //  - Search, Sort (Default / Latest / A-Z), App Detail + Version Picker Sheet
-//  - Native LiveContainer installation via livecontainer://install?url=...
+//  - Native LiveContainer installation via InstallAppNotification (url/name/iconURL/bundleID/version)
 //  - Floating toggle button on Sources tab (coexists cleanly with LCGridLayout on Apps tab)
 //
 

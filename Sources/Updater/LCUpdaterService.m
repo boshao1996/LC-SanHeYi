@@ -2158,16 +2158,33 @@ static BOOL LCApplyDownloadBarIcon(void) {
             UIView *foundBar = nil;
             for (UIView *label in labels) {
                 NSString *text = LCDownloadBarText(label);
-                // Only the native bar's status line ("正在安装" / "正在下载…").
+                // Only the native bar's status line, in every state it
+                // shows: downloading / paused ("已暂停 9%") / installing,
+                // plus the waiting/verifying/signing steps between them.
                 // Bare "安装"/"下载" also matches the same-bundle alert
                 // (title, "安装为新 App", "终止安装"), which used to get an
-                // icon stamped on each of those three rows.
+                // icon stamped on each of those three rows, so every
+                // keyword here is a full status phrase, never a bare verb.
+                // Paused must match too: otherwise the overlay is removed
+                // and the watch stops 5s later, so resuming never brings
+                // the icon back either.
                 if (![text containsString:@"正在下载"] && ![text containsString:@"正在下載"] &&
                     ![text containsString:@"正在安装"] && ![text containsString:@"正在安裝"] &&
                     ![text containsString:@"下载中"] && ![text containsString:@"下載中"] &&
                     ![text containsString:@"安装中"] && ![text containsString:@"安裝中"] &&
+                    ![text containsString:@"已暂停"] && ![text containsString:@"已暫停"] &&
+                    ![text containsString:@"暂停中"] && ![text containsString:@"暫停中"] &&
+                    ![text containsString:@"等待下载"] && ![text containsString:@"等待下載"] &&
+                    ![text containsString:@"等待安装"] && ![text containsString:@"等待安裝"] &&
+                    ![text containsString:@"正在校验"] && ![text containsString:@"正在校驗"] &&
+                    ![text containsString:@"正在签名"] && ![text containsString:@"正在簽名"] &&
                     ![text localizedCaseInsensitiveContainsString:@"downloading"] &&
-                    ![text localizedCaseInsensitiveContainsString:@"installing"]) {
+                    ![text localizedCaseInsensitiveContainsString:@"installing"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"paused"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"waiting to download"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"waiting to install"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"verifying"] &&
+                    ![text localizedCaseInsensitiveContainsString:@"signing"]) {
                     continue;
                 }
                 // Never stamp a button/control (alert actions included).
@@ -2286,20 +2303,24 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
     }
     LCSourceApp *matched = nil;
+    LCSourceVersion *matchedVersion = nil;
     LCSourceApp *fileMatched = nil;
+    LCSourceVersion *fileMatchedVersion = nil;
     for (LCSourceApp *app in candidates) {
         for (LCSourceVersion *version in app.versions) {
             if (!version.downloadURL) { continue; }
-            if ([norm(version.downloadURL) isEqualToString:target]) { matched = app; break; }
+            if ([norm(version.downloadURL) isEqualToString:target]) {
+                matched = app; matchedVersion = version; break;
+            }
             if (!fileMatched && targetFile.length &&
                 [version.downloadURL.lastPathComponent.lowercaseString isEqualToString:targetFile] &&
                 [version.downloadURL.host.lowercaseString isEqualToString:downloadURL.host.lowercaseString ?: @""]) {
-                fileMatched = app;
+                fileMatched = app; fileMatchedVersion = version;
             }
         }
         if (matched) { break; }
     }
-    if (!matched) { matched = fileMatched; }
+    if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
     UIImage *installedIcon = nil;
     for (LCInstalledApp *app in self.latestSnapshot.installedApps ?: @[]) {
         if ((matched.bundleIdentifier.length &&
@@ -2323,54 +2344,35 @@ static void LCStartDownloadBarWatch(UIImage *icon) {
             });
         }] resume];
     }
-    // Native DownloadHelper has downloadName/downloadIconURL; hand
-    // them over too so the capsule can show the app icon itself.
-    NSMutableDictionary *payload = [@{@"url": downloadURL} mutableCopy];
-    if (matched.name.length) {
-        payload[@"name"] = matched.name;
-        payload[@"downloadName"] = matched.name;
-    }
-    if (matched.iconURL) {
-        payload[@"iconURL"] = matched.iconURL;
-        payload[@"downloadIconURL"] = matched.iconURL;
-    }
+    // Main channel: post InstallAppNotification with the exact keys
+    // LiveContainer's receiver reads (LCAppListView): url (NSURL),
+    // name / bundleID / version (NSString), iconURL (NSURL),
+    // autoReplace (Bool). The old livecontainer://install?url=… scheme
+    // path dropped every field except url (the host parses only the
+    // url query item and enqueues name/iconURL/bundleID/version as
+    // nil), so the native download bar never got the app icon and
+    // always showed its generic arrow. preferURLScheme is therefore
+    // ignored now; the notification is the only route that carries
+    // the metadata. autoReplace stays NO so the same-bundle prompt
+    // behaves exactly as before. The window-level overlay watch
+    // above remains as a fallback for installs whose iconURL the
+    // host cannot load (and for the paused/waiting states).
+    (void)preferURLScheme;
+    NSMutableDictionary *payload = [@{@"url": downloadURL,
+                                      @"autoReplace": @NO} mutableCopy];
+    if (matched.name.length) { payload[@"name"] = matched.name; }
+    if (matched.iconURL) { payload[@"iconURL"] = matched.iconURL; }
     if (matched.bundleIdentifier.length) {
-        payload[@"bundleIdentifier"] = matched.bundleIdentifier;
+        payload[@"bundleID"] = matched.bundleIdentifier;
     }
-    void (^postNotification)(void) = ^{
-        [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterInstallNotificationName
-                                                            object:payload
-                                                          userInfo:nil];
-    };
-    if (!preferURLScheme) {
-        postNotification();
-        return;
-    }
-    NSURLComponents *components = [[NSURLComponents alloc] init];
-    components.scheme = LCUpdaterHostURLScheme();
-    components.host = @"install";
-    NSMutableArray<NSURLQueryItem *> *items = [NSMutableArray arrayWithObject:
-        [NSURLQueryItem queryItemWithName:@"url" value:downloadURL.absoluteString]];
-    if (matched.name.length) {
-        [items addObject:[NSURLQueryItem queryItemWithName:@"name" value:matched.name]];
-    }
-    if (matched.iconURL) {
-        [items addObject:[NSURLQueryItem queryItemWithName:@"iconURL"
-                                                      value:matched.iconURL.absoluteString]];
-    }
-    components.queryItems = items;
-    NSURL *openURL = components.URL;
-    if (!openURL) {
-        postNotification();
-        return;
-    }
-    [[UIApplication sharedApplication] openURL:openURL options:@{} completionHandler:^(BOOL success) {
-        if (!success) {
-            postNotification();
-        }
-    }];
+    NSString *versionString = matchedVersion.version.length
+        ? matchedVersion.version : matched.latestVersion.version;
+    if (versionString.length) { payload[@"version"] = versionString; }
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:LCUpdaterInstallNotificationName
+                      object:payload
+                    userInfo:nil];
 }
-
 @end
 
 

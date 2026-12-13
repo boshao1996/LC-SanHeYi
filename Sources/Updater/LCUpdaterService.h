@@ -79,7 +79,9 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
                     completion:(void (^)(NSString * _Nullable title, NSString * _Nullable detail, NSError * _Nullable error))completion;
 
 /// Dismiss-aware install is handled by the UI. This posts
-/// `InstallAppNotification` and/or opens `livecontainer://install?url=…`.
+/// `InstallAppNotification` with url/name/iconURL/bundleID/version
+/// (the URL-scheme route drops all metadata, so it is not used;
+/// preferURLScheme is kept for call-site compatibility only).
 - (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme;
 
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input;
