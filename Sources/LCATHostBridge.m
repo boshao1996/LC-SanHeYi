@@ -251,6 +251,14 @@ static NSString *LCATSafeString(id val) {
         [roots addObject:@{@"url": [groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"], @"shared": @YES}];
     }
 
+    // 改坞期间隐藏/锁定被解耦：被误藏的应用取消隐藏后 isLocked 没清，
+    // 没隐藏也挂着锁标。还原原逻辑（隐藏连带上锁、取消隐藏连带解锁）后，
+    // 对存量污染做一次性修复：未隐藏却锁定的清掉锁定；隐藏中的保持锁定。
+    // 只在宿主桌面扫描时做一次，之后用户单独在 LC 里锁定的应用不受影响。
+    BOOL repairPollutedLocks = [self isLiveContainerHostUI] &&
+        ![NSUserDefaults.standardUserDefaults boolForKey:@"LCATPollutedLockRepairV1"];
+    BOOL lockRepairComplete = YES;
+
     NSMutableArray<LCATAppEntry *> *entries = [NSMutableArray array];
     NSMutableSet<NSString *> *seenPaths = [NSMutableSet set];
     NSMutableSet<NSString *> *seenFolders = [NSMutableSet set];
@@ -302,6 +310,25 @@ static NSString *LCATSafeString(id val) {
             entry.isShared = isShared;
             entry.isHidden = hidden;
             entry.isLocked = [meta[@"isLocked"] boolValue];
+            if (repairPollutedLocks && !hidden && entry.isLocked) {
+                NSMutableDictionary *fixedMeta = [meta mutableCopy] ?: [NSMutableDictionary dictionary];
+                fixedMeta[@"isLocked"] = @NO;
+                NSData *fixedData = [NSPropertyListSerialization dataWithPropertyList:fixedMeta
+                    format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+                if (fixedData && [fixedData writeToURL:metaURL options:NSDataWritingAtomic error:nil]) {
+                    SEL lockSel = NSSelectorFromString(@"setIsLocked:");
+                    for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
+                        if ([infoObj respondsToSelector:lockSel]) {
+                            @try { ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, lockSel, NO); }
+                            @catch (__unused NSException *ex) {}
+                        }
+                    }
+                    entry.isLocked = NO;
+                    LCATLog(@"Repaired polluted lock for visible app %@", folder);
+                } else {
+                    lockRepairComplete = NO;
+                }
+            }
             entry.isJITNeeded = [meta[@"isJITNeeded"] boolValue] || [meta[@"is32bit"] boolValue];
             entry.is32Bit = [meta[@"is32bit"] boolValue];
 
@@ -363,6 +390,9 @@ static NSString *LCATSafeString(id val) {
         return [a.originalName localizedStandardCompare:b.originalName];
     }];
 
+    if (repairPollutedLocks && lockRepairComplete) {
+        [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"LCATPollutedLockRepairV1"];
+    }
     stats.visibleCount = entries.count;
     if (statsOut) *statsOut = stats;
     return entries;
@@ -572,25 +602,34 @@ static NSString *LCATSafeString(id val) {
 
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError **)error {
     if (!entry.bundleURL) return NO;
+    // 还原改坞前的隐藏/锁定逻辑：隐藏连带上锁、取消隐藏连带解锁
+    // （原 LCFloatingMenu FMSetAppHidden 就是这么写的）。上一批解耦后
+    // 取消隐藏不清锁，没隐藏的应用也挂着锁标、还被当锁定拦启动。
     BOOL syncedLive = NO;
     SEL sel = NSSelectorFromString(@"setIsHidden:");
+    SEL lockSel = NSSelectorFromString(@"setIsLocked:");
     for (id infoObj in [self liveAppInfosMatchingEntry:entry]) {
         if ([infoObj respondsToSelector:sel]) {
             @try {
                 ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sel, hidden);
+                if ([infoObj respondsToSelector:lockSel]) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, lockSel, hidden);
+                }
                 syncedLive = YES;
             } @catch (__unused NSException *ex) {}
         }
     }
     NSURL *metaURL = [entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
     NSMutableDictionary *meta = [[NSDictionary dictionaryWithContentsOfURL:metaURL] mutableCopy] ?: [NSMutableDictionary dictionary];
-    if (!syncedLive || [meta[@"isHidden"] boolValue] != hidden) {
+    if (!syncedLive || [meta[@"isHidden"] boolValue] != hidden || [meta[@"isLocked"] boolValue] != hidden) {
         meta[@"isHidden"] = @(hidden);
+        meta[@"isLocked"] = @(hidden);
         NSData *data = [NSPropertyListSerialization dataWithPropertyList:meta format:NSPropertyListBinaryFormat_v1_0 options:0 error:error];
         if (!data) return NO;
         if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
     }
     entry.isHidden = hidden;
+    entry.isLocked = hidden;
     // 同名应用私有/共享各一份时两份一起同步，否则一份隐藏一份显示、状态来回打架。
     // 只在宿主进程里找另一份（桌面入口）；微珠坞在 guest 里由它自己遍历两份调用本方法。
     if ([self isLiveContainerHostUI] && entry.folderName.length) {
@@ -616,6 +655,9 @@ static NSString *LCATSafeString(id val) {
                 if ([infoObj respondsToSelector:sel]) {
                     @try {
                         ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sel, hidden);
+                        if ([infoObj respondsToSelector:lockSel]) {
+                            ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, lockSel, hidden);
+                        }
                         siblingSynced = YES;
                     } @catch (__unused NSException *ex) {}
                 }
@@ -623,8 +665,9 @@ static NSString *LCATSafeString(id val) {
             NSURL *siblingMetaURL = [sibling.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
             NSMutableDictionary *siblingMeta = [[NSDictionary dictionaryWithContentsOfURL:siblingMetaURL] mutableCopy]
                 ?: [NSMutableDictionary dictionary];
-            if (!siblingSynced || [siblingMeta[@"isHidden"] boolValue] != hidden) {
+            if (!siblingSynced || [siblingMeta[@"isHidden"] boolValue] != hidden || [siblingMeta[@"isLocked"] boolValue] != hidden) {
                 siblingMeta[@"isHidden"] = @(hidden);
+                siblingMeta[@"isLocked"] = @(hidden);
                 NSData *siblingData = [NSPropertyListSerialization dataWithPropertyList:siblingMeta
                     format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
                 if (siblingData) [siblingData writeToURL:siblingMetaURL options:NSDataWritingAtomic error:nil];

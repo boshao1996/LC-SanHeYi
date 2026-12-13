@@ -72,7 +72,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers with live LCAppInfo RAM sync)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;
-// 微珠坞入口：按 .app 文件夹路径写隐藏状态（同步 LC 内存对象 + LCAppInfo.plist，不动锁定状态）
+// 微珠坞入口：按 .app 文件夹路径写隐藏状态（同步 LC 内存对象 + LCAppInfo.plist；
+// 还原原逻辑：隐藏连带上锁、取消隐藏连带解锁）
 + (BOOL)setAppFolderPath:(NSString *)folderPath hidden:(BOOL)hidden;
 // 实时读盘的隐藏状态：本份或同名另一份（私有/共享）任一被隐藏即算隐藏。
 // 菜单不能用扫描时的旧 entry.isHidden——坞里改过隐藏后桌面列表还没刷新，

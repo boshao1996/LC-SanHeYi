@@ -531,25 +531,36 @@ static void SetPref(NSString *key,id value) {
 // 在宿主窗口里找标签栏，按标题/启动器定位 APP 页并选中；
 // 经典单开从应用内点房子会切回 LC 进程，先记 fmReturnAppTab，
 // 回宿主后由轮询/install 消费（见 consumeReturnAppTabIfNeeded）。
+static BOOL FMVCContainsLauncher(UIViewController *vc, NSUInteger depth) {
+    if(!vc || depth>12) return NO;
+    if([NSStringFromClass(vc.class) isEqualToString:@"LCATLauncherViewController"]) return YES;
+    if([vc isKindOfClass:UINavigationController.class]) {
+        for(UIViewController *child in ((UINavigationController *)vc).viewControllers)
+            if(FMVCContainsLauncher(child,depth+1)) return YES;
+    }
+    for(UIViewController *child in vc.childViewControllers)
+        if(FMVCContainsLauncher(child,depth+1)) return YES;
+    return NO;
+}
 static BOOL FMSelectAppTabInVC(UIViewController *vc, NSUInteger depth) {
     if(!vc || depth>12) return NO;
+    // 我们自己的五标签管理页不是 LC 宿主标签栏，别选错。
+    if([vc.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) return NO;
     if([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tabs=(UITabBarController *)vc;
         for(NSUInteger i=0;i<tabs.viewControllers.count;i++) {
             UIViewController *child=tabs.viewControllers[i];
             NSString *title=(child.tabBarItem.title ?: @"").lowercaseString;
+            if(!title.length && i<tabs.tabBar.items.count)
+                title=(tabs.tabBar.items[i].title ?: @"").lowercaseString;
             BOOL isApp=[title isEqualToString:@"app"] || [title isEqualToString:@"apps"] ||
-                       [title isEqualToString:@"我的应用"];
-            if(!isApp) {
-                NSArray *stack=[child isKindOfClass:UINavigationController.class]
-                    ? ((UINavigationController *)child).viewControllers : @[child];
-                for(UIViewController *item in stack)
-                    if([NSStringFromClass(item.class) isEqualToString:@"LCATLauncherViewController"])
-                        { isApp=YES; break; }
-            }
+                       [title isEqualToString:@"我的应用"] ||
+                       FMVCContainsLauncher(child,0);
             if(isApp) { tabs.selectedIndex=i; return YES; }
         }
-        if(tabs.viewControllers.count>=4) { tabs.selectedIndex=0; return YES; }
+        // LC 四标签顺序：0=源，1=App，2=模块，3=设置（与源页判定同口径）。
+        // 旧兜底选 0 会落到源页，不是应用列表。
+        if(tabs.viewControllers.count>=4) { tabs.selectedIndex=1; return YES; }
         return NO;
     }
     if([vc isKindOfClass:UINavigationController.class]) {
@@ -671,9 +682,10 @@ static NSArray<NSDictionary*> *InstalledAppsCached(void) {
 static BOOL FMSetAppHidden(NSDictionary *app, BOOL hidden) {
     NSString *folder=app[@"folder"];
     if(![folder isKindOfClass:NSString.class] || !folder.length) return NO;
-    // 统一走 LCATHostBridge：同步 LC 内存中的 LCAppInfo + 写 LCAppInfo.plist，
-    // 且只改 isHidden、不再连带改 isLocked（隐藏和锁定是两个独立开关，
-    // 以前隐藏自动上锁、取消隐藏自动解锁，状态越改越乱）。
+    // 统一走 LCATHostBridge：同步 LC 内存中的 LCAppInfo + 写 LCAppInfo.plist。
+    // 还原改坞前的原逻辑：隐藏连带上锁、取消隐藏连带解锁（原版
+    // FMSetAppHidden 即如此）。上一批解耦只改 isHidden，取消隐藏后
+    // isLocked 残留，没隐藏的应用也挂锁标。
     // 同名应用私有/共享两份一起改，避免一份隐藏一份显示。
     Class bridge=NSClassFromString(@"LCATHostBridge");
     SEL sel=@selector(setAppFolderPath:hidden:);
@@ -696,6 +708,7 @@ static BOOL FMSetAppHidden(NSDictionary *app, BOOL hidden) {
             NSMutableDictionary *info=[NSMutableDictionary dictionaryWithContentsOfFile:file]
                 ?: [NSMutableDictionary dictionary];
             info[@"isHidden"]=@(hidden);
+            info[@"isLocked"]=@(hidden);
             NSError *error=nil;
             NSData *data=[NSPropertyListSerialization dataWithPropertyList:info
                 format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
@@ -6105,7 +6118,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // 长按隐藏后界面重建，手指松开可能落在新行上误触切换，短暂忽略。
     if(CACurrentMediaTime()-_hideToggledAt<0.8) return;
     // 隐藏的应用点一下直接恢复显示（它本来也启动不了），
-    // 不再只弹“已隐藏”让人无处恢复；锁定状态不受影响。
+    // 不再只弹“已隐藏”让人无处恢复；恢复时连带解除锁定（原逻辑）。
     if([app[@"hidden"] boolValue] && ![app[@"builtin"] boolValue]) {
         [self toggleAppHide:app];
         return;

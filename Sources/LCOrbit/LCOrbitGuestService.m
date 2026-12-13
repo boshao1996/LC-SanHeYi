@@ -119,8 +119,10 @@ static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *di
             NSString *privateFolder=[privateRoot stringByAppendingPathComponent:entry];
             if(shared && [fm fileExistsAtPath:privateFolder] && ![Canonical(privateFolder) isEqualToString:canonical])
                 reason=@"private-name-conflict";
-            if(hidden) reason=@"hidden";
-            else if(locked) reason=@"locked";
+            // 还原改坞前判定顺序：锁定优先于隐藏（原版即如此，
+            // 隐藏连带上锁时状态报“已锁定”）。
+            if(locked) reason=@"locked";
+            else if(hidden) reason=@"hidden";
             NSString *bundle=Flag(lc[@"doUseLCBundleId"])?String(lc[@"LCOrignalBundleIdentifier"]):nil;
             if(!bundle.length) bundle=String(info[@"CFBundleIdentifier"]);
             NSString *title=String(info[@"CFBundleDisplayName"]);

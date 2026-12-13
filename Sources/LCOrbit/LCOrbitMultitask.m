@@ -399,6 +399,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 }
 + (void)showHome {
     if(![self isEnabled]) return;
+    // 回首页要落到 LC 的 App 列表，不是停在源/模块/设置页：
+    // 记意图，微珠宿主轮询消费并选中 App 标签（经典房子按钮同口径）。
+    [[LCOrbitStorage preferences] setBool:YES forKey:@"LCFloatingMenu.fmReturnAppTab"];
     DismissTaskOverview();
     if([self usesNativeTaskWindows]) {
         Class manager=NativeManager();SEL home=NSSelectorFromString(@"orbitShowHome");
