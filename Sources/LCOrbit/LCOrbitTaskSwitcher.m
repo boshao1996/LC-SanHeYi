@@ -207,6 +207,8 @@ static UIImage *TaskIcon(NSDictionary *task) {
 - (void)closeCard:(LCOrbitTaskCard *)card;
 - (void)restorePlacementsForClose;
 - (void)removeClosedTaskWithToken:(NSString *)token;
+- (void)buildDockIfNeeded;
+- (void)refreshDockVisibility;
 @end
 @interface LCOrbitTaskDockButton : UIButton
 @property(nonatomic,strong) UIView *artwork;
@@ -247,13 +249,8 @@ static UIWindow *WindowSwitchWindow;
     artwork.accessibilityElementsHidden=YES;
     return artwork;
 }
-- (void)viewDidLoad {
-    [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
-    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
-    if(!self.tasks.count) {
-        UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
-    }
-    if(self.apps.count && self.dockEnabled) {
+- (void)buildDockIfNeeded {
+    if(self.dock || !self.apps.count || !self.dockEnabled) return;
         // The icons must not live inside UIVisualEffectView.contentView. On
         // newer UIKit glass implementations its internal content tree can
         // change when the effect is animated to nil, leaving a visible rail
@@ -275,7 +272,24 @@ static UIWindow *WindowSwitchWindow;
             [button addTarget:self action:@selector(dockAppTapped:) forControlEvents:UIControlEventTouchUpInside];
             [self.dockScroll addSubview:button];
         }
+}
+- (void)refreshDockVisibility {
+    self.dockEnabled=TaskShowDock();
+    if(self.dockEnabled) [self buildDockIfNeeded];
+    self.dock.hidden=!self.dockEnabled;
+    // 卡片区底部预留随应用栏显隐回收/恢复：清布局缓存强制重排。
+    self.laidOutBounds=CGRectZero;
+    [self setDockVisible:self.dockEnabled];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
+    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    if(!self.tasks.count) {
+        UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
+    [self buildDockIfNeeded];
     [self setDockVisible:self.initialDockVisible];
     UITapGestureRecognizer *background=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(backgroundTapped:)];background.delegate=self;[self.view addGestureRecognizer:background];
     self.cards=[NSMutableArray array];
@@ -425,7 +439,7 @@ static UIWindow *WindowSwitchWindow;
         self.dockScroll.contentSize=CGSizeMake(dockContentWidth,dockHeight);
     }
     // Reserve a visible 28pt gutter above the Dock, even in a dense deck.
-    CGFloat cardBottom=self.dock?dockTop-28:height-safe.bottom-16;
+    CGFloat cardBottom=(self.dock && !self.dock.hidden)?dockTop-28:height-safe.bottom-16;
     CGFloat availableHeight=MAX(35,cardBottom-safe.top);
     self.emptyLabel.frame=CGRectMake(0,safe.top,width,availableHeight);
     NSUInteger columns=self.gridPresentation?(width>height?3:2):1;
@@ -1177,6 +1191,10 @@ static UIWindow *WindowSwitchWindow;
     } completion:^(BOOL finished){
         if(WindowSwitchWindow==overlay)[self cancelWindowSwitchTransition];
     }];
+}
++ (void)refreshDockVisibility {
+    if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self refreshDockVisibility];});return;}
+    [CurrentOverview refreshDockVisibility];
 }
 + (void)dismiss {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self dismiss];});return;}

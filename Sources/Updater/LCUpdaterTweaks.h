@@ -99,6 +99,9 @@ FOUNDATION_EXPORT NSString * const LCUpdaterTweakSourcesDefaultsKey; // LCAppUpd
 
 - (nullable LCUpdaterTweakSource *)sourceForRelativePath:(NSString *)relativePath;
 - (void)saveSource:(LCUpdaterTweakSource *)source forRelativePath:(NSString *)relativePath;
+/// Removes the registered update source (and any cached check result).
+/// The plugin file itself is untouched.
+- (void)removeSourceForRelativePath:(NSString *)relativePath;
 
 /// Enable/disable = rename adding/removing ".disabled". NO for TweakLoader.
 - (BOOL)setItem:(LCUpdaterTweakItem *)item enabled:(BOOL)enabled error:(NSError **)error;

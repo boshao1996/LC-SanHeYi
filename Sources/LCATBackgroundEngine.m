@@ -15,7 +15,7 @@ static dispatch_queue_t LCATMediaDecodeQueue(void) {
     return q;
 }
 
-static UIImage *LCATDecodeDownsampledImageSync(NSString *filePath, CGFloat maxPixelDim) {
+static UIImage *LCATDecodeDownsampledImageSync(NSString *filePath, CGFloat maxPixelDim, BOOL allowAnimated) {
     if (filePath.length == 0) return nil;
     NSURL *url = [NSURL fileURLWithPath:filePath];
     NSDictionary *srcOpts = @{(__bridge NSString *)kCGImageSourceShouldCache: @NO};
@@ -24,7 +24,8 @@ static UIImage *LCATDecodeDownsampledImageSync(NSString *filePath, CGFloat maxPi
 
     NSUInteger count = CGImageSourceGetCount(src);
     NSString *ext = filePath.pathExtension.lowercaseString;
-    BOOL isAnimatedGIF = ([ext isEqualToString:@"gif"] && count > 1);
+    // 低功耗/极简零动画：GIF 只取第一帧静态图，不解多帧动画。
+    BOOL isAnimatedGIF = (allowAnimated && [ext isEqualToString:@"gif"] && count > 1);
 
     if (isAnimatedGIF) {
         // Memory-budgeted animated GIF decode (cap frames <= 48 and dimension <= 900px)
@@ -103,7 +104,9 @@ void LCATPrewarmImageAtPath(NSString *filePath, CGFloat maxPixelDimension) {
     if (!grp) return;
 
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        UIImage *img = LCATDecodeDownsampledImageSync(key, maxPixelDimension);
+        LCATSettingsStore *st = [LCATSettingsStore shared];
+        UIImage *img = LCATDecodeDownsampledImageSync(key, maxPixelDimension,
+                                                     !st.lowPowerMode && !st.ultraMinimalMode);
         dispatch_sync(LCATPrewarmLockQueue(), ^{
             if (img) LCATPrewarmCache[key] = img;
             [LCATPrewarmGroups removeObjectForKey:key];
@@ -149,7 +152,9 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     }
     NSString *pathCopy = [filePath copy];
     dispatch_async(LCATMediaDecodeQueue(), ^{
-        UIImage *img = LCATDecodeDownsampledImageSync(pathCopy, maxPixelDimension);
+        LCATSettingsStore *st = [LCATSettingsStore shared];
+        UIImage *img = LCATDecodeDownsampledImageSync(pathCopy, maxPixelDimension,
+                                                     !st.lowPowerMode && !st.ultraMinimalMode);
         dispatch_async(dispatch_get_main_queue(), ^{
             completion(img);
         });
@@ -283,9 +288,12 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
         [CATransaction commit];
     }
 
-    CGFloat scale = (CGFloat)LCATClamp(store.backgroundScale, 1.0, 2.5);
-    CGFloat tx = store.backgroundOffsetX * b.size.width * 0.5 + self.motionParallaxOffset.x;
-    CGFloat ty = store.backgroundOffsetY * b.size.height * 0.5 + self.motionParallaxOffset.y + self.scrollParallaxY;
+    // 裁剪模式真正区分：铺满裁剪忽略缩放/偏移、居中铺满；
+    // 完整适应同样不应用偏移（整图居中）；只有自由偏移才应用缩放/偏移滑杆。
+    BOOL freeTransform = (store.backgroundCropMode == LCATCropModeCustomTransform);
+    CGFloat scale = freeTransform ? (CGFloat)LCATClamp(store.backgroundScale, 1.0, 2.5) : 1.0;
+    CGFloat tx = (freeTransform ? store.backgroundOffsetX * b.size.width * 0.5 : 0.0) + self.motionParallaxOffset.x;
+    CGFloat ty = (freeTransform ? store.backgroundOffsetY * b.size.height * 0.5 : 0.0) + self.motionParallaxOffset.y + self.scrollParallaxY;
     CGAffineTransform t = CGAffineTransformTranslate(CGAffineTransformIdentity, tx, ty);
     t = CGAffineTransformScale(t, scale, scale);
     self.mediaTransformContainer.transform = t;
@@ -314,11 +322,13 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     UIColor *accent = self.temporaryAccentColor ?: [store resolvedPrimaryColor];
     self.presetGradientLayer.colors = @[(id)top.CGColor, (id)bot.CGColor];
 
-    // Ambient halos only when decorative mode is active; keep canvas clean and minimalist otherwise
-    BOOL showDecor = store.ranaDecorationsEnabled && !store.ultraMinimalMode;
-    self.ambientHaloLeft.hidden = !showDecor;
-    self.ambientHaloRight.hidden = !showDecor;
-    if (showDecor) {
+    // 预设图案（各主题 decorMotif）不依赖要乐奈开关：关要乐奈时显示预设图案，
+    // 开时换成要乐奈元素；环境光晕仍是要乐奈专属。极简模式全关。
+    BOOL showDecor = !store.ultraMinimalMode;
+    BOOL showHalos = store.ranaDecorationsEnabled && !store.ultraMinimalMode;
+    self.ambientHaloLeft.hidden = !showHalos;
+    self.ambientHaloRight.hidden = !showHalos;
+    if (showHalos) {
         self.ambientHaloLeft.backgroundColor = [preset.secondaryColor colorWithAlphaComponent:preset.isDark ? 0.12 : 0.14].CGColor;
         self.ambientHaloRight.backgroundColor = [accent colorWithAlphaComponent:preset.isDark ? 0.12 : 0.13].CGColor;
     }
@@ -399,9 +409,16 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     }
 
     if ([self.activeMediaPath isEqualToString:path] && (self.imageView.image != nil || self.videoPlayer != nil)) {
-        // Video wallpaper is only paused while a guest app is open; resume it here.
-        if (self.videoPlayer && !self.isSuspended) [self.videoPlayer play];
-        return;
+        // 低功耗/极简刚开启而画面上还是 GIF 动画帧：落到下面重新解静态首帧。
+        BOOL gifAnimating = (store.lowPowerMode || store.ultraMinimalMode) &&
+                            self.imageView.image.images.count > 1;
+        BOOL videoRunning = (store.lowPowerMode || store.ultraMinimalMode) && self.videoPlayer != nil;
+        if (!gifAnimating && !videoRunning) {
+            // Video wallpaper is only paused while a guest app is open; resume it here.
+            if (self.videoPlayer && !self.isSuspended) [self.videoPlayer play];
+            return;
+        }
+        self.activeMediaPath = nil;
     }
     self.activeMediaPath = path;
     NSString *ext = path.pathExtension.lowercaseString;
@@ -436,6 +453,9 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     [self teardownVideoPlayer];
     NSUInteger gen = ++self.decodeGeneration;
     UIImage *prewarmed = LCATConsumePrewarmedImageAtPath(path, animated ? 0.0 : 0.05);
+    if (prewarmed && (store.lowPowerMode || store.ultraMinimalMode) && prewarmed.images.count > 1) {
+        prewarmed = prewarmed.images.firstObject; // 低功耗/极简：预热的 GIF 动画只用首帧
+    }
     if (prewarmed) {
         self.imageView.image = prewarmed;
         return;

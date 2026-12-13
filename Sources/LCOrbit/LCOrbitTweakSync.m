@@ -138,7 +138,9 @@ static BOOL SyncError(NSError **error,NSString *message) {
             @"privateDisabled":@(sourceOff),@"sharedDisabled":@(sharedDisabled),
             @"loaded":@(loaded), @"matches":@(matches),
             @"blocked":@(blocked),
-            @"canShare":@(sourceOn && loaded && !blocked && !matches && !sharedDisabled),
+            // Enabled (not .disabled) is enough: syncing copies the file,
+            // it does not need the plugin loaded in this process.
+            @"canShare":@(sourceOn && !blocked && !matches && !sharedDisabled),
             @"canUnshare":@((sharedOn || sharedDisabled) && !blocked)
         }];
     }
@@ -182,7 +184,7 @@ static BOOL SyncError(NSError **error,NSString *message) {
         if(share) {
             if(![item[@"canShare"] boolValue]) {
                 skipped++;
-                [results addObject:[NSString stringWithFormat:@"%@：没有已加载的可共享版本，或已是最新版",name]];
+                [results addObject:[NSString stringWithFormat:@"%@：未启用、已是最新版，或共享副本已停用",name]];
                 continue;
             }
             if(!RegularFile(from) || (ExistsWithoutFollowingLinks(to) && !RegularFile(to))) {

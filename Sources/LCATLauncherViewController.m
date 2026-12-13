@@ -81,25 +81,69 @@ static UIImage *LCATLayoutButtonIconImage(LCATLayoutMode mode) {
 // 原生列表模式管理，这里不强制显示。
 static void LCATUpdateLayoutButtonIcon(UIImageView *iconView, UIButton *button, LCATLayoutMode mode) {
     if (!iconView) return;
-    iconView.image = LCATLayoutButtonIconImage(mode);
+    // 图标染色随按钮样式：液态玻璃/柔和粉彩白图标压实心底，
+    // 二次元描边用主色、极简无框用界面文字色（模板图染色，
+    // 仍是同级覆盖层，不进按钮子树）。
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    UIColor *iconTint = UIColor.whiteColor;
+    if (store.buttonStyle == LCATButtonStyleAnimeRim) {
+        iconTint = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor]
+                                                      : UIColor.systemBlueColor;
+    } else if (store.buttonStyle == LCATButtonStyleMinimal) {
+        iconTint = [store resolvedAppInterfaceTextColor];
+    }
+    iconView.tintColor = iconTint;
+    iconView.image = [LCATLayoutButtonIconImage(mode)
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
     button.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
         [LCATSettingsStore nameForLayoutMode:mode]];
 }
 
-// APP 页左右下角圆按钮（主题在左、布局在右）：48 圆、白图标、阴影；
-// 底色默认系统蓝，用户设了全局主题主色则跟随主色。布局图标随选中布局。
+// APP 页左右下角圆按钮（主题在左、布局在右）：48 圆，底色/描边/
+// 图标色随主题「按钮样式」四选一。液态玻璃（默认）为原样：实心
+// 系统蓝（设了全局主题主色则跟随主色）、白图标、阴影。
 static void LCATStyleCornerButton(UIButton *button) {
     LCATSettingsStore *store = [LCATSettingsStore shared];
-    button.backgroundColor = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor] : UIColor.systemBlueColor;
-    button.tintColor = UIColor.whiteColor;
+    UIColor *primary = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor]
+                                                          : UIColor.systemBlueColor;
     [button setTitle:nil forState:UIControlStateNormal];
     button.layer.cornerRadius = 24.0;
     button.layer.cornerCurve = kCACornerCurveContinuous;
-    button.layer.borderWidth = 0;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity = 0.25;
     button.layer.shadowOffset = CGSizeMake(0, 3);
     button.layer.shadowRadius = 6.0;
+    switch (store.buttonStyle) {
+        case LCATButtonStyleAnimeRim: {
+            BOOL dark = [store activePreset].isDark;
+            button.backgroundColor = dark ? [UIColor colorWithWhite:0.08 alpha:0.64]
+                                          : [UIColor colorWithWhite:1.0 alpha:0.72];
+            button.layer.borderWidth = 1.5;
+            button.layer.borderColor = [primary colorWithAlphaComponent:0.85].CGColor;
+            button.tintColor = primary;
+            button.layer.shadowColor = primary.CGColor;
+            button.layer.shadowOpacity = 0.30;
+            break;
+        }
+        case LCATButtonStyleSoftPastel:
+            button.backgroundColor = [primary colorWithAlphaComponent:0.55];
+            button.layer.borderWidth = 0.5;
+            button.layer.borderColor = [UIColor.whiteColor colorWithAlphaComponent:0.55].CGColor;
+            button.tintColor = UIColor.whiteColor;
+            button.layer.shadowOpacity = 0.15;
+            break;
+        case LCATButtonStyleMinimal:
+            button.backgroundColor = UIColor.clearColor;
+            button.layer.borderWidth = 0;
+            button.tintColor = [store resolvedAppInterfaceTextColor];
+            button.layer.shadowOpacity = 0;
+            break;
+        default: // LCATButtonStyleLiquidPill
+            button.backgroundColor = primary;
+            button.layer.borderWidth = 0;
+            button.tintColor = UIColor.whiteColor;
+            button.layer.shadowOpacity = 0.25;
+            break;
+    }
 }
 
 static BOOL LCATIsNativeSearchField(UIView *view) {
@@ -248,7 +292,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.appTitleLabel = [UILabel new];
     self.appTitleLabel.text = @"APP";
     self.appTitleLabel.textColor = UIColor.whiteColor;
-    self.appTitleLabel.font = [UIFont systemFontOfSize:28 weight:UIFontWeightBold];
+    self.appTitleLabel.font = [[LCATFontManager shared] fontOfSize:28 weight:UIFontWeightBold];
     self.appTitleLabel.textAlignment = NSTextAlignmentCenter;
     self.appTitleLabel.backgroundColor = UIColor.clearColor;
     self.appTitleLabel.userInteractionEnabled = NO;
@@ -277,7 +321,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 仅编辑模式显示（布局见 viewDidLayoutSubviews）。
     self.doneEditingButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.doneEditingButton setTitle:@"完成" forState:UIControlStateNormal];
-    self.doneEditingButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    self.doneEditingButton.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
     self.doneEditingButton.layer.cornerRadius = 15.0;
     self.doneEditingButton.layer.cornerCurve = kCACornerCurveContinuous;
     self.doneEditingButton.hidden = YES;
@@ -384,7 +428,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.consoleLaunchBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.consoleLaunchBtn setTitle:@"启动游戏" forState:UIControlStateNormal];
     [self.consoleLaunchBtn setImage:[UIImage systemImageNamed:@"play.fill"] forState:UIControlStateNormal];
-    self.consoleLaunchBtn.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    self.consoleLaunchBtn.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
     [self.consoleLaunchBtn addTarget:self action:@selector(launchFocusedConsoleApp) forControlEvents:UIControlEventTouchUpInside];
     [self.consoleActionDock.contentView addSubview:self.consoleLaunchBtn];
 
@@ -432,7 +476,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.returnButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.returnButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
     [self.returnButton setTitle:@" 主题启动器" forState:UIControlStateNormal];
-    self.returnButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
+    self.returnButton.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
     [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
     [self.returnPillGlass.contentView addSubview:self.returnButton];
 
@@ -792,7 +836,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.footerLabel.frame = CGRectMake(12, MAX(0, bottomCursorY - footerH), w - 24, footerH);
     bottomCursorY = CGRectGetMinY(self.footerLabel.frame) - 4.0;
 
-    BOOL showStatus = (s.showStatusPill || self.gamepadNavigator.hasConnectedController) && s.layoutMode != LCATLayoutModeNativeList;
+    // 底部胶囊开关关时不显示，手柄连接也不强制显示（手柄提示只在开关开时借胶囊呈现）
+    BOOL showStatus = s.showStatusPill && [self effectiveLayoutMode] != LCATLayoutModeNativeList;
     self.statusPillGlass.hidden = !showStatus;
     if (showStatus) {
         CGSize pillSz = [self.statusPillLabel sizeThatFits:CGSizeMake(w - 40, 22)];
@@ -939,9 +984,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     UIColor *border = [s resolvedCardBorderColor];
 
     BOOL hostManaged = LCATIsBuiltInHostManagedMode();
-    if (hostManaged && s.layoutMode == LCATLayoutModeNativeList) {
-        s.layoutMode = LCATLayoutModeDesktopGrid;
-    }
+    // 宿主原版列表时强制桌面网格只走 effectiveLayoutMode，不写回保存的布局值
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
@@ -950,12 +993,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.layoutButton.hidden = native;
     self.layoutIconView.hidden = native;
     LCATStyleCornerButton(self.settingsButton);
-    // 布局圆按钮只同步底色（全局主色），不重刷图标/菜单，避免菜单
-    // 关闭动画中途触发内容重建、拖慢图标恢复。
-    UIColor *cornerColor = s.customPrimaryColorHex.length ? primary : UIColor.systemBlueColor;
-    if (![self.layoutButton.backgroundColor isEqual:cornerColor]) {
-        self.layoutButton.backgroundColor = cornerColor;
-    }
+    // 布局圆按钮只同步底色/描边（按钮样式），不重刷图标/菜单，避免
+    // 菜单关闭动画中途触发内容重建、拖慢图标恢复。
+    LCATStyleCornerButton(self.layoutButton);
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -965,6 +1005,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.appTitleLabel.textColor = textColor;
 
     // Search & Dock & Return Pill Liquid Glass
+    self.appTitleLabel.font = [[LCATFontManager shared] fontOfSize:28 weight:UIFontWeightBold];
+    self.doneEditingButton.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
+    self.consoleLaunchBtn.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
+    self.returnButton.titleLabel.font = [[LCATFontManager shared] fontOfSize:13.5 weight:UIFontWeightBold];
+    self.searchGlassWrap.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [self.searchGlassWrap applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity * 0.85
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                            preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -1006,12 +1051,13 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色显示，
     // 同级覆盖层承载，菜单动画期间不先空圆后出图标。菜单用延迟元素，
     // 每次打开现建动作与勾选，不在关闭动画中途替换整个菜单。
-    LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, s.layoutMode);
+    LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, [self effectiveLayoutMode]);
     if (!self.layoutButton.menu) {
         self.layoutButton.menu = [self buildLayoutMenu];
     }
     [self updateEditingButtonsVisibility];
 
+    self.statusPillGlass.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [self.statusPillGlass applyThemeWithTint:preset.cardTintColor borderColor:border opacity:MIN(0.88, s.cardOpacity + 0.08)
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                            preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -1036,9 +1082,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.footerLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:UIFontWeightMedium];
 
     self.consoleTitleLabel.font = [[LCATFontManager shared] fontOfSize:15.5 weight:UIFontWeightBold];
-    self.consoleTitleLabel.textColor = textColor;
+    // 模式文字色优先，其次全局文字色
+    UIColor *consoleText = [s resolvedAppTextColorForMode:LCATLayoutModeHorizontalCover fallback:textColor];
+    self.consoleTitleLabel.textColor = consoleText;
     self.consoleBioLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightRegular];
-    self.consoleBioLabel.textColor = [s resolvedAppInterfaceSecondaryTextColor];
+    self.consoleBioLabel.textColor = ([s layoutConfigForMode:LCATLayoutModeHorizontalCover].appTextColorHex.length || s.customTextColorHex.length)
+        ? [consoleText colorWithAlphaComponent:0.65] : [s resolvedAppInterfaceSecondaryTextColor];
 
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
     [self.view setNeedsLayout];
@@ -1055,31 +1104,32 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         if (active) {
             // 主题文字变色只针对 APP 界面：标签栏四页共享，保持系统色不染源/模块/设置标签
             tbc.tabBar.tintColor = nil;
-            // On iOS 26/27, keep native floating Liquid Glass tab bar intact (no legacy UIBlurEffect band)
+            // iOS 26/27 同样生效：透明外观但不叠旧式模糊带，保留系统液态玻璃底；
+            // 旧系统用超薄材质模糊。安全范围内只动外观，不动布局/交互。
+            UITabBarAppearance *ap = [UITabBarAppearance new];
+            [ap configureWithTransparentBackground];
             if (!LCATIsNativeLiquidGlassAvailable()) {
-                UITabBarAppearance *ap = [UITabBarAppearance new];
-                [ap configureWithTransparentBackground];
                 ap.backgroundEffect = [UIBlurEffect effectWithStyle:preset.isDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
                 ap.backgroundColor = [preset.cardTintColor colorWithAlphaComponent:preset.isDark ? 0.25 : 0.30];
-                tbc.tabBar.standardAppearance = ap;
-                tbc.tabBar.scrollEdgeAppearance = ap;
             }
+            tbc.tabBar.standardAppearance = ap;
+            tbc.tabBar.scrollEdgeAppearance = ap;
         } else {
             tbc.tabBar.tintColor = nil;
-            if (!LCATIsNativeLiquidGlassAvailable()) {
-                UITabBarAppearance *def = [UITabBarAppearance new];
-                [def configureWithDefaultBackground];
-                tbc.tabBar.standardAppearance = def;
-                tbc.tabBar.scrollEdgeAppearance = nil;
-            }
+            UITabBarAppearance *def = [UITabBarAppearance new];
+            [def configureWithDefaultBackground];
+            tbc.tabBar.standardAppearance = def;
+            tbc.tabBar.scrollEdgeAppearance = nil;
         }
     }
     if (nav && nav.navigationBar) {
         if (active) {
             UINavigationBarAppearance *nap = [UINavigationBarAppearance new];
             [nap configureWithTransparentBackground];
-            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor]};
-            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor]};
+            nap.titleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor],
+                                        NSFontAttributeName: [[LCATFontManager shared] fontOfSize:17.0 weight:UIFontWeightSemibold]};
+            nap.largeTitleTextAttributes = @{NSForegroundColorAttributeName: [s resolvedAppInterfaceTextColor],
+                                             NSFontAttributeName: [[LCATFontManager shared] fontOfSize:34.0 weight:UIFontWeightBold]};
             nav.navigationBar.standardAppearance = nap;
             nav.navigationBar.scrollEdgeAppearance = nap;
             nav.navigationBar.tintColor = [s resolvedPrimaryColor];
@@ -1106,7 +1156,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)filterApps {
     NSString *q = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    NSString *catKey = s.selectedCategoryKey ?: @"__all__";
+    // 分类筛选栏关时切回全部、不过滤（保存的选中分类不生效）
+    NSString *catKey = s.showCategoryBar ? (s.selectedCategoryKey ?: @"__all__") : @"__all__";
 
     NSMutableArray<LCATAppEntry *> *list = [NSMutableArray array];
     for (LCATAppEntry *e in self.entries) {
@@ -1305,19 +1356,18 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     CGFloat availW = MAX(100.0, collectionView.bounds.size.width - 24.0);
     LCATLayoutConfig *cfg = [s layoutConfigForMode:mode];
     CGFloat sp = cfg.itemSpacing;
-    BOOL landscape = collectionView.bounds.size.width > collectionView.bounds.size.height;
-
     switch (mode) {
         case LCATLayoutModeDesktopGrid: {
             CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
+            // 每行数量按滑杆原值（横屏不再偷偷 +1 顶到上限），图标大小全程有效：卡高随图标走
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
             CGFloat w = floor((deskW - sp * (cols - 1)) / cols);
-            return CGSizeMake(w, 92.0);
+            return CGSizeMake(w, MAX(92.0, cfg.iconSize + 24.0));
         }
         case LCATLayoutModeAnimeCard: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
-            return CGSizeMake(MAX(140.0, w), 144.0);
+            return CGSizeMake(MAX(60.0, w), MAX(144.0, cfg.iconSize + 58.0));
         }
         case LCATLayoutModeHorizontalCover: {
             CGFloat w = [self horizontalCoverWidthForBounds:collectionView.bounds];
@@ -1325,14 +1375,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             return CGSizeMake(w, h);
         }
         case LCATLayoutModeLargePoster: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 1 : 0)));
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
-            return CGSizeMake(MAX(140.0, w), MIN(360.0, w * 1.38));
+            return CGSizeMake(MAX(60.0, w), MIN(360.0, MAX(60.0, w) * 1.38));
         }
         case LCATLayoutModeMinimalIcon: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow + (landscape ? 2 : 0)));
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
-            return CGSizeMake(MAX(50.0, w), MAX(52.0, MIN(w, cfg.iconSize + 10.0)));
+            CGFloat nameH = cfg.showAppNames ? cfg.fontSize + 8.0 : 0.0;
+            return CGSizeMake(MAX(50.0, w), MAX(52.0, cfg.iconSize + 10.0 + nameH));
         }
         case LCATLayoutModeNativeList:
         default:
@@ -1379,15 +1430,20 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)updateConsoleDockForFocusedIndex {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    if ([self effectiveLayoutMode] != LCATLayoutModeHorizontalCover || self.filtered.count == 0) {
+    if (self.filtered.count == 0) {
         [self.backgroundEngine clearTemporaryGameBackgroundAnimated:YES];
         return;
     }
     NSUInteger idx = (NSUInteger)MAX(0, MIN(self.focusedIndex, (NSInteger)self.filtered.count - 1));
     LCATAppEntry *entry = self.filtered[idx];
     LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
+    // 主机坞文案只在横向封面显示；关显示名称时标题/简介一并隐藏
+    BOOL showNames = [s layoutConfigForMode:LCATLayoutModeHorizontalCover].showAppNames;
+    self.consoleTitleLabel.hidden = !showNames;
+    self.consoleBioLabel.hidden = !showNames;
     self.consoleTitleLabel.text = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
     self.consoleBioLabel.text = cfg.gameBio.length ? cfg.gameBio : (entry.remark.length ? entry.remark : entry.bundleId);
+    // 选中/聚焦自动切换背景与主题色：全部布局生效，不再只有横向封面
 
     if (s.autoSwitchThemePerGame) {
         NSString *bg = [cfg fullPathForRelativeFile:cfg.detailBackgroundFile]
@@ -1435,6 +1491,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         [collectionView reloadData];
         return;
     }
+    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效
+    self.focusedIndex = indexPath.item;
+    [self updateConsoleDockForFocusedIndex];
     if ([LCATSettingsStore shared].openDetailOnTap) {
         [self openGameDetailSheetForEntry:entry];
     } else {
@@ -1502,7 +1561,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                     [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
                 }
             }];
-            act.state = (i == s.layoutMode) ? UIMenuElementStateOn : UIMenuElementStateOff;
+            // 勾选按当前生效布局（宿主强制桌面/横屏主机不写回保存值时也对得上）
+            act.state = (i == [weakSelf effectiveLayoutMode]) ? UIMenuElementStateOn : UIMenuElementStateOff;
             [actions addObject:act];
         }
         completion(actions);
@@ -1527,11 +1587,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                               image:[UIImage systemImageNamed:@"trash"]
                                          identifier:nil
                                             handler:^(UIAction *a) {
-                NSMutableArray *arr = [s.customCategories mutableCopy];
-                [arr removeObject:cat];
-                s.customCategories = arr;
-                if ([s.selectedCategoryKey isEqualToString:cat]) s.selectedCategoryKey = @"__all__";
-                [s saveAndNotify];
+                // 删分类同时清各应用标签，重建同名分类不复活旧归属
+                [s deleteCustomCategory:cat];
                 [weakSelf filterApps];
                 [LCATToastBannerView showInView:weakSelf.view symbolName:@"trash" message:[NSString stringWithFormat:@"已删除分类「%@」", cat]];
             }];
@@ -1555,6 +1612,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"添加" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *ok) {
         NSString *name = [al.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (name.length == 0) return;
+        if ([LCATSettingsStore isReservedCategoryName:name]) {
+            [weakSelf showAlertTitle:@"分类名不可用" message:@"「全部 / 置顶」是内置分类，不能用作自定义分类名，请换一个。"];
+            return;
+        }
         if (![s.customCategories containsObject:name]) {
             NSMutableArray *arr = [s.customCategories mutableCopy];
             [arr addObject:name];
@@ -1644,38 +1705,71 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         pill.layer.cornerCurve = kCACornerCurveContinuous;
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
-        if (active) {
-            // 选中分类胶囊液态玻璃，底色默认系统蓝；
-            // 用户设了全局主题主色则跟随主色，无灰底无阴影
-            pill.backgroundColor = UIColor.clearColor;
-            pill.clipsToBounds = YES;
-            pill.layer.shadowOpacity = 0;
-            UIColor *capsuleColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
-            LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:13.0];
-            glass.interactiveGlass = YES;
-            glass.enhancedRim = YES;
-            glass.specularBoost = 1.25;
-            glass.userInteractionEnabled = NO;
-            glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [glass applyThemeWithTint:capsuleColor borderColor:capsuleColor
-                              opacity:0.55 isDark:preset.isDark
-                         glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
-                       glassIntensity:MAX(0.8, s.glassIntensity)];
-            [pill insertSubview:glass atIndex:0];
-            glass.translatesAutoresizingMaskIntoConstraints = NO;
-            [NSLayoutConstraint activateConstraints:@[
-                [glass.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor],
-                [glass.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor],
-                [glass.topAnchor constraintEqualToAnchor:pill.topAnchor],
-                [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
-            ]];
-            [pill bringSubviewToFront:pill.titleLabel];
-            [pill setTitleColor:[s resolvedAppInterfaceTextColor] forState:UIControlStateNormal];
-            pill.layer.borderWidth = 0.0;
-        } else {
-            pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[[s resolvedAppInterfaceTextColor] colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
-            pill.layer.borderWidth = 0.0;
+        // 分类胶囊随主题「按钮样式」：液态玻璃（默认）为原样——选中
+        // 玻璃蓝胶囊、未选中透明；其余三式选中/未选中同风格分强弱。
+        UIColor *capsuleColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
+        UIColor *pillText = [s resolvedAppInterfaceTextColor];
+        pill.layer.shadowOpacity = 0;
+        switch (s.buttonStyle) {
+            case LCATButtonStyleAnimeRim:
+                pill.backgroundColor = preset.isDark
+                    ? [UIColor colorWithWhite:0.08 alpha:active ? 0.72 : 0.45]
+                    : [UIColor colorWithWhite:1.0 alpha:active ? 0.82 : 0.55];
+                pill.layer.borderWidth = active ? 1.5 : 1.0;
+                pill.layer.borderColor = [capsuleColor colorWithAlphaComponent:active ? 0.95 : 0.45].CGColor;
+                [pill setTitleColor:active ? capsuleColor
+                                           : [pillText colorWithAlphaComponent:0.85]
+                           forState:UIControlStateNormal];
+                break;
+            case LCATButtonStyleSoftPastel:
+                pill.backgroundColor = [capsuleColor colorWithAlphaComponent:active ? 0.42 : 0.16];
+                pill.layer.borderWidth = 0.5;
+                pill.layer.borderColor = [capsuleColor colorWithAlphaComponent:active ? 0.55 : 0.28].CGColor;
+                [pill setTitleColor:active ? pillText
+                                           : [pillText colorWithAlphaComponent:0.85]
+                           forState:UIControlStateNormal];
+                break;
+            case LCATButtonStyleMinimal:
+                pill.backgroundColor = UIColor.clearColor;
+                pill.layer.borderWidth = 0.0;
+                [pill setTitleColor:active ? capsuleColor
+                                           : [pillText colorWithAlphaComponent:0.70]
+                           forState:UIControlStateNormal];
+                break;
+            default: // LCATButtonStyleLiquidPill
+                if (active) {
+                    // 选中分类胶囊液态玻璃，底色默认系统蓝；
+                    // 用户设了全局主题主色则跟随主色，无灰底无阴影
+                    pill.backgroundColor = UIColor.clearColor;
+                    pill.clipsToBounds = YES;
+                    LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:13.0];
+                    glass.interactiveGlass = YES;
+                    glass.enhancedRim = YES;
+                    glass.specularBoost = 1.25;
+                    glass.userInteractionEnabled = NO;
+                    glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                    glass.preserveBorderColor = YES;
+                    [glass applyThemeWithTint:capsuleColor borderColor:capsuleColor
+                                      opacity:0.55 isDark:preset.isDark
+                                 glassEnabled:s.liquidGlassEnabled preferNativeGlass:s.preferNativeLiquidGlass
+                               glassIntensity:s.glassIntensity];
+                    [pill insertSubview:glass atIndex:0];
+                    glass.translatesAutoresizingMaskIntoConstraints = NO;
+                    [NSLayoutConstraint activateConstraints:@[
+                        [glass.leadingAnchor constraintEqualToAnchor:pill.leadingAnchor],
+                        [glass.trailingAnchor constraintEqualToAnchor:pill.trailingAnchor],
+                        [glass.topAnchor constraintEqualToAnchor:pill.topAnchor],
+                        [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
+                    ]];
+                    [pill bringSubviewToFront:pill.titleLabel];
+                    [pill setTitleColor:pillText forState:UIControlStateNormal];
+                    pill.layer.borderWidth = 0.0;
+                } else {
+                    pill.backgroundColor = UIColor.clearColor;
+                    [pill setTitleColor:[pillText colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+                    pill.layer.borderWidth = 0.0;
+                }
+                break;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
         [self.categoryStack addArrangedSubview:pill];
@@ -1688,7 +1782,26 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [manage setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
     manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
-    manage.backgroundColor = UIColor.clearColor;
+    manage.layer.cornerCurve = kCACornerCurveContinuous;
+    // 「+ 分类」跟未选中分类胶囊同风格。
+    UIColor *manageColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
+    switch (s.buttonStyle) {
+        case LCATButtonStyleAnimeRim:
+            manage.backgroundColor = preset.isDark ? [UIColor colorWithWhite:0.08 alpha:0.45]
+                                                   : [UIColor colorWithWhite:1.0 alpha:0.55];
+            manage.layer.borderWidth = 1.0;
+            manage.layer.borderColor = [manageColor colorWithAlphaComponent:0.45].CGColor;
+            break;
+        case LCATButtonStyleSoftPastel:
+            manage.backgroundColor = [manageColor colorWithAlphaComponent:0.16];
+            manage.layer.borderWidth = 0.5;
+            manage.layer.borderColor = [manageColor colorWithAlphaComponent:0.28].CGColor;
+            break;
+        default:
+            manage.backgroundColor = UIColor.clearColor;
+            manage.layer.borderWidth = 0.0;
+            break;
+    }
     [manage setTitleColor:[[s resolvedAppInterfaceTextColor] colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
@@ -1731,7 +1844,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     if (self.presentedViewController) return;
 
     if (action == LCATGamepadActionLayoutY) {
-        NSInteger next = s.layoutMode + 1;
+        NSInteger next = [self effectiveLayoutMode] + 1;
         if (next > LCATLayoutModeMinimalIcon) next = LCATLayoutModeDesktopGrid;
         s.layoutMode = (LCATLayoutMode)next;
         LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, (LCATLayoutMode)next);
@@ -1741,6 +1854,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }
 
     if (action == LCATGamepadActionPrevCategoryL1 || action == LCATGamepadActionNextCategoryR1) {
+        if (!s.showCategoryBar) return; // 分类栏关时手柄也不切换过滤
         NSArray<NSDictionary *> *items = [self categoryDescriptorList];
         if (items.count == 0) return;
         NSInteger cur = 0;
@@ -1864,7 +1978,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
     NSString *name = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"移除「%@」？", name]
-                                                                message:@"可选择仅从主屏幕隐藏，或彻底卸载应用。"
+                                                                message:@"可选择仅从主屏幕隐藏（隐藏会同时锁定，取消隐藏会同时解锁），或彻底卸载应用。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"从主屏幕隐藏" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
@@ -1894,6 +2008,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     if (self.jiggleEditMode) return nil;
     if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return nil;
     LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
+    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）
+    self.focusedIndex = indexPath.item;
+    [self updateConsoleDockForFocusedIndex];
     __weak typeof(self) weakSelf = self;
     return [UIContextMenuConfiguration configurationWithIdentifier:entry.storageKey
                                                    previewProvider:nil
@@ -1929,6 +2046,22 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (nullable UITargetedPreview *)collectionView:(UICollectionView *)collectionView
       previewForDismissingContextMenuWithConfiguration:(UIContextMenuConfiguration *)configuration {
     return [self targetedContextPreviewForConfiguration:configuration];
+}
+
+- (void)confirmResetGameAppearanceForEntry:(LCATAppEntry *)entry {
+    LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
+    NSString *name = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"恢复「%@」默认外观？", name]
+        message:@"将删除该应用的全部自定义：自定义名称、图标/封面、主题色、简介，分类标签与置顶也会一并清除，游玩次数与最近游玩记录同样删除。此操作不可恢复（不影响应用本体与存档）。"
+        preferredStyle:LCATGlassAlertStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"恢复默认外观" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
+        [[LCATSettingsStore shared] resetGameConfigForStorageKey:entry.storageKey];
+        [weakSelf filterApps];
+        [LCATToastBannerView showInView:weakSelf.view symbolName:@"arrow.counterclockwise" message:@"已恢复默认外观"];
+    }]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [self presentViewController:al animated:YES completion:nil];
 }
 
 - (UIMenu *)buildContextMenuForEntry:(LCATAppEntry *)entry inDock:(BOOL)inDock {
@@ -1984,7 +2117,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // Group 2: SpringBoard Organize + Appearance + Categories
     NSMutableArray<UIMenuElement *> *orgItems = [NSMutableArray array];
 
-    BOOL canEditHome = (self.searchBar.text.length == 0 && [s.selectedCategoryKey isEqualToString:@"__all__"] && [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover);
+    BOOL canEditHome = (self.searchBar.text.length == 0 && (!s.showCategoryBar || [s.selectedCategoryKey isEqualToString:@"__all__"]) && [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover);
     if (canEditHome) {
         [orgItems addObject:[UIAction actionWithTitle:@"编辑主屏幕"
                                                 image:[UIImage systemImageNamed:@"apps.iphone"]
@@ -2019,9 +2152,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         [weakSelf openGameDetailEditorForEntry:entry];
     }];
     UIAction *resetApp = [UIAction actionWithTitle:@"恢复默认外观" image:[UIImage systemImageNamed:@"arrow.counterclockwise"] identifier:nil handler:^(UIAction *a) {
-        [[LCATSettingsStore shared] resetGameConfigForStorageKey:entry.storageKey];
-        [weakSelf filterApps];
-        [LCATToastBannerView showInView:weakSelf.view symbolName:@"arrow.counterclockwise" message:@"已恢复默认外观"];
+        [weakSelf confirmResetGameAppearanceForEntry:entry];
     }];
     resetApp.attributes = UIMenuElementAttributesDestructive;
     [orgItems addObject:[UIMenu menuWithTitle:@"外观与名称"
@@ -2100,8 +2231,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                        options:0
                                       children:tweakActions]];
 
-    // Direct JIT Launch Script selector (for non-32-bit apps)
-    if (!entry.is32Bit) {
+    // Direct JIT Launch Script selector；32 位也可查看/清除当前脚本
+    if (YES) {
         NSString *curScript = entry.jitLaunchScriptJs ?: @"";
         UIAction *defScript = [UIAction actionWithTitle:@"默认 (universal.js)"
                                                   image:[UIImage systemImageNamed:@"sparkles"]
@@ -2181,11 +2312,34 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         }];
 
         NSString *scriptMenuTitle = [NSString stringWithFormat:@"JIT 脚本：%@", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]];
+        NSArray<UIMenuElement *> *scriptChildren;
+        if (entry.is32Bit) {
+            // 32 位：可查看当前脚本、可清除回默认，不提供切换到其他脚本
+            UIAction *viewScript = [UIAction actionWithTitle:[NSString stringWithFormat:@"当前脚本：%@", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]]
+                                                       image:[UIImage systemImageNamed:@"doc.text"]
+                                                  identifier:nil
+                                                     handler:^(UIAction *a) {}];
+            viewScript.attributes = UIMenuElementAttributesDisabled;
+            UIAction *clearScript = [UIAction actionWithTitle:@"清除脚本（恢复默认）"
+                                                        image:[UIImage systemImageNamed:@"trash"]
+                                                   identifier:nil
+                                                      handler:^(UIAction *a) {
+                if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:nil error:nil]) {
+                    [weakSelf refreshApps];
+                    [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已清除，恢复默认"];
+                }
+            }];
+            clearScript.attributes = UIMenuElementAttributesDestructive;
+            if (curScript.length == 0) clearScript.attributes |= UIMenuElementAttributesDisabled;
+            scriptChildren = @[viewScript, clearScript];
+        } else {
+            scriptChildren = @[defScript, autoScript, univScript, legacyScript, geodeScript, maciOSScript, importScript];
+        }
         [fileItems addObject:[UIMenu menuWithTitle:scriptMenuTitle
                                              image:[UIImage systemImageNamed:@"doc.text"]
                                         identifier:nil
                                            options:0
-                                          children:@[defScript, autoScript, univScript, legacyScript, geodeScript, maciOSScript, importScript]]];
+                                          children:scriptChildren]];
     }
 
     if (entry.containers.count > 1) {
@@ -2274,7 +2428,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 菜单按实时读盘状态显示：entry 是扫描时的旧值，坞里改过隐藏后
     // 旧值会让被误藏的应用仍显示「隐藏应用」而无处取消。
     BOOL currentlyHidden = [LCATHostBridge currentHiddenForEntry:entry];
-    [dangerItems addObject:[UIAction actionWithTitle:currentlyHidden ? @"取消隐藏" : @"隐藏应用"
+    [dangerItems addObject:[UIAction actionWithTitle:currentlyHidden ? @"取消隐藏（同时解锁）" : @"隐藏应用（同时锁定）"
                                                image:[UIImage systemImageNamed:currentlyHidden ? @"eye" : @"eye.slash"]
                                           identifier:nil
                                              handler:^(UIAction *a) {
@@ -2285,7 +2439,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             [weakSelf refreshApps];
             // setEntry 已把 entry.isHidden 改成新值，提示必须按目标状态写，
             // 以前按改后的值判断，隐藏提示“已取消隐藏”、恢复提示“已隐藏”。
-            [LCATToastBannerView showInView:weakSelf.view symbolName:targetHidden ? @"eye.slash" : @"eye" message:targetHidden ? @"已隐藏应用" : @"已取消隐藏"];
+            [LCATToastBannerView showInView:weakSelf.view symbolName:targetHidden ? @"eye.slash" : @"eye" message:targetHidden ? @"已隐藏并锁定应用" : @"已取消隐藏并解锁"];
         } else {
             [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }
@@ -2313,7 +2467,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (BOOL)canDragReorderNow {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     return self.searchBar.text.length == 0 &&
-           [s.selectedCategoryKey isEqualToString:@"__all__"] &&
+           (!s.showCategoryBar || [s.selectedCategoryKey isEqualToString:@"__all__"]) &&
            [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover;
 }
 

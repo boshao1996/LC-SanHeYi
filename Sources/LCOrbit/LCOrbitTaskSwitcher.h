@@ -14,6 +14,8 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
          launchHandler:(void (^ _Nullable)(NSDictionary *app))handler
                  error:(NSError * _Nullable * _Nullable)error;
 + (void)dismiss;
+// 「显示应用栏」拨动后即时刷新已打开的切换器（只管切换器底部应用栏）。
++ (void)refreshDockVisibility;
 // Video-matched home effect: snapshot of the outgoing window shrinks
 // with rounded corners and slides right while the app list reveals
 // underneath. No icon zoom. App-to-app switching animates the real

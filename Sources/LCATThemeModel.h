@@ -153,7 +153,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL showAppNames;
 @property (nonatomic, copy, nullable) NSString *appTextColorHex; // 当前模式应用文字颜色
 @property (nonatomic) CGFloat fontSize;               // 10..20
-@property (nonatomic) BOOL showJITBadge;
+@property (nonatomic) BOOL showJITBadge;              // 全局一份，不按布局分别保存
 @property (nonatomic) BOOL autoSwitchThemePerGame;
 @property (nonatomic) BOOL autoLandscapeConsoleMode;
 
@@ -220,10 +220,15 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (UIColor *)resolvedCardBorderColor;
 
 // 只改日间（darkSlot=NO，浅色 5 套）或夜间（darkSlot=YES，深色 4 套）槽位；
-// 自动模式且正处该时段时立即生效，否则保存待进入该时段时生效，不动当前画面。
+// 自动模式且正处该时段时立即生效，改另一时段保存待进入时生效；
+// 自动模式关闭时选槽位即立即应用对应主题。
 - (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot;
 - (void)saveAndNotify;
 - (void)resetToDefaults;
+// 分类：内置键/内置标题不可用作自定义分类名；删除分类时清掉各应用标签，
+// 重建同名分类不会让旧应用自动复活归入。
++ (BOOL)isReservedCategoryName:(NSString *)name;
+- (void)deleteCustomCategory:(NSString *)name;
 
 // Per-game customization
 - (LCATGameCustomConfig *)gameConfigForStorageKey:(NSString *)storageKey;

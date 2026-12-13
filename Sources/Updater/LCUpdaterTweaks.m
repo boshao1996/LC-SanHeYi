@@ -421,6 +421,19 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
 }
 
 
+- (void)removeSourceForRelativePath:(NSString *)relativePath {
+    if (!relativePath.length) {
+        return;
+    }
+    NSMutableDictionary *registry = [[self loadRegistry] mutableCopy];
+    if (!registry[relativePath]) {
+        return;
+    }
+    [registry removeObjectForKey:relativePath];
+    [self saveRegistry:registry];
+    [self discardCachedUpdateResultsForRelativePath:relativePath];
+}
+
 - (void)migrateRegistryFromPrefix:(NSString *)oldPrefix toPrefix:(NSString *)newPrefix {
     if (!oldPrefix.length || [oldPrefix isEqualToString:newPrefix]) {
         return;
@@ -743,6 +756,16 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
         return;
     }
     source = [self sourceForRelativePath:item.relativePath];
+    if (!source && [item.displayName hasPrefix:@"LC-SanHeYi"]) {
+        // Own plugin: the forced self-update channel (stable releases
+        // only) applies even with no registered source, so deleting the
+        // source entry never disables its update check.
+        source = [[LCUpdaterTweakSource alloc] init];
+        source.kind = @"github";
+        source.repo = LCUpdaterSelfUpdateDefaultRepo;
+        source.installedVersion = @"";
+        source.installedSHA256 = @"";
+    }
     if (!source) {
         done(nil, LCTweakError(LCLocalized(@"未给这个插件设置更新源。")));
         return;
@@ -899,7 +922,8 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
         if (item.isFolder || item.isFramework || item.isTweakLoader) {
             continue;
         }
-        if (![self sourceForRelativePath:item.relativePath]) {
+        if (![self sourceForRelativePath:item.relativePath] &&
+            ![item.displayName hasPrefix:@"LC-SanHeYi"]) {
             continue;
         }
         dispatch_group_enter(group);
@@ -1076,6 +1100,14 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     }
     BOOL needsRestart = item.isGlobal;
     LCUpdaterTweakSource *source = [self sourceForRelativePath:item.relativePath];
+    if (!source && [item.displayName hasPrefix:@"LC-SanHeYi"]) {
+        // Forced self-update channel (see checkUpdateForItem:).
+        source = [[LCUpdaterTweakSource alloc] init];
+        source.kind = @"github";
+        source.repo = LCUpdaterSelfUpdateDefaultRepo;
+        source.installedVersion = @"";
+        source.installedSHA256 = @"";
+    }
     if ([source.kind isEqualToString:@"github"]) {
         NSURL *assetURL = info.downloadURL;
         if (!assetURL) {

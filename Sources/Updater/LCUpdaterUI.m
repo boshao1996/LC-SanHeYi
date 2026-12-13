@@ -7,6 +7,8 @@
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterService.h"
 #import "LCUpdaterSelfUpdate.h"
+#import "LCOrbitStorage.h"
+#import "LCATGlassAndDecor.h"
 
 // 由网格模块提供：合并后更新通道统一由 LCStrengthen 负责。
 extern NSString *LCStrengthenCurrentVersion(void);
@@ -697,9 +699,27 @@ static LCGitHubRepo *LCUpdaterRepoForStatus(LCSourceStatus *status);
 static BOOL LCUpdaterStringContainsQuery(NSString *value, NSString *query);
 static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query);
 
+/// Updater pages follow the global font setting (system / rounded /
+/// serif / custom) via the theme font manager, then Dynamic Type scaling.
 static UIFont *LCScaledFont(CGFloat size, UIFontWeight weight) {
-    UIFont *font = [UIFont systemFontOfSize:size weight:weight];
+    UIFont *font = [[LCATFontManager shared] fontOfSize:size weight:weight]
+        ?: [UIFont systemFontOfSize:size weight:weight];
     return [[UIFontMetrics metricsForTextStyle:UIFontTextStyleBody] scaledFontForFont:font];
+}
+
+/// The FloatingMenu "auto check update" switch (LCFloatingMenu.autoCheckUpdate
+/// in LCOrbit storage, default ON) also governs this manager: when off,
+/// opening it does not auto-check the plugin update and no update banner
+/// is shown. Manual "检查更新" always works.
+static BOOL LCUpdaterAutoCheckEnabled(void) {
+    id value = [LCOrbitStorage objectForKey:@"autoCheckUpdate" module:@"LCFloatingMenu"];
+    return value ? [value boolValue] : YES;
+}
+
+static NSString *LCUpdaterSkippedVersion(void) {
+    NSString *version = [[NSUserDefaults standardUserDefaults]
+        stringForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+    return version.length ? version : nil;
 }
 
 static UIFont *LCScaledMono(CGFloat size, UIFontWeight weight) {
@@ -799,7 +819,7 @@ static NSAttributedString *LCMarkdownAttributedString(NSString *notes, CGFloat m
             continue;
         }
         if (headingSize > 0) {
-            UIFont *headingFont = [[UIFontMetrics metricsForTextStyle:headingStyle] scaledFontForFont:[UIFont boldSystemFontOfSize:headingSize]];
+            UIFont *headingFont = [[UIFontMetrics metricsForTextStyle:headingStyle] scaledFontForFont:[[LCATFontManager shared] fontOfSize:headingSize weight:UIFontWeightBold]];
             [out addAttribute:NSFontAttributeName value:headingFont range:lineRange];
         }
         if (isListItem) {
@@ -1203,10 +1223,10 @@ static void LCDismissAndInstall(UIViewController *from, NSURL *url) {
 static void LCUpdaterSetAlertFootnote(LCATGlassAlertController *alert, NSArray<NSString *> *mainLines, NSString *footnote) {
     if (!alert || !footnote.length) { return; }
     NSMutableAttributedString *message = [[NSMutableAttributedString alloc] initWithString:[mainLines componentsJoinedByString:@"\n"]
-                                                                                 attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote],
+                                                                                 attributes:@{NSFontAttributeName: LCScaledFont(13, UIFontWeightRegular),
                                                                                               NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.85]}];
     NSAttributedString *note = [[NSAttributedString alloc] initWithString:[@"\n\n" stringByAppendingString:footnote]
-                                                                 attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1],
+                                                                 attributes:@{NSFontAttributeName: LCScaledFont(12, UIFontWeightRegular),
                                                                               NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.55]}];
     [message appendAttributedString:note];
     @try {
@@ -2339,12 +2359,15 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     return out;
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
+    _updateAllItem.enabled = [self filteredUpdates].count > 0;
     [self.tableView reloadData];
 }
-// Update All: one confirmation listing every update, then the whole batch
+// Update All: one confirmation listing every update in the current
+// search scope, then that batch
 // installs automatically one by one (see the chain watcher above).
 - (void)updateAllTapped {
-    NSArray<LCAppUpdateMatch *> *items = _snapshot.updates ?: @[];
+    // Scoped to the current search/filter: what you see is what updates.
+    NSArray<LCAppUpdateMatch *> *items = [self filteredUpdates];
     if (items.count == 0) { return; }
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     for (LCAppUpdateMatch *match in items) {
@@ -2357,7 +2380,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         lines = [[lines subarrayWithRange:NSMakeRange(0, 8)] mutableCopy];
         [lines addObject:LCLocalizedFormat(@"等 %lu 个应用…", (unsigned long)items.count)];
     }
-    NSString *handoff = LCLocalized(@"将逐个自动交给 LiveContainer 安装，装完一个自动继续下一个，直到全部完成。");
+    NSString *handoff = _search.searchBar.text.length
+        ? LCLocalized(@"仅更新当前搜索范围内的应用。将逐个自动交给 LiveContainer 安装，装完一个自动继续下一个，直到全部完成。")
+        : LCLocalized(@"将逐个自动交给 LiveContainer 安装，装完一个自动继续下一个，直到全部完成。");
     // 1.5.6: blank line before the handoff note — same fix as the
     // single-install alert: it is a footnote, not another app line.
     NSMutableArray<NSString *> *plainLines = [lines mutableCopy];
@@ -2459,7 +2484,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     return count > 0 ? (NSInteger)count : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return LCLocalizedFormat(@"可更新 · %lu", (unsigned long)(_snapshot.updates.count));
+    return LCLocalizedFormat(@"可更新 · %lu", (unsigned long)([self filteredUpdates].count));
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     NSArray<LCAppUpdateMatch *> *items = [self filteredUpdates];
@@ -3043,11 +3068,13 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 
 - (NSArray<NSNumber *> *)sourceRows {
     NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObject:@(LCUpdaterManageSourceStatus)];
-    BOOL bound = _match.bound || (!_match && _binding != nil);
-    if (bound) {
+    // A saved manual binding is always shown (change / clear), even when
+    // the app also auto-matches by bundle ID; without one, binding is
+    // offered even for auto-matched apps (it then takes precedence).
+    if (_binding) {
         [rows addObject:@(LCUpdaterManageSourceChange)];
         [rows addObject:@(LCUpdaterManageSourceUnbind)];
-    } else if (!_match && _app.bundleIdentifier.length) {
+    } else if (_app.bundleIdentifier.length) {
         [rows addObject:@(LCUpdaterManageSourceBind)];
     }
     return rows;
@@ -3104,13 +3131,13 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     switch ([self sectionKind:section]) {
         case LCUpdaterManageSectionSource: {
             if (_match.bound) {
-                return LCLocalized(@"已手动绑定这个更新源。");
+                return LCLocalized(@"已手动绑定这个更新源，优先于包名自动匹配。");
             }
-            if (!_match && _binding) {
-                return LCLocalized(@"已保存的绑定源当前不可用，请更换或解除绑定。");
+            if (_binding) {
+                return LCLocalized(@"已保存的绑定源当前不可用，暂时按包名自动匹配；请更换或解除绑定。");
             }
             if (_match) {
-                return LCLocalized(@"按包名自动匹配更新源。");
+                return LCLocalized(@"按包名自动匹配更新源；手动绑定后将优先使用绑定源。");
             }
             return LCLocalized(@"未匹配更新源。");
         }
@@ -3127,7 +3154,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     if (_match.bound) {
         return LCLocalized(@"已绑定");
     }
-    if (!_match && _binding) {
+    if (_binding) {
         return LCLocalized(@"绑定失效");
     }
     if (_match) {
@@ -3142,8 +3169,11 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             ? LCUpdaterBindingDisplayName(_binding)
             : (_match.sourceApp.sourceName ?: @"");
     }
-    if (!_match && _binding) {
-        return LCUpdaterBindingDisplayName(_binding);
+    if (_binding) {
+        NSString *bound = LCUpdaterBindingDisplayName(_binding);
+        return _match.sourceApp.sourceName.length
+            ? [NSString stringWithFormat:@"%@（当前自动匹配：%@）", bound, _match.sourceApp.sourceName]
+            : bound;
     }
     if (_match) {
         return _match.sourceApp.sourceName ?: @"";
@@ -3438,6 +3468,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         binding[@"sourceName"] = sourceApp.sourceName ?: @"";
     }
     binding[@"appName"] = sourceApp.name ?: @"";
+    binding[@"installedName"] = app.displayName ?: @"";
     [[LCUpdaterService sharedService] saveAppBinding:binding forBundleIdentifier:app.bundleIdentifier];
     [self refreshAfterSourceChange];
 }
@@ -3489,7 +3520,12 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             binding[@"url"] = url.absoluteString ?: input;
             binding[@"sourceName"] = url.absoluteString ?: input;
         }
-        binding[@"appName"] = app.displayName ?: @"";
+        // Manual entry: the source-internal app name is unknown here, so
+        // do not store the installed name as appName (matching requires
+        // the source-internal name there). installedName is matched
+        // against the source contents instead (see LCUpdaterService).
+        binding[@"appName"] = @"";
+        binding[@"installedName"] = app.displayName ?: @"";
         [service saveAppBinding:binding forBundleIdentifier:app.bundleIdentifier];
         [controller refreshAfterSourceChange];
     }]];
@@ -3632,7 +3668,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     if (self) {
         _titleLabel = [[UILabel alloc] init];
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
-        _titleLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote];
+        _titleLabel.font = LCScaledFont(13, UIFontWeightRegular);
         _titleLabel.adjustsFontForContentSizeCategory = YES;
         _titleLabel.textColor = [UIColor secondaryLabelColor];
         _titleLabel.numberOfLines = 2;
@@ -4089,6 +4125,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
         _repo.bundleIdentifier = nil;
+        _repo.displayName = nil;
     } else {
         _repo.bundleIdentifier = _installed[indexPath.row].bundleIdentifier;
         _repo.displayName = _installed[indexPath.row].displayName;
@@ -4144,7 +4181,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         [_field addTarget:self action:@selector(confirm) forControlEvents:UIControlEventEditingDidEndOnExit];
         _hint = [[UILabel alloc] init];
         _hint.translatesAutoresizingMaskIntoConstraints = NO;
-        _hint.font = [UIFont systemFontOfSize:12];
+        _hint.font = LCScaledFont(12, UIFontWeightRegular);
         _hint.textColor = [UIColor secondaryLabelColor];
         _hint.numberOfLines = 0;
         _hint.text = LCLocalized(@"输入后将自动判断源类型。");
@@ -4367,16 +4404,16 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
         NSMutableAttributedString *message = [[NSMutableAttributedString alloc] init];
         [message appendAttributedString:[[NSAttributedString alloc]
             initWithString:[NSString stringWithFormat:@"%@  →  ", LCUpdaterVersion]
-                attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:15.0],
+                attributes:@{NSFontAttributeName: LCScaledFont(15.0, UIFontWeightRegular),
                              NSForegroundColorAttributeName: black}]];
         [message appendAttributedString:[[NSAttributedString alloc]
             initWithString:info.version ?: @"?"
-                attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold],
+                attributes:@{NSFontAttributeName: LCScaledFont(15.0, UIFontWeightBold),
                              NSForegroundColorAttributeName: red}]];
         if (excerpt.length) {
             [message appendAttributedString:[[NSAttributedString alloc]
                 initWithString:[@"\n\n" stringByAppendingString:excerpt]
-                    attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1],
+                    attributes:@{NSFontAttributeName: LCScaledFont(12, UIFontWeightRegular),
                                  NSForegroundColorAttributeName: [UIColor colorWithWhite:0.12 alpha:0.55]}]];
         }
         alert.attributedMessage = message;
@@ -4386,6 +4423,8 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"跳过此版本") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         if (skipVersion.length) {
             [[NSUserDefaults standardUserDefaults] setObject:skipVersion forKey:@"LC-SanHeYi.skippedUpdateVersion"];
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:LCUpdaterSelfUpdateDidChangeNotification object:nil];
         }
     }]];
     // The alert body is an excerpt; the full notes open scrollable, untruncated.
@@ -4499,7 +4538,12 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController *host) {
 
 static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat width) {
     LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
-    if (!info.isNewer) {
+    if (!info.isNewer || !LCUpdaterAutoCheckEnabled()) {
+        return nil;
+    }
+    // A skipped version never reappears as a banner; manual check can
+    // still surface it (with an un-skip option) in Settings.
+    if ([LCUpdaterSkippedVersion() isEqualToString:info.version]) {
         return nil;
     }
     UIView *wrap = [[UIView alloc] initWithFrame:CGRectMake(0, 0, MAX(width, 1), 1)];
@@ -4559,6 +4603,16 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     ]];
     return wrap;
 }
+
+typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
+    LCUpdaterSettingsRowCheck = 0,
+    LCUpdaterSettingsRowAutoCheck,
+    LCUpdaterSettingsRowUnskip,
+    LCUpdaterSettingsRowRestore,
+    LCUpdaterSettingsRowRepo,
+    LCUpdaterSettingsRowCopyright,
+    LCUpdaterSettingsRowNotes,
+};
 
 @implementation LCUpdaterSettingsViewController {
     NSString *_statusMessage;
@@ -4698,18 +4752,28 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     // rows moved into the header card above.
     return 2;
 }
+- (NSArray<NSNumber *> *)settingsUpdateRows {
+    NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
+        @(LCUpdaterSettingsRowCheck), @(LCUpdaterSettingsRowAutoCheck), nil];
+    if (LCUpdaterSkippedVersion()) {
+        [rows addObject:@(LCUpdaterSettingsRowUnskip)];
+    }
+    [rows addObjectsFromArray:@[@(LCUpdaterSettingsRowRestore),
+                                @(LCUpdaterSettingsRowRepo),
+                                @(LCUpdaterSettingsRowCopyright)]];
+    LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
+    if (info.isNewer && info.notes.length) {
+        [rows addObject:@(LCUpdaterSettingsRowNotes)];
+    }
+    return rows;
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     if (section == 0) {
-        return 1;
+        return 2; // source management + source-page grid switch
     }
     if (section == 1) {
-        LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
-        // Rows are check + restore previous + GitHub repository + author
-        // copyright + "view full release notes" (when there are notes to
-        // show). The repository row mirrors the FloatingMenu settings
-        // entry and opens the fixed project repo; version and install
-        // live in the header card.
-        return (info.isNewer && info.notes.length) ? 5 : 4;
+        return (NSInteger)[self settingsUpdateRows].count;
     }
     return 0;
 }
@@ -4727,9 +4791,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         if (_statusMessage.length) {
             return _statusMessage;
         }
-        // 1.5.1: one short line only — the repo is fixed (see
-        // LCUpdaterSelfUpdate) and no longer shown or edited here.
-        return LCLocalized(@"安装后需重启 LiveContainer 生效。");
+        return LCLocalized(@"自身插件强制走 LC-SanHeYi 正式版通道：只查正式版（不含预发布/测试版），仓库固定不可改。安装后需重启 LiveContainer 生效。");
     }
     return nil;
 }
@@ -4750,6 +4812,25 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     cell.imageView.tintColor = tint ?: [UIColor systemBlueColor];
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0 && indexPath.row == 1) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"sourcegrid"];
+        if (!cell) {
+            cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"sourcegrid"];
+        }
+        [self styleSettingsCell:cell];
+        [self setSettingsRowIcon:cell symbol:@"square.grid.2x2" tint:[UIColor systemBlueColor]];
+        cell.textLabel.text = LCLocalized(@"源页网格");
+        cell.textLabel.textColor = [UIColor labelColor];
+        cell.detailTextLabel.text = LCLocalized(@"在 LiveContainer 源页用网格视图浏览全部 IPA，立即生效");
+        UISwitch *toggle = [[UISwitch alloc] init];
+        toggle.on = [[NSUserDefaults standardUserDefaults]
+            boolForKey:@"LCStrengthen.sourceGrid.enabled"];
+        [toggle addTarget:self action:@selector(toggleSourceGrid:)
+         forControlEvents:UIControlEventValueChanged];
+        cell.accessoryView = toggle;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
     if (indexPath.section == 0) {
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"sources"];
         if (!cell) {
@@ -4768,7 +4849,41 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         return cell;
     }
     if (indexPath.section == 1) {
-        if (indexPath.row == 0) {
+        LCUpdaterSettingsUpdateRow kind =
+            (LCUpdaterSettingsUpdateRow)[self settingsUpdateRows][indexPath.row].integerValue;
+        if (kind == LCUpdaterSettingsRowAutoCheck) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"autocheck"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"autocheck"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"arrow.triangle.2.circlepath" tint:[UIColor systemBlueColor]];
+            cell.textLabel.text = LCLocalized(@"自动检测更新");
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCLocalized(@"关闭后打开管理页不自动检查、不显示更新横幅；手动检查仍可用");
+            UISwitch *toggle = [[UISwitch alloc] init];
+            toggle.on = LCUpdaterAutoCheckEnabled();
+            [toggle addTarget:self action:@selector(toggleAutoCheck:)
+             forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        if (kind == LCUpdaterSettingsRowUnskip) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"unskip"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"unskip"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"bell" tint:[UIColor systemOrangeColor]];
+            cell.accessoryView = nil;
+            cell.textLabel.text = LCLocalizedFormat(@"取消跳过 v%@", LCUpdaterSkippedVersion() ?: @"");
+            cell.textLabel.textColor = [UIColor systemBlueColor];
+            cell.detailTextLabel.text = LCLocalized(@"取消后该版本会重新出现在更新横幅中");
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
+        if (kind == LCUpdaterSettingsRowCheck) {
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"chk"];
             if (!cell) {
                 cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"chk"];
@@ -4791,7 +4906,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             cell.selectionStyle = _checkingUpdate ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        if (indexPath.row == 1) {
+        if (kind == LCUpdaterSettingsRowRestore) {
             // 恢复上一版本(vX.X), directly below Check for Updates,
             // mirroring the FloatingMenu settings row.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"restore"];
@@ -4807,7 +4922,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        if (indexPath.row == 2) {
+        if (kind == LCUpdaterSettingsRowRepo) {
             // GitHub repository entry below Restore Previous Version,
             // matching the FloatingMenu settings row (title, subtitle,
             // link icon); tapping opens the project repository.
@@ -4824,7 +4939,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        if (indexPath.row == 3) {
+        if (kind == LCUpdaterSettingsRowCopyright) {
             // Author copyright, mirroring the FloatingMenu settings row.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"copyright"];
             if (!cell) {
@@ -4843,7 +4958,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        // Row 4 (only when a newer version has notes): full release notes.
+        // Notes row (only when a newer version has notes): full release notes.
         // The Current Version row and the Install row moved into the
         // header card (1.5.0); the install pill no longer sits in a cell.
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"notes"];
@@ -4867,10 +4982,22 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 0) {
-        LCUpdaterOpenSourceManagement(self.tabBarController);
+        if (indexPath.row == 0) {
+            LCUpdaterOpenSourceManagement(self.tabBarController);
+        }
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 0 && !_checkingUpdate) {
+    LCUpdaterSettingsUpdateRow kind =
+        (LCUpdaterSettingsUpdateRow)[self settingsUpdateRows][indexPath.row].integerValue;
+    if (kind == LCUpdaterSettingsRowUnskip) {
+        [[NSUserDefaults standardUserDefaults]
+            removeObjectForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:LCUpdaterSelfUpdateDidChangeNotification object:nil];
+        [self.tableView reloadData];
+        return;
+    }
+    if (kind == LCUpdaterSettingsRowCheck && !_checkingUpdate) {
         if (_checkingStrengthen) return;
         _checkingStrengthen = YES;
         [self.tableView reloadData];
@@ -4885,18 +5012,18 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         [self checkPluginUpdate];
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 1) {
+    if (kind == LCUpdaterSettingsRowRestore) {
         LCUpdaterPresentRestorePreviousVersion(self);
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 2) {
+    if (kind == LCUpdaterSettingsRowRepo) {
         NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi"];
         if (url) {
             [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
         }
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 3) {
+    if (kind == LCUpdaterSettingsRowCopyright) {
         [UIPasteboard generalPasteboard].string = @"BoShao_Btc";
         NSURL *url = [NSURL URLWithString:@"weixin://"];
         BOOL canOpen = url && [UIApplication.sharedApplication canOpenURL:url];
@@ -4914,7 +5041,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         }
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 4) {
+    if (kind == LCUpdaterSettingsRowNotes) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         LCUpdaterPresentFullNotes(self, LCLocalizedFormat(@"更新说明 · %@", info.version ?: @""), info.notes, YES);
         return;
@@ -4923,11 +5050,46 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
 - (void)installPluginUpdate {
     LCUpdaterPresentPluginUpdate(self);
 }
+- (void)toggleAutoCheck:(UISwitch *)toggle {
+    [LCOrbitStorage setObject:@(toggle.on) forKey:@"autoCheckUpdate" module:@"LCFloatingMenu"];
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:LCUpdaterSelfUpdateDidChangeNotification object:nil];
+}
+- (void)toggleSourceGrid:(UISwitch *)toggle {
+    [[NSUserDefaults standardUserDefaults] setBool:toggle.on
+                                            forKey:@"LCStrengthen.sourceGrid.enabled"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
+}
 - (void)checkPluginUpdate {
     __weak typeof(self) weakSelf = self;
     [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:YES completion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!weakSelf) return;
+            if (info && info.isNewer &&
+                [LCUpdaterSkippedVersion() isEqualToString:info.version]) {
+                // Manual check surfaces a skipped version explicitly,
+                // with un-skip / update-now choices (banner stays hidden).
+                LCATGlassAlertController *skipped = [LCATGlassAlertController
+                    alertControllerWithTitle:LCLocalized(@"该版本已跳过")
+                                     message:LCLocalizedFormat(@"v%@ 已被跳过，不会出现在更新横幅中。", info.version ?: @"")
+                              preferredStyle:LCATGlassAlertStyleAlert];
+                [skipped addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后")
+                    style:LCATGlassAlertActionStyleCancel handler:nil]];
+                [skipped addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消跳过")
+                    style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
+                        [[NSUserDefaults standardUserDefaults]
+                            removeObjectForKey:@"LC-SanHeYi.skippedUpdateVersion"];
+                        [[NSNotificationCenter defaultCenter]
+                            postNotificationName:LCUpdaterSelfUpdateDidChangeNotification object:nil];
+                        [weakSelf.tableView reloadData];
+                    }]];
+                [skipped addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即更新")
+                    style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
+                        [weakSelf installPluginUpdate];
+                    }]];
+                [weakSelf presentViewController:skipped animated:YES completion:nil];
+                return;
+            }
             if (info && info.isNewer) { [weakSelf installPluginUpdate]; return; }
             NSString *msg = error ? [NSString stringWithFormat:@"检查更新失败：\n%@", error.localizedDescription ?: @"网络错误"]
                                   : [NSString stringWithFormat:@"当前版本 %@\n仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCStrengthenCurrentVersion() ?: @"?"];
@@ -5032,6 +5194,11 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     }
 }
 - (void)selfUpdateChanged {
+    [self refreshSelfUpdateBanner];
+}
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    // Auto-check / skipped-version may have changed elsewhere.
     [self refreshSelfUpdateBanner];
 }
 - (void)refreshSelfUpdateBanner {
@@ -5671,7 +5838,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     // launch (not on every tap / tab switch). checkForUpdateForced:NO
     // already throttles to one network check per 30 minutes.
     static BOOL autoCheckedPluginUpdate = NO;
-    if (!autoCheckedPluginUpdate) {
+    if (!autoCheckedPluginUpdate && LCUpdaterAutoCheckEnabled()) {
         autoCheckedPluginUpdate = YES;
         [[LCUpdaterSelfUpdate sharedUpdater] checkForUpdateForced:NO completion:nil];
     }
@@ -6779,6 +6946,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterTweakManageUpdateRow) {
 typedef NS_ENUM(NSInteger, LCUpdaterTweakManageSourceRow) {
     LCUpdaterTweakManageSourceStatus = 0,
     LCUpdaterTweakManageSourceAction,
+    LCUpdaterTweakManageSourceDelete,
 };
 
 typedef NS_ENUM(NSInteger, LCUpdaterTweakManageInfoRow) {
@@ -7025,6 +7193,22 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     return _item && !_item.isFolder && !_item.isFramework && !_item.isTweakLoader;
 }
 
+/// Own plugin: updates are forced through the LC-SanHeYi stable channel
+/// (see LCUpdaterTweakManager), whatever source is registered here.
+- (BOOL)isSelfPlugin {
+    return [_item.displayName hasPrefix:@"LC-SanHeYi"] ||
+        [_source.repo caseInsensitiveCompare:LCUpdaterSelfUpdateDefaultRepo] == NSOrderedSame;
+}
+
+- (NSArray<NSNumber *> *)sourceRows {
+    NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
+        @(LCUpdaterTweakManageSourceStatus), @(LCUpdaterTweakManageSourceAction), nil];
+    if (_source) {
+        [rows addObject:@(LCUpdaterTweakManageSourceDelete)];
+    }
+    return rows;
+}
+
 - (NSArray<NSNumber *> *)sections {
     NSMutableArray<NSNumber *> *sections = [NSMutableArray array];
     if ([self supportsUpdate]) {
@@ -7051,7 +7235,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     if (_updateInfo.available) {
         [rows addObject:@(LCUpdaterTweakManageUpdateAction)];
     }
-    if (_source) {
+    if (_source || [self isSelfPlugin]) {
         [rows addObject:@(LCUpdaterTweakManageUpdateCheck)];
     }
     return rows;
@@ -7084,7 +7268,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
 }
 
 - (NSString *)updateStatusText {
-    if (!_source) {
+    if (!_source && ![self isSelfPlugin]) {
         return LCLocalized(@"未设置更新源");
     }
     if (!_updateInfo) {
@@ -7121,7 +7305,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
         case LCUpdaterTweakManageSectionUpdates:
             return (NSInteger)[self updateRows].count;
         case LCUpdaterTweakManageSectionSource:
-            return 2;
+            return (NSInteger)[self sourceRows].count;
         case LCUpdaterTweakManageSectionInfo:
             return (NSInteger)[self infoRows].count;
         case LCUpdaterTweakManageSectionActions:
@@ -7151,6 +7335,9 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
         case LCUpdaterTweakManageSectionUpdates:
             return LCLocalized(@"检查会使用当前更新源比较版本和文件哈希。");
         case LCUpdaterTweakManageSectionSource:
+            if ([self isSelfPlugin]) {
+                return LCLocalized(@"自身插件强制走 LC-SanHeYi 正式版通道（只查正式版，不含预发布/测试版），此处仓库/资产设置不生效；删除更新源也不会停用统一检查。");
+            }
             return LCLocalized(@"设置更新源后可以检查并安装新版本。");
         case LCUpdaterTweakManageSectionInfo:
             if (_item.isTweakLoader) {
@@ -7224,8 +7411,17 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     if (row == LCUpdaterTweakManageSourceStatus) {
         LCUpdaterStyleManageCell(cell, @"link", [UIColor secondaryLabelColor], [UIColor labelColor]);
         cell.textLabel.text = LCLocalized(@"当前更新源");
-        cell.detailTextLabel.text = LCUpdaterTweakSourceDescription(_source);
+        cell.detailTextLabel.text = [self isSelfPlugin]
+            ? LCLocalized(@"LC-SanHeYi 正式版通道（强制）")
+            : LCUpdaterTweakSourceDescription(_source);
         cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+    if (row == LCUpdaterTweakManageSourceDelete) {
+        LCUpdaterStyleManageCell(cell, @"minus.circle",
+                                 [UIColor systemRedColor], [UIColor systemRedColor]);
+        cell.textLabel.text = LCLocalized(@"删除更新源");
+        cell.detailTextLabel.text = LCLocalized(@"只删除更新源记录，不删除插件文件");
         return cell;
     }
     LCUpdaterStyleManageCell(cell, _source ? @"pencil" : @"plus.circle",
@@ -7325,7 +7521,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
                                tableView:tableView];
         }
         case LCUpdaterTweakManageSectionSource:
-            return [self sourceCellForRow:(LCUpdaterTweakManageSourceRow)indexPath.row tableView:tableView];
+            return [self sourceCellForRow:(LCUpdaterTweakManageSourceRow)[self sourceRows][indexPath.row].integerValue tableView:tableView];
         case LCUpdaterTweakManageSectionInfo: {
             NSArray<NSNumber *> *rows = [self infoRows];
             return [self infoCellForRow:(LCUpdaterTweakManageInfoRow)rows[indexPath.row].integerValue
@@ -7352,11 +7548,16 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
             }
             return;
         }
-        case LCUpdaterTweakManageSectionSource:
-            if (indexPath.row == LCUpdaterTweakManageSourceAction) {
+        case LCUpdaterTweakManageSectionSource: {
+            LCUpdaterTweakManageSourceRow row =
+                (LCUpdaterTweakManageSourceRow)[self sourceRows][indexPath.row].integerValue;
+            if (row == LCUpdaterTweakManageSourceAction) {
                 [self openSourceEditor];
+            } else if (row == LCUpdaterTweakManageSourceDelete) {
+                [self confirmDeleteSource];
             }
             return;
+        }
         case LCUpdaterTweakManageSectionInfo:
             return;
         case LCUpdaterTweakManageSectionActions:
@@ -7391,8 +7592,33 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
                      message:error.localizedDescription ?: LCLocalized(@"未知错误")];
 }
 
+- (void)confirmDeleteSource {
+    LCATGlassAlertController *alert = [LCATGlassAlertController
+        alertControllerWithTitle:LCLocalized(@"删除更新源？")
+                         message:[self isSelfPlugin]
+            ? LCLocalized(@"只删除此处记录的更新源，不删除插件文件。自身插件仍强制走 LC-SanHeYi 正式版通道统一检查。")
+            : LCLocalized(@"只删除更新源记录，不删除插件文件。删除后不再检查这个插件的更新。")
+                  preferredStyle:LCATGlassAlertStyleAlert];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+        style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除更新源")
+        style:LCATGlassAlertActionStyleDestructive
+      handler:^(__unused LCATGlassAlertAction *action) {
+        LCUpdaterTweakManageViewController *controller = weakSelf;
+        if (!controller) {
+            return;
+        }
+        [[LCUpdaterTweakManager sharedManager]
+            removeSourceForRelativePath:controller->_item.relativePath];
+        [controller notifyChange];
+        [controller refreshFromDisk];
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
+
 - (void)checkForUpdates {
-    if (!_source) {
+    if (!_source && ![self isSelfPlugin]) {
         [self showAlertWithTitle:LCLocalized(@"未设置更新源")
                          message:LCLocalized(@"请先设置更新源。")];
         return;
@@ -7441,6 +7667,13 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     }
     LCUpdaterTweakItem *item = _item;
     LCUpdaterTweakSource *source = _source;
+    if (!source && [self isSelfPlugin]) {
+        source = [[LCUpdaterTweakSource alloc] init];
+        source.kind = @"github";
+        source.repo = LCUpdaterSelfUpdateDefaultRepo;
+        source.installedVersion = @"";
+        source.installedSHA256 = @"";
+    }
     NSString *currentFingerprint = [LCUpdaterTweakManager fingerprintForSource:source];
     if (info.sourceFingerprint.length && ![info.sourceFingerprint isEqualToString:currentFingerprint]) {
         [[LCUpdaterTweakManager sharedManager] discardCachedUpdateResultsForRelativePath:item.relativePath];

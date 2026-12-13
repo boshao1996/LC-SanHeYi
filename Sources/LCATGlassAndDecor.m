@@ -305,7 +305,8 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
             blurStyle = isDark ? UIBlurEffectStyleSystemThinMaterialDark : UIBlurEffectStyleSystemThinMaterialLight;
         }
         self.effectView.effect = [UIBlurEffect effectWithStyle:blurStyle];
-        self.effectView.alpha = (CGFloat)LCATClamp(clampedGlass * 0.94, 0.25, 0.96);
+        // 强度滑杆全程有效：不再有 0.25 下限把低段压成同一档
+        self.effectView.alpha = (CGFloat)LCATClamp(clampedGlass * 0.94, 0.08, 0.96);
         self.effectView.hidden = NO;
     } else if (!glassEnabled) {
         self.effectView.effect = nil;
@@ -317,7 +318,7 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     self.tintOverlayView.backgroundColor = [baseTint colorWithAlphaComponent:tintAlpha];
 
     // Specular optical sheen only when glass shader is explicitly active
-    if (glassEnabled && clampedGlass >= 0.35) {
+    if (glassEnabled) { // 高光随强度连续缩放，低强度也有对应弱高光
         self.specularRimLayer.hidden = NO;
         CGFloat topHighlight = MIN(0.55, (isDark ? 0.12 : 0.30) * clampedGlass * MAX(0.5, self.specularBoost));
         CGFloat botHighlight = isDark ? 0.02 : 0.05;
@@ -334,10 +335,12 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     if (self.enhancedRim && glassEnabled && !self.borderless) {
         self.rimGradientLayer.hidden = NO;
         CGFloat rimTop = (isDark ? 0.55 : 0.85) * clampedGlass;
+        // 用户边框色优先：rim 高光用边框色而非白色，避免白高光把边框色盖过。
+        UIColor *rimBase = (self.preserveBorderColor && borderColor) ? borderColor : UIColor.whiteColor;
         self.rimGradientLayer.colors = @[
-            (id)[UIColor.whiteColor colorWithAlphaComponent:rimTop].CGColor,
-            (id)[UIColor.whiteColor colorWithAlphaComponent:0.08].CGColor,
-            (id)[UIColor.whiteColor colorWithAlphaComponent:isDark ? 0.18 : 0.32].CGColor
+            (id)[rimBase colorWithAlphaComponent:self.preserveBorderColor ? MAX(rimTop, 0.85) : rimTop].CGColor,
+            (id)[rimBase colorWithAlphaComponent:self.preserveBorderColor ? 0.45 : 0.08].CGColor,
+            (id)[rimBase colorWithAlphaComponent:self.preserveBorderColor ? 0.70 : (isDark ? 0.18 : 0.32)].CGColor
         ];
         self.rimGradientLayer.locations = @[@0.0, @0.5, @1.0];
     } else {
@@ -356,8 +359,16 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
     }
     // Crisp minimalist hairline border
     UIColor *rim = borderColor ?: (isDark ? [UIColor colorWithWhite:1.0 alpha:0.18] : [UIColor colorWithWhite:0.0 alpha:0.08]);
-    self.layer.borderWidth = glassEnabled ? 0.75 : 0.5;
-    self.layer.borderColor = [rim colorWithAlphaComponent:glassEnabled ? (isDark ? 0.26 : 0.45) : (isDark ? 0.16 : 0.24)].CGColor;
+    if (self.preserveBorderColor && borderColor) {
+        // 用户明确设的边框色原样呈现，不被玻璃材质压淡。
+        CGFloat rimAlpha = 1.0;
+        [rim getRed:NULL green:NULL blue:NULL alpha:&rimAlpha];
+        self.layer.borderWidth = 1.0;
+        self.layer.borderColor = [rim colorWithAlphaComponent:MAX(rimAlpha, 0.9)].CGColor;
+    } else {
+        self.layer.borderWidth = glassEnabled ? 0.75 : 0.5;
+        self.layer.borderColor = [rim colorWithAlphaComponent:glassEnabled ? (isDark ? 0.26 : 0.45) : (isDark ? 0.16 : 0.24)].CGColor;
+    }
 }
 
 @end
@@ -597,7 +608,15 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
         }
         if (self.loadedFontName.length > 0) {
             UIFont *custom = [UIFont fontWithName:self.loadedFontName size:sz];
-            if (custom) return custom;
+            if (custom) {
+                // 自定义字体保留字重：把请求的 weight 写进字体描述符，
+                // 有对应字重面就选它，没有也保留粗细差异而非一律常规体。
+                UIFontDescriptor *desc = [custom.fontDescriptor fontDescriptorByAddingAttributes:@{
+                    UIFontDescriptorTraitsAttribute: @{UIFontWeightTrait: @(weight)}
+                }];
+                UIFont *weighted = [UIFont fontWithDescriptor:desc size:sz];
+                return weighted ?: custom;
+            }
         }
     }
     UIFont *base = [UIFont systemFontOfSize:sz weight:weight];

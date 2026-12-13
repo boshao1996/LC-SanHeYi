@@ -266,7 +266,8 @@
     return section==0?@"App 管理":(self.inventory.count?@"全局插件列表":@"暂无可管理的全局 dylib");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return section==0?@"在每个插件的详情中单独设置自动共享。关闭自动共享不会删除已有共享副本。":nil;
+    return section==0?@"在每个插件的详情中单独设置自动共享。关闭自动共享不会删除已有共享副本。":
+        @"已启用（未停用）的全局插件即可共享，不需要先加载；停用（.disabled）或文件异常的不能共享。";
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     if(indexPath.section==0) {
@@ -299,9 +300,9 @@
         blocked?@"文件异常":
         (shared && !source)?@"仅共享":
         (shared && matches)?@"已共享":
-        (shared && source && loaded)?@"版本不同 · 可更新":
-        (shared && source)?@"版本不同":
+        (shared && source)?@"版本不同 · 可更新":
         (source && loaded)?@"可共享":
+        source?@"可共享（未加载）":
         @"未加载";
     cell.detailTextLabel.font=[UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
     cell.detailTextLabel.textColor=self.secondaryColor;

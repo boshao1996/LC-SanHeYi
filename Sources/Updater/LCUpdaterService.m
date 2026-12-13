@@ -40,6 +40,20 @@ static const NSTimeInterval kRequestTimeout = 25.0;
 /// refresh done on either side counts for both.
 static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 
+/// Latest = first non-prerelease version (versions arrive newest-first).
+/// A GitHub pre-release is never promoted to "latest" — same rule as the
+/// plugin self-update channel, which only checks stable releases. The
+/// pre-release stays in the version history, labelled as such. A source
+/// with only pre-releases has no latest (nil), so nothing is pushed.
+static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versions) {
+    for (LCSourceVersion *version in versions ?: @[]) {
+        if (!version.prerelease) {
+            return version;
+        }
+    }
+    return nil;
+}
+
 @implementation LCUpdaterService {
     NSURLSession *_session;
     NSObject *_persistLock;
@@ -579,21 +593,42 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
     } else if ([kind isEqualToString:@"json"]) {
         NSString *url = LCSafeString(binding[@"url"]);
+        // appName is the name inside the source (candidate-picker binds);
+        // installedName is the installed app's name (manual URL binds,
+        // where the source-internal name is unknown at bind time). Older
+        // manual binds stored the installed name in appName, so both
+        // fields are tried against the source-internal name, then the
+        // bundle ID inside that source, then a single-app source.
         NSString *appName = LCSafeString(binding[@"appName"]);
+        NSString *installedName = LCSafeString(binding[@"installedName"]);
         if (url.length == 0) {
             return nil;
         }
+        NSMutableArray<LCSourceApp *> *inSource = [NSMutableArray array];
         for (LCSourceApp *sourceApp in library) {
-            if (sourceApp.isGitHub) {
+            if (!sourceApp.isGitHub &&
+                [sourceApp.sourceURL.absoluteString isEqualToString:url]) {
+                [inSource addObject:sourceApp];
+            }
+        }
+        for (NSString *wanted in @[appName ?: @"", installedName ?: @"", app.displayName ?: @""]) {
+            if (!wanted.length) {
                 continue;
             }
-            if (![sourceApp.sourceURL.absoluteString isEqualToString:url]) {
-                continue;
+            for (LCSourceApp *sourceApp in inSource) {
+                if ([sourceApp.name caseInsensitiveCompare:wanted] == NSOrderedSame) {
+                    return sourceApp;
+                }
             }
-            if (appName.length && [sourceApp.name caseInsensitiveCompare:appName] != NSOrderedSame) {
-                continue;
+        }
+        for (LCSourceApp *sourceApp in inSource) {
+            if (sourceApp.bundleIdentifier.length &&
+                [sourceApp.bundleIdentifier caseInsensitiveCompare:app.bundleIdentifier] == NSOrderedSame) {
+                return sourceApp;
             }
-            return sourceApp;
+        }
+        if (inSource.count == 1) {
+            return inSource.firstObject;
         }
     }
     return nil;
@@ -942,7 +977,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         return nil;
     }
     app.versions = versions;
-    app.latestVersion = versions.firstObject;
+    app.latestVersion = LCStableLatestVersion(versions);
     return app;
 }
 
@@ -1167,7 +1202,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         app.tintColorHex = LCSafeString(dict[@"tintColor"]);
         app.iconURL = LCSafeURL(dict[@"iconURL"], baseURL);
         app.versions = versions;
-        app.latestVersion = versions.firstObject;
+        app.latestVersion = LCStableLatestVersion(versions);
         app.sourceName = name;
         app.sourceURL = baseURL;
         app.isGitHub = NO;
@@ -1454,7 +1489,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     app.bundleIdentifier = bound;
     app.developerName = repo.owner;
     app.versions = versions;
-    app.latestVersion = versions.firstObject;
+    app.latestVersion = LCStableLatestVersion(versions);
     app.sourceName = [NSString stringWithFormat:@"GitHub · %@", repo.fullName];
     app.sourceURL = repo.pageURL;
     app.isGitHub = YES;
@@ -1589,7 +1624,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     NSMutableDictionary<NSString *, NSMutableArray<LCSourceApp *> *> *byBundleID = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, LCSourceApp *> *gitHubByFullName = [NSMutableDictionary dictionary];
     NSMutableDictionary<NSString *, LCSourceApp *> *jsonByURLAndName = [NSMutableDictionary dictionary];
-    NSMutableDictionary<NSString *, LCSourceApp *> *jsonFirstByURL = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSMutableArray<LCSourceApp *> *> *jsonAppsByURL = [NSMutableDictionary dictionary];
     for (LCSourceApp *sourceApp in library) {
         if (sourceApp.bundleIdentifier.length) {
             NSString *key = sourceApp.bundleIdentifier.lowercaseString;
@@ -1607,9 +1642,12 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             }
         } else if (sourceApp.sourceURL.absoluteString.length) {
             NSString *url = sourceApp.sourceURL.absoluteString;
-            if (!jsonFirstByURL[url]) {
-                jsonFirstByURL[url] = sourceApp;
+            NSMutableArray<LCSourceApp *> *bucket = jsonAppsByURL[url];
+            if (!bucket) {
+                bucket = [NSMutableArray array];
+                jsonAppsByURL[url] = bucket;
             }
+            [bucket addObject:sourceApp];
             NSString *key = [NSString stringWithFormat:@"%@\n%@", url, sourceApp.name.lowercaseString ?: @""];
             if (!jsonByURLAndName[key]) {
                 jsonByURLAndName[key] = sourceApp;
@@ -1620,12 +1658,16 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     for (LCInstalledApp *app in installed) {
         NSMutableArray<LCSourceApp *> *matches = [byBundleID[app.bundleIdentifier.lowercaseString ?: @""] mutableCopy]
             ?: [NSMutableArray array];
-        // 1.5.1: manual app binding — when no bundle-ID match exists, a
-        // user-bound source overrides the bundle ID (e.g. the source
-        // lists the app under a different/wrong bundle ID, or none at
-        // all). A binding whose source is gone simply matches nothing.
+        // Manual app binding wins over bundle-ID auto-matching: the user
+        // explicitly bound this app, so the binding must not be silently
+        // ignored just because some source also matches by bundle ID.
+        // Only an unresolvable binding (source gone / app not in it)
+        // falls back to the auto-match. JSON binds match by the
+        // source-internal name (appName), the installed name
+        // (installedName; older manual binds stored it in appName), the
+        // bundle ID inside that source, or a single-app source.
         BOOL boundDerived = NO;
-        if (matches.count == 0) {
+        {
             LCSourceApp *bound = nil;
             NSDictionary *binding = app.bundleIdentifier.length
                 ? [self appBindingForBundleIdentifier:app.bundleIdentifier] : nil;
@@ -1633,15 +1675,32 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 bound = gitHubByFullName[LCSafeString(binding[@"repo"]).lowercaseString ?: @""];
             } else if ([LCSafeString(binding[@"kind"]) isEqualToString:@"json"]) {
                 NSString *url = LCSafeString(binding[@"url"]);
-                NSString *appName = LCSafeString(binding[@"appName"]);
                 if (url.length) {
-                    bound = appName.length
-                        ? jsonByURLAndName[[NSString stringWithFormat:@"%@\n%@", url, appName.lowercaseString]]
-                        : jsonFirstByURL[url];
+                    NSArray<LCSourceApp *> *inSource = jsonAppsByURL[url] ?: @[];
+                    for (NSString *wanted in @[LCSafeString(binding[@"appName"]) ?: @"",
+                                               LCSafeString(binding[@"installedName"]) ?: @"",
+                                               app.displayName ?: @""]) {
+                        if (!wanted.length || bound) {
+                            continue;
+                        }
+                        bound = jsonByURLAndName[[NSString stringWithFormat:@"%@\n%@", url, wanted.lowercaseString]];
+                    }
+                    if (!bound) {
+                        for (LCSourceApp *candidate in inSource) {
+                            if (candidate.bundleIdentifier.length &&
+                                [candidate.bundleIdentifier caseInsensitiveCompare:app.bundleIdentifier] == NSOrderedSame) {
+                                bound = candidate;
+                                break;
+                            }
+                        }
+                    }
+                    if (!bound && inSource.count == 1) {
+                        bound = inSource.firstObject;
+                    }
                 }
             }
             if (bound) {
-                [matches addObject:bound];
+                matches = [NSMutableArray arrayWithObject:bound];
                 boundDerived = YES;
             }
         }
@@ -1677,9 +1736,11 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             return NSOrderedSame;
         }];
         LCSourceApp *primary = matches.firstObject;
-        LCSourceVersion *bestLatest = allVersions.firstObject;
+        // Latest is picked only from each source's stable latestVersion;
+        // a pre-release in the merged history never becomes the update.
+        LCSourceVersion *bestLatest = nil;
         for (LCSourceApp *sourceApp in matches) {
-            if (!sourceApp.latestVersion) {
+            if (!sourceApp.latestVersion || sourceApp.latestVersion.prerelease) {
                 continue;
             }
             if (!bestLatest) {

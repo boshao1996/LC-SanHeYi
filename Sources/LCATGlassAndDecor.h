@@ -15,6 +15,7 @@ FOUNDATION_EXPORT BOOL LCATIsNativeLiquidGlassAvailable(void);
 @property (nonatomic) BOOL borderless; // 去描边：无边框线、无高光 rim、底色更弱
 @property (nonatomic) BOOL enhancedRim; // Liquid Glass 边缘折射高光（渐变 rim，仅胶囊/桌面卡片开启，控性能）
 @property (nonatomic) CGFloat specularBoost; // 动态高光强度倍率，默认 1
+@property (nonatomic) BOOL preserveBorderColor; // 用户设了卡片边框色时置 YES：边框/rim 用该色，不被玻璃压淡或白高光盖过
 - (void)setGlassPressed:(BOOL)pressed animated:(BOOL)animated; // 按压时高光增强，松开回落
 
 - (instancetype)initWithCornerRadius:(CGFloat)cornerRadius;

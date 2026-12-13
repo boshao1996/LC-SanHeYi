@@ -28,6 +28,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 @property (nonatomic, strong) UIView *tintVeil;
 @property (nonatomic, strong) UIImageView *cornerEmblemLeft;
 @property (nonatomic, strong) UIImageView *cornerEmblemRight;
+@property (nonatomic, strong) LCATDecorOverlayView *decorOverlay;
 @property (nonatomic) BOOL lastBlurWasDark;
 @property (nonatomic) BOOL blurInitialized;
 - (void)applyThemeWithCachedImage:(nullable UIImage *)wallpaper;
@@ -67,6 +68,10 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         _cornerEmblemRight.contentMode = UIViewContentModeScaleAspectFit;
         _cornerEmblemRight.alpha = 0.34;
         [self addSubview:_cornerEmblemRight];
+
+        _decorOverlay = [LCATDecorOverlayView new];
+        _decorOverlay.hidden = YES;
+        [self addSubview:_decorOverlay];
     }
     return self;
 }
@@ -86,6 +91,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     CGFloat bottomY = MAX(80.0, b.size.height - botSafe - 96.0);
     self.cornerEmblemLeft.frame = CGRectMake(14.0, bottomY, 26.0, 26.0);
     self.cornerEmblemRight.frame = CGRectMake(MAX(14.0, b.size.width - 40.0), bottomY, 26.0, 26.0);
+    self.decorOverlay.frame = b;
 }
 
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
@@ -140,15 +146,15 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     }
     self.tintVeil.backgroundColor = [topColor colorWithAlphaComponent:wallpaper ? (effectiveDark ? 0.56 : 0.52) : 0.04];
 
-    // Only draw extra corner emblems when there is no wallpaper (avoids doubling baked icons on Rāna wallpaper)
-    if (!wallpaper && s.ranaDecorationsEnabled && !s.ultraMinimalMode) {
-        self.cornerEmblemLeft.image = LCATRanaMatchaIcon();
-        self.cornerEmblemRight.image = LCATRanaPawIcon();
-        self.cornerEmblemLeft.hidden = NO;
-        self.cornerEmblemRight.hidden = NO;
+    // 预设图案不依赖要乐奈开关：无壁纸时显示主题预设图案，
+    // 开要乐奈则换要乐奈元素（与 APP 页一致）；有壁纸时不叠加避免重复。
+    self.cornerEmblemLeft.hidden = YES;
+    self.cornerEmblemRight.hidden = YES;
+    if (!wallpaper && !s.ultraMinimalMode) {
+        [self.decorOverlay applyPreset:p accentColor:[s resolvedPrimaryColor] ranaDecorMode:s.ranaDecorationsEnabled];
+        self.decorOverlay.hidden = NO;
     } else {
-        self.cornerEmblemLeft.hidden = YES;
-        self.cornerEmblemRight.hidden = YES;
+        self.decorOverlay.hidden = YES;
     }
 }
 
@@ -208,7 +214,14 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
         }
         return;
     }
-    if ([self.loadedWallpaperPath isEqualToString:path] && self.sharedWallpaperImage) return;
+    if ([self.loadedWallpaperPath isEqualToString:path] && self.sharedWallpaperImage) {
+        LCATSettingsStore *st = [LCATSettingsStore shared];
+        if ((st.lowPowerMode || st.ultraMinimalMode) && self.sharedWallpaperImage.images.count > 1) {
+            self.sharedWallpaperImage = self.sharedWallpaperImage.images.firstObject;
+            self.styleRevision++;
+        }
+        return;
+    }
     self.loadedWallpaperPath = path;
     NSUInteger gen = ++self.decodeGeneration;
     __weak typeof(self) weakSelf = self;
@@ -271,32 +284,33 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (enable && s.applyGlobalBarTheming) {
         // 主题文字变色只针对 APP 界面：源/模块/设置导航栏文字与按钮保持系统色，不跟主题色
         nav.navigationBar.tintColor = nil;
-        // On iOS 26/27, preserve native Liquid Glass navigation bars & large titles completely!
+        // iOS 26/27 同样生效：透明外观、不叠旧式模糊，保留系统液态玻璃；
+        // 旧系统加超薄材质模糊。只动外观，不动布局/交互，安全范围。
+        BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+        UINavigationBarAppearance *std = [UINavigationBarAppearance new];
+        [std configureWithTransparentBackground];
         if (!LCATIsNativeLiquidGlassAvailable()) {
-            BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-            UINavigationBarAppearance *std = [UINavigationBarAppearance new];
-            [std configureWithTransparentBackground];
             std.backgroundEffect = [UIBlurEffect effectWithStyle:navDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
             std.backgroundColor = [p.cardTintColor colorWithAlphaComponent:navDark ? 0.16 : 0.22];
-            std.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
-            std.largeTitleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
-
-            UINavigationBarAppearance *edge = [UINavigationBarAppearance new];
-            [edge configureWithTransparentBackground];
-            edge.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
-            edge.largeTitleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor};
-
-            nav.navigationBar.standardAppearance = std;
-            nav.navigationBar.scrollEdgeAppearance = edge;
         }
-    } else if (!enable) {
+        std.titleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor,
+                                    NSFontAttributeName: [[LCATFontManager shared] fontOfSize:17.0 weight:UIFontWeightSemibold]};
+        std.largeTitleTextAttributes = @{NSForegroundColorAttributeName: UIColor.labelColor,
+                                         NSFontAttributeName: [[LCATFontManager shared] fontOfSize:34.0 weight:UIFontWeightBold]};
+
+        UINavigationBarAppearance *edge = [UINavigationBarAppearance new];
+        [edge configureWithTransparentBackground];
+        edge.titleTextAttributes = std.titleTextAttributes;
+        edge.largeTitleTextAttributes = std.largeTitleTextAttributes;
+
+        nav.navigationBar.standardAppearance = std;
+        nav.navigationBar.scrollEdgeAppearance = edge;
+    } else if (!enable || !s.applyGlobalBarTheming) {
         nav.navigationBar.tintColor = nil;
-        if (!LCATIsNativeLiquidGlassAvailable()) {
-            UINavigationBarAppearance *def = [UINavigationBarAppearance new];
-            [def configureWithDefaultBackground];
-            nav.navigationBar.standardAppearance = def;
-            nav.navigationBar.scrollEdgeAppearance = nil;
-        }
+        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
+        [def configureWithDefaultBackground];
+        nav.navigationBar.standardAppearance = def;
+        nav.navigationBar.scrollEdgeAppearance = nil;
     }
 }
 
@@ -315,23 +329,22 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (enable && s.applyGlobalBarTheming) {
         // 标签栏四页共享，主题色会染到源/模块/设置标签文字，故保持系统色
         tbc.tabBar.tintColor = nil;
+        // iOS 26/27 同样透明外观（不叠旧模糊，保留系统玻璃），旧系统加模糊
+        UITabBarAppearance *ap = [UITabBarAppearance new];
+        [ap configureWithTransparentBackground];
         if (!LCATIsNativeLiquidGlassAvailable()) {
             BOOL tabDark = (tbc.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-            UITabBarAppearance *ap = [UITabBarAppearance new];
-            [ap configureWithTransparentBackground];
             ap.backgroundEffect = [UIBlurEffect effectWithStyle:tabDark ? UIBlurEffectStyleSystemUltraThinMaterialDark : UIBlurEffectStyleSystemUltraThinMaterialLight];
             ap.backgroundColor = [p.cardTintColor colorWithAlphaComponent:tabDark ? 0.22 : 0.28];
-            tbc.tabBar.standardAppearance = ap;
-            tbc.tabBar.scrollEdgeAppearance = ap;
         }
-    } else if (!enable) {
+        tbc.tabBar.standardAppearance = ap;
+        tbc.tabBar.scrollEdgeAppearance = ap;
+    } else if (!enable || !s.applyGlobalBarTheming) {
         tbc.tabBar.tintColor = nil;
-        if (!LCATIsNativeLiquidGlassAvailable()) {
-            UITabBarAppearance *def = [UITabBarAppearance new];
-            [def configureWithDefaultBackground];
-            tbc.tabBar.standardAppearance = def;
-            tbc.tabBar.scrollEdgeAppearance = nil;
-        }
+        UITabBarAppearance *def = [UITabBarAppearance new];
+        [def configureWithDefaultBackground];
+        tbc.tabBar.standardAppearance = def;
+        tbc.tabBar.scrollEdgeAppearance = nil;
     }
 }
 
@@ -447,12 +460,9 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
         [self applyThemeToTabBarController:tbc enable:enable];
-        if (!enable) {
-            for (UIViewController *tabVC in tbc.viewControllers) {
-                [self walkAndStyleController:tabVC skipping:skipVC enable:NO];
-            }
-        } else if (tbc.selectedViewController) {
-            [self walkAndStyleController:tbc.selectedViewController skipping:skipVC enable:YES];
+        // 全部标签页都处理（不只当前选中页），切到源/模块/设置时外观已就位
+        for (UIViewController *tabVC in tbc.viewControllers) {
+            [self walkAndStyleController:tabVC skipping:skipVC enable:enable];
         }
         return;
     }

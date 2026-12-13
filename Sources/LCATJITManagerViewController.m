@@ -200,6 +200,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
         UITableViewCell *empty = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         empty.selectionStyle = UITableViewCellSelectionStyleNone;
         empty.textLabel.text = @"当前筛选条件下没有匹配的应用";
+        empty.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
         empty.textLabel.textColor = UIColor.secondaryLabelColor;
         empty.textLabel.textAlignment = NSTextAlignmentCenter;
         return empty;
@@ -209,8 +210,8 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:kReuse];
     if (!cell) {
         cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:kReuse];
-        cell.textLabel.font = [UIFont systemFontOfSize:15.0 weight:UIFontWeightSemibold];
-        cell.detailTextLabel.font = [UIFont systemFontOfSize:12.0];
+        cell.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightSemibold];
+        cell.detailTextLabel.font = [[LCATFontManager shared] fontOfSize:12.0 weight:UIFontWeightRegular];
         cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     }
 
@@ -356,6 +357,26 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                                                 handler:^(LCATGlassAlertAction *a) {
             [weakSelf showJITScriptPickerForEntry:entry sourceView:sourceView];
         }]];
+    } else {
+        // 32-bit must keep JIT and cannot switch scripts, but a stale
+        // custom script must still be clearable back to default.
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"当前 JIT 脚本：%@", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]]
+                                                  style:LCATGlassAlertActionStyleDefault
+                                                handler:nil]];
+        if (entry.jitLaunchScriptJs.length) {
+            [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"清除 JIT 脚本（恢复默认）"
+                                                      style:LCATGlassAlertActionStyleDestructive
+                                                    handler:^(LCATGlassAlertAction *a) {
+                NSError *err = nil;
+                if ([LCATHostBridge setEntry:entry jitLaunchScriptJs:nil error:&err]) {
+                    [weakSelf notifyChanged];
+                    [weakSelf applyFilter];
+                    [LCATToastBannerView showInView:weakSelf.navigationController.view ?: weakSelf.view
+                                         symbolName:@"doc.text.fill"
+                                            message:@"JIT 脚本已清除，恢复默认"];
+                }
+            }]];
+        }
     }
 
     [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"选择模块文件夹（%@）", entry.tweakFolder.length ? entry.tweakFolder : @"None"]
@@ -430,7 +451,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 - (void)showTweakFolderPickerForEntry:(LCATAppEntry *)entry sourceView:(nullable UIView *)sourceView {
     NSArray<NSString *> *folders = [LCATHostBridge availableTweakFolders];
     LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
-                                                                   message:nil
+                                                                   message:@"这里与插件中心「按 App 分配插件」共用同一选择：插件中心分配的托管文件夹（Orbit- 开头）改选其他文件夹后，插件中心将不再接管，需改回 None 才能重新分配。"
                                                             preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     NSString *noneTitle = (entry.tweakFolder.length == 0) ? @"✓ None（不使用单游戏模块）" : @"None（不使用单游戏模块）";

@@ -3,7 +3,9 @@
 // 清透玻璃胶囊按钮纵排（原生顶部胶囊同款），圆润系统字体。
 // API 与 UIAlertController/UIAlertAction 对齐，调用方只换类名，
 // 按钮文案/顺序/回调/输入框行为不变：preferredAction 蓝底白字实心
-// 胶囊排第一，destructive 红字，cancel 黑字排最后，长正文卡内滚动。
+// 胶囊排第一，destructive 红字，cancel 排最后，长正文卡内滚动。
+// 卡/标题/正文/按钮配色随主题「弹窗样式」四选一（液态玻璃默认/
+// 深色磨砂/浅色清透/二次元星框），排版与防卡死逻辑不变。
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN

@@ -61,9 +61,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATThemePreset *p = (self.presets ?: [LCATThemePreset allPresets])[(NSUInteger)indexPath.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text = [NSString stringWithFormat:@"%@（%@）", p.displayName, p.isDark ? @"深色" : @"浅色"];
-    cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightMedium];
+    cell.textLabel.font = [[LCATFontManager shared] fontOfSize:16.0 weight:UIFontWeightMedium];
     cell.detailTextLabel.text = p.subtitle;
-    cell.detailTextLabel.font = [UIFont systemFontOfSize:12.5 weight:UIFontWeightRegular];
+    cell.detailTextLabel.font = [[LCATFontManager shared] fontOfSize:12.5 weight:UIFontWeightRegular];
     cell.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     cell.accessoryType = [p.presetId isEqualToString:self.selectedPresetId]
         ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
@@ -130,7 +130,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
         _badgeLabel = [UILabel new];
         _badgeLabel.textAlignment = NSTextAlignmentCenter;
-        _badgeLabel.font = [UIFont systemFontOfSize:10.5 weight:UIFontWeightBold];
+        _badgeLabel.font = [[LCATFontManager shared] fontOfSize:10.5 weight:UIFontWeightBold];
         _badgeLabel.layer.cornerRadius = 10.0;
         _badgeLabel.clipsToBounds = YES;
         [_mockCard.contentView addSubview:_badgeLabel];
@@ -183,6 +183,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATThemePreset *preset = [store activePreset];
     self.bgGrad.colors = @[(id)preset.canvasTopColor.CGColor, (id)preset.canvasBottomColor.CGColor];
 
+    self.mockCard.preserveBorderColor = store.customCardBorderColorHex.length > 0;
     [self.mockCard applyThemeWithTint:preset.cardTintColor
                           borderColor:[store resolvedCardBorderColor]
                               opacity:store.cardOpacity
@@ -205,6 +206,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     self.subLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, store.fontSize - 2.0) weight:UIFontWeightRegular];
     self.subLabel.textColor = [store resolvedSecondaryTextColor];
 
+    self.badgeLabel.font = [[LCATFontManager shared] fontOfSize:10.5 weight:UIFontWeightBold];
     self.badgeLabel.text = LCATIsNativeLiquidGlassAvailable() ? @"iOS 26 玻璃" : @"液态玻璃";
     self.badgeLabel.backgroundColor = [[store resolvedPrimaryColor] colorWithAlphaComponent:0.22];
     self.badgeLabel.textColor = [store resolvedPrimaryColor];
@@ -229,7 +231,10 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"主题美化";
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"]) {
+    NSUserDefaults *ud0 = NSUserDefaults.standardUserDefaults;
+    BOOL themeEnabled = ([ud0 objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] == nil) ||
+                        [ud0 boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+    if ([ud0 boolForKey:@"LCUltimateBuiltInHostManaged"] && themeEnabled) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"切回原版"
                                                                                  style:UIBarButtonItemStylePlain
                                                                                 target:self
@@ -298,16 +303,27 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     switch (section) {
         case 0: return @"内置二次元主题";
         case 1: return @"自定义背景与视差（PNG/JPEG/HEIC/GIF/MP4）";
-        case 2: return @"应用布局、图标与字体（以下配置按布局模式分别保存）";
+        case 2: return @"应用布局、图标与字体（按布局分别保存，JIT 标记除外）";
         case 3: return @"液态玻璃与界面样式";
         case 4: return @"性能优化、兼容性与维护";
         default: return nil;
     }
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    switch (section) {
+        case 0: return @"自动识别日夜关闭时，选日间/夜间主题即立即应用。全局文字颜色作用于 APP 界面与各布局应用文字（布局独立文字色优先）；源/模块/设置页保持系统色。要乐奈装饰关闭时显示各主题的预设图案。";
+        case 1: return @"铺满裁剪：居中铺满，忽略缩放/偏移。完整适应：整图居中。自由偏移：才应用上方缩放与偏移滑杆。低功耗/极简零动画时 GIF 与视频壁纸只显示静态帧。";
+        case 2: return @"除 JIT 标记为全局一份外，其余按布局模式分别保存。排序关系：隐藏应用沉底，置顶应用排在非置顶之前，其余再按所选排序方式（自定义/最近游玩/次数/名称）。封面与简介在卡片/横向封面/海报与详情页显示；桌面网格与极简模式只显示图标和名称。极简模式显示名称时出名称标签（文字大小/颜色生效）；极简无卡片，卡片透明度对它不生效。关显示名称时副标题/简介/元信息一并隐藏。";
+        case 3: return @"液态玻璃总开关关闭时卡片与选中分类胶囊为非玻璃实底外观。底部状态小胶囊关闭时手柄连接也不强制显示。";
+        default: return nil;
+    }
+}
+
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 7;  // Auto day/night / Light preset / Dark preset / Primary color / Text color / Card border color / Rana decor toggle
+        case 0: return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"] ? 8 : 7;
+            // (启用内置主题) / Auto day/night / Light / Dark / Primary / Text / Border / Rana
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
         case 3: return 9; // LiquidGlass / Native iOS26 Glass / Intensity / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
@@ -322,7 +338,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     cell.textLabel.text = title;
-    cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+    cell.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
     UISwitch *sw = [UISwitch new];
     sw.on = value;
     sw.tag = tag;
@@ -343,13 +359,13 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
     UILabel *lbl = [[UILabel alloc] initWithFrame:CGRectMake(16, 6, 200, 20)];
     lbl.text = title;
-    lbl.font = [UIFont systemFontOfSize:14.0];
+    lbl.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
     [cell.contentView addSubview:lbl];
 
     UILabel *valLbl = [[UILabel alloc] initWithFrame:CGRectMake(cell.contentView.bounds.size.width - 96, 6, 80, 20)];
     valLbl.autoresizingMask = UIViewAutoresizingFlexibleLeftMargin;
     valLbl.text = valStr;
-    valLbl.font = [UIFont monospacedDigitSystemFontOfSize:13.0 weight:UIFontWeightMedium];
+    valLbl.font = [[LCATFontManager shared] fontOfSize:13.0 weight:UIFontWeightMedium];
     valLbl.textColor = UIColor.secondaryLabelColor;
     valLbl.textAlignment = NSTextAlignmentRight;
     valLbl.tag = 9999;
@@ -379,7 +395,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (UITableViewCell *)valueCellTitle:(NSString *)title detail:(nullable NSString *)detail colorDot:(nullable UIColor *)dot {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     cell.textLabel.text = title;
-    cell.textLabel.font = [UIFont systemFontOfSize:15.0];
+    cell.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
+    cell.detailTextLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
     cell.detailTextLabel.text = detail;
     if (dot) {
         UIView *v = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 22, 22)];
@@ -399,12 +416,21 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) return [self switchCellTitle:@"自动识别日夜" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
-        if (row == 1) return [self valueCellTitle:@"日间主题" detail:s.lightPreset.displayName colorDot:nil];
-        if (row == 2) return [self valueCellTitle:@"夜间主题" detail:s.darkPreset.displayName colorDot:nil];
-        if (row == 3) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
-        if (row == 4) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
-        if (row == 5) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
+        // 宿主内置模式保留「启用内置主题」入口：切回原版后也能在这里写回开启
+        BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+        NSInteger r = hostManaged ? row - 1 : row;
+        if (r == -1) {
+            NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+            BOOL enabled = ([ud objectForKey:@"LCUltimateBuiltInAnimeThemeEnabled"] == nil) ||
+                           [ud boolForKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+            return [self switchCellTitle:@"启用内置主题" value:enabled tag:136 action:@selector(switchChanged:)];
+        }
+        if (r == 0) return [self switchCellTitle:@"自动识别日夜" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
+        if (r == 1) return [self valueCellTitle:@"日间主题" detail:s.lightPreset.displayName colorDot:nil];
+        if (r == 2) return [self valueCellTitle:@"夜间主题" detail:s.darkPreset.displayName colorDot:nil];
+        if (r == 3) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
+        if (r == 4) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
+        if (r == 5) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
         return [self switchCellTitle:@"要乐奈（Kaname Rāna）元素装饰" value:s.ranaDecorationsEnabled tag:100 action:@selector(switchChanged:)];
     }
     if (sec == 1) {
@@ -423,6 +449,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 9) return [self switchCellTitle:@"视差滚动与陀螺仪效果" value:s.parallaxEnabled tag:101 action:@selector(switchChanged:)];
         UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
         c.textLabel.text = @"清除自定义背景（恢复主题画布）";
+        c.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
         c.textLabel.textColor = UIColor.systemRedColor;
         return c;
     }
@@ -440,7 +467,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         if (row == 9) return [self valueCellTitle:@"文字颜色（当前模式）" detail:s.appTextColorHex ?: @"跟随主题" colorDot:[s resolvedAppTextColorForMode:s.layoutMode fallback:[s resolvedTextColor]]];
         if (row == 10) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
         if (row == 11) return [self sliderCellTitle:@"文字大小（当前模式）" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
-        if (row == 12) return [self switchCellTitle:@"显示 JIT 状态标记" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
+        if (row == 12) return [self switchCellTitle:@"显示 JIT 状态标记（全局）" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
         if (row == 13) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
         if (row == 14) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
         if (row == 15) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
@@ -475,6 +502,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     if (row == 2) return [self switchCellTitle:@"启用蓝牙手柄操控启动器 (GameController)" value:s.gameControllerEnabled tag:134 action:@selector(switchChanged:)];
     UITableViewCell *reset = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
     reset.textLabel.text = @"恢复默认设置";
+    reset.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
     reset.textLabel.textColor = UIColor.systemRedColor;
     reset.textLabel.textAlignment = NSTextAlignmentCenter;
     return reset;
@@ -485,6 +513,17 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (void)switchChanged:(UISwitch *)sw {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     BOOL on = sw.on;
+    if (sw.tag == 136) {
+        // 启用内置主题：写回开启并广播，宿主立即恢复主题界面
+        [NSUserDefaults.standardUserDefaults setBool:on forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
+        [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:s];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
+        self.navigationItem.leftBarButtonItem = on
+            ? [[UIBarButtonItem alloc] initWithTitle:@"切回原版" style:UIBarButtonItemStylePlain target:self action:@selector(switchToVanillaHostUI)]
+            : nil;
+        [self.tableView reloadData];
+        return;
+    }
     if (sw.tag == 135) {
         [s applyAutoDayNightThemeEnabled:on];
         [self.tableView reloadData];
@@ -506,7 +545,10 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 126: s.lowPowerMode = on; break;
         case 127: s.ultraMinimalMode = on; break;
         case 128: s.beautifyOtherPages = on; break;
-        case 129: s.showCategoryBar = on; break;
+        case 129:
+            s.showCategoryBar = on;
+            if (!on) s.selectedCategoryKey = @"__all__"; // 关分类栏切回全部、不过滤
+            break;
         case 130: s.autoGameAccentColor = on; break;
         case 131: s.openDetailOnTap = on; break;
         case 132: s.showStatusPill = on; break;
@@ -555,11 +597,13 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 1) [self showPresetPickerDark:NO];
-        else if (row == 2) [self showPresetPickerDark:YES];
-        else if (row == 3) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
-        else if (row == 4) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
-        else if (row == 5) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
+        BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+        NSInteger r = hostManaged ? row - 1 : row;
+        if (r == 1) [self showPresetPickerDark:NO];
+        else if (r == 2) [self showPresetPickerDark:YES];
+        else if (r == 3) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
+        else if (r == 4) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
+        else if (r == 5) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
     } else if (sec == 1) {
         if (row == 0) [self showMediaSourceSheetForTarget:LCATPickerTargetPortraitBg allowVideo:YES];
         else if (row == 1) [self showMediaSourceSheetForTarget:LCATPickerTargetLandscapeBg allowVideo:YES];
@@ -633,8 +677,10 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     [self presentPresetPickerTitle:dark ? @"夜间主题（深色 4 套）" : @"日间主题（浅色 5 套）"
                            presets:filtered
                   selectedPresetId:dark ? s.darkPreset.presetId : s.lightPreset.presetId
-                        footerText:dark ? @"只显示深色主题，18:00–06:00 自动生效"
-                                        : @"只显示浅色主题，06:00–18:00 自动生效"
+                        footerText:!s.autoDayNightThemeEnabled
+                            ? @"自动识别日夜已关闭：选中即立即应用为当前主题"
+                            : (dark ? @"只显示深色主题，18:00–06:00 自动生效"
+                                    : @"只显示浅色主题，06:00–18:00 自动生效")
                            handler:^(LCATThemePreset *p) {
         [[LCATSettingsStore shared] applyDayNightPresetWithId:p.presetId darkSlot:dark];
         [weakSelf.tableView reloadData];

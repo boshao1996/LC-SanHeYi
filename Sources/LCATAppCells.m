@@ -24,7 +24,7 @@ static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
 static UILabel *LCATMakeBadgeLabel(NSString *text, UIColor *bg, UIColor *fg) {
     UILabel *l = [UILabel new];
     l.text = text;
-    l.font = [UIFont systemFontOfSize:9.5 weight:UIFontWeightBold];
+    l.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
     l.textColor = fg;
     l.backgroundColor = bg;
     l.textAlignment = NSTextAlignmentCenter;
@@ -292,17 +292,19 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
-    UIColor *iconTint = (gameConfig.themeColorHex.length || settings.customPrimaryColorHex.length)
-        ? accent : (LCATExtractDominantColorForImage(icon, entry.storageKey) ?: accent);
+    // 卡片底色：单应用色/全局主色优先；都没设时只有开智能取色才提取图标主色，
+    // 关时用主题主色（accent 已按此规则解析），不再无条件取色。
+    UIColor *iconTint = accent;
     LCATThemePreset *preset = [settings activePreset];
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeDesktopGrid];
+    self.glassCard.preserveBorderColor = settings.customCardBorderColorHex.length > 0;
     [self.glassCard applyThemeWithTint:iconTint
                            borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : [UIColor colorWithWhite:1.0 alpha:0.55]
                                opacity:cfg.cardOpacity
                                 isDark:preset.isDark
-                          glassEnabled:YES
+                          glassEnabled:settings.liquidGlassEnabled
                      preferNativeGlass:settings.preferNativeLiquidGlass
-                        glassIntensity:MAX(0.75, settings.glassIntensity)];
+                        glassIntensity:settings.glassIntensity];
 
     self.cachedIconSize = cfg.iconSize;
     self.cachedFontSize = cfg.fontSize;
@@ -319,10 +321,11 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.versionLabel.textColor = (cfg.appTextColorHex.length || settings.customTextColorHex.length) ? [appText colorWithAlphaComponent:0.55] : ([settings hasCustomBackgroundImage] ? [UIColor.whiteColor colorWithAlphaComponent:0.65] : [UIColor colorWithWhite:0.15 alpha:0.55]);
     self.versionLabel.hidden = !cfg.showAppNames;
 
+    self.jitBadge.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
     self.lockBadge.hidden = !entry.isLocked;
 
-    LCATApplyIconDecoration(self.iconView, self.iconShadowWrap, MIN(cfg.iconSize, 68.0), settings, cfg, accent);
+    LCATApplyIconDecoration(self.iconView, self.iconShadowWrap, cfg.iconSize, settings, cfg, accent);
     [self setNeedsLayout];
 }
 
@@ -440,6 +443,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
         : ((isSelected || settings.autoGameAccentColor) ? accent : [settings resolvedCardBorderColor]);
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeAnimeCard];
+    self.glassCard.preserveBorderColor = settings.customCardBorderColorHex.length > 0;
     [self.glassCard applyThemeWithTint:preset.cardTintColor
                            borderColor:border
                                opacity:cfg.cardOpacity
@@ -471,6 +475,9 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.subtitleLabel.text = bio;
     self.subtitleLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize - 2.0) weight:UIFontWeightRegular];
     self.subtitleLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedAppInterfaceSecondaryTextColor];
+    self.subtitleLabel.hidden = !cfg.showAppNames; // 关显示名称时副标题一并隐藏
+    self.jitBadge.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
+    self.sharedBadge.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
 
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
     self.sharedBadge.hidden = !entry.isShared;
@@ -509,7 +516,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     [CATransaction commit];
 
     self.accentStripe.frame = CGRectMake(10, bannerH - 3, 28, 3);
-    CGFloat iconSz = MIN(self.cachedIconSize > 0 ? self.cachedIconSize : 48.0, MAX(38.0, h * 0.34));
+    CGFloat iconSz = MIN(self.cachedIconSize > 0 ? self.cachedIconSize : 48.0, MAX(38.0, h * 0.65));
     self.iconShadowWrap.frame = CGRectMake(10, h - iconSz - 10, iconSz, iconSz);
     self.iconView.frame = self.iconShadowWrap.bounds;
     LCATUpdateIconShadowPath(self.iconShadowWrap);
@@ -603,6 +610,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeHorizontalCover];
+    self.glassCard.preserveBorderColor = settings.customCardBorderColorHex.length > 0;
     [self.glassCard applyThemeWithTint:accent
                            borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : (isSelected ? accent : [settings resolvedCardBorderColor])
                                opacity:cfg.cardOpacity
@@ -626,6 +634,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
     self.bioLabel.text = gameConfig.gameBio.length ? gameConfig.gameBio : (entry.remark.length ? entry.remark : @"轻点启动 · 长按自定义专属封面与主题");
     self.bioLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize - 1.0) weight:UIFontWeightRegular];
+    self.bioLabel.hidden = !cfg.showAppNames; // 关显示名称时简介一并隐藏
+    self.jitBadge.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
 
     self.transform = CGAffineTransformIdentity;
@@ -654,7 +664,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
     CGFloat w = self.glassCard.bounds.size.width;
     CGFloat h = self.glassCard.bounds.size.height;
-    CGFloat iconSz = MIN(self.cachedIconSize > 0 ? self.cachedIconSize : 52.0, 72.0);
+    CGFloat iconSz = self.cachedIconSize > 0 ? self.cachedIconSize : 52.0;
     self.iconShadowWrap.frame = CGRectMake(14, h - iconSz - 14, iconSz, iconSz);
     self.iconView.frame = self.iconShadowWrap.bounds;
     LCATUpdateIconShadowPath(self.iconShadowWrap);
@@ -671,6 +681,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 @property (nonatomic, strong) LCATGlassView *glassCard;
 @property (nonatomic, strong) UIImageView *posterImageView;
 @property (nonatomic, strong) LCATGlassView *bottomPlate;
+@property (nonatomic, strong) UIView *miniIconShadowWrap;
 @property (nonatomic, strong) UIImageView *miniIconView;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
@@ -695,11 +706,13 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
         _bottomPlate = [[LCATGlassView alloc] initWithCornerRadius:14.0];
         [_glassCard.contentView addSubview:_bottomPlate];
 
+        _miniIconShadowWrap = [UIView new];
+        [_bottomPlate.contentView addSubview:_miniIconShadowWrap];
         _miniIconView = [UIImageView new];
         _miniIconView.contentMode = UIViewContentModeScaleAspectFill;
         _miniIconView.layer.cornerRadius = 8.0;
         _miniIconView.clipsToBounds = YES;
-        [_bottomPlate.contentView addSubview:_miniIconView];
+        [_miniIconShadowWrap addSubview:_miniIconView];
 
         _titleLabel = [UILabel new];
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -726,6 +739,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeLargePoster];
+    self.glassCard.preserveBorderColor = settings.customCardBorderColorHex.length > 0;
+    self.bottomPlate.preserveBorderColor = settings.customCardBorderColorHex.length > 0;
     [self.glassCard applyThemeWithTint:preset.cardTintColor
                            borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : (isSelected ? accent : [settings resolvedCardBorderColor])
                                opacity:cfg.cardOpacity
@@ -746,6 +761,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.posterImageView.alpha = cover ? 1.0 : 0.48;
     self.cachedIconSize = cfg.iconSize;
     self.miniIconView.image = icon ?: [UIImage systemImageNamed:@"gamecontroller.fill"];
+    // 海报小图标同样吃圆角/描边/发光设置
+    LCATApplyIconDecoration(self.miniIconView, self.miniIconShadowWrap, cfg.iconSize, settings, cfg, accent);
     self.titleLabel.text = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize + 1.0 weight:UIFontWeightBold];
     UIColor *appText = [settings resolvedAppTextColorForMode:cfg == [settings layoutConfigForMode:LCATLayoutModeAnimeCard] ? LCATLayoutModeAnimeCard : LCATLayoutModeLargePoster fallback:[settings resolvedAppInterfaceTextColor]];
@@ -755,6 +772,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.metaLabel.text = gameConfig.gameBio.length ? gameConfig.gameBio : (entry.isShared ? @"共享应用" : @"私有应用");
     self.metaLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize - 2.0) weight:UIFontWeightRegular];
     self.metaLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [settings resolvedAppInterfaceSecondaryTextColor];
+    self.metaLabel.hidden = !cfg.showAppNames; // 关显示名称时元信息一并隐藏
+    self.jitBadge.font = [[LCATFontManager shared] fontOfSize:9.5 weight:UIFontWeightBold];
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
 
     self.transform = CGAffineTransformIdentity;
@@ -778,12 +797,16 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.posterImageView.frame = self.glassCard.bounds;
     CGFloat w = self.glassCard.bounds.size.width;
     CGFloat h = self.glassCard.bounds.size.height;
-    CGFloat plateH = 54.0;
+    // 小图标按滑杆原值（40–96）呈现，底板随之增高，不再卡在 40–44 段
+    CGFloat miniSz = self.cachedIconSize > 0 ? self.cachedIconSize : 40.0;
+    CGFloat plateH = MAX(54.0, miniSz + 14.0);
     self.bottomPlate.frame = CGRectMake(8, h - plateH - 8, w - 16, plateH);
-    CGFloat miniSz = MIN(MAX(self.cachedIconSize > 0 ? self.cachedIconSize : 40.0, 28.0), 44.0);
-    self.miniIconView.frame = CGRectMake(8, (plateH - miniSz) * 0.5, miniSz, miniSz);
-    self.titleLabel.frame = CGRectMake(16 + miniSz, 8, MAX(20, self.bottomPlate.bounds.size.width - miniSz - 24), 20);
-    self.metaLabel.frame = CGRectMake(16 + miniSz, 29, MAX(20, self.bottomPlate.bounds.size.width - miniSz - 24), 16);
+    self.miniIconShadowWrap.frame = CGRectMake(8, (plateH - miniSz) * 0.5, miniSz, miniSz);
+    self.miniIconView.frame = self.miniIconShadowWrap.bounds;
+    LCATUpdateIconShadowPath(self.miniIconShadowWrap);
+    CGFloat textY = MAX(8.0, plateH * 0.5 - 21.0);
+    self.titleLabel.frame = CGRectMake(16 + miniSz, textY, MAX(20, self.bottomPlate.bounds.size.width - miniSz - 24), 20);
+    self.metaLabel.frame = CGRectMake(16 + miniSz, textY + 21.0, MAX(20, self.bottomPlate.bounds.size.width - miniSz - 24), 16);
     self.jitBadge.frame = CGRectMake(w - 40, 10, 30, 16);
 }
 
@@ -794,8 +817,11 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 @interface LCATMinimalIconCell ()
 @property (nonatomic, strong) UIView *iconShadowWrap;
 @property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIView *jitDot;
 @property (nonatomic) CGFloat cachedIconSize;
+@property (nonatomic) CGFloat cachedFontSize;
+@property (nonatomic) BOOL cachedShowName;
 @end
 
 @implementation LCATMinimalIconCell
@@ -809,6 +835,13 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
         _iconView = [UIImageView new];
         _iconView.contentMode = UIViewContentModeScaleAspectFill;
         [_iconShadowWrap addSubview:_iconView];
+
+        _titleLabel = [UILabel new];
+        _titleLabel.textAlignment = NSTextAlignmentCenter;
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _titleLabel.numberOfLines = 1;
+        _titleLabel.hidden = YES;
+        [self.contentView addSubview:_titleLabel];
 
         _jitDot = [UIView new];
         _jitDot.backgroundColor = [UIColor colorWithRed:0.95 green:0.56 blue:0.18 alpha:1.0];
@@ -831,7 +864,15 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeMinimalIcon];
     self.cachedIconSize = cfg.iconSize;
+    self.cachedFontSize = cfg.fontSize;
+    self.cachedShowName = cfg.showAppNames;
     self.iconView.image = icon ?: [UIImage systemImageNamed:@"app.fill"];
+    // 极简模式显示名称时出名称标签，文字大小/颜色设置随之生效
+    self.titleLabel.text = gameConfig.customDisplayName.length ? gameConfig.customDisplayName : entry.originalName;
+    self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize weight:UIFontWeightMedium];
+    self.titleLabel.textColor = [settings resolvedAppTextColorForMode:LCATLayoutModeMinimalIcon
+                                                               fallback:[settings resolvedAppInterfaceTextColor]];
+    self.titleLabel.hidden = !cfg.showAppNames;
     self.jitDot.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
     CGFloat sz = MAX(38.0, MIN(self.bounds.size.width - 6.0, cfg.iconSize));
     LCATApplyIconDecoration(self.iconView, self.iconShadowWrap, sz, settings, cfg, accent);
@@ -847,10 +888,12 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     [super layoutSubviews];
     CGFloat w = self.bounds.size.width;
     CGFloat h = self.bounds.size.height;
-    CGFloat sz = MAX(38.0, MIN(MIN(w, h) - 6.0, self.cachedIconSize > 0 ? self.cachedIconSize : 56.0));
-    self.iconShadowWrap.frame = CGRectMake((w - sz) * 0.5, (h - sz) * 0.5, sz, sz);
+    CGFloat labelH = self.cachedShowName ? ((self.cachedFontSize > 0 ? self.cachedFontSize : 13.0) + 8.0) : 0.0;
+    CGFloat sz = MAX(38.0, MIN(MIN(w, h - labelH) - 6.0, self.cachedIconSize > 0 ? self.cachedIconSize : 56.0));
+    self.iconShadowWrap.frame = CGRectMake((w - sz) * 0.5, (h - labelH - sz) * 0.5, sz, sz);
     self.iconView.frame = self.iconShadowWrap.bounds;
     LCATUpdateIconShadowPath(self.iconShadowWrap);
+    self.titleLabel.frame = CGRectMake(2.0, h - labelH, MAX(20.0, w - 4.0), labelH);
     self.jitDot.frame = CGRectMake(CGRectGetMaxX(self.iconShadowWrap.frame) - 8, CGRectGetMinY(self.iconShadowWrap.frame), 8, 8);
 }
 

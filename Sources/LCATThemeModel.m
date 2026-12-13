@@ -290,6 +290,7 @@
 @end
 
 @implementation LCATSettingsStore
+@synthesize showJITBadge = _showJITBadge;
 
 + (instancetype)shared {
     static LCATSettingsStore *instance = nil;
@@ -334,8 +335,15 @@
 - (void)setAppTextColorHex:(NSString *)v { self.currentLayoutConfig.appTextColorHex = v; }
 - (CGFloat)fontSize { return self.currentLayoutConfig.fontSize; }
 - (void)setFontSize:(CGFloat)v { self.currentLayoutConfig.fontSize = v; }
-- (BOOL)showJITBadge { return self.currentLayoutConfig.showJITBadge; }
-- (void)setShowJITBadge:(BOOL)v { self.currentLayoutConfig.showJITBadge = v; }
+// JIT 标记全局一份：不再按布局分别存。setter 同步到各布局配置，
+// 旧的按布局读取（cfg.showJITBadge）拿到的始终是同一个全局值。
+- (BOOL)showJITBadge { return _showJITBadge; }
+- (void)setShowJITBadge:(BOOL)v {
+    _showJITBadge = v;
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+        [self layoutConfigForMode:(LCATLayoutMode)m].showJITBadge = v;
+    }
+}
 
 - (instancetype)init {
     if ((self = [super init])) {
@@ -371,6 +379,7 @@
     for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
         self.layoutConfigs[@(m)] = [LCATLayoutConfig defaultConfigForMode:(LCATLayoutMode)m];
     }
+    self.showJITBadge = YES;
     self.autoSwitchThemePerGame = NO;
     self.autoLandscapeConsoleMode = YES;
 
@@ -380,8 +389,8 @@
     self.liquidGlassEnabled = NO;
     self.preferNativeLiquidGlass = NO;
     self.glassIntensity = 0.35;
-    self.buttonStyle = LCATButtonStyleMinimal;
-    self.popupStyle = LCATPopupStyleCleanLight;
+    self.buttonStyle = LCATButtonStyleLiquidPill;
+    self.popupStyle = LCATPopupStyleLiquidGlass;
     self.applyGlobalBarTheming = YES;
     self.beautifyOtherPages = YES;
 
@@ -464,6 +473,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         // the other five modes start from their own defaults.
         [[self layoutConfigForMode:self.layoutMode] applyDictionary:d];
     }
+    // JIT 标记改全局一份：顶层键优先；旧配置只有按布局的值时取当前布局那份。
+    if (d[@"showJITBadge"]) self.showJITBadge = LCATOptBool(d, @"showJITBadge", YES);
+    else self.showJITBadge = [self layoutConfigForMode:self.layoutMode].showJITBadge;
     self.autoSwitchThemePerGame = LCATOptBool(d, @"autoSwitchThemePerGame", self.autoSwitchThemePerGame);
     self.autoLandscapeConsoleMode = LCATOptBool(d, @"autoLandscapeConsoleMode", self.autoLandscapeConsoleMode);
 
@@ -495,7 +507,16 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if ([d[@"appSortOrder"] isKindOfClass:NSArray.class]) self.appSortOrder = d[@"appSortOrder"];
 
     self.sortMode = (LCATSortMode)LCATOptInt(d, @"sortMode", self.sortMode, 0, 3);
-    if ([d[@"customCategories"] isKindOfClass:NSArray.class]) self.customCategories = d[@"customCategories"];
+    if ([d[@"customCategories"] isKindOfClass:NSArray.class]) {
+        NSMutableArray<NSString *> *cats = [NSMutableArray array];
+        for (id c in (NSArray *)d[@"customCategories"]) {
+            if ([c isKindOfClass:NSString.class] && [(NSString *)c length] > 0 &&
+                ![LCATSettingsStore isReservedCategoryName:c] && ![cats containsObject:c]) {
+                [cats addObject:c];
+            }
+        }
+        self.customCategories = cats;
+    }
     self.selectedCategoryKey = LCATOptStr(d, @"selectedCategoryKey", @"__all__");
     self.showCategoryBar = LCATOptBool(d, @"showCategoryBar", self.showCategoryBar);
     NSInteger cfgRev = LCATOptInt(d, @"configRevision", 1, 1, 100);
@@ -528,12 +549,25 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         self.liquidGlassEnabled = NO;
         self.preferNativeLiquidGlass = NO;
         self.glassIntensity = 0.35;
-        self.buttonStyle = LCATButtonStyleMinimal;
-        self.popupStyle = LCATPopupStyleCleanLight;
+        self.buttonStyle = LCATButtonStyleLiquidPill;
+        self.popupStyle = LCATPopupStyleLiquidGlass;
         self.backgroundBlur = 0.0;
         self.backgroundOpacity = MIN(self.backgroundOpacity, 0.88);
         self.parallaxEnabled = NO;
         self.ranaDecorationsEnabled = NO;
+        NSData *migrated = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
+                                                           options:NSJSONWritingPrettyPrinted
+                                                             error:nil];
+        if (migrated) {
+            [migrated writeToFile:[self settingsFilePath] atomically:YES];
+        }
+    }
+    // 按钮/弹窗样式接回生效：旧默认存的是极简无框/浅色清透，
+    // 此前基本不生效；一次性迁回液态玻璃，保持当前外观，
+    // 之后用户手动选择由 configRevision 5 记住。
+    if (cfgRev < 5) {
+        self.buttonStyle = LCATButtonStyleLiquidPill;
+        self.popupStyle = LCATPopupStyleLiquidGlass;
         NSData *migrated = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
                                                            options:NSJSONWritingPrettyPrinted
                                                              error:nil];
@@ -607,7 +641,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showStatusPill"] = @(self.showStatusPill);
     d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
-    d[@"configRevision"] = @4;
+    d[@"configRevision"] = @5;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     return d;
 }
@@ -637,10 +671,12 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if (p.isDark != darkSlot) return;
     if (darkSlot) self.darkPresetId = p.presetId;
     else self.lightPresetId = p.presetId;
-    // 正处该时段且自动模式开启时立即生效；否则只保存，
+    // 自动模式开启且正处该时段时立即生效；改另一时段只保存，
     // 不改当前主题，避免改夜间却把日间画面也动了。
-    // 自定义全局颜色同样保留，不强制跟随主题色。
-    if (self.autoDayNightThemeEnabled && darkSlot == [self isNightPeriod]) {
+    // 自动模式关闭时选哪个槽位就立即应用哪个主题（直选当前主题），
+    // 不再选了没反应。自定义全局颜色同样保留，不强制跟随主题色。
+    if (!self.autoDayNightThemeEnabled ||
+        (self.autoDayNightThemeEnabled && darkSlot == [self isNightPeriod])) {
         self.activePresetId = p.presetId;
     }
     [self saveAndNotify];
@@ -793,6 +829,41 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         return [LCATSettingsStore colorFromHex:self.customCardBorderColorHex fallback:self.activePreset.cardBorderColor];
     }
     return self.activePreset.cardBorderColor;
+}
+
++ (BOOL)isReservedCategoryName:(NSString *)name {
+    NSString *n = [name stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    return [n isEqualToString:@"__all__"] || [n isEqualToString:@"__pinned__"] ||
+           [n isEqualToString:@"全部"] || [n isEqualToString:@"★ 置顶"] || [n isEqualToString:@"置顶"];
+}
+
+- (void)deleteCustomCategory:(NSString *)name {
+    if (name.length == 0) return;
+    NSMutableArray<NSString *> *arr = [self.customCategories mutableCopy] ?: [NSMutableArray array];
+    [arr removeObject:name];
+    self.customCategories = arr;
+    if ([self.selectedCategoryKey isEqualToString:name]) self.selectedCategoryKey = @"__all__";
+    // 清掉所有应用身上的该分类标签（含未加载进缓存的）：逐个读 Games/*/game.json，
+    // 否则重建同名分类时旧应用会自己复活归入。
+    for (LCATGameCustomConfig *cfg in self.gameConfigCache.allValues) {
+        if ([cfg.categoryTag isEqualToString:name]) cfg.categoryTag = nil;
+    }
+    NSString *gamesDir = LCATSubdirectory(@"Games");
+    NSArray<NSString *> *subs = [NSFileManager.defaultManager contentsOfDirectoryAtPath:gamesDir error:nil];
+    for (NSString *sub in subs) {
+        NSString *path = [[gamesDir stringByAppendingPathComponent:sub] stringByAppendingPathComponent:@"game.json"];
+        NSData *data = [NSData dataWithContentsOfFile:path];
+        if (!data) continue;
+        NSDictionary *dict = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+        if (![dict isKindOfClass:NSDictionary.class]) continue;
+        if (![dict[@"categoryTag"] isEqualToString:name]) continue;
+        NSMutableDictionary *mut = [dict mutableCopy];
+        [mut removeObjectForKey:@"categoryTag"];
+        NSData *out = [NSJSONSerialization dataWithJSONObject:mut options:NSJSONWritingPrettyPrinted error:nil];
+        if (out) [out writeToFile:path atomically:YES];
+    }
+    [self saveAndNotify];
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATGameConfigsDidChangeNotification object:nil];
 }
 
 #pragma mark - Per-Game Config

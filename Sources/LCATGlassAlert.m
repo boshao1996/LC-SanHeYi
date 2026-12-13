@@ -1,4 +1,6 @@
-// LCATGlassAlert 实现：见头文件。无主题/宿主依赖，宿主与 guest 内均可呈现。
+// LCATGlassAlert 实现：见头文件。弹窗样式直读设置文件 popupStyle
+// （0 液态玻璃默认/1 深色磨砂/2 浅色清透/3 二次元星框），不引主题
+// 单例，guest 内读不到设置时回退液态玻璃，宿主与 guest 均可呈现。
 #import "LCATGlassAlert.h"
 #import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
@@ -25,7 +27,7 @@ static void LCATGlassPin(UIView *view, UIView *host) {
 // （卡片加厚、白色 tint 0.40，底下文字图标不透出，仍保留折射
 // 高光边缘）；按钮 Regular + interactive 带按压形变。
 // 旧系统退回浅色超薄模糊。
-static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL interactive) {
+static UIVisualEffect *LCATGlassEffectStyled(UIColor *tint, BOOL interactive, BOOL dark) {
     if (@available(iOS 26.0, *)) {
         Class glassClass = NSClassFromString(@"UIGlassEffect");
         SEL factory = NSSelectorFromString(@"effectWithStyle:");
@@ -45,7 +47,92 @@ static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL interactive) {
             }
         }
     }
-    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
+    return [UIBlurEffect effectWithStyle:dark ? UIBlurEffectStyleSystemUltraThinMaterialDark
+                                              : UIBlurEffectStyleSystemUltraThinMaterialLight];
+}
+
+// 弹窗样式（主题设置「弹窗样式」四选一）：直读 settings.json，
+// 旧配置（configRevision<5）存的是未生效的旧默认，按液态玻璃处理，
+// 与主题模型的一次性迁移一致；读不到（guest）同样回退 0。
+static NSInteger LCATGlassPopupStyle(void) {
+    // 只拼路径读文件，不建目录：guest 内无此文件即回退液态玻璃。
+    NSURL *base = [NSFileManager.defaultManager
+        URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *path = [[base URLByAppendingPathComponent:@"LCAnimeTheme/settings.json"] path];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) { return 0; }
+    NSDictionary *d = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![d isKindOfClass:NSDictionary.class]) { return 0; }
+    if ([d[@"configRevision"] integerValue] < 5) { return 0; }
+    NSInteger style = [d[@"popupStyle"] integerValue];
+    return (style >= 0 && style <= 3) ? style : 0;
+}
+static UIColor *LCATGlassRGB(CGFloat r, CGFloat g, CGFloat b, CGFloat a) {
+    return [UIColor colorWithRed:r / 255.0 green:g / 255.0 blue:b / 255.0 alpha:a];
+}
+// 各样式配色：卡 tint/描边、标题、正文、按钮底/字、preferred 实心色。
+static UIColor *LCATGlassCardTint(NSInteger s) {
+    switch (s) {
+        case 1: return [UIColor colorWithWhite:0.05 alpha:0.62];
+        case 2: return [UIColor colorWithWhite:1.0 alpha:0.84];
+        case 3: return LCATGlassRGB(255, 240, 246, 0.78);
+        default: return [UIColor colorWithWhite:1.0 alpha:0.40];
+    }
+}
+static UIColor *LCATGlassCardBorder(NSInteger s) {
+    switch (s) {
+        case 1: return [UIColor colorWithWhite:1.0 alpha:0.22];
+        case 2: return [UIColor colorWithWhite:0.0 alpha:0.08];
+        case 3: return LCATGlassRGB(255, 183, 213, 1.0);
+        default: return [UIColor colorWithWhite:1.0 alpha:0.90];
+    }
+}
+static UIColor *LCATGlassTitleColor(NSInteger s) {
+    switch (s) {
+        case 1: return UIColor.whiteColor;
+        case 2: return [UIColor colorWithWhite:0.07 alpha:1.0];
+        case 3: return LCATGlassRGB(231, 84, 128, 1.0);
+        default: return LCATGlassRGB(0xE0, 0x31, 0x31, 1.0);
+    }
+}
+static UIColor *LCATGlassBodyColor(NSInteger s, CGFloat alpha) {
+    switch (s) {
+        case 1: return [UIColor colorWithWhite:1.0 alpha:alpha];
+        case 3: return LCATGlassRGB(90, 58, 68, alpha + 0.13);
+        default: return [UIColor colorWithWhite:0.12 alpha:alpha];
+    }
+}
+static UIColor *LCATGlassPreferredColor(NSInteger s) {
+    return s == 3 ? LCATGlassRGB(255, 122, 168, 1.0) : UIColor.systemBlueColor;
+}
+static UIColor *LCATGlassButtonTint(NSInteger s, BOOL destructive) {
+    if (destructive) {
+        return [UIColor.systemRedColor colorWithAlphaComponent:s == 1 ? 0.18 : 0.07];
+    }
+    switch (s) {
+        case 1: return [UIColor colorWithWhite:1.0 alpha:0.12];
+        case 2: return [UIColor colorWithWhite:0.0 alpha:0.04];
+        case 3: return LCATGlassRGB(255, 122, 168, 0.12);
+        default: return [UIColor colorWithWhite:1.0 alpha:0.10];
+    }
+}
+static UIColor *LCATGlassButtonTitleColor(NSInteger s, BOOL destructive) {
+    if (destructive) {
+        return s == 1 ? LCATGlassRGB(255, 105, 97, 1.0) : UIColor.systemRedColor;
+    }
+    switch (s) {
+        case 1: return UIColor.whiteColor;
+        case 3: return LCATGlassRGB(194, 67, 123, 1.0);
+        default: return [UIColor colorWithWhite:0.08 alpha:1.0];
+    }
+}
+static UIColor *LCATGlassButtonBorder(NSInteger s) {
+    switch (s) {
+        case 1: return [UIColor colorWithWhite:1.0 alpha:0.22];
+        case 2: return [UIColor colorWithWhite:0.0 alpha:0.08];
+        case 3: return LCATGlassRGB(255, 183, 213, 0.85);
+        default: return [UIColor colorWithWhite:1.0 alpha:0.90];
+    }
 }
 // 顶部镜面高光：原生玻璃的折射亮边，旧系统靠它补清透感。
 // 用 UIView 承载渐变层并以约束贴满宿主（CALayer.autoresizingMask
@@ -70,7 +157,7 @@ static void LCATGlassAddSpecular(UIView *host, CGFloat radius) {
 }
 // 调用方富文本多按旧深色卡写白字：近白灰阶色换黑字，彩色（链接等）保留；
 // 字体统一圆润设计，保留原字号与粗细。
-static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text) {
+static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOOL dark) {
     if (!text.length) { return text; }
     NSMutableAttributedString *result = [text mutableCopy];
     NSRange full = NSMakeRange(0, result.length);
@@ -82,9 +169,15 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text) {
         CGFloat r = 0, g = 0, b = 0, a = 1;
         if ([color getRed:&r green:&g blue:&b alpha:&a]) {
             CGFloat hi = MAX(r, MAX(g, b)), lo = MIN(r, MIN(g, b));
-            if (hi > 0.7 && hi - lo < 0.12) {
+            // 浅色卡：近白灰阶换黑字；深色卡反之，近黑灰阶换白字。
+            // 彩色（红版本号/链接等）两种都不动。
+            if (!dark && hi > 0.7 && hi - lo < 0.12) {
                 [changes addObject:@[NSForegroundColorAttributeName,
                     [UIColor colorWithWhite:0.08 alpha:MAX(0.45, a * 0.88)],
+                    [NSValue valueWithRange:range]]];
+            } else if (dark && hi < 0.35 && hi - lo < 0.12) {
+                [changes addObject:@[NSForegroundColorAttributeName,
+                    [UIColor colorWithWhite:1.0 alpha:MAX(0.55, a * 0.92)],
                     [NSValue valueWithRange:range]]];
             }
         }
@@ -241,6 +334,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 @property (nonatomic, strong, nullable) NSLayoutConstraint *cardCenterY;
 @property (nonatomic, strong, nullable) UIStackView *contentStack;
 @property (nonatomic, strong, nullable) UIView *actionAreaView;
+@property (nonatomic) NSInteger popupStyleValue; // -1 未解析
 - (void)rebuildActionArea;
 @end
 
@@ -271,6 +365,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 
 - (instancetype)init {
     if ((self = [super init])) {
+        _popupStyleValue = -1;
         _mutableActions = [NSMutableArray array];
         _mutableTextFields = [NSMutableArray array];
         self.modalPresentationStyle = UIModalPresentationOverFullScreen;
@@ -279,6 +374,10 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     return self;
 }
 
+- (NSInteger)resolvedPopupStyle {
+    if (self.popupStyleValue < 0) { self.popupStyleValue = LCATGlassPopupStyle(); }
+    return self.popupStyleValue;
+}
 - (NSArray<LCATGlassAlertAction *> *)actions { return [self.mutableActions copy]; }
 - (NSArray<UITextField *> *)textFields {
     return self.mutableTextFields.count ? [self.mutableTextFields copy] : nil;
@@ -298,13 +397,17 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (self.isViewLoaded) { [self rebuildActionArea]; }
 }
 - (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *))configurationHandler {
+    NSInteger style = [self resolvedPopupStyle];
     UITextField *field = [[UITextField alloc] init];
     field.borderStyle = UITextBorderStyleNone;
-    field.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    field.backgroundColor = style == 1 ? [UIColor colorWithWhite:1.0 alpha:0.12]
+        : style == 3 ? [UIColor colorWithWhite:1.0 alpha:0.55]
+                     : [UIColor colorWithWhite:1.0 alpha:0.16];
     field.layer.borderWidth = 0.5;
-    field.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
-    field.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
-    field.tintColor = UIColor.systemBlueColor;
+    field.layer.borderColor = LCATGlassButtonBorder(style).CGColor;
+    field.textColor = style == 1 ? UIColor.whiteColor
+                                 : [UIColor colorWithWhite:0.08 alpha:1.0];
+    field.tintColor = LCATGlassPreferredColor(style);
     field.layer.cornerRadius = 14.0;
     field.layer.cornerCurve = kCACornerCurveContinuous;
     field.font = LCATGlassRoundedFont(16.0, UIFontWeightRegular);
@@ -314,8 +417,12 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     field.rightViewMode = UITextFieldViewModeAlways;
     field.delegate = self;
     if (configurationHandler) { configurationHandler(field); }
-    // 配置回调可能改了外观字段；浅色卡片上保证黑字可见。
-    if (!field.textColor || [field.textColor isEqual:UIColor.whiteColor]) {
+    // 配置回调可能改了外观字段；按卡片深浅保证文字可见。
+    if (style == 1) {
+        if (!field.textColor || [field.textColor isEqual:UIColor.blackColor]) {
+            field.textColor = UIColor.whiteColor;
+        }
+    } else if (!field.textColor || [field.textColor isEqual:UIColor.whiteColor]) {
         field.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
     }
     [self.mutableTextFields addObject:field];
@@ -326,13 +433,14 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (self.messageLabel && !self.attributedMessage) {
         self.messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(message),
             LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-            [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
+            LCATGlassBodyColor([self resolvedPopupStyle], 0.72), 0.2);
     }
 }
 - (void)setAttributedMessage:(NSAttributedString *)attributedMessage {
     _attributedMessage = [attributedMessage copy];
     if (self.messageLabel && attributedMessage) {
-        self.messageLabel.attributedText = LCATGlassNormalizedText(attributedMessage);
+        self.messageLabel.attributedText = LCATGlassNormalizedText(attributedMessage,
+            [self resolvedPopupStyle] == 1);
     }
 }
 
@@ -340,8 +448,11 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.12];
-    self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    NSInteger style = [self resolvedPopupStyle];
+    BOOL dark = style == 1;
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:dark ? 0.28 : 0.12];
+    self.view.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark
+                                                 : UIUserInterfaceStyleLight;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(dimTapped:)];
     tap.cancelsTouchesInView = NO;
@@ -352,10 +463,11 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     card.layer.cornerRadius = 28.0;
     card.layer.cornerCurve = kCACornerCurveContinuous;
     card.layer.masksToBounds = NO;
-    card.layer.borderWidth = 0.75;
+    card.layer.borderWidth = style == 3 ? 1.5 : 0.75;
     card.backgroundColor = UIColor.clearColor;
-    card.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
-    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.90].CGColor;
+    card.overrideUserInterfaceStyle = dark ? UIUserInterfaceStyleDark
+                                           : UIUserInterfaceStyleLight;
+    card.layer.borderColor = LCATGlassCardBorder(style).CGColor;
     card.layer.shadowColor = UIColor.blackColor.CGColor;
     card.layer.shadowOpacity = 0.14;
     card.layer.shadowRadius = 24.0;
@@ -363,10 +475,9 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     [self.view addSubview:card];
     self.cardView = card;
 
-    // 原生液态玻璃加厚：UIGlassEffect Regular + 白色 tint 0.40，
-    // 底下文字与彩色图标不透出，边缘折射高光保留。
-    UIVisualEffect *effect = LCATGlassEffect(
-        [UIColor colorWithWhite:1.0 alpha:0.40], NO);
+    // 原生液态玻璃加厚：UIGlassEffect Regular + 样式 tint（液态玻璃
+    // 白 0.40，底下文字与彩色图标不透出，边缘折射高光保留）。
+    UIVisualEffect *effect = LCATGlassEffectStyled(LCATGlassCardTint(style), NO, dark);
     UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
     glass.backgroundColor = UIColor.clearColor;
     glass.layer.cornerRadius = 28.0;
@@ -385,11 +496,11 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 
     if (self.title.length) {
         UILabel *titleLabel = [[UILabel alloc] init];
-        // 全部弹窗标题红色 #E03131，正文深灰、按钮颜色不变。
+        // 标题色随弹窗样式：液态玻璃红 #E03131、深色磨砂白、
+        // 浅色清透黑、二次元星框粉。
         titleLabel.attributedText = LCATGlassStyledText(self.title,
             LCATGlassRoundedFont(20.0, UIFontWeightBold),
-            [UIColor colorWithRed:0xE0 / 255.0 green:0x31 / 255.0
-                             blue:0x31 / 255.0 alpha:1.0], 0.3);
+            LCATGlassTitleColor(style), 0.3);
         titleLabel.numberOfLines = 0;
         titleLabel.textAlignment = NSTextAlignmentLeft;
         [stack addArrangedSubview:titleLabel];
@@ -401,17 +512,17 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         textView.editable = NO;
         textView.selectable = YES;
         textView.backgroundColor = UIColor.clearColor;
-        textView.textColor = [UIColor colorWithWhite:0.12 alpha:0.82];
+        textView.textColor = LCATGlassBodyColor(style, 0.82);
         textView.font = LCATGlassRoundedFont(15.0, UIFontWeightRegular);
-        textView.tintColor = UIColor.systemBlueColor;
+        textView.tintColor = LCATGlassPreferredColor(style);
         textView.textContainerInset = UIEdgeInsetsZero;
         textView.textContainer.lineFragmentPadding = 0;
         if (self.notesAttributedText.length) {
-            textView.attributedText = LCATGlassNormalizedText(self.notesAttributedText);
+            textView.attributedText = LCATGlassNormalizedText(self.notesAttributedText, dark);
         } else {
             textView.attributedText = LCATGlassStyledText(self.notesPlainText,
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                [UIColor colorWithWhite:0.12 alpha:0.82], 0.2);
+                LCATGlassBodyColor(style, 0.82), 0.2);
         }
         [textView.heightAnchor constraintLessThanOrEqualToConstant:420.0].active = YES;
         [textView.heightAnchor constraintGreaterThanOrEqualToConstant:60.0].active = YES;
@@ -421,11 +532,11 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         messageLabel.numberOfLines = 0;
         messageLabel.textAlignment = NSTextAlignmentLeft;
         if (self.attributedMessage.length) {
-            messageLabel.attributedText = LCATGlassNormalizedText(self.attributedMessage);
+            messageLabel.attributedText = LCATGlassNormalizedText(self.attributedMessage, dark);
         } else {
             messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(self.message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
+                LCATGlassBodyColor(style, 0.72), 0.2);
         }
         self.messageLabel = messageLabel;
         UIScrollView *scroll = [[UIScrollView alloc] init];
@@ -484,7 +595,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         // 只有明确等待才转圈；调用方负责完成后 dismiss。
         UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
             initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        spinner.color = [UIColor colorWithWhite:0.15 alpha:0.8];
+        spinner.color = LCATGlassBodyColor([self resolvedPopupStyle], 0.8);
         [spinner startAnimating];
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[spinner]];
         row.alignment = UIStackViewAlignmentLeading;
@@ -546,8 +657,9 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     button.contentEdgeInsets = UIEdgeInsetsMake(6, 16, 6, 16);
     button.layer.cornerRadius = 26.0;
     button.layer.cornerCurve = kCACornerCurveContinuous;
-    button.layer.borderWidth = 0.75;
-    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.90].CGColor;
+    NSInteger style = [self resolvedPopupStyle];
+    button.layer.borderWidth = style == 3 ? 1.0 : 0.75;
+    button.layer.borderColor = LCATGlassButtonBorder(style).CGColor;
     button.layer.shadowColor = UIColor.blackColor.CGColor;
     button.layer.shadowOpacity = 0.07;
     button.layer.shadowRadius = 8.0;
@@ -565,16 +677,16 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         button.layer.shadowOpacity = 0.0;
         button.clipsToBounds = YES;
     } else if (action.style == LCATGlassAlertActionStyleDestructive) {
-        tint = [UIColor.systemRedColor colorWithAlphaComponent:0.07];
-        titleColor = UIColor.systemRedColor;
+        tint = LCATGlassButtonTint(style, YES);
+        titleColor = LCATGlassButtonTitleColor(style, YES);
     } else {
-        tint = [UIColor colorWithWhite:1.0 alpha:0.10];
-        titleColor = [UIColor colorWithWhite:0.08 alpha:1.0];
+        tint = LCATGlassButtonTint(style, NO);
+        titleColor = LCATGlassButtonTitleColor(style, NO);
     }
     if (isPreferred) {
         // 实心蓝底单独一层裁圆角，按钮自身阴影不被裁掉。
         UIView *solid = [[UIView alloc] init];
-        solid.backgroundColor = UIColor.systemBlueColor;
+        solid.backgroundColor = LCATGlassPreferredColor(style);
         solid.userInteractionEnabled = NO;
         solid.layer.cornerRadius = 26.0;
         solid.layer.cornerCurve = kCACornerCurveContinuous;
@@ -585,7 +697,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         LCATGlassPin(solid, button);
     } else {
         UIVisualEffectView *capsule = [[UIVisualEffectView alloc]
-            initWithEffect:LCATGlassEffect(tint, YES)];
+            initWithEffect:LCATGlassEffectStyled(tint, YES, style == 1)];
         capsule.userInteractionEnabled = NO;
         capsule.layer.cornerRadius = 26.0;
         capsule.layer.cornerCurve = kCACornerCurveContinuous;
@@ -595,8 +707,9 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         LCATGlassPin(capsule, button);
     }
     [button setTitleColor:titleColor forState:UIControlStateNormal];
-    [button setTitleColor:isPreferred ? [UIColor colorWithWhite:1.0 alpha:0.50]
-                                      : [UIColor colorWithWhite:0.08 alpha:0.30]
+    [button setTitleColor:isPreferred || style == 1
+                              ? [UIColor colorWithWhite:1.0 alpha:0.50]
+                              : [UIColor colorWithWhite:0.08 alpha:0.30]
                  forState:UIControlStateDisabled];
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:52.0].active = YES;
     __weak __typeof(self) weakSelf = self;

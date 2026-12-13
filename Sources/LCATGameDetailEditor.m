@@ -65,9 +65,19 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
     }
 }
 
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    switch (section) {
+        case 1: return @"简介在卡片、横向封面、海报布局与详情页显示；桌面网格与极简模式只显示图标和名称，不显示简介。";
+        case 2: return @"封面在卡片、横向封面、海报布局与详情页显示；桌面网格与极简模式只显示图标（自定义图标在所有布局生效），不显示封面。";
+        default: return nil;
+    }
+}
+
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
+    cell.detailTextLabel.font = [[LCATFontManager shared] fontOfSize:14.0 weight:UIFontWeightRegular];
 
     if (indexPath.section == 0) {
         if (indexPath.row == 0) {
@@ -185,9 +195,19 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
     } else if (indexPath.section == 2) {
         [self chooseAssetSourceForSlot:(LCATGameAssetSlot)indexPath.row];
     } else if (indexPath.section == 3) {
-        [[LCATSettingsStore shared] resetGameConfigForStorageKey:self.entry.storageKey];
-        self.config = [[LCATSettingsStore shared] gameConfigForStorageKey:self.entry.storageKey];
-        [self.tableView reloadData];
+        NSString *name = self.config.customDisplayName.length ? self.config.customDisplayName : self.entry.originalName;
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"恢复「%@」默认外观？", name]
+            message:@"将删除该应用的全部自定义：自定义名称、图标/封面、主题色、简介，分类标签与置顶也会一并清除，游玩次数与最近游玩记录同样删除。此操作不可恢复（不影响应用本体与存档）。"
+            preferredStyle:LCATGlassAlertStyleAlert];
+        __weak typeof(self) weakSelf = self;
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"恢复默认外观" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
+            [[LCATSettingsStore shared] resetGameConfigForStorageKey:weakSelf.entry.storageKey];
+            weakSelf.config = [[LCATSettingsStore shared] gameConfigForStorageKey:weakSelf.entry.storageKey];
+            if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+            [weakSelf.tableView reloadData];
+        }]];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
+        [self presentViewController:al animated:YES completion:nil];
     }
 }
 

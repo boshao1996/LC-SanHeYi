@@ -63,13 +63,14 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
     pill.userInteractionEnabled = NO;
     pill.isAccessibilityElement = YES;
     pill.accessibilityLabel = message;
+    pill.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [pill applyThemeWithTint:p.cardTintColor
                  borderColor:[s resolvedCardBorderColor]
                      opacity:0.90
                       isDark:p.isDark
                 glassEnabled:s.liquidGlassEnabled
            preferNativeGlass:s.preferNativeLiquidGlass
-              glassIntensity:MAX(0.75, s.glassIntensity)];
+              glassIntensity:s.glassIntensity];
 
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:iconSize * 0.75
                                                                                      weight:UIFontWeightSemibold];

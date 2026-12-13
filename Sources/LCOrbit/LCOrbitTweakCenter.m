@@ -2,6 +2,7 @@
 #import "LCOrbitGuestService.h"
 #import "LCOrbitHost.h"
 #import "LCOrbitTweakAudit.h"
+#import "LCATHostBridge.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <sys/stat.h>
 #import <stdio.h>
@@ -141,7 +142,7 @@ static NSString *TCResult(NSString *action,NSString *message) {
     NSString *folder=TCManagedName(guest);
     NSString *selected=[info[@"LCTweakFolder"] isKindOfClass:NSString.class]?info[@"LCTweakFolder"]:@"";
     if(selected.length && ![selected isEqualToString:folder])
-        return @"此 App 已使用 LC 原有的专属插件文件夹。请先在 LC 设置中手动取消该选择，避免覆盖已有配置。";
+        return @"此 App 已使用 LC 原有的专属插件文件夹（模块文件夹）。请先在模块文件夹选择中改回 None，再用插件中心分配，避免两边互相覆盖。";
     NSString *root=TCRoot(TCScope(guest));
     if(!root.length || !TCEnsure(root)) return @"插件目录不可访问。";
     NSMutableSet *valid=[NSMutableSet set];
@@ -209,6 +210,15 @@ static NSString *TCResult(NSString *action,NSString *message) {
         return (folderRestored && infoRestored)?
             @"应用配置写入失败，已恢复原插件目录和配置。":
             @"应用配置写入失败，自动恢复未完全成功；请检查临时回滚目录和应用配置。";
+    }
+    // Sync LiveContainer's in-memory LCAppInfo as well as the plist:
+    // module-folder selection does both, and a plist-only write here
+    // could be overwritten by LC saving its stale in-memory folder.
+    {
+        LCATAppEntry *entry=[LCATAppEntry new];
+        entry.bundleURL=[NSURL fileURLWithPath:guest[@"folder"]];
+        entry.folderName=[guest[@"folder"] lastPathComponent];
+        [LCATHostBridge setEntry:entry tweakFolder:(names.count?folder:nil) error:nil];
     }
     // The old directory is needed only until the plist commit succeeds.
     if(rollbackFolder && ![fm removeItemAtPath:rollbackFolder error:nil])

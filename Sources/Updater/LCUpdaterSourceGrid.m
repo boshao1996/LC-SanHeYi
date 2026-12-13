@@ -19,6 +19,7 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
 #import "LCATSpringBoardUI.h"
+#import "LCATGlassAndDecor.h"
 #import <ImageIO/ImageIO.h>
 
 #pragma mark - Constants & Keys
@@ -44,8 +45,16 @@ typedef NS_ENUM(NSInteger, LCSGLayoutMode) {
 typedef NS_ENUM(NSInteger, LCSGSortMode) {
     LCSGSortModeDefault = 0,
     LCSGSortModeDateDesc = 1,
-    LCSGSortModeNameAsc = 2
+    LCSGSortModeNameAsc = 2,
+    LCSGSortModeNameDesc = 3,
+    LCSGSortModeDateAsc = 4
 };
+
+/// Source-page grid follows the global font setting.
+static UIFont *LCSGFont(CGFloat size, UIFontWeight weight) {
+    return [[LCATFontManager shared] fontOfSize:size weight:weight]
+        ?: [UIFont systemFontOfSize:size weight:weight];
+}
 
 #pragma mark - Safe JSON & Color Helpers
 
@@ -327,7 +336,7 @@ static NSString *LCSGHashString(NSString *str) {
 - (void)reloadAllSourcesForceNetwork:(BOOL)forceNetwork onUpdate:(void (^)(void))onUpdate;
 - (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot;
 - (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion;
-- (void)addCustomSourceURL:(NSString *)urlString;
+- (NSError *)addCustomSourceURL:(NSString *)urlString;
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc;
 @end
 
@@ -357,7 +366,7 @@ static NSString *LCSGVersionText(NSString *raw) {
 }
 
 static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
-    LCSourceVersion *latest = app.latestVersion ?: app.versions.firstObject;
+    LCSourceVersion *latest = app.latestVersion; // nil = only pre-releases; not pushed
     if (!latest || !latest.downloadURL) {
         return nil;
     }
@@ -505,11 +514,13 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     }
 }
 
-- (void)addCustomSourceURL:(NSString *)urlString {
-    NSError *error = [[LCUpdaterService sharedService] addJSONSourceURLString:urlString];
+- (NSError *)addCustomSourceURL:(NSString *)urlString {
+    // Auto-detects JSON source vs GitHub repository (owner/repo or link).
+    NSError *error = [[LCUpdaterService sharedService] addSourceFromInput:urlString];
     if (error.localizedDescription.length) {
         [self.diagnosticNotes insertObject:error.localizedDescription atIndex:0];
     }
+    return error;
 }
 
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc {
@@ -577,7 +588,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         self.contentView.layer.cornerRadius = 16;
         self.contentView.layer.masksToBounds = YES;
         _titleLabel = [[UILabel alloc] init];
-        _titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+        _titleLabel.font = LCSGFont(13, UIFontWeightSemibold);
         _titleLabel.textAlignment = NSTextAlignmentCenter;
         _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:_titleLabel];
@@ -629,18 +640,18 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
 
         _nameLabel = [[UILabel alloc] init];
-        _nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+        _nameLabel.font = LCSGFont(16, UIFontWeightBold);
         _nameLabel.textColor = [UIColor labelColor];
         _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _subtitleLabel = [[UILabel alloc] init];
-        _subtitleLabel.font = [UIFont systemFontOfSize:12];
+        _subtitleLabel.font = LCSGFont(12, UIFontWeightRegular);
         _subtitleLabel.textColor = [UIColor secondaryLabelColor];
         _subtitleLabel.numberOfLines = 2;
         _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _countBadge = [[UILabel alloc] init];
-        _countBadge.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+        _countBadge.font = LCSGFont(12, UIFontWeightSemibold);
         _countBadge.textColor = [UIColor systemBlueColor];
         _countBadge.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
         _countBadge.textAlignment = NSTextAlignmentCenter;
@@ -730,14 +741,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
 
         _nameLabel = [[UILabel alloc] init];
-        _nameLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+        _nameLabel.font = LCSGFont(12, UIFontWeightMedium);
         _nameLabel.textColor = [UIColor labelColor];
         _nameLabel.textAlignment = NSTextAlignmentCenter;
         _nameLabel.numberOfLines = 1;
         _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _versionLabel = [[UILabel alloc] init];
-        _versionLabel.font = [UIFont systemFontOfSize:10];
+        _versionLabel.font = LCSGFont(10, UIFontWeightRegular);
         _versionLabel.textColor = [UIColor secondaryLabelColor];
         _versionLabel.textAlignment = NSTextAlignmentCenter;
         _versionLabel.numberOfLines = 1;
@@ -816,13 +827,13 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
 
         _nameLabel = [[UILabel alloc] init];
-        _nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+        _nameLabel.font = LCSGFont(16, UIFontWeightBold);
         _nameLabel.textColor = [UIColor colorWithWhite:0.08 alpha:0.95];
         _nameLabel.numberOfLines = 1;
         _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _sourcePillLabel = [[UILabel alloc] init];
-        _sourcePillLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        _sourcePillLabel.font = LCSGFont(10, UIFontWeightSemibold);
         _sourcePillLabel.textColor = [UIColor colorWithWhite:0.1 alpha:0.9];
         _sourcePillLabel.backgroundColor = LCSGRGB(139,195,74);
         _sourcePillLabel.layer.cornerRadius = 9;
@@ -831,13 +842,13 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _sourcePillLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _metaLabel = [[UILabel alloc] init];
-        _metaLabel.font = [UIFont systemFontOfSize:12];
+        _metaLabel.font = LCSGFont(12, UIFontWeightRegular);
         _metaLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.72];
         _metaLabel.numberOfLines = 1;
         _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _descLabel = [[UILabel alloc] init];
-        _descLabel.font = [UIFont systemFontOfSize:12];
+        _descLabel.font = LCSGFont(12, UIFontWeightRegular);
         _descLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.72];
         _descLabel.numberOfLines = 1;
         _descLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -850,14 +861,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
         _installButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_installButton setTitle:@"获取" forState:UIControlStateNormal];
-        _installButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+        _installButton.titleLabel.font = LCSGFont(14, UIFontWeightBold);
         [_installButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         _installButton.layer.cornerRadius = 16;
         _installButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_installButton addTarget:self action:@selector(handleInstallTap) forControlEvents:UIControlEventTouchUpInside];
 
         _versionLabel = [[UILabel alloc] init];
-        _versionLabel.font = [UIFont systemFontOfSize:11];
+        _versionLabel.font = LCSGFont(11, UIFontWeightRegular);
         _versionLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.65];
         _versionLabel.textAlignment = NSTextAlignmentCenter;
         _versionLabel.numberOfLines = 1;
@@ -1009,19 +1020,19 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
 
         _nameLabel = [[UILabel alloc] init];
-        _nameLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        _nameLabel.font = LCSGFont(15, UIFontWeightBold);
         _nameLabel.textColor = [UIColor labelColor];
         _nameLabel.numberOfLines = 1;
         _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _metaLabel = [[UILabel alloc] init];
-        _metaLabel.font = [UIFont systemFontOfSize:11];
+        _metaLabel.font = LCSGFont(11, UIFontWeightRegular);
         _metaLabel.textColor = [UIColor secondaryLabelColor];
         _metaLabel.numberOfLines = 1;
         _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _sourcePillLabel = [[UILabel alloc] init];
-        _sourcePillLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        _sourcePillLabel.font = LCSGFont(10, UIFontWeightSemibold);
         _sourcePillLabel.textColor = [UIColor whiteColor];
         _sourcePillLabel.layer.cornerRadius = 8;
         _sourcePillLabel.layer.masksToBounds = YES;
@@ -1029,7 +1040,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _sourcePillLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _versionLabel = [[UILabel alloc] init];
-        _versionLabel.font = [UIFont systemFontOfSize:11];
+        _versionLabel.font = LCSGFont(11, UIFontWeightRegular);
         _versionLabel.textColor = [UIColor secondaryLabelColor];
         _versionLabel.textAlignment = NSTextAlignmentCenter;
         _versionLabel.numberOfLines = 1;
@@ -1037,7 +1048,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
         _installButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_installButton setTitle:@"获取" forState:UIControlStateNormal];
-        _installButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+        _installButton.titleLabel.font = LCSGFont(14, UIFontWeightBold);
         [_installButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         _installButton.layer.cornerRadius = 16;
         _installButton.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1194,12 +1205,12 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     UILabel *nameLbl = [[UILabel alloc] init];
     nameLbl.text = self.app.name;
-    nameLbl.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    nameLbl.font = LCSGFont(20, UIFontWeightBold);
     nameLbl.numberOfLines = 2;
 
     UILabel *subLbl = [[UILabel alloc] init];
     subLbl.text = [NSString stringWithFormat:@"%@ · %@", self.app.developerName.length > 0 ? self.app.developerName : self.app.sourceName, self.app.bundleIdentifier];
-    subLbl.font = [UIFont systemFontOfSize:12];
+    subLbl.font = LCSGFont(12, UIFontWeightRegular);
     subLbl.textColor = [UIColor secondaryLabelColor];
     subLbl.numberOfLines = 2;
 
@@ -1220,7 +1231,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     NSString *btnTitle = self.app.version.length > 0 ? [NSString stringWithFormat:@"安装 v%@", self.app.version] : @"立即安装";
     [installBtn setTitle:btnTitle forState:UIControlStateNormal];
     [installBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-    installBtn.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+    installBtn.titleLabel.font = LCSGFont(15, UIFontWeightBold);
     installBtn.backgroundColor = LCSGColorFromHex(self.app.tintColorHex) ?: [UIColor systemBlueColor];
     installBtn.layer.cornerRadius = 12;
     [installBtn.heightAnchor constraintEqualToConstant:44].active = YES;
@@ -1228,7 +1239,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
     [copyBtn setTitle:@"复制 IPA 直链" forState:UIControlStateNormal];
-    copyBtn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    copyBtn.titleLabel.font = LCSGFont(14, UIFontWeightSemibold);
     copyBtn.backgroundColor = [UIColor secondarySystemBackgroundColor];
     copyBtn.layer.cornerRadius = 12;
     [copyBtn.heightAnchor constraintEqualToConstant:44].active = YES;
@@ -1243,12 +1254,12 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (descText.length > 0) {
         UILabel *descTitle = [[UILabel alloc] init];
         descTitle.text = @"应用简介";
-        descTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        descTitle.font = LCSGFont(15, UIFontWeightBold);
         [stack addArrangedSubview:descTitle];
 
         UILabel *descLbl = [[UILabel alloc] init];
         descLbl.text = descText;
-        descLbl.font = [UIFont systemFontOfSize:14];
+        descLbl.font = LCSGFont(14, UIFontWeightRegular);
         descLbl.textColor = [UIColor secondaryLabelColor];
         descLbl.numberOfLines = 0;
         [stack addArrangedSubview:descLbl];
@@ -1258,7 +1269,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (self.app.versions.count > 0) {
         UILabel *verTitle = [[UILabel alloc] init];
         verTitle.text = [NSString stringWithFormat:@"可用版本 (%lu)", (unsigned long)self.app.versions.count];
-        verTitle.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        verTitle.font = LCSGFont(15, UIFontWeightBold);
         [stack addArrangedSubview:verTitle];
 
         NSUInteger maxShow = MIN(self.app.versions.count, (NSUInteger)30);
@@ -1273,12 +1284,12 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             NSString *sizeStr = LCSGFormatByteSize(v.size);
             NSString *dateShort = v.date.length >= 10 ? [v.date substringToIndex:10] : (v.date ?: @"");
             vLbl.text = [NSString stringWithFormat:@"v%@  %@  %@", v.version ?: @"?", dateShort, sizeStr];
-            vLbl.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+            vLbl.font = LCSGFont(13, UIFontWeightSemibold);
             vLbl.translatesAutoresizingMaskIntoConstraints = NO;
 
             UIButton *vBtn = [UIButton buttonWithType:UIButtonTypeSystem];
             [vBtn setTitle:@"安装" forState:UIControlStateNormal];
-            vBtn.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightBold];
+            vBtn.titleLabel.font = LCSGFont(12, UIFontWeightBold);
             vBtn.tag = (NSInteger)i;
             [vBtn addTarget:self action:@selector(tapInstallVersion:) forControlEvents:UIControlEventTouchUpInside];
             vBtn.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1394,14 +1405,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     _backButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_backButton setImage:[UIImage systemImageNamed:@"chevron.left"] forState:UIControlStateNormal];
     [_backButton setTitle:@" 源" forState:UIControlStateNormal];
-    _backButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+    _backButton.titleLabel.font = LCSGFont(16, UIFontWeightSemibold);
     [_backButton addTarget:self action:@selector(tapBack) forControlEvents:UIControlEventTouchUpInside];
     _backButton.hidden = YES;
     _backButton.translatesAutoresizingMaskIntoConstraints = NO;
 
     _titleLabel = [[UILabel alloc] init];
     _titleLabel.text = @"源 · 全部 IPA";
-    _titleLabel.font = [UIFont systemFontOfSize:20 weight:UIFontWeightBold];
+    _titleLabel.font = LCSGFont(20, UIFontWeightBold);
     _titleLabel.textColor = [UIColor labelColor];
     _titleLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
@@ -1489,7 +1500,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     _emptyLabel = [[UILabel alloc] init];
     _emptyLabel.textAlignment = NSTextAlignmentCenter;
     _emptyLabel.numberOfLines = 0;
-    _emptyLabel.font = [UIFont systemFontOfSize:14];
+    _emptyLabel.font = LCSGFont(14, UIFontWeightRegular);
     _emptyLabel.textColor = [UIColor secondaryLabelColor];
     _emptyLabel.hidden = YES;
     _emptyLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1557,6 +1568,37 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     return (self.navMode == LCSGNavModeTwoLevel && self.activeRepo == nil && self.searchQuery.length == 0);
 }
 
+/// Two-level source list follows the same sort mode: by source name, or
+/// by the newest app date inside each source for date modes.
+- (NSArray<LCSGSourceRepo *> *)displayedRepos {
+    NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos ?: @[];
+    if (self.sortMode == LCSGSortModeDefault || repos.count < 2) {
+        return repos;
+    }
+    NSMutableArray<LCSGSourceRepo *> *sorted = [repos mutableCopy];
+    if (self.sortMode == LCSGSortModeNameAsc || self.sortMode == LCSGSortModeNameDesc) {
+        BOOL desc = self.sortMode == LCSGSortModeNameDesc;
+        [sorted sortUsingComparator:^NSComparisonResult(LCSGSourceRepo *a, LCSGSourceRepo *b) {
+            NSComparisonResult order = [a.name localizedCaseInsensitiveCompare:b.name];
+            return desc ? (NSComparisonResult)(-order) : order;
+        }];
+    } else {
+        BOOL desc = self.sortMode == LCSGSortModeDateDesc;
+        [sorted sortUsingComparator:^NSComparisonResult(LCSGSourceRepo *a, LCSGSourceRepo *b) {
+            NSString *da = @"", *db = @"";
+            for (LCSGAppItem *app in a.apps) {
+                if ([(app.versionDate ?: @"") compare:da] == NSOrderedDescending) da = app.versionDate;
+            }
+            for (LCSGAppItem *app in b.apps) {
+                if ([(app.versionDate ?: @"") compare:db] == NSOrderedDescending) db = app.versionDate;
+            }
+            NSComparisonResult order = [da compare:db];
+            return desc ? (NSComparisonResult)(-order) : order;
+        }];
+    }
+    return sorted;
+}
+
 - (void)updateChromeState {
     BOOL showPills = (self.navMode == LCSGNavModeFlat);
     _pillHeightConstraint.constant = showPills ? 40 : 0;
@@ -1574,7 +1616,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (showBack) {
         [_backButton setTitle:[NSString stringWithFormat:@" %@ (%lu)", self.activeRepo.name, (unsigned long)self.displayedApps.count] forState:UIControlStateNormal];
     } else if ([self isShowingSourceList]) {
-        _titleLabel.text = [NSString stringWithFormat:@"订阅源 (%lu)", (unsigned long)[LCSGSourceManager shared].repos.count];
+        _titleLabel.text = [NSString stringWithFormat:@"订阅源 (%lu)", (unsigned long)[self displayedRepos].count];
     } else {
         _titleLabel.text = [NSString stringWithFormat:@"源 · 共 %lu 个 IPA", (unsigned long)self.displayedApps.count];
     }
@@ -1628,9 +1670,17 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
                 return [a.name localizedCaseInsensitiveCompare:b.name];
             }];
+        } else if (sortMode == LCSGSortModeNameDesc) {
+            [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
+                return [b.name localizedCaseInsensitiveCompare:a.name];
+            }];
         } else if (sortMode == LCSGSortModeDateDesc) {
             [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
                 return [(b.versionDate ?: @"") compare:(a.versionDate ?: @"")];
+            }];
+        } else if (sortMode == LCSGSortModeDateAsc) {
+            [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
+                return [(a.versionDate ?: @"") compare:(b.versionDate ?: @"")];
             }];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1706,14 +1756,19 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         [self rebuildDisplayedApps];
     }]];
 
-    NSString *sortTitle = @"排序：默认顺序";
-    if (self.sortMode == LCSGSortModeDateDesc) sortTitle = @"排序：最近更新优先";
-    else if (self.sortMode == LCSGSortModeNameAsc) sortTitle = @"排序：按名称 A-Z";
-    [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"切换%@", sortTitle] style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
-        self.sortMode = (self.sortMode + 1) % 3;
-        [[NSUserDefaults standardUserDefaults] setInteger:self.sortMode forKey:kLCSGSortModeKey];
-        [self rebuildDisplayedApps];
-    }]];
+    // Direct sort selection (no cycling), including descending orders.
+    NSArray<NSString *> *sortTitles = @[@"排序：默认顺序", @"排序：最近更新优先",
+                                        @"排序：按名称 A-Z", @"排序：按名称 Z-A",
+                                        @"排序：最早更新优先"];
+    for (NSInteger mode = 0; mode < (NSInteger)sortTitles.count; mode++) {
+        NSString *title = mode == self.sortMode
+            ? [@"✓ " stringByAppendingString:sortTitles[mode]] : sortTitles[mode];
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:title style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
+            self.sortMode = (LCSGSortMode)mode;
+            [[NSUserDefaults standardUserDefaults] setInteger:self.sortMode forKey:kLCSGSortModeKey];
+            [self rebuildDisplayedApps];
+        }]];
+    }
 
     [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"手动添加 / 导入源链接" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         [self presentAddSourceAlert];
@@ -1737,21 +1792,34 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)presentAddSourceAlert {
-    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:@"添加订阅源 URL"
-                                                                   message:@"输入 AltStore / SideStore 源 JSON 链接（支持粘贴）"
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:@"添加订阅源"
+                                                                   message:@"输入 AltStore / SideStore 源 JSON 链接，或 GitHub 仓库（owner/repo 或仓库链接）"
                                                             preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"https://example.com/apps.json";
+        tf.placeholder = @"https://example.com/apps.json 或 owner/repo";
         tf.keyboardType = UIKeyboardTypeURL;
+        tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        tf.autocorrectionType = UITextAutocorrectionTypeNo;
         NSString *clip = [UIPasteboard generalPasteboard].string;
         if (LCSGNormalizeURL(clip)) tf.text = clip;
     }];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"添加并刷新" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
-        NSString *url = alert.textFields.firstObject.text;
-        if (LCSGNormalizeURL(url)) {
-            [[LCSGSourceManager shared] addCustomSourceURL:url];
-            [self reloadSourcesForce:YES];
+        NSString *input = [alert.textFields.firstObject.text
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSError *error = input.length
+            ? [[LCSGSourceManager shared] addCustomSourceURL:input]
+            : [NSError errorWithDomain:@"LCSourceGrid" code:1
+                              userInfo:@{NSLocalizedDescriptionKey: @"请输入源链接或 GitHub 仓库。"}];
+        if (error) {
+            LCATGlassAlertController *fail = [LCATGlassAlertController
+                alertControllerWithTitle:@"添加失败"
+                                 message:error.localizedDescription ?: @"无法添加这个源。"
+                          preferredStyle:LCATGlassAlertStyleAlert];
+            [fail addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
+            [self presentViewController:fail animated:YES completion:nil];
+            return;
         }
+        [self reloadSourcesForce:YES];
     }]];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -1780,7 +1848,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         return (NSInteger)[LCSGSourceManager shared].repos.count + 1;
     }
     if ([self isShowingSourceList]) {
-        return (NSInteger)[LCSGSourceManager shared].repos.count;
+        return (NSInteger)[self displayedRepos].count;
     }
     return (NSInteger)self.displayedApps.count;
 }
@@ -1802,7 +1870,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     if ([self isShowingSourceList]) {
         LCSGSourceCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"SourceCardCell" forIndexPath:indexPath];
-        LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)indexPath.item];
+        LCSGSourceRepo *repo = [self displayedRepos][(NSUInteger)indexPath.item];
         [cell configureWithRepo:repo];
         return cell;
     }
@@ -1842,7 +1910,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)(indexPath.item - 1)];
             title = [NSString stringWithFormat:@"%@ (%lu)", repo.name, (unsigned long)repo.apps.count];
         }
-        CGSize textSize = [title sizeWithAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold]}];
+        CGSize textSize = [title sizeWithAttributes:@{NSFontAttributeName: LCSGFont(13, UIFontWeightSemibold)}];
         return CGSizeMake(ceil(textSize.width) + 28.0, 32.0);
     }
 
@@ -1875,7 +1943,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     }
 
     if ([self isShowingSourceList]) {
-        LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)indexPath.item];
+        LCSGSourceRepo *repo = [self displayedRepos][(NSUInteger)indexPath.item];
         self.activeRepo = repo;
         [self rebuildDisplayedApps];
         return;
@@ -2045,6 +2113,13 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)tick {
+    // The settings-page switch writes the same defaults key; pick it up
+    // on the next tick so toggling takes effect immediately, not only
+    // at launch.
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    if ([defaults objectForKey:kLCSGEnabledKey]) {
+        self.overlayActive = [defaults boolForKey:kLCSGEnabledKey];
+    }
     // Inside a guest app the host UI is gone; keep our overlay and button off.
     if (!LCUpdaterIsHostUI()) {
         [self hideOverlay];

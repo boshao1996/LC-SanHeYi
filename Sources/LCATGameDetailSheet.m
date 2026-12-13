@@ -131,7 +131,8 @@
 
     // 2. Hero Banner Card
     LCATGlassView *heroCard = [[LCATGlassView alloc] initWithCornerRadius:22.0];
-    [heroCard applyThemeWithTint:preset.cardTintColor borderColor:accent opacity:s.cardOpacity
+    heroCard.preserveBorderColor = s.customCardBorderColorHex.length > 0;
+    [heroCard applyThemeWithTint:preset.cardTintColor borderColor:(s.customCardBorderColorHex.length ? [s resolvedCardBorderColor] : accent) opacity:s.cardOpacity
                           isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
     [heroCard.heightAnchor constraintEqualToConstant:196.0].active = YES;
@@ -206,6 +207,7 @@
 
     // 3. Play Stats Strip
     LCATGlassView *statsCard = [[LCATGlassView alloc] initWithCornerRadius:16.0];
+    statsCard.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [statsCard applyThemeWithTint:preset.cardTintColor borderColor:[s resolvedCardBorderColor] opacity:s.cardOpacity
                            isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                 preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -262,6 +264,7 @@
 
     // 4.5. Persistent JIT Switch, JIT Script & Tweak Folder Control Card
     LCATGlassView *jitCard = [[LCATGlassView alloc] initWithCornerRadius:18.0];
+    jitCard.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [jitCard applyThemeWithTint:preset.cardTintColor borderColor:[s resolvedCardBorderColor] opacity:s.cardOpacity
                          isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
               preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -344,6 +347,7 @@
     // 5. Game Bio
     NSString *bioText = cfg.gameBio.length ? cfg.gameBio : (self.entry.remark.length ? self.entry.remark : [NSString stringWithFormat:@"Bundle ID：%@\n可在下方自定义此游戏的简介、独立封面与主题色。", self.entry.bundleId]);
     LCATGlassView *bioCard = [[LCATGlassView alloc] initWithCornerRadius:16.0];
+    bioCard.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [bioCard applyThemeWithTint:preset.cardTintColor borderColor:[s resolvedCardBorderColor] opacity:s.cardOpacity
                          isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
               preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -484,8 +488,9 @@
 
     NSString *scriptShort = [LCATHostBridge displayLabelForJITScript:self.entry.jitLaunchScriptJs];
     [self.jitScriptBtn setTitle:[NSString stringWithFormat:@" 脚本：%@", scriptShort] forState:UIControlStateNormal];
-    self.jitScriptBtn.enabled = !self.entry.is32Bit;
-    self.jitScriptBtn.alpha = self.entry.is32Bit ? 0.5 : 1.0;
+    // 32 位也可点开查看/清除当前脚本
+    self.jitScriptBtn.enabled = YES;
+    self.jitScriptBtn.alpha = 1.0;
 
     NSString *tfShort = self.entry.tweakFolder.length ? self.entry.tweakFolder : @"None";
     [self.tweakFolderBtn setTitle:[NSString stringWithFormat:@" 模块：%@", tfShort] forState:UIControlStateNormal];
@@ -511,6 +516,28 @@
 }
 
 - (void)pickJITScript {
+    if (self.entry.is32Bit) {
+        // 32 位：查看当前脚本 / 清除回默认，不提供切换
+        NSString *curLabel = [LCATHostBridge displayLabelForJITScript:self.entry.jitLaunchScriptJs];
+        LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"JIT 启动脚本（32 位）"
+            message:[NSString stringWithFormat:@"当前脚本：%@", curLabel]
+            preferredStyle:LCATGlassAlertStyleActionSheet];
+        __weak typeof(self) weakSelf = self;
+        if (self.entry.jitLaunchScriptJs.length > 0) {
+            [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"清除脚本（恢复默认）" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
+                if ([LCATHostBridge setEntry:weakSelf.entry jitLaunchScriptJs:nil error:nil]) {
+                    [weakSelf refreshRuntimeStatusUI];
+                    if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+                    [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.text.fill" message:@"JIT 脚本已清除，恢复默认"];
+                }
+            }]];
+        }
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
+        sheet.popoverPresentationController.sourceView = self.jitScriptBtn;
+        sheet.popoverPresentationController.sourceRect = self.jitScriptBtn.bounds;
+        [self presentViewController:sheet animated:YES completion:nil];
+        return;
+    }
     LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
                                                                    message:@"内置 StikJIT 会直接生效；\n外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
                                                             preferredStyle:LCATGlassAlertStyleActionSheet];
@@ -654,8 +681,19 @@
             break;
         }
         case 8: {
-            [[LCATSettingsStore shared] resetGameConfigForStorageKey:self.entry.storageKey];
-            [self dismissSelf];
+            LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:self.entry.storageKey];
+            NSString *name = cfg.customDisplayName.length ? cfg.customDisplayName : self.entry.originalName;
+            LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"恢复「%@」默认外观？", name]
+                message:@"将删除该应用的全部自定义：自定义名称、图标/封面、主题色、简介，分类标签与置顶也会一并清除，游玩次数与最近游玩记录同样删除。此操作不可恢复（不影响应用本体与存档）。"
+                preferredStyle:LCATGlassAlertStyleAlert];
+            __weak typeof(self) weakSelf = self;
+            [al addAction:[LCATGlassAlertAction actionWithTitle:@"恢复默认外观" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
+                [[LCATSettingsStore shared] resetGameConfigForStorageKey:weakSelf.entry.storageKey];
+                if (weakSelf.onStateChanged) weakSelf.onStateChanged();
+                [weakSelf dismissSelf];
+            }]];
+            [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
+            [self presentViewController:al animated:YES completion:nil];
             break;
         }
         default: break;

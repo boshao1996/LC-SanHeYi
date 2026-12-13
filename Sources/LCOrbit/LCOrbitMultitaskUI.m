@@ -233,13 +233,17 @@ static BOOL PhysicalTopAvoidanceEnabled(NSString *bundle) {
 #endif
 static BOOL GuestOwnsTopInset(NSString *bundle) {
     if(LC_TOP_VARIANT==1) return YES;
-    if(LC_TOP_VARIANT==2) return YES; // C: full frame; bar removal is the fix
+    // C 方案（去窗口栏）与物理档不冲突：物理档把装饰窗口整体缩进到
+    // 顶部安全区以下（GuestViewport），C 只负责栏不占位、内容贴满
+    // 缩进后的窗口。默认/UIKit 档完整窗口由 App 自行避让。
     return !PhysicalTopAvoidanceEnabled(bundle);
 }
 // An opt-in alternative to physical viewport shrinkage. The preference is
 // scoped to LC's relative Guest installation path, not CFBundleIdentifier.
 static BOOL UIKitTopInsetEnhanced(NSString *bundle) {
-    if(LC_TOP_VARIANT!=0) return NO;
+    // UIKit 档在 C 方案下同样生效：完整窗口 + 同步宿主安全区（含状态栏
+    // 兜底与宿主变化重同步），不压缩画面。此前被 variant 门控写死失效，
+    // 连带 topInsetModeForBundle 回读跳默认。
     if(!bundle.length || PhysicalTopAvoidanceEnabled(bundle)) return NO;
     id value=[LCOrbitStorage objectForKey:[@"uikitTopInset." stringByAppendingString:bundle]
                                  module:@"LCFloatingMenu"];
@@ -887,8 +891,8 @@ static void NotifyReactivatedGuest(UIViewController *window) {
     id scene=SceneController(window);
     NSString *bundle=[scene bundleId];
     NSString *container=[scene dataUUID];
-    if(![bundle isEqualToString:@"com.bd.iphone.super.app"] ||
-       !UIKitTopInsetEnhanced(bundle) || !container.length) return;
+    // 宿主唤醒修复对所有选了 UIKit 档的 App 生效，不再写死单个 bundle。
+    if(!bundle.length || !UIKitTopInsetEnhanced(bundle) || !container.length) return;
     // Activation changes the host's remote scene, not necessarily the Guest's
     // UIApplication state. Wake the correct LiveProcess after that transaction.
     [LCOrbitGuestUIKitDiagnostics notifyGuestActivatedBundle:bundle container:container];

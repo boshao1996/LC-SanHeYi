@@ -52,8 +52,8 @@ static NSString *GuestSelectedContainer(void) {
 // Darwin notifications have no payload. Scope each activation to one installed
 // App and data container, never all LiveProcess guests on the device.
 static NSString *GuestActivationNotificationName(NSString *bundle,NSString *container) {
-    if(![bundle isKindOfClass:NSString.class] ||
-       ![bundle isEqualToString:@"com.bd.iphone.super.app"] ||
+    if(![bundle isKindOfClass:NSString.class] || !bundle.length ||
+       ![bundle isEqualToString:bundle.lastPathComponent] ||
        ![container isKindOfClass:NSString.class] || !container.length ||
        ![container isEqualToString:container.lastPathComponent]) return nil;
     return [NSString stringWithFormat:@"com.dompling.lcorbit.guest-uikit-activate.%@.%@",bundle,container];

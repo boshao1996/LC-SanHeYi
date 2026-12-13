@@ -301,14 +301,8 @@ static void LCAnimeThemeInitialize(void) {
         // so JIT / TweakFolder / Script toggles update LiveContainer's live in-memory LCAppInfo immediately!
         [LCATHostBridge installLiveAppInfoTrackerIfAvailable];
         LCATBootTimestamp = CFAbsoluteTimeGetCurrent();
-        // Auto-heal stale NativeList layout persisted from older builds in host-managed mode
-        if (LCATIsBuiltInHostManaged()) {
-            LCATSettingsStore *st = [LCATSettingsStore shared];
-            if (st.layoutMode == LCATLayoutModeNativeList) {
-                st.layoutMode = LCATLayoutModeDesktopGrid;
-                [st saveAndNotify];
-            }
-        }
+        // 宿主原版列表时强制桌面网格只在显示层走 effectiveLayoutMode，
+        // 不写回保存的布局值（用户保存的原版列表选择保留）。
         // Start decoding wallpaper immediately while LiveContainer is booting!
         LCATPrewarmColdLaunchMedia();
 
