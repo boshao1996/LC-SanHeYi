@@ -45,6 +45,7 @@
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import <objc/message.h>
+#import <stdlib.h>
 
 static NSString *const LCHNDEnabledKey = @"LCHNDHideNativeDockEnabled";
 
@@ -223,7 +224,8 @@ static void LCHNDInstallHandleHooks(void) {
     if (exact && LCHNDHookHandleClass(exact)) return;
     int count = objc_getClassList(NULL, 0);
     if (count <= 0) return;
-    Class *classes = malloc(sizeof(Class) * count);
+    // ARC 禁止 void * 隐式转 Class *，必须显式转换（Build #5 编译错误）。
+    Class *classes = (Class *)malloc(sizeof(Class) * count);
     if (!classes) return;
     count = objc_getClassList(classes, count);
     for (int i = 0; i < count; i++) {
