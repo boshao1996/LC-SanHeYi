@@ -770,7 +770,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
     // 原胶囊行占的高度全部还给内容。
-    // 分类条上下各再留一些间距（上 16 / 下 14），与 APP 标题行、应用列表对称。
+    // 分类条上下间距（上 16 / 下 10），与 APP 标题行、应用列表对称。
     CGFloat contentTop = toolbarBottom + 16.0;
     // 编辑模式「完成」按钮压在分类条右端（仅编辑时显示，临时盖住
     // 最右侧分类，不占常驻布局高度）。
@@ -781,7 +781,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.categoryScrollView.hidden = !s.showCategoryBar;
     if (!self.categoryScrollView.hidden) {
         self.categoryScrollView.frame = CGRectMake(12, contentTop, MAX(0, w - 24), 32.0); // 固定区域：左右各留12，滑动内容在此裁剪不贴屏边
-        contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 14.0;
+        contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 10.0;
     }
 
     CGFloat bottomSafe = safe.bottom + 8.0;

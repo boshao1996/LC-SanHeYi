@@ -2,8 +2,8 @@
 // 卡片（长按菜单同款半透明模糊+大圆角+黑字）、标题/正文左对齐、
 // 清透玻璃胶囊按钮纵排（原生顶部胶囊同款），圆润系统字体。
 // API 与 UIAlertController/UIAlertAction 对齐，调用方只换类名，
-// 按钮文案/顺序/回调/输入框行为不变：preferredAction 蓝玻璃蓝字，
-// destructive 红字，cancel 黑字排最后，长正文在卡片内滚动。
+// 按钮文案/顺序/回调/输入框行为不变：preferredAction 蓝底白字实心
+// 胶囊排第一，destructive 红字，cancel 黑字排最后，长正文卡内滚动。
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN

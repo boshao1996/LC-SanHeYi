@@ -4354,12 +4354,33 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
     // text; the full notes are still one tap away ("查看完整说明").
     NSString *versionLine = [NSString stringWithFormat:@"%@  →  %@", LCUpdaterVersion, info.version ?: @"?"];
     NSString *excerpt = LCUpdaterFirstLinesOfNotes(notes, 3);
-    NSMutableArray<NSString *> *plainLines = [NSMutableArray arrayWithObject:versionLine];
-    if (excerpt.length) { [plainLines addObject:@""]; [plainLines addObject:excerpt]; }
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"发现插件更新")
-                                                                   message:[plainLines componentsJoinedByString:@"\n"]
+                                                                   message:versionLine
                                                             preferredStyle:LCATGlassAlertStyleAlert];
-    if (excerpt.length) { LCUpdaterSetAlertFootnote(alert, @[versionLine], excerpt); }
+    // 版本行富文本：旧版本号黑、箭头黑、新版本号红 #E03131 加粗；
+    // 说明摘录小灰不变。红色为彩色，LCATGlassNormalizedText 的
+    // 旧白字换黑逻辑（仅近白灰阶）不会覆盖它。
+    {
+        UIColor *black = [UIColor colorWithWhite:0.08 alpha:1.0];
+        UIColor *red = [UIColor colorWithRed:0xE0 / 255.0 green:0x31 / 255.0
+                                        blue:0x31 / 255.0 alpha:1.0];
+        NSMutableAttributedString *message = [[NSMutableAttributedString alloc] init];
+        [message appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[NSString stringWithFormat:@"%@  →  ", LCUpdaterVersion]
+                attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:15.0],
+                             NSForegroundColorAttributeName: black}]];
+        [message appendAttributedString:[[NSAttributedString alloc]
+            initWithString:info.version ?: @"?"
+                attributes:@{NSFontAttributeName: [UIFont systemFontOfSize:15.0 weight:UIFontWeightBold],
+                             NSForegroundColorAttributeName: red}]];
+        if (excerpt.length) {
+            [message appendAttributedString:[[NSAttributedString alloc]
+                initWithString:[@"\n\n" stringByAppendingString:excerpt]
+                    attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1],
+                                 NSForegroundColorAttributeName: [UIColor colorWithWhite:0.12 alpha:0.55]}]];
+        }
+        alert.attributedMessage = message;
+    }
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后") style:LCATGlassAlertActionStyleCancel handler:nil]];
     NSString *skipVersion = info.version;
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"跳过此版本") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
@@ -4379,8 +4400,7 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
         LCUpdaterStartPluginInstall(presenter);
     }];
     [alert addAction:updateAction];
-    // Preferred action: iOS renders it as the prominent (blue filled,
-    // white text) button; the rest stay grey.
+    // Preferred action: blue filled, white text, first; rest glass.
     alert.preferredAction = updateAction;
     [presenter presentViewController:alert animated:YES completion:nil];
 }

@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -2019,6 +2019,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 + (instancetype)shared;
 - (void)installIfPossible;
 - (void)checkOrbUpdateIfNeeded;
+- (void)presentFirstUseGuideIfNeeded;
 - (void)checkOrbUpdateForced;
 - (void)syncAutomaticUpdateTimer;
 - (void)draw;
@@ -2155,6 +2156,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self refreshSystemAppearance];
         [self scheduleAppearanceCheck];
         [self checkOrbUpdateIfNeeded];
+        [self presentFirstUseGuideIfNeeded];
         if(FMHostUI()) [self checkAutoLaunchLastAppIfNeeded];
         return;
     }
@@ -2237,6 +2239,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self draw];
     [self scheduleAppearanceCheck];
     [self checkOrbUpdateIfNeeded];
+    [self presentFirstUseGuideIfNeeded];
     if(FMHostUI()) {
         [self checkAutoLaunchLastAppIfNeeded];
     }
@@ -2456,6 +2459,62 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     _hiddenAppsExpanded=NO;
     [self.panel removeFromSuperview]; self.panel=nil;
     [self.dismissLayer removeFromSuperview]; self.dismissLayer=nil;
+}
+
+static BOOL FMFirstUseGuideShownCached=NO;
+// 首次使用说明：每个版本首次打开弹一遍，同版本只弹一次。等 LC 主界面 App 页稳定、无设置窗/坞/
+// 其他弹窗（更新弹窗优先）时才弹；被挡住就留在队列里，由宿主轮询
+// 与下次 install 重试。标记在真正呈现完成后才写，避免没弹成就记已读。
+- (void)presentFirstUseGuideIfNeeded {
+    static BOOL presenting=NO;
+    if(FMFirstUseGuideShownCached) return;
+    if([StringPref(@"fmFirstUseGuideShownVersion",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
+    if(presenting || !FMHostUI()) return;
+    if(self.settingsWindow || self.isOpen || self.launchPending ||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
+    UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
+    if(!scene || !FMHostTabAllowsBead(scene) ||
+       [LCOrbitMultitask hasVisibleTaskWindow]) return;
+    UIViewController *presenter=nil;
+    for(UIWindow *window in scene.windows) {
+        if(window.hidden || window.alpha<0.01 ||
+           window.windowLevel>=UIWindowLevelAlert) continue;
+        UIViewController *root=window.rootViewController;
+        if(!root) continue;
+        NSString *rootCls=NSStringFromClass(root.class);
+        if([rootCls isEqualToString:@"LCOrbitOverlayViewController"]) continue;
+        if([root isKindOfClass:UINavigationController.class] &&
+           [NSStringFromClass(((UINavigationController *)root).topViewController.class)
+               isEqualToString:@"FMSettingsRootController"]) continue;
+        presenter=root;
+        break;
+    }
+    if(!presenter || !presenter.view.window) return;
+    while(YES) {
+        if(presenter.presentedViewController) return; // 更新等弹窗先行，排队等下轮
+        if([presenter isKindOfClass:UITabBarController.class])
+            presenter=((UITabBarController *)presenter).selectedViewController;
+        else if([presenter isKindOfClass:UINavigationController.class])
+            presenter=((UINavigationController *)presenter).topViewController;
+        else break;
+        if(!presenter) return;
+    }
+    if(!presenter.view.window || presenter.isBeingPresented ||
+       presenter.isBeingDismissed) return;
+    presenting=YES;
+    LCATGlassAlertController *alert=[LCATGlassAlertController
+        alertControllerWithTitle:@"悬浮按钮使用说明"
+        message:@"默认单任务：单击打开坞列表，双击或者长按进入设置页面。\n开启多任务后：单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n配合应用栏开启使用更佳。"
+        preferredStyle:LCATGlassAlertStyleAlert];
+    LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
+        style:LCATGlassAlertActionStyleDefault handler:nil];
+    [alert addAction:ok];
+    alert.preferredAction=ok; // 蓝底白字
+    [presenter presentViewController:alert animated:YES completion:^{
+        SetPref(@"fmFirstUseGuideShownVersion",FM_MENU_VERSION);
+        FMFirstUseGuideShownCached=YES;
+        presenting=NO;
+    }];
 }
 - (void)syncAutomaticUpdateTimer {
     if(!BoolPref(@"autoCheckUpdate",YES)) {
@@ -2724,6 +2783,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             SetPref(@"fmReturnAppTab",@NO);
         UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
         NSInteger allows=FMHostTabAllowsBead(scene) ? 1 : 0;
+        [self presentFirstUseGuideIfNeeded];
         if(allows!=self.lastHostTabAllowsBead) {
             self.lastHostTabAllowsBead=allows;
             if(self.window) [self draw];
@@ -4499,7 +4559,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         {
             [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局；未开启时单击开悬浮坞、双击或长按进设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
-            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:NO tag:45];
+            UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
             mtRow.axis=UILayoutConstraintAxisHorizontal;
@@ -5906,7 +5966,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"触控球、多任务与 Dock、手势、保活及悬浮管理等现存设置都会恢复为初始默认值。"
+        message:@"触控球、多任务与应用栏、手势、保活及悬浮管理等现存设置都会恢复为初始默认值。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;

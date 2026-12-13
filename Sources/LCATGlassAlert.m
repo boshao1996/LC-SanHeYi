@@ -4,23 +4,34 @@
 #import <QuartzCore/QuartzCore.h>
 
 // 浅色液态玻璃（长按菜单/顶部胶囊同款）+ 圆润系统字体。
-static UIFont *LCATGlassRoundedFont(CGFloat size, UIFontWeight weight) {
-    UIFont *base = [UIFont systemFontOfSize:size weight:weight];
-    UIFontDescriptor *descriptor = [base.fontDescriptor
+static UIFont *LCATGlassRounded(UIFont *font) {
+    UIFontDescriptor *d = [font.fontDescriptor
         fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    return descriptor ? [UIFont fontWithDescriptor:descriptor size:size] : base;
+    return d ? [UIFont fontWithDescriptor:d size:font.pointSize] : font;
 }
-// iOS 原生清透液态玻璃：优先 UIGlassEffect Clear（更透、强折射
-// 高光边缘），按钮用 Regular + interactive 带按压形变；tint 只给
-// 极淡一层，绝不糊成不透明白。旧系统退回浅色超薄模糊。
-static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL clear, BOOL interactive) {
+static UIFont *LCATGlassRoundedFont(CGFloat size, UIFontWeight weight) {
+    return LCATGlassRounded([UIFont systemFontOfSize:size weight:weight]);
+}
+static void LCATGlassPin(UIView *view, UIView *host) {
+    view.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [view.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [view.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [view.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [view.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
+    ]];
+}
+// iOS 原生液态玻璃：弹窗卡与按钮均用 UIGlassEffect Regular
+// （卡片加厚、白色 tint 0.40，底下文字图标不透出，仍保留折射
+// 高光边缘）；按钮 Regular + interactive 带按压形变。
+// 旧系统退回浅色超薄模糊。
+static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL interactive) {
     if (@available(iOS 26.0, *)) {
         Class glassClass = NSClassFromString(@"UIGlassEffect");
         SEL factory = NSSelectorFromString(@"effectWithStyle:");
         if (glassClass && [glassClass respondsToSelector:factory]) {
-            // UIGlassEffectStyleRegular == 0, UIGlassEffectStyleClear == 1
-            id glass = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
-                glassClass, factory, clear ? 1 : 0);
+            // UIGlassEffectStyleRegular == 0
+            id glass = ((id (*)(id, SEL, NSInteger))objc_msgSend)(glassClass, factory, 0);
             if ([glass isKindOfClass:UIVisualEffect.class]) {
                 SEL setTint = NSSelectorFromString(@"setTintColor:");
                 if (tint && [glass respondsToSelector:setTint]) {
@@ -54,14 +65,8 @@ static void LCATGlassAddSpecular(UIView *host, CGFloat radius) {
     gradient.cornerCurve = kCACornerCurveContinuous;
     gradient.masksToBounds = YES;
     sheen.userInteractionEnabled = NO;
-    sheen.translatesAutoresizingMaskIntoConstraints = NO;
     [host addSubview:sheen];
-    [NSLayoutConstraint activateConstraints:@[
-        [sheen.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
-        [sheen.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
-        [sheen.topAnchor constraintEqualToAnchor:host.topAnchor],
-        [sheen.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
-    ]];
+    LCATGlassPin(sheen, host);
 }
 // 调用方富文本多按旧深色卡写白字：近白灰阶色换黑字，彩色（链接等）保留；
 // 字体统一圆润设计，保留原字号与粗细。
@@ -85,13 +90,8 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text) {
         }
         UIFont *font = attrs[NSFontAttributeName];
         if (font) {
-            UIFontDescriptor *d = [font.fontDescriptor
-                fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-            if (d) {
-                [changes addObject:@[NSFontAttributeName,
-                    [UIFont fontWithDescriptor:d size:font.pointSize],
-                    [NSValue valueWithRange:range]]];
-            }
+            [changes addObject:@[NSFontAttributeName, LCATGlassRounded(font),
+                [NSValue valueWithRange:range]]];
         }
     }];
     for (NSArray *change in changes) {
@@ -199,6 +199,10 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     _showsActivityIndicator = showsActivityIndicator;
     if (self.isViewLoaded) { [self rebuildActionArea]; }
 }
+- (void)setPreferredAction:(LCATGlassAlertAction *)preferredAction {
+    _preferredAction = preferredAction;
+    if (self.isViewLoaded) { [self rebuildActionArea]; }
+}
 - (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *))configurationHandler {
     UITextField *field = [[UITextField alloc] init];
     field.borderStyle = UITextBorderStyleNone;
@@ -265,26 +269,18 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     [self.view addSubview:card];
     self.cardView = card;
 
-    // 原生清透液态玻璃：UIGlassEffect Clear + 极淡 tint，像 iOS
-    // 原生长按菜单那样透背景、边缘折射高光，黑字仍可读。
+    // 原生液态玻璃加厚：UIGlassEffect Regular + 白色 tint 0.40，
+    // 底下文字与彩色图标不透出，边缘折射高光保留。
     UIVisualEffect *effect = LCATGlassEffect(
-        [UIColor colorWithWhite:1.0 alpha:0.08], YES, NO);
+        [UIColor colorWithWhite:1.0 alpha:0.40], NO);
     UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
-    glass.translatesAutoresizingMaskIntoConstraints = NO;
     glass.backgroundColor = UIColor.clearColor;
     glass.layer.cornerRadius = 28.0;
     glass.layer.cornerCurve = kCACornerCurveContinuous;
     glass.layer.masksToBounds = YES;
     [card addSubview:glass];
     LCATGlassAddSpecular(glass.contentView, 28.0);
-    for (UIView *fill in @[glass]) {
-        [NSLayoutConstraint activateConstraints:@[
-            [fill.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
-            [fill.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
-            [fill.topAnchor constraintEqualToAnchor:card.topAnchor],
-            [fill.bottomAnchor constraintEqualToAnchor:card.bottomAnchor],
-        ]];
-    }
+    LCATGlassPin(glass, card);
 
     UIStackView *stack = [[UIStackView alloc] init];
     stack.axis = UILayoutConstraintAxisVertical;
@@ -295,9 +291,11 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 
     if (self.title.length) {
         UILabel *titleLabel = [[UILabel alloc] init];
+        // 全部弹窗标题红色 #E03131，正文深灰、按钮颜色不变。
         titleLabel.attributedText = LCATGlassStyledText(self.title,
             LCATGlassRoundedFont(20.0, UIFontWeightBold),
-            [UIColor colorWithWhite:0.06 alpha:1.0], 0.3);
+            [UIColor colorWithRed:0xE0 / 255.0 green:0x31 / 255.0
+                             blue:0x31 / 255.0 alpha:1.0], 0.3);
         titleLabel.numberOfLines = 0;
         titleLabel.textAlignment = NSTextAlignmentLeft;
         [stack addArrangedSubview:titleLabel];
@@ -404,7 +402,10 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         NSMutableArray<LCATGlassAlertAction *> *ordered = [NSMutableArray array];
         LCATGlassAlertAction *cancel = nil;
         for (LCATGlassAlertAction *action in self.mutableActions) {
-            if (action.style == LCATGlassAlertActionStyleCancel && !cancel) {
+            if (action == self.preferredAction) {
+                // 默认选中项（如立即更新）排第一，蓝底白字实心胶囊。
+                [ordered insertObject:action atIndex:0];
+            } else if (action.style == LCATGlassAlertActionStyleCancel && !cancel) {
                 cancel = action;
             } else {
                 [ordered addObject:action];
@@ -458,12 +459,17 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     button.layer.shadowRadius = 8.0;
     button.layer.shadowOffset = CGSizeMake(0, 3);
     button.enabled = action.enabled;
-    // 清透玻璃胶囊（原生顶部胶囊同款）：极淡 tint + 高光描边。
+    BOOL isPreferred = (action == self.preferredAction);
+    // 默认选中项真蓝底白字实心胶囊（非蓝玻璃蓝字）；其余清透玻璃胶囊。
     UIColor *tint = nil;
     UIColor *titleColor = nil;
-    if (action == self.preferredAction) {
-        tint = [UIColor.systemBlueColor colorWithAlphaComponent:0.10];
-        titleColor = UIColor.systemBlueColor;
+    if (isPreferred) {
+        titleColor = UIColor.whiteColor;
+        button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
+        button.layer.shadowColor = UIColor.systemBlueColor.CGColor;
+        button.layer.shadowOpacity = 0.35;
+        button.layer.shadowRadius = 10.0;
+        button.layer.shadowOffset = CGSizeMake(0, 4);
     } else if (action.style == LCATGlassAlertActionStyleDestructive) {
         tint = [UIColor.systemRedColor colorWithAlphaComponent:0.07];
         titleColor = UIColor.systemRedColor;
@@ -471,23 +477,31 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         tint = [UIColor colorWithWhite:1.0 alpha:0.10];
         titleColor = [UIColor colorWithWhite:0.08 alpha:1.0];
     }
-    UIVisualEffectView *capsule = [[UIVisualEffectView alloc]
-        initWithEffect:LCATGlassEffect(tint, NO, YES)];
-    capsule.userInteractionEnabled = NO;
-    capsule.layer.cornerRadius = 26.0;
-    capsule.layer.cornerCurve = kCACornerCurveContinuous;
-    capsule.layer.masksToBounds = YES;
-    capsule.translatesAutoresizingMaskIntoConstraints = NO;
-    LCATGlassAddSpecular(capsule.contentView, 26.0);
-    [button insertSubview:capsule atIndex:0];
-    [NSLayoutConstraint activateConstraints:@[
-        [capsule.leadingAnchor constraintEqualToAnchor:button.leadingAnchor],
-        [capsule.trailingAnchor constraintEqualToAnchor:button.trailingAnchor],
-        [capsule.topAnchor constraintEqualToAnchor:button.topAnchor],
-        [capsule.bottomAnchor constraintEqualToAnchor:button.bottomAnchor],
-    ]];
+    if (isPreferred) {
+        // 实心蓝底单独一层裁圆角，按钮自身阴影不被裁掉。
+        UIView *solid = [[UIView alloc] init];
+        solid.backgroundColor = UIColor.systemBlueColor;
+        solid.userInteractionEnabled = NO;
+        solid.layer.cornerRadius = 26.0;
+        solid.layer.cornerCurve = kCACornerCurveContinuous;
+        solid.layer.masksToBounds = YES;
+        LCATGlassAddSpecular(solid, 26.0);
+        [button insertSubview:solid atIndex:0];
+        LCATGlassPin(solid, button);
+    } else {
+        UIVisualEffectView *capsule = [[UIVisualEffectView alloc]
+            initWithEffect:LCATGlassEffect(tint, YES)];
+        capsule.userInteractionEnabled = NO;
+        capsule.layer.cornerRadius = 26.0;
+        capsule.layer.cornerCurve = kCACornerCurveContinuous;
+        capsule.layer.masksToBounds = YES;
+        LCATGlassAddSpecular(capsule.contentView, 26.0);
+        [button insertSubview:capsule atIndex:0];
+        LCATGlassPin(capsule, button);
+    }
     [button setTitleColor:titleColor forState:UIControlStateNormal];
-    [button setTitleColor:[UIColor colorWithWhite:0.08 alpha:0.30]
+    [button setTitleColor:isPreferred ? [UIColor colorWithWhite:1.0 alpha:0.50]
+                                      : [UIColor colorWithWhite:0.08 alpha:0.30]
                  forState:UIControlStateDisabled];
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:52.0].active = YES;
     __weak __typeof(self) weakSelf = self;
