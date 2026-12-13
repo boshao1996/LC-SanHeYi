@@ -13,17 +13,21 @@ on:
 jobs:
   build:
     runs-on: macos-26-intel
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [A, B, C]
     steps:
       - uses: actions/checkout@v4
       - name: Build dylib
         working-directory: lc-hide-native-dock
-        run: bash scripts/build.sh
+        run: VARIANT=${{ matrix.variant }} bash scripts/build.sh
       - name: Upload artifact
         uses: actions/upload-artifact@v4
         with:
-          name: LC-HideNativeDock_run${{ github.run_number }}
+          name: LC-HideNativeDock_${{ matrix.variant }}_run${{ github.run_number }}
           path: |
-            lc-hide-native-dock/dist/LC-HideNativeDock.dylib
+            lc-hide-native-dock/dist/LC-HideNativeDock_${{ matrix.variant }}.dylib
             lc-hide-native-dock/dist/SHA256SUMS.txt
             lc-hide-native-dock/logs/build.log
           if-no-files-found: error
