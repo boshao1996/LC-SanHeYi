@@ -1,5 +1,6 @@
 #import "LCATHostBridge.h"
 #import "LCATCommon.h"
+#import "LCOrbit/LCOrbitStorage.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
 
@@ -534,6 +535,23 @@ static NSString *LCATSafeString(id val) {
     if (!launchURL) {
         if (completion) completion(NO, @"无法构造启动链接");
         return;
+    }
+
+    // 从 App 列表点软件也要进微珠的最近记录并优先排最上：
+    // 坞点启动会记，列表走原生 URL 启动此前不记，坞里顺序不变。
+    // identity 口径与微珠 FMAppKey 一致：private|shared/<folder>。
+    if (!entry.isBuiltinSideStore && entry.folderName.length > 0) {
+        NSString *identity = [NSString stringWithFormat:@"%@/%@",
+            entry.isShared ? @"shared" : @"private", entry.folderName];
+        id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+        NSArray *previous = [stored isKindOfClass:NSArray.class] ? stored : @[];
+        NSMutableArray<NSString *> *recent = [NSMutableArray arrayWithObject:identity];
+        for (id item in previous) {
+            if ([item isKindOfClass:NSString.class] && ![item isEqualToString:identity] && recent.count < 40)
+                [recent addObject:item];
+        }
+        [LCOrbitStorage setObject:recent forKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+        [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
     }
 
     LCATLog(@"Launching via native URL scheme (jit=%@, customContainer=%@)", forceJIT ?: @"default", containerUUID.length ? @"yes" : @"no");

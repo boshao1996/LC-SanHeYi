@@ -19,13 +19,6 @@ typedef NS_ENUM(NSInteger, LCATSortMode) {
     LCATSortModeName = 3                // 按名称排序
 };
 
-typedef NS_ENUM(NSInteger, LCATNavBarStyle) {
-    LCATNavBarStyleGlass = 0,
-    LCATNavBarStyleFloatingPill = 1,
-    LCATNavBarStyleCompact = 2,
-    LCATNavBarStyleStandard = 3
-};
-
 typedef NS_ENUM(NSInteger, LCATButtonStyle) {
     LCATButtonStyleLiquidPill = 0,
     LCATButtonStyleAnimeRim = 1,
@@ -72,7 +65,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy) NSString *canvasBottomHex;
 @property (nonatomic, copy) NSString *cardTintHex;
 @property (nonatomic, copy) NSString *cardBorderHex;
-@property (nonatomic) LCATNavBarStyle defaultNavStyle;
 @property (nonatomic) LCATButtonStyle defaultButtonStyle;
 @property (nonatomic) LCATPopupStyle defaultPopupStyle;
 @property (nonatomic) LCATDecorMotif decorMotif;
@@ -173,7 +165,6 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL liquidGlassEnabled;
 @property (nonatomic) BOOL preferNativeLiquidGlass;   // iOS 26/27 UIGlassEffect
 @property (nonatomic) CGFloat glassIntensity;         // 0.1..1.0
-@property (nonatomic) LCATNavBarStyle navBarStyle;
 @property (nonatomic) LCATButtonStyle buttonStyle;
 @property (nonatomic) LCATPopupStyle popupStyle;
 @property (nonatomic) BOOL applyGlobalBarTheming;

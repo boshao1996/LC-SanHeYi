@@ -12,14 +12,14 @@
                                  NSString *, NSString *,
                                  NSString *, NSString *,
                                  NSString *, NSString *,
-                                 LCATNavBarStyle, LCATButtonStyle, LCATPopupStyle,
+                                 LCATButtonStyle, LCATPopupStyle,
                                  LCATDecorMotif, CGFloat) =
         ^LCATThemePreset *(NSString *pid, NSString *name, NSString *sub, BOOL dark,
                            NSString *pri, NSString *sec, NSString *acc,
                            NSString *txt, NSString *subTxt,
                            NSString *cTop, NSString *cBot,
                            NSString *cardTint, NSString *border,
-                           LCATNavBarStyle nav, LCATButtonStyle btn, LCATPopupStyle pop,
+                           LCATButtonStyle btn, LCATPopupStyle pop,
                            LCATDecorMotif motif, CGFloat glow) {
             LCATThemePreset *p = [LCATThemePreset new];
             p.presetId = pid;
@@ -35,7 +35,6 @@
             p.canvasBottomHex = cBot;
             p.cardTintHex = cardTint;
             p.cardBorderHex = border;
-            p.defaultNavStyle = nav;
             p.defaultButtonStyle = btn;
             p.defaultPopupStyle = pop;
             p.decorMotif = motif;
@@ -50,7 +49,7 @@
                  @"#143329", @"#44695D",
                  @"#E8FFF4", @"#B5EED4",
                  @"#F6FFFA", @"#8EE5B8",
-                 LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
+                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
                  LCATDecorMotifRanaCat, 10.0),
 
             // 1. 樱梦
@@ -59,7 +58,7 @@
                  @"#3A1F2C", @"#7A5364",
                  @"#FFF6F9", @"#FFE2EC",
                  @"#FFFBFD", @"#FFC4D8",
-                 LCATNavBarStyleGlass, LCATButtonStyleSoftPastel, LCATPopupStyleLiquidGlass,
+                 LCATButtonStyleSoftPastel, LCATPopupStyleLiquidGlass,
                  LCATDecorMotifSakura, 9.0),
 
             // 2. 星海
@@ -68,7 +67,7 @@
                  @"#EEF5FF", @"#A9C0E2",
                  @"#091026", @"#142447",
                  @"#12203E", @"#5DA9FF",
-                 LCATNavBarStyleFloatingPill, LCATButtonStyleAnimeRim, LCATPopupStyleFrostedDark,
+                 LCATButtonStyleAnimeRim, LCATPopupStyleFrostedDark,
                  LCATDecorMotifStar, 14.0),
 
             // 3. 月辉
@@ -77,7 +76,7 @@
                  @"#241F3D", @"#5E5782",
                  @"#F5F3FF", @"#E1DBFA",
                  @"#FAF9FF", @"#CFC4FF",
-                 LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
+                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
                  LCATDecorMotifMoon, 12.0),
 
             // 4. 冰璃
@@ -86,7 +85,7 @@
                  @"#112D3E", @"#456E85",
                  @"#EDF9FF", @"#CBEBFF",
                  @"#F5FCFF", @"#9AE0FF",
-                 LCATNavBarStyleGlass, LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
+                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
                  LCATDecorMotifCrystal, 11.0),
 
             // 5. 绯夜
@@ -95,7 +94,7 @@
                  @"#FFF0F2", @"#D1A3AE",
                  @"#12080D", @"#280E18",
                  @"#220E16", @"#E83A59",
-                 LCATNavBarStyleCompact, LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
+                 LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
                  LCATDecorMotifSpiderLily, 15.0),
 
             // 6. 翡翠
@@ -104,7 +103,7 @@
                  @"#ECFFF8", @"#9AD4BF",
                  @"#0A1F1C", @"#143832",
                  @"#112E29", @"#45D9A8",
-                 LCATNavBarStyleFloatingPill, LCATButtonStyleLiquidPill, LCATPopupStyleFrostedDark,
+                 LCATButtonStyleLiquidPill, LCATPopupStyleFrostedDark,
                  LCATDecorMotifLeaf, 12.0),
 
             // 7. 晨曦
@@ -113,7 +112,7 @@
                  @"#3B2814", @"#7A6043",
                  @"#FFFDF5", @"#FCECD1",
                  @"#FFFCF4", @"#F5D28E",
-                 LCATNavBarStyleGlass, LCATButtonStyleSoftPastel, LCATPopupStyleCleanLight,
+                 LCATButtonStyleSoftPastel, LCATPopupStyleCleanLight,
                  LCATDecorMotifSunHalo, 10.0),
 
             // 8. 幻蝶
@@ -122,7 +121,7 @@
                  @"#F4F0FF", @"#BBB0DE",
                  @"#16102B", @"#241C47",
                  @"#211940", @"#9B72FF",
-                 LCATNavBarStyleFloatingPill, LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
+                 LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
                  LCATDecorMotifButterfly, 14.0),
         ];
     });
@@ -381,7 +380,6 @@
     self.liquidGlassEnabled = NO;
     self.preferNativeLiquidGlass = NO;
     self.glassIntensity = 0.35;
-    self.navBarStyle = LCATNavBarStyleFloatingPill;
     self.buttonStyle = LCATButtonStyleMinimal;
     self.popupStyle = LCATPopupStyleCleanLight;
     self.applyGlobalBarTheming = YES;
@@ -475,7 +473,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.liquidGlassEnabled = LCATOptBool(d, @"liquidGlassEnabled", self.liquidGlassEnabled);
     self.preferNativeLiquidGlass = LCATOptBool(d, @"preferNativeLiquidGlass", self.preferNativeLiquidGlass);
     self.glassIntensity = LCATOptFloat(d, @"glassIntensity", self.glassIntensity, 0.1, 1.0);
-    self.navBarStyle = (LCATNavBarStyle)LCATOptInt(d, @"navBarStyle", self.navBarStyle, 0, 3);
     self.buttonStyle = (LCATButtonStyle)LCATOptInt(d, @"buttonStyle", self.buttonStyle, 0, 3);
     self.popupStyle = (LCATPopupStyle)LCATOptInt(d, @"popupStyle", self.popupStyle, 0, 3);
     self.applyGlobalBarTheming = LCATOptBool(d, @"applyGlobalBarTheming", self.applyGlobalBarTheming);
@@ -531,7 +528,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         self.liquidGlassEnabled = NO;
         self.preferNativeLiquidGlass = NO;
         self.glassIntensity = 0.35;
-        self.navBarStyle = LCATNavBarStyleFloatingPill;
         self.buttonStyle = LCATButtonStyleMinimal;
         self.popupStyle = LCATPopupStyleCleanLight;
         self.backgroundBlur = 0.0;
@@ -583,7 +579,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"liquidGlassEnabled"] = @(self.liquidGlassEnabled);
     d[@"preferNativeLiquidGlass"] = @(self.preferNativeLiquidGlass);
     d[@"glassIntensity"] = @(self.glassIntensity);
-    d[@"navBarStyle"] = @(self.navBarStyle);
     d[@"buttonStyle"] = @(self.buttonStyle);
     d[@"popupStyle"] = @(self.popupStyle);
     d[@"applyGlobalBarTheming"] = @(self.applyGlobalBarTheming);

@@ -309,7 +309,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 0: return 7;  // Auto day/night / Light preset / Dark preset / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
-        case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
+        case 3: return 9; // LiquidGlass / Native iOS26 Glass / Intensity / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
         case 4: return 4;  // LowPower / UltraMinimal / GameController / ResetDefaults
         default: return 0;
     }
@@ -456,20 +456,16 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         }
         if (row == 2) return [self sliderCellTitle:@"液态玻璃通透/模糊强度" valueString:[NSString stringWithFormat:@"%d%%", (int)lround(s.glassIntensity * 100)] value:(float)s.glassIntensity min:0.1f max:1.0f tag:220];
         if (row == 3) {
-            NSArray *st = @[@"液态玻璃顶栏", @"悬浮胶囊顶栏", @"紧凑顶栏", @"标准通透"];
-            return [self valueCellTitle:@"导航栏样式" detail:st[(NSUInteger)MIN(3, MAX(0, s.navBarStyle))] colorDot:nil];
-        }
-        if (row == 4) {
             NSArray *st = @[@"液态玻璃胶囊", @"二次元光效描边", @"柔和粉彩", @"极简无框"];
             return [self valueCellTitle:@"按钮样式" detail:st[(NSUInteger)MIN(3, MAX(0, s.buttonStyle))] colorDot:nil];
         }
-        if (row == 5) {
+        if (row == 4) {
             NSArray *st = @[@"液态玻璃弹窗", @"深色磨砂", @"浅色清透", @"二次元星框"];
             return [self valueCellTitle:@"弹窗样式" detail:st[(NSUInteger)MIN(3, MAX(0, s.popupStyle))] colorDot:nil];
         }
-        if (row == 6) return [self switchCellTitle:@"全局导航栏与底部标签栏透明美化" value:s.applyGlobalBarTheming tag:109 action:@selector(switchChanged:)];
-        if (row == 7) return [self switchCellTitle:@"美化其他页面（源 / 模块 / 设置）" value:s.beautifyOtherPages tag:128 action:@selector(switchChanged:)];
-        if (row == 8) return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
+        if (row == 5) return [self switchCellTitle:@"全局导航栏与底部标签栏透明美化" value:s.applyGlobalBarTheming tag:109 action:@selector(switchChanged:)];
+        if (row == 6) return [self switchCellTitle:@"美化其他页面（源 / 模块 / 设置）" value:s.beautifyOtherPages tag:128 action:@selector(switchChanged:)];
+        if (row == 7) return [self switchCellTitle:@"横屏自动切换游戏主机模式" value:s.autoLandscapeConsoleMode tag:110 action:@selector(switchChanged:)];
         return [self switchCellTitle:@"显示底部状态小胶囊（存储 / 证书）" value:s.showStatusPill tag:132 action:@selector(switchChanged:)];
     }
     // sec == 4
@@ -602,13 +598,10 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             }];
         }
     } else if (sec == 3) {
-        if (row == 3) [self showOptionsTitle:@"导航栏样式" items:@[@"液态玻璃顶栏", @"悬浮胶囊顶栏", @"紧凑顶栏", @"标准通透"] handler:^(NSInteger idx) {
-            s.navBarStyle = (LCATNavBarStyle)idx; [s saveAndNotify]; [self.tableView reloadData];
-        }];
-        else if (row == 4) [self showOptionsTitle:@"按钮样式" items:@[@"液态玻璃胶囊", @"二次元光效描边", @"柔和粉彩", @"极简无框"] handler:^(NSInteger idx) {
+        if (row == 3) [self showOptionsTitle:@"按钮样式" items:@[@"液态玻璃胶囊", @"二次元光效描边", @"柔和粉彩", @"极简无框"] handler:^(NSInteger idx) {
             s.buttonStyle = (LCATButtonStyle)idx; [s saveAndNotify]; [self.tableView reloadData];
         }];
-        else if (row == 5) [self showOptionsTitle:@"弹窗样式" items:@[@"液态玻璃弹窗", @"深色磨砂", @"浅色清透", @"二次元星框"] handler:^(NSInteger idx) {
+        else if (row == 4) [self showOptionsTitle:@"弹窗样式" items:@[@"液态玻璃弹窗", @"深色磨砂", @"浅色清透", @"二次元星框"] handler:^(NSInteger idx) {
             s.popupStyle = (LCATPopupStyle)idx; [s saveAndNotify]; [self.tableView reloadData];
         }];
     } else if (sec == 4) {

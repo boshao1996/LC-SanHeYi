@@ -7,12 +7,10 @@
 #import "LCATAppCells.h"
 #import "LCATGameDetailEditor.h"
 #import "LCATGameDetailSheet.h"
-#import "LCATJITManagerViewController.h"
 #import "LCATGameControllerNavigator.h"
 #import "LCATSettingsViewController.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATEmbeddedAssets.h"
-#import "LCOrbit/LCOrbitStorage.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -31,12 +29,20 @@ static BOOL LCATIsBuiltInHostManagedMode(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
 }
 
-// APP 页左下角蓝色圆按钮：隐藏/恢复顶部四胶囊导航，状态保存
-// （与源页右下角样式切换按钮同款外观，位置左右镜像）。
-static NSString *const LCATHeaderCapsulesHiddenKey = @"LCATHeaderCapsulesHidden";
-// 左下角按钮长按拖动后的位置（中心点占视图宽/高的比例，旋转后仍大致在原处）
-static NSString *const LCATCapsuleToggleCenterXRatioKey = @"LCATCapsuleToggleCenterXRatio";
-static NSString *const LCATCapsuleToggleCenterYRatioKey = @"LCATCapsuleToggleCenterYRatio";
+// APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
+// 阴影，底色固定系统蓝，只显示各自原有图标。
+static void LCATStyleCornerButton(UIButton *button) {
+    button.backgroundColor = UIColor.systemBlueColor;
+    button.tintColor = UIColor.whiteColor;
+    [button setTitle:nil forState:UIControlStateNormal];
+    button.layer.cornerRadius = 24.0;
+    button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.layer.borderWidth = 0;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.25;
+    button.layer.shadowOffset = CGSizeMake(0, 3);
+    button.layer.shadowRadius = 6.0;
+}
 
 static BOOL LCATIsNativeSearchField(UIView *view) {
     CGFloat h = view.bounds.size.height;
@@ -90,28 +96,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) LCATBackgroundEngineView *backgroundEngine;
 
 @property (nonatomic, strong) UILabel *appTitleLabel;
-@property (nonatomic, strong) NSArray<LCATGlassView *> *headerCapsuleGlasses;
-@property (nonatomic, strong) LCATGlassView *headerGlassBar;
-@property (nonatomic, strong) UIScrollView *headerScrollView;
-@property (nonatomic, strong) UIButton *nativeButton;
 @property (nonatomic, strong) UIButton *layoutButton;
-@property (nonatomic, strong) UIButton *beadButton;
-@property (nonatomic, strong) UIButton *jitButton;
-@property (nonatomic, strong) UIButton *sideStoreButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
-// 左下角蓝色圆按钮：点击隐藏四胶囊导航，再点恢复；长按可拖动位置
-@property (nonatomic, strong) UIButton *capsuleToggleButton;
-@property (nonatomic) BOOL headerCapsulesHidden;
-// 拖动后的中心比例（x/y 均为 0~1）；x < 0 表示未拖过，用默认左下角位置
-@property (nonatomic) CGPoint capsuleToggleCenterRatio;
-// 长按拖动期间/刚结束时抑制按钮的点击，避免松手顺带切换胶囊显隐
-@property (nonatomic) BOOL capsuleToggleSuppressTap;
-@property (nonatomic) CGPoint capsuleToggleDragOffset;
-// 微珠胶囊弹出面板（悬浮球大小/小圆点闪烁间隔/小圆点颜色 + 设置入口）
-@property (nonatomic, strong) UIControl *beadPanelBackdrop;
-@property (nonatomic, strong) LCATGlassView *beadPanel;
-@property (nonatomic) NSTimeInterval beadPanelLastWrite;
 
 @property (nonatomic, strong) LCATGlassView *searchGlassWrap;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -197,7 +184,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.launcherPanel addSubview:self.backgroundEngine];
 
 
-    // 桌面页顶部标题：APP（浅色主题黑字、深色主题白字，横向居中，安全区顶部下 20，导航胶囊上方）
+    // 桌面页顶部标题：APP（浅色主题黑字、深色主题白字，横向居中，安全区顶部下 20，分类条上方）
     self.appTitleLabel = [UILabel new];
     self.appTitleLabel.text = @"APP";
     self.appTitleLabel.textColor = UIColor.whiteColor;
@@ -207,91 +194,22 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.appTitleLabel.userInteractionEnabled = NO;
     [self.launcherPanel addSubview:self.appTitleLabel];
 
-    // Top Minimal Header Bar
-    self.headerGlassBar = [[LCATGlassView alloc] initWithCornerRadius:14.0];
-    self.headerGlassBar.interactiveGlass = NO;
-    self.headerGlassBar.borderless = YES;
-    [self.launcherPanel addSubview:self.headerGlassBar];
-    self.headerScrollView = [UIScrollView new];
-    self.headerScrollView.showsHorizontalScrollIndicator = NO;
-    // 四胶囊一排固定不滚动：关掉滚动与触摸延迟，点按立即落到按钮上，
-    // 不被滚动容器的手势判定吞掉/延迟（时灵时不灵的来源之一）。
-    self.headerScrollView.scrollEnabled = NO;
-    self.headerScrollView.alwaysBounceHorizontal = NO;
-    self.headerScrollView.delaysContentTouches = NO;
-    self.headerScrollView.canCancelContentTouches = NO;
-    self.headerScrollView.backgroundColor = UIColor.clearColor;
-    [self.headerGlassBar.contentView addSubview:self.headerScrollView];
-
-    self.nativeButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.nativeButton setImage:[UIImage systemImageNamed:@"list.bullet"] forState:UIControlStateNormal];
-    [self.nativeButton setTitle:@" 原版" forState:UIControlStateNormal];
-    self.nativeButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [self.nativeButton addTarget:self action:@selector(switchToNativeMode) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerScrollView addSubview:self.nativeButton];
-
+    // 布局按钮移右下角：蓝色圆按钮样式，只保留原布局图标，
+    // 点按仍弹出布局菜单（菜单在 applyThemeAndSettings 里装）。
     self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.layoutButton setImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"] forState:UIControlStateNormal];
-    [self.layoutButton setTitle:@" 布局" forState:UIControlStateNormal];
-    self.layoutButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.layoutButton.accessibilityLabel = @"布局";
     self.layoutButton.showsMenuAsPrimaryAction = YES;
-    [self.headerScrollView addSubview:self.layoutButton];
 
-    // 排序胶囊先隐藏，此位置换「微珠」：齿轮图标在文字前面，
-    // 样式跟随其他胶囊（液态玻璃底在下方统一设置）。
-    self.beadButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.beadButton setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
-    [self.beadButton setTitle:@" 微珠" forState:UIControlStateNormal];
-    self.beadButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    self.beadButton.accessibilityLabel = @"微珠";
-    [self.beadButton addTarget:self action:@selector(toggleBeadPanel) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerScrollView addSubview:self.beadButton];
-
-    self.jitButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.jitButton setImage:[UIImage systemImageNamed:@"bolt.fill"] forState:UIControlStateNormal];
-    [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
-    self.jitButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
-    self.jitButton.accessibilityLabel = @"JIT 快捷开关";
-    [self.jitButton addTarget:self action:@selector(openJITManager) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerScrollView addSubview:self.jitButton];
-
-    self.sideStoreButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.sideStoreButton setImage:[UIImage systemImageNamed:@"arrow.triangle.2.circlepath.circle.fill"] forState:UIControlStateNormal];
-    [self.sideStoreButton setTitle:@" 刷新" forState:UIControlStateNormal];
-    self.sideStoreButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    [self.sideStoreButton addTarget:self action:@selector(openSideStore) forControlEvents:UIControlEventTouchUpInside];
-    self.sideStoreButton.hidden = ![LCATHostBridge isBuiltInSideStoreAvailable];
-    [self.headerScrollView addSubview:self.sideStoreButton];
-
+    // 主题按钮移左下角（原隐藏按钮的位置）：蓝色圆按钮样式，
+    // 只保留原主题图标，点按直接进主题设置。
     self.settingsButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
-    self.settingsButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    self.settingsButton.accessibilityLabel = @"主题";
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerScrollView addSubview:self.settingsButton];
 
-    // 导航四胶囊：液态玻璃按钮（Liquid Glass），底色固定系统蓝，样式在主题刷新时统一设置
-    NSMutableArray<LCATGlassView *> *capsuleGlasses = [NSMutableArray array];
-    for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton]) {
-        btn.clipsToBounds = YES;
-        btn.backgroundColor = UIColor.clearColor;
-        btn.layer.cornerRadius = 22.0;
-        btn.layer.cornerCurve = kCACornerCurveContinuous;
-        btn.layer.borderWidth = 0;
-        btn.layer.shadowOpacity = 0;
-        LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:22.0];
-        glass.interactiveGlass = YES;
-        glass.enhancedRim = YES;
-        glass.specularBoost = 1.25;
-        glass.userInteractionEnabled = NO;
-        glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-        [btn insertSubview:glass atIndex:0];
-        [capsuleGlasses addObject:glass];
-        [btn addTarget:self action:@selector(headerCapsuleTouchDown:) forControlEvents:UIControlEventTouchDown];
-        [btn addTarget:self action:@selector(headerCapsuleTouchEnd:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    }
-    self.headerCapsuleGlasses = capsuleGlasses;
-
+    // 编辑模式「完成」按钮：顶部胶囊导航已去掉，改挂启动器面板右上角，
+    // 仅编辑模式显示（布局见 viewDidLayoutSubviews）。
     self.doneEditingButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [self.doneEditingButton setTitle:@"完成" forState:UIControlStateNormal];
     self.doneEditingButton.titleLabel.font = [UIFont systemFontOfSize:13.5 weight:UIFontWeightBold];
@@ -299,7 +217,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.doneEditingButton.layer.cornerCurve = kCACornerCurveContinuous;
     self.doneEditingButton.hidden = YES;
     [self.doneEditingButton addTarget:self action:@selector(exitJiggleEditMode) forControlEvents:UIControlEventTouchUpInside];
-    [self.headerGlassBar.contentView addSubview:self.doneEditingButton];
+    [self.launcherPanel addSubview:self.doneEditingButton];
 
     // Search Bar wrapped in clean capsule
     self.searchGlassWrap = [[LCATGlassView alloc] initWithCornerRadius:12.0];
@@ -377,7 +295,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.emptyLabel.textAlignment = NSTextAlignmentCenter;
     self.emptyLabel.text = LCATIsBuiltInHostManagedMode()
         ? @"暂无可显示的应用\n可点击左上角「+」安装 IPA，或在「设置」中切回原版界面"
-        : @"暂无可显示的应用\n可点击左上角「原版」安装 IPA 或管理隐藏应用";
+        : @"暂无可显示的应用\n可点击右下角布局按钮切换原版列表，安装 IPA 或管理隐藏应用";
     self.collectionView.backgroundView = self.emptyLabel;
     [self.launcherPanel addSubview:self.collectionView];
 
@@ -453,38 +371,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.returnButton addTarget:self action:@selector(returnFromNativeMode) forControlEvents:UIControlEventTouchUpInside];
     [self.returnPillGlass.contentView addSubview:self.returnButton];
 
-    // 左下角圆按钮（与源页右下角同款形状：48 圆、白图标、阴影），
-    // 底色固定系统蓝，不再强制跟随主题色；点击隐藏顶部四胶囊导航，再点恢复；
+    // 左右下角圆按钮挂在 self.view 上压住应用区：左主题、右布局，
     // 只在 APP 页主题桌面显示，原生列表模式下隐藏（见 applyThemeAndSettings）。
-    self.headerCapsulesHidden = [NSUserDefaults.standardUserDefaults boolForKey:LCATHeaderCapsulesHiddenKey];
-    self.headerGlassBar.hidden = self.headerCapsulesHidden;
-    self.capsuleToggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.capsuleToggleButton.backgroundColor = UIColor.systemBlueColor;
-    self.capsuleToggleButton.tintColor = [UIColor whiteColor];
-    self.capsuleToggleButton.layer.cornerRadius = 24;
-    self.capsuleToggleButton.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.capsuleToggleButton.layer.shadowOpacity = 0.25;
-    self.capsuleToggleButton.layer.shadowOffset = CGSizeMake(0, 3);
-    self.capsuleToggleButton.layer.shadowRadius = 6;
-    [self.capsuleToggleButton addTarget:self action:@selector(toggleHeaderCapsules) forControlEvents:UIControlEventTouchUpInside];
-    // 长按拖动位置（普通点按仍是隐藏/恢复四胶囊）
-    NSUserDefaults *toggleDefaults = NSUserDefaults.standardUserDefaults;
-    if ([toggleDefaults objectForKey:LCATCapsuleToggleCenterXRatioKey] &&
-        [toggleDefaults objectForKey:LCATCapsuleToggleCenterYRatioKey]) {
-        self.capsuleToggleCenterRatio = CGPointMake(
-            [toggleDefaults doubleForKey:LCATCapsuleToggleCenterXRatioKey],
-            [toggleDefaults doubleForKey:LCATCapsuleToggleCenterYRatioKey]);
-    } else {
-        self.capsuleToggleCenterRatio = CGPointMake(-1, -1);
-    }
-    UILongPressGestureRecognizer *toggleDrag = [[UILongPressGestureRecognizer alloc]
-        initWithTarget:self action:@selector(handleCapsuleToggleDrag:)];
-    toggleDrag.minimumPressDuration = 0.35;
-    toggleDrag.allowableMovement = CGFLOAT_MAX;
-    [self.capsuleToggleButton addGestureRecognizer:toggleDrag];
-    self.capsuleToggleButton.accessibilityHint = @"长按可拖动位置";
-    [self.view addSubview:self.capsuleToggleButton];
-    [self updateCapsuleToggleButtonIcon];
+    LCATStyleCornerButton(self.settingsButton);
+    LCATStyleCornerButton(self.layoutButton);
+    [self.view addSubview:self.settingsButton];
+    [self.view addSubview:self.layoutButton];
 
     // Observers
     NSNotificationCenter *nc = NSNotificationCenter.defaultCenter;
@@ -662,7 +554,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.hostSearchHiddenByLauncher = YES;
 
     // 主路径：摘掉宿主导航项上的 UISearchController，搜索框连同它在
-    // 导航栏/底部工具栏预留的空间一起消失，胶囊不再压它、也不留空档。
+    // 导航栏/底部工具栏预留的空间一起消失，不留空档。
     // SwiftUI 若重新装回，sync/layout 的重复调用会再次摘掉。
     for (UINavigationItem *item in [self hostSearchNavigationItems]) {
         UISearchController *sc = item.searchController;
@@ -750,10 +642,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    BOOL headerOutOfBounds = (self.view.bounds.size.height > 200.0 &&
-                              CGRectGetMinY(self.headerGlassBar.frame) > self.view.bounds.size.height * 0.40);
-    if (headerOutOfBounds ||
-        fabs(top - self.lastTopInset) > 0.5 ||
+    if (fabs(top - self.lastTopInset) > 0.5 ||
         !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets)) {
         [self.view setNeedsLayout];
     }
@@ -781,7 +670,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }
 
     self.searchGlassWrap.hidden = YES; // 插件自己的搜索框去掉
-    // LC 原生搜索框也彻底隐藏（顶部/底部都算），胶囊排版不再避让它。
+    // LC 原生搜索框也彻底隐藏（顶部/底部都算），排版不再避让它。
     if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
 
     CGFloat winSafeTop = self.view.window ? self.view.window.safeAreaInsets.top : safe.top;
@@ -791,7 +680,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         CGRect nb = [self.navigationController.navigationBar convertRect:self.navigationController.navigationBar.bounds toView:self.view];
         if (!CGRectIsEmpty(nb) && nb.origin.y >= winSafeTop && nb.origin.y <= winSafeTop + 40.0) {
             navBarY = nb.origin.y;
-            // 实际导航栏底边（iOS 26 浮动栏常高于假定的 50）：胶囊必须排在
+            // 实际导航栏底边（iOS 26 浮动栏常高于假定的 50）：分类条必须排在
             // 它下面，否则上沿被导航栏压住、点击被吃掉。异常高度不采信。
             if (nb.size.height >= 30.0 && nb.size.height <= 80.0) {
                 navBarBottom = CGRectGetMaxY(nb);
@@ -800,19 +689,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }
     CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom);
     CGFloat hostTop = [self hostTopInset];
-    // 原生搜索框已隐藏、预留区已收起：胶囊排在 APP 标题行下方并与上方
-    // 留出明确间距（紧凑样式 14、其余 20），分类条与应用区随之整体下移
-    // （contentTop 由胶囊底边推导），不再贴着上方按钮行。
-    CGFloat capsuleGap = (s.navBarStyle == LCATNavBarStyleCompact ? 14.0 : 20.0);
-    CGFloat desiredTop = toolbarBottom + capsuleGap;
-    CGFloat top = desiredTop;
-    // Hard safety guard: never allow transient iOS 26/27 UISearchController overlays or bottom-docked bars to push launcher content off-screen
-    CGFloat maxAllowedTop = MIN(h * 0.34, winSafeTop + 175.0);
-    CGFloat minAllowedTop = toolbarBottom + capsuleGap;
-    if (isnan(top) || isinf(top) || top > maxAllowedTop || top < minAllowedTop) {
-        top = MIN(maxAllowedTop, toolbarBottom + 5.0);
-    }
-
     self.lastTopInset = hostTop;
     self.lastSafeInsets = safe;
 
@@ -825,21 +701,13 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     CGFloat appTitleW = MIN(180.0, w * 0.4);
     self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY, appTitleW, appTitleH);
 
-    CGFloat sidePad = (s.navBarStyle == LCATNavBarStyleFloatingPill) ? 16.0 : 12.0;
-    CGFloat barH = 52.0;
-    self.headerGlassBar.frame = CGRectMake(sidePad, top, MAX(0, w - sidePad * 2.0), barH);
-    // hidden 由 toggleHeaderCapsules 管理（淡出动画期间不能被布局提前隐藏）
-    [self layoutHeaderButtons];
-    // 胶囊行始终压在分类条/应用区之上（瞬时布局重叠时点击不被下层吃掉）；
-    // 微珠面板打开时其遮罩与面板仍在胶囊之上，点外关闭行为不变。
-    [self.launcherPanel bringSubviewToFront:self.headerGlassBar];
-    if (self.beadPanelBackdrop) [self.launcherPanel bringSubviewToFront:self.beadPanelBackdrop];
-    if (self.beadPanel) [self.launcherPanel bringSubviewToFront:self.beadPanel];
-    if (self.beadPanelBackdrop) [self layoutBeadPanel];
-
-    // 四胶囊隐藏时分类条/应用区整体上移补位，但分类条上方再多留 12 间距，
-    // 不直接贴到上方按钮行（总间距 = 胶囊上方间距 + 12）。
-    CGFloat contentTop = self.headerCapsulesHidden ? top + 12.0 : CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
+    // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
+    // 原胶囊行占的高度全部还给内容。
+    CGFloat contentTop = toolbarBottom + 8.0;
+    // 编辑模式「完成」按钮压在分类条右端（仅编辑时显示，临时盖住
+    // 最右侧分类，不占常驻布局高度）。
+    self.doneEditingButton.frame = CGRectMake(MAX(12.0, w - safe.right - 78.0),
+                                              contentTop, 66.0, 32.0);
     self.searchGlassWrap.frame = CGRectZero;
 
     self.categoryScrollView.hidden = !s.showCategoryBar;
@@ -892,52 +760,16 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.returnPillGlass.frame = CGRectMake(MAX(12, w - pillW - 14), MAX(60, h - safe.bottom - pillH - 14), pillW, pillH);
     self.returnButton.frame = self.returnPillGlass.bounds;
 
-    // 左下角蓝色圆按钮：与源页右下角同尺寸，左右镜像（距左 18，
-    // 底边在安全区上方 14，避开底部标签栏），始终压在应用区之上。
-    // 长按拖动过则按保存的中心比例定位（并夹回安全区内），布局不再弹回左下角。
-    CGFloat toggleD = 48.0;
-    if (self.capsuleToggleSuppressTap) {
-        // 长按拖动中（按钮带放大 transform）：位置由拖动处理，布局不写 frame
-    } else if (self.capsuleToggleCenterRatio.x >= 0 && w > 0 && h > 0) {
-        CGFloat cx = MIN(MAX(self.capsuleToggleCenterRatio.x * w, safe.left + toggleD * 0.5 + 4.0),
-                         MAX(safe.left + toggleD * 0.5 + 4.0, w - safe.right - toggleD * 0.5 - 4.0));
-        CGFloat cy = MIN(MAX(self.capsuleToggleCenterRatio.y * h, safe.top + toggleD * 0.5 + 4.0),
-                         MAX(safe.top + toggleD * 0.5 + 4.0, h - safe.bottom - toggleD * 0.5 - 4.0));
-        self.capsuleToggleButton.frame = CGRectMake(cx - toggleD * 0.5, cy - toggleD * 0.5, toggleD, toggleD);
-    } else {
-        self.capsuleToggleButton.frame = CGRectMake(safe.left + 18.0,
-                                                    MAX(60, h - safe.bottom - toggleD - 14.0),
-                                                    toggleD, toggleD);
-    }
-    [self.view bringSubviewToFront:self.capsuleToggleButton];
-}
-
-- (void)layoutHeaderButtons {
-    CGFloat w = self.headerGlassBar.bounds.size.width;
-    CGFloat h = self.headerGlassBar.bounds.size.height;
-    self.headerScrollView.frame = self.headerGlassBar.bounds;
-    self.nativeButton.hidden = YES;
-    self.sideStoreButton.hidden = YES;
-    [self.jitButton setTitle:@" JIT" forState:UIControlStateNormal];
-    [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
-    NSMutableArray<UIButton *> *btns = [NSMutableArray array];
-    [btns addObjectsFromArray:@[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton]];
-    CGFloat gap = 10.0;
-    CGFloat btnW = floor((w - gap * 3.0) / 4.0);
-    CGFloat btnH = h - 8.0;
-    CGFloat x = 0.0;
-    for (NSUInteger i = 0; i < btns.count; i++) {
-        UIButton *btn = btns[i];
-        btn.hidden = NO;
-        btn.frame = CGRectMake(x, 4.0, btnW, btnH);
-        if (i < self.headerCapsuleGlasses.count) {
-            self.headerCapsuleGlasses[i].frame = btn.bounds;
-            [btn sendSubviewToBack:self.headerCapsuleGlasses[i]];
-        }
-        x += btnW + gap;
-    }
-    self.headerScrollView.contentSize = CGSizeMake(MAX(w, x - gap), h);
-    self.doneEditingButton.frame = CGRectMake(MAX(0, w - 70.0), 4.0, 66.0, btnH);
+    // 左右下角蓝色圆按钮左右镜像：距左右安全区各 18，底边在安全区
+    // 上方 14，避开底部标签栏，始终压在应用区之上。
+    CGFloat cornerD = 48.0;
+    CGFloat cornerY = MAX(60, h - safe.bottom - cornerD - 14.0);
+    self.settingsButton.frame = CGRectMake(safe.left + 18.0, cornerY, cornerD, cornerD);
+    self.layoutButton.frame = CGRectMake(MAX(safe.left + 18.0, w - safe.right - cornerD - 18.0),
+                                         cornerY, cornerD, cornerD);
+    [self.view bringSubviewToFront:self.settingsButton];
+    [self.view bringSubviewToFront:self.layoutButton];
+    [self.launcherPanel bringSubviewToFront:self.doneEditingButton];
 }
 
 - (void)layoutConsoleDock {
@@ -985,28 +817,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // Do not purge textures/caches here: purging stripped the theme
     // background (and icons) the moment any app was opened.
     [self suspendForBackgroundOrMultitask:NO];
-}
-
-- (void)headerCapsuleTouchDown:(UIButton *)sender {
-    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
-    NSUInteger i = [btns indexOfObject:sender];
-    if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
-        [self.headerCapsuleGlasses[i] setGlassPressed:YES animated:YES];
-    }
-    [UIView animateWithDuration:0.18 delay:0 usingSpringWithDamping:0.7 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        sender.transform = CGAffineTransformMakeScale(0.96, 0.96);
-    } completion:nil];
-}
-
-- (void)headerCapsuleTouchEnd:(UIButton *)sender {
-    NSArray<UIButton *> *btns = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
-    NSUInteger i = [btns indexOfObject:sender];
-    if (i != NSNotFound && i < self.headerCapsuleGlasses.count) {
-        [self.headerCapsuleGlasses[i] setGlassPressed:NO animated:YES];
-    }
-    [UIView animateWithDuration:0.32 delay:0 usingSpringWithDamping:0.48 initialSpringVelocity:0 options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        sender.transform = CGAffineTransformIdentity;
-    } completion:nil];
 }
 
 - (void)updateHostNavTitleHidden:(BOOL)hide {
@@ -1061,9 +871,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
-    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏；底色固定系统蓝
-    self.capsuleToggleButton.hidden = native;
-    self.capsuleToggleButton.backgroundColor = UIColor.systemBlueColor;
+    // 原生列表模式没有主题桌面，左右下角主题/布局圆按钮一并隐藏
+    self.settingsButton.hidden = native || self.jiggleEditMode;
+    self.layoutButton.hidden = native;
+    LCATStyleCornerButton(self.settingsButton);
+    LCATStyleCornerButton(self.layoutButton);
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -1072,10 +884,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 不再强制按主题深浅写死黑白
     self.appTitleLabel.textColor = textColor;
 
-    // Header & Search & Dock & Return Pill Liquid Glass
-    [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
-                                     isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
-                          preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
+    // Search & Dock & Return Pill Liquid Glass
     [self.searchGlassWrap applyThemeWithTint:preset.cardTintColor borderColor:border opacity:s.cardOpacity * 0.85
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                            preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
@@ -1086,50 +895,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                            preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
 
-    LCATStyleButton(self.nativeButton, s.buttonStyle, primary, textColor, preset.isDark);
-    LCATStyleButton(self.layoutButton, s.buttonStyle, primary, textColor, preset.isDark);
-    LCATStyleButton(self.beadButton, s.buttonStyle, primary, textColor, preset.isDark);
-    LCATStyleButton(self.jitButton, s.buttonStyle, [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0], textColor, preset.isDark);
-    LCATStyleButton(self.sideStoreButton, s.buttonStyle, primary, textColor, preset.isDark);
-    LCATStyleButton(self.settingsButton, s.buttonStyle, primary, textColor, preset.isDark);
-    // 顶部按钮彩色胶囊样式，整条灰色底色去掉
-    self.headerGlassBar.backgroundColor = UIColor.clearColor;
-    self.headerGlassBar.layer.shadowOpacity = 0;
-    for (UIView *sub in self.headerGlassBar.subviews) {
-        if (sub != self.headerGlassBar.contentView) sub.hidden = YES;
-    }
-    self.headerGlassBar.contentView.backgroundColor = UIColor.clearColor;
-    self.headerGlassBar.layer.borderWidth = 0;
-    for (CALayer *layer in self.headerGlassBar.layer.sublayers) {
-        if (layer != self.headerGlassBar.contentView.layer) layer.hidden = YES;
-    }
-    self.headerScrollView.scrollEnabled = NO;
-    self.headerScrollView.alwaysBounceHorizontal = NO;
-    // 导航四胶囊底色固定系统蓝，不再强制跟随主题色；液态玻璃底、无灰底无阴影
-    UIColor *capsuleColor = UIColor.systemBlueColor;
-    NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
-    for (NSUInteger i = 0; i < capsuleButtons.count; i++) {
-        UIButton *btn = capsuleButtons[i];
-        btn.backgroundColor = UIColor.clearColor;
-        if (i < self.headerCapsuleGlasses.count) {
-            [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleColor borderColor:capsuleColor
-                                                      opacity:0.55 isDark:preset.isDark
-                                                 glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
-                                               glassIntensity:MAX(0.8, s.glassIntensity)];
-            self.headerCapsuleGlasses[i].frame = btn.bounds;
-            [btn sendSubviewToBack:self.headerCapsuleGlasses[i]];
-        }
-        btn.layer.cornerRadius = 22.0;
-        btn.layer.cornerCurve = kCACornerCurveContinuous;
-        btn.layer.borderWidth = 0;
-        btn.layer.shadowOpacity = 0;
-        // 四胶囊图标与文字为主题前景色（浅色深字、深色白字）；JIT 图标保持橙色
-        [btn setTitleColor:textColor forState:UIControlStateNormal];
-        [btn setTitleColor:textColor forState:UIControlStateHighlighted];
-        btn.tintColor = (btn == self.jitButton)
-            ? [UIColor colorWithRed:0.94 green:0.55 blue:0.18 alpha:1.0]
-            : textColor;
-    }
     self.searchBar.backgroundImage = [UIImage new];
     self.searchBar.layer.borderWidth = 0.0;
     self.searchBar.layer.borderColor = nil;
@@ -1148,10 +913,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             }] imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
         }
         [self.settingsButton setImage:pawImg ?: [UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
+        [self.settingsButton setTitle:nil forState:UIControlStateNormal];
     } else {
         [self.settingsButton setImage:[UIImage systemImageNamed:@"paintbrush.fill"] forState:UIControlStateNormal];
-        [self.settingsButton setTitle:@" 主题" forState:UIControlStateNormal];
+        [self.settingsButton setTitle:nil forState:UIControlStateNormal];
     }
     LCATStyleButton(self.consoleLaunchBtn, s.buttonStyle, primary, textColor, preset.isDark);
     LCATStyleButton(self.consoleEditBtn, s.buttonStyle, primary, textColor, preset.isDark);
@@ -1159,7 +924,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     self.layoutButton.menu = [self buildLayoutMenu];
-    [self updateHeaderEditingButtonsVisibility];
+    [self updateEditingButtonsVisibility];
 
     [self.statusPillGlass applyThemeWithTint:preset.cardTintColor borderColor:border opacity:MIN(0.88, s.cardOpacity + 0.08)
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
@@ -1636,23 +1401,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }];
 }
 
-#pragma mark - Header & Console Actions
-
-- (void)switchToNativeMode {
-    [self.view endEditing:YES];
-    if (LCATIsBuiltInHostManagedMode()) {
-        [self suspendForBackgroundOrMultitask:NO];
-        [self restoreHostBarsIfNeeded];
-        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"LCUltimateBuiltInAnimeThemeEnabled"];
-        [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCUltimateBuiltInThemeModeDidChange" object:nil];
-        return;
-    }
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    s.layoutMode = LCATLayoutModeNativeList;
-    [s saveAndNotify];
-    [self suspendForBackgroundOrMultitask:NO];
-}
+#pragma mark - Layout & Console Actions
 
 - (void)returnFromNativeMode {
     LCATSettingsStore *s = [LCATSettingsStore shared];
@@ -1751,427 +1500,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 
-#pragma mark - 微珠胶囊弹出面板
-
-// 悬浮球大小/小圆点闪烁间隔/小圆点颜色与微珠模块共用同一份偏好
-// （外层为原玻璃球，颜色与闪烁只作用于中心小圆点）
-// （LCFloatingMenu.*，经 LCOrbitStorage 读写），改完发通知让微珠实时刷新。
-// 这三项只放在这里，微珠设置里不再重复。
-static CGFloat LCATBeadPref(NSString *key, CGFloat def) {
-    id v = [LCOrbitStorage objectForKey:key module:@"LCFloatingMenu"];
-    return [v isKindOfClass:NSNumber.class] ? [v doubleValue] : def;
-}
-static void LCATBeadSetPref(NSString *key, CGFloat value) {
-    [LCOrbitStorage setObject:@(value) forKey:key module:@"LCFloatingMenu"];
-    [NSNotificationCenter.defaultCenter postNotificationName:@"LCBeadAppearanceChanged" object:nil];
-}
-static CGFloat LCATBeadDiameter(void) {
-    CGFloat fallback = MIN(1.90, MAX(0.70, LCATBeadPref(@"orbWidth", 12) / 12.0));
-    CGFloat scale = MIN(1.90, MAX(0.70, LCATBeadPref(@"orbScale", fallback)));
-    return MIN(72.0, MAX(40.0, 54.0 * scale));
-}
-static NSString *LCATBeadBlinkText(CGFloat value) {
-    if (value < 0.1) return @"关闭";
-    NSString *text = [NSString stringWithFormat:@"%.2f", value];
-    while ([text hasSuffix:@"0"]) text = [text substringToIndex:text.length - 1];
-    if ([text hasSuffix:@"."]) text = [text substringToIndex:text.length - 1];
-    return [text stringByAppendingString:@"s"];
-}
-static NSArray<UIColor *> *LCATBeadColors(void) {
-    return @[UIColor.whiteColor,
-             [UIColor colorWithRed:.10 green:.10 blue:.12 alpha:1],
-             [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],
-             [UIColor colorWithRed:.20 green:.78 blue:.35 alpha:1],
-             [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],
-             [UIColor colorWithRed:1 green:.23 blue:.19 alpha:1],
-             [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1]];
-}
-
-- (void)toggleBeadPanel {
-    if (self.beadPanel) { [self dismissBeadPanel]; return; }
-    [self showBeadPanel];
-}
-
-#pragma mark - 左下角按钮隐藏/恢复四胶囊导航
-
-- (void)updateCapsuleToggleButtonIcon {
-    // 胶囊显示时图标为隐藏（eye.slash），隐藏后为列表（点它恢复导航）
-    NSString *iconName = self.headerCapsulesHidden ? @"list.bullet" : @"eye.slash.fill";
-    [self.capsuleToggleButton setImage:[UIImage systemImageNamed:iconName] forState:UIControlStateNormal];
-    self.capsuleToggleButton.accessibilityLabel = self.headerCapsulesHidden ? @"显示导航按钮" : @"隐藏导航按钮";
-}
-
-- (void)handleCapsuleToggleDrag:(UILongPressGestureRecognizer *)gesture {
-    UIView *host = self.view;
-    if (!host || host.bounds.size.width <= 0 || host.bounds.size.height <= 0) return;
-    CGPoint touch = [gesture locationInView:host];
-    if (gesture.state == UIGestureRecognizerStateBegan) {
-        // 长按成立：抑制松手时的点击切换，记住手指与按钮中心的偏移避免跳位
-        self.capsuleToggleSuppressTap = YES;
-        self.capsuleToggleDragOffset = CGPointMake(self.capsuleToggleButton.center.x - touch.x,
-                                                   self.capsuleToggleButton.center.y - touch.y);
-        UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium];
-        [haptic impactOccurred];
-        [UIView animateWithDuration:.15 animations:^{
-            self.capsuleToggleButton.transform = CGAffineTransformMakeScale(1.12, 1.12);
-        }];
-        [host bringSubviewToFront:self.capsuleToggleButton];
-    } else if (gesture.state == UIGestureRecognizerStateChanged) {
-        UIEdgeInsets safe = host.safeAreaInsets;
-        CGFloat half = self.capsuleToggleButton.bounds.size.width * 0.5;
-        CGFloat cx = MIN(MAX(touch.x + self.capsuleToggleDragOffset.x, safe.left + half + 4.0),
-                         MAX(safe.left + half + 4.0, host.bounds.size.width - safe.right - half - 4.0));
-        CGFloat cy = MIN(MAX(touch.y + self.capsuleToggleDragOffset.y, safe.top + half + 4.0),
-                         MAX(safe.top + half + 4.0, host.bounds.size.height - safe.bottom - half - 4.0));
-        self.capsuleToggleButton.center = CGPointMake(cx, cy);
-        // 实时更新比例，拖动中触发的布局也按当前位置排，不弹回
-        self.capsuleToggleCenterRatio = CGPointMake(cx / host.bounds.size.width,
-                                                    cy / host.bounds.size.height);
-    } else if (gesture.state == UIGestureRecognizerStateEnded ||
-               gesture.state == UIGestureRecognizerStateCancelled ||
-               gesture.state == UIGestureRecognizerStateFailed) {
-        [UIView animateWithDuration:.15 animations:^{
-            self.capsuleToggleButton.transform = CGAffineTransformIdentity;
-        }];
-        if (self.capsuleToggleCenterRatio.x >= 0) {
-            NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-            [defaults setDouble:self.capsuleToggleCenterRatio.x forKey:LCATCapsuleToggleCenterXRatioKey];
-            [defaults setDouble:self.capsuleToggleCenterRatio.y forKey:LCATCapsuleToggleCenterYRatioKey];
-            [defaults synchronize];
-        }
-        // 松手若顺带触发 TouchUpInside 会在紧接着的瞬间发生，先挡住再解除抑制，
-        // 之后正常点按不受影响。
-        __weak typeof(self) weakSelf = self;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)),
-                       dispatch_get_main_queue(), ^{
-            weakSelf.capsuleToggleSuppressTap = NO;
-            [weakSelf.view setNeedsLayout];
-        });
-    }
-}
-
-- (void)toggleHeaderCapsules {
-    if (self.capsuleToggleSuppressTap) return; // 长按拖动松手，不切换显隐
-    self.headerCapsulesHidden = !self.headerCapsulesHidden;
-    [NSUserDefaults.standardUserDefaults setBool:self.headerCapsulesHidden forKey:LCATHeaderCapsulesHiddenKey];
-    [NSUserDefaults.standardUserDefaults synchronize];
-
-    UIImpactFeedbackGenerator *haptic = [[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight];
-    [haptic impactOccurred];
-
-    // 隐藏胶囊时微珠面板一并关闭（它的入口就在胶囊里）；
-    // 编辑模式的「完成」也在胶囊行里，先退出编辑再隐藏。
-    if (self.headerCapsulesHidden && self.beadPanel) [self dismissBeadPanel];
-    if (self.headerCapsulesHidden && self.jiggleEditMode) [self exitJiggleEditMode];
-    [self updateCapsuleToggleButtonIcon];
-
-    if (self.headerCapsulesHidden) {
-        // 胶囊淡出，分类条/应用区同时上移补位
-        [UIView animateWithDuration:.25 animations:^{
-            self.headerGlassBar.alpha = 0;
-            [self.view setNeedsLayout];
-            [self.view layoutIfNeeded];
-        } completion:^(BOOL done) {
-            if (self.headerCapsulesHidden) self.headerGlassBar.hidden = YES;
-            self.headerGlassBar.alpha = 1;
-        }];
-    } else {
-        self.headerGlassBar.hidden = NO;
-        self.headerGlassBar.alpha = 0;
-        [UIView animateWithDuration:.25 animations:^{
-            self.headerGlassBar.alpha = 1;
-            [self.view setNeedsLayout];
-            [self.view layoutIfNeeded];
-        }];
-    }
-}
-
-- (UIView *)beadPanelSliderRow:(NSString *)title value:(NSString *)value tag:(NSInteger)tag
-                           min:(float)min max:(float)max current:(float)current
-                     textColor:(UIColor *)textColor secondary:(UIColor *)secondary
-                       primary:(UIColor *)primary {
-    UIView *row = [UIView new];
-    row.translatesAutoresizingMaskIntoConstraints = NO;
-    [row.heightAnchor constraintEqualToConstant:66].active = YES;
-    UILabel *name = [UILabel new];
-    name.text = title;
-    name.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    name.textColor = textColor;
-    name.translatesAutoresizingMaskIntoConstraints = NO;
-    [row addSubview:name];
-    UILabel *val = [UILabel new];
-    val.text = value;
-    val.tag = tag + 1000;
-    val.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
-    val.textAlignment = NSTextAlignmentRight;
-    val.textColor = secondary;
-    val.translatesAutoresizingMaskIntoConstraints = NO;
-    [val setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [val setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [row addSubview:val];
-    UISlider *slider = [UISlider new];
-    slider.minimumValue = min; slider.maximumValue = max; slider.value = current;
-    slider.tag = tag; slider.continuous = YES;
-    slider.tintColor = primary;
-    slider.maximumTrackTintColor = [secondary colorWithAlphaComponent:.35];
-    slider.accessibilityLabel = title;
-    slider.translatesAutoresizingMaskIntoConstraints = NO;
-    [slider addTarget:self action:@selector(beadPanelSliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [slider addTarget:self action:@selector(beadPanelSliderReleased:)
-     forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel];
-    [row addSubview:slider];
-    [NSLayoutConstraint activateConstraints:@[
-        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
-        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [val.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
-        [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:name.trailingAnchor constant:8],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:6]
-    ]];
-    return row;
-}
-
-- (void)showBeadPanel {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *preset = [s activePreset];
-    UIColor *primary = [s resolvedPrimaryColor];
-    UIColor *textColor = [s resolvedAppInterfaceTextColor];
-    UIColor *secondary = [s resolvedAppInterfaceSecondaryTextColor];
-
-    UIControl *backdrop = [UIControl new];
-    backdrop.backgroundColor = UIColor.clearColor;
-    [backdrop addTarget:self action:@selector(dismissBeadPanel) forControlEvents:UIControlEventTouchUpInside];
-    [self.launcherPanel addSubview:backdrop];
-    self.beadPanelBackdrop = backdrop;
-
-    // 液态玻璃面板，底色与上方四胶囊同为固定系统蓝，不强制跟随主题色
-    LCATGlassView *panel = [[LCATGlassView alloc] initWithCornerRadius:24.0];
-    panel.interactiveGlass = YES;
-    panel.enhancedRim = YES;
-    panel.specularBoost = 1.25;
-    UIColor *capsuleColor = UIColor.systemBlueColor;
-    [panel applyThemeWithTint:capsuleColor borderColor:capsuleColor opacity:0.72
-                       isDark:preset.isDark glassEnabled:YES
-            preferNativeGlass:s.preferNativeLiquidGlass
-               glassIntensity:MAX(0.8, s.glassIntensity)];
-    [self.launcherPanel addSubview:panel];
-    self.beadPanel = panel;
-
-    UIStackView *stack = [UIStackView new];
-    stack.translatesAutoresizingMaskIntoConstraints = NO;
-    stack.axis = UILayoutConstraintAxisVertical;
-    stack.alignment = UIStackViewAlignmentFill;
-    stack.spacing = 2;
-    [panel.contentView addSubview:stack];
-    [NSLayoutConstraint activateConstraints:@[
-        [stack.leadingAnchor constraintEqualToAnchor:panel.contentView.leadingAnchor],
-        [stack.trailingAnchor constraintEqualToAnchor:panel.contentView.trailingAnchor],
-        [stack.topAnchor constraintEqualToAnchor:panel.contentView.topAnchor constant:6],
-        [stack.bottomAnchor constraintEqualToAnchor:panel.contentView.bottomAnchor constant:-12]
-    ]];
-
-    CGFloat diameter = LCATBeadDiameter();
-    [stack addArrangedSubview:[self beadPanelSliderRow:@"悬浮球大小"
-        value:[NSString stringWithFormat:@"%d", (int)lround(diameter)]
-        tag:116 min:40 max:72 current:diameter
-        textColor:textColor secondary:secondary primary:primary]];
-    CGFloat blink = MIN(3.0, MAX(0.0, LCATBeadPref(@"fmOrbBlinkInterval", 0)));
-    [stack addArrangedSubview:[self beadPanelSliderRow:@"小圆点闪烁间隔"
-        value:LCATBeadBlinkText(blink) tag:117 min:0 max:3 current:blink
-        textColor:textColor secondary:secondary primary:primary]];
-
-    UIView *colorRow = [UIView new];
-    colorRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [colorRow.heightAnchor constraintEqualToConstant:76].active = YES;
-    UILabel *colorName = [UILabel new];
-    colorName.text = @"小圆点颜色";
-    colorName.font = [UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
-    colorName.textColor = textColor;
-    colorName.translatesAutoresizingMaskIntoConstraints = NO;
-    [colorRow addSubview:colorName];
-    UIStackView *dots = [UIStackView new];
-    dots.translatesAutoresizingMaskIntoConstraints = NO;
-    dots.axis = UILayoutConstraintAxisHorizontal;
-    dots.alignment = UIStackViewAlignmentCenter;
-    dots.distribution = UIStackViewDistributionEqualSpacing;
-    [colorRow addSubview:dots];
-    NSArray<NSString *> *names = @[@"白色", @"黑色", @"蓝色", @"绿色", @"橙色", @"红色", @"紫色"];
-    NSInteger selected = (NSInteger)MIN(6, MAX(0, LCATBeadPref(@"fmOrbColor", 5)));
-    for (NSInteger i = 0; i < 7; i++) {
-        UIButton *dot = [UIButton buttonWithType:UIButtonTypeCustom];
-        dot.tag = 2100 + i;
-        dot.backgroundColor = LCATBeadColors()[i];
-        dot.layer.cornerRadius = 17;
-        dot.layer.borderWidth = i == selected ? 3 : .8;
-        dot.layer.borderColor = (i == selected ? textColor
-            : [secondary colorWithAlphaComponent:.45]).CGColor;
-        dot.accessibilityLabel = names[i];
-        dot.translatesAutoresizingMaskIntoConstraints = NO;
-        [dot.widthAnchor constraintEqualToConstant:34].active = YES;
-        [dot.heightAnchor constraintEqualToConstant:34].active = YES;
-        [dot addTarget:self action:@selector(beadPanelColorTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [dots addArrangedSubview:dot];
-    }
-    [NSLayoutConstraint activateConstraints:@[
-        [colorName.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
-        [colorName.topAnchor constraintEqualToAnchor:colorRow.topAnchor constant:10],
-        [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
-        [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-16],
-        [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:8],
-        [dots.heightAnchor constraintEqualToConstant:34]
-    ]];
-    [stack addArrangedSubview:colorRow];
-
-    // 三个功能下面再加「设置」按钮，点击进入微珠设置
-    UIView *settingsRow = [UIView new];
-    settingsRow.translatesAutoresizingMaskIntoConstraints = NO;
-    [settingsRow.heightAnchor constraintEqualToConstant:56].active = YES;
-    UIButton *settings = [UIButton buttonWithType:UIButtonTypeSystem];
-    [settings setImage:[UIImage systemImageNamed:@"gearshape.fill"] forState:UIControlStateNormal];
-    [settings setTitle:@" 设置" forState:UIControlStateNormal];
-    settings.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
-    settings.backgroundColor = [primary colorWithAlphaComponent:.92];
-    settings.tintColor = UIColor.whiteColor;
-    [settings setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    settings.layer.cornerRadius = 14;
-    settings.layer.cornerCurve = kCACornerCurveContinuous;
-    settings.accessibilityLabel = @"设置";
-    settings.translatesAutoresizingMaskIntoConstraints = NO;
-    [settings addTarget:self action:@selector(beadPanelOpenSettings) forControlEvents:UIControlEventTouchUpInside];
-    [settingsRow addSubview:settings];
-    [NSLayoutConstraint activateConstraints:@[
-        [settings.leadingAnchor constraintEqualToAnchor:settingsRow.leadingAnchor constant:16],
-        [settings.trailingAnchor constraintEqualToAnchor:settingsRow.trailingAnchor constant:-16],
-        [settings.topAnchor constraintEqualToAnchor:settingsRow.topAnchor constant:6],
-        [settings.heightAnchor constraintEqualToConstant:44]
-    ]];
-    [stack addArrangedSubview:settingsRow];
-
-    [self layoutBeadPanel];
-    panel.alpha = 0;
-    panel.transform = CGAffineTransformMakeScale(.92, .92);
-    [UIView animateWithDuration:.28 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:0
-                        options:UIViewAnimationOptionAllowUserInteraction animations:^{
-        panel.alpha = 1;
-        panel.transform = CGAffineTransformIdentity;
-    } completion:nil];
-}
-
-- (void)layoutBeadPanel {
-    if (!self.beadPanel) return;
-    CGRect b = self.launcherPanel.bounds;
-    self.beadPanelBackdrop.frame = b;
-    CGFloat panelW = MIN(340.0, MAX(260.0, b.size.width - 24.0));
-    CGFloat panelH = 288.0;
-    CGRect bead = [self.beadButton convertRect:self.beadButton.bounds toView:self.launcherPanel];
-    CGFloat x = CGRectGetMidX(bead) - panelW * .5;
-    x = MIN(MAX(12.0, x), MAX(12.0, b.size.width - panelW - 12.0));
-    CGFloat y = CGRectGetMaxY(self.headerGlassBar.frame) + 8.0;
-    y = MIN(y, MAX(12.0, b.size.height - panelH - 12.0));
-    self.beadPanel.frame = CGRectMake(x, y, panelW, panelH);
-}
-
-- (void)dismissBeadPanel {
-    if (!self.beadPanel) return;
-    UIView *panel = self.beadPanel;
-    UIControl *backdrop = self.beadPanelBackdrop;
-    self.beadPanel = nil;
-    self.beadPanelBackdrop = nil;
-    [UIView animateWithDuration:.18 animations:^{
-        panel.alpha = 0;
-        panel.transform = CGAffineTransformMakeScale(.95, .95);
-    } completion:^(BOOL done) {
-        [panel removeFromSuperview];
-        [backdrop removeFromSuperview];
-    }];
-}
-
-- (void)beadPanelSliderChanged:(UISlider *)slider {
-    // 拖动时节流写配置（每写一次都是整份配置的加锁读改写），松手必写
-    NSTimeInterval now = NSDate.timeIntervalSinceReferenceDate;
-    BOOL due = now - self.beadPanelLastWrite >= .12;
-    if (slider.tag == 116) {
-        CGFloat diameter = round(MIN(72.0, MAX(40.0, slider.value)));
-        slider.value = diameter;
-        ((UILabel *)[slider.superview viewWithTag:1116]).text =
-            [NSString stringWithFormat:@"%d", (int)diameter];
-        if (due) { self.beadPanelLastWrite = now; LCATBeadSetPref(@"orbScale", diameter / 54.0); }
-    } else if (slider.tag == 117) {
-        CGFloat blink = round(MIN(3.0, MAX(0.0, slider.value)) * 20) / 20;
-        if (blink < .1) blink = 0;
-        slider.value = blink;
-        ((UILabel *)[slider.superview viewWithTag:1117]).text = LCATBeadBlinkText(blink);
-        if (due) { self.beadPanelLastWrite = now; LCATBeadSetPref(@"fmOrbBlinkInterval", blink); }
-    }
-}
-- (void)beadPanelSliderReleased:(UISlider *)slider {
-    self.beadPanelLastWrite = NSDate.timeIntervalSinceReferenceDate;
-    if (slider.tag == 116) LCATBeadSetPref(@"orbScale", slider.value / 54.0);
-    else if (slider.tag == 117) LCATBeadSetPref(@"fmOrbBlinkInterval", slider.value);
-}
-- (void)beadPanelColorTapped:(UIButton *)dot {
-    NSInteger index = dot.tag - 2100;
-    if (index < 0 || index > 6) return;
-    LCATBeadSetPref(@"fmOrbColor", index);
-    UIColor *textColor = [[LCATSettingsStore shared] resolvedAppInterfaceTextColor];
-    UIColor *secondary = [[LCATSettingsStore shared] resolvedAppInterfaceSecondaryTextColor];
-    for (UIView *view in dot.superview.subviews) {
-        if (![view isKindOfClass:UIButton.class]) continue;
-        BOOL selected = view.tag == dot.tag;
-        view.layer.borderWidth = selected ? 3 : .8;
-        view.layer.borderColor = (selected ? textColor
-            : [secondary colorWithAlphaComponent:.45]).CGColor;
-    }
-}
-- (void)beadPanelOpenSettings {
-    [self dismissBeadPanel];
-    // 走微珠模块已装好的宿主设置入口（与长按悬浮球进设置同一条路）
-    NSMutableDictionary *reply = [NSMutableDictionary dictionary];
-    [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOpenHostSettings"
-                                                      object:nil userInfo:@{@"reply": reply}];
-    if (![reply[@"handled"] boolValue]) {
-        [LCATToastBannerView showInView:self.view symbolName:@"gearshape.fill"
-                                message:@"微珠设置未就绪"];
-    }
-}
-
-- (void)openJITManager {
-    if (self.presentedViewController) return;
-    [self refreshApps];
-
-    LCATJITManagerViewController *jitVC = [[LCATJITManagerViewController alloc] initWithEntries:self.entries];
-    __weak typeof(self) weakSelf = self;
-    jitVC.onJITStateChanged = ^{
-        [weakSelf refreshApps];
-    };
-    jitVC.onLaunchApp = ^(LCATAppEntry *entry, NSNumber * _Nullable forceJIT) {
-        [weakSelf launchEntry:entry containerUUID:nil forceJIT:forceJIT];
-    };
-
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:jitVC];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    if (nav.sheetPresentationController) {
-        nav.sheetPresentationController.detents = @[
-            [UISheetPresentationControllerDetent mediumDetent],
-            [UISheetPresentationControllerDetent largeDetent]
-        ];
-        nav.sheetPresentationController.selectedDetentIdentifier = UISheetPresentationControllerDetentIdentifierLarge;
-        nav.sheetPresentationController.prefersGrabberVisible = YES;
-    }
-    [self presentViewController:nav animated:YES completion:nil];
-}
-
-- (void)openSideStore {
-    [LCATHostBridge launchBuiltInSideStoreWithCompletion:^(BOOL accepted, NSString * _Nullable errorMessage) {
-        if (!accepted && errorMessage.length) {
-            [self resumeForForeground];
-            [self showAlertTitle:@"SideStore 启动失败" message:errorMessage];
-        }
-    }];
-}
-
 - (void)openThemeSettings {
     if (self.presentedViewController) return;
 
@@ -2243,7 +1571,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            // 选中胶囊与上方导航四胶囊同款液态玻璃，底色固定系统蓝，
+            // 选中分类胶囊液态玻璃，底色固定系统蓝，
             // 不强制跟随主题色，无灰底无阴影
             pill.backgroundColor = UIColor.clearColor;
             pill.clipsToBounds = YES;
@@ -2406,18 +1734,20 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 
 #pragma mark - iOS SpringBoard Jiggle Edit Mode
 
-- (void)updateHeaderEditingButtonsVisibility {
+- (void)updateEditingButtonsVisibility {
     BOOL editing = self.jiggleEditMode;
+    BOOL native = (!LCATIsBuiltInHostManagedMode() &&
+                   [LCATSettingsStore shared].layoutMode == LCATLayoutModeNativeList);
     self.doneEditingButton.hidden = !editing;
-    self.settingsButton.hidden = editing;
-    self.jitButton.hidden = editing;
-    self.sideStoreButton.hidden = editing || ![LCATHostBridge isBuiltInSideStoreAvailable];
+    // 左下角主题圆按钮：编辑模式与原生列表模式都不显示
+    self.settingsButton.hidden = editing || native;
+    self.layoutButton.hidden = native;
 }
 
 - (void)enterJiggleEditMode {
     if (self.jiggleEditMode) return;
     self.jiggleEditMode = YES;
-    [self updateHeaderEditingButtonsVisibility];
+    [self updateEditingButtonsVisibility];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
         NSIndexPath *ip = [self.collectionView indexPathForCell:c];
         if ([c isKindOfClass:LCATBaseAppCell.class] && ip && ip.item < (NSInteger)self.filtered.count) {
@@ -2437,7 +1767,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 - (void)exitJiggleEditMode {
     if (!self.jiggleEditMode) return;
     self.jiggleEditMode = NO;
-    [self updateHeaderEditingButtonsVisibility];
+    [self updateEditingButtonsVisibility];
     for (UICollectionViewCell *c in self.collectionView.visibleCells) {
         if ([c isKindOfClass:LCATBaseAppCell.class]) {
             [(LCATBaseAppCell *)c setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];

@@ -618,7 +618,8 @@ static void FMRememberOpenedApp(NSDictionary *app) {
     if(!key.length || [key isEqualToString:@"ui"] || [key isEqualToString:@"builtin/SideStore"]) return;
     // 始终记录最后活跃的应用标识，供“启动自动打开上次应用”功能使用
     SetPref(@"lastActiveAppKey",key);
-    if(!BoolPref(@"recentAppsFirst",NO)) return;
+    // 最近打开始终记录（不只在置顶开关开时）：从列表点开的软件
+    // 要优先排最上，排序时读这份记录；开关只管是否全量按最近排。
     id stored=[HostDefaults() objectForKey:Pref(@"recentOpenedAppKeys")];
     NSArray *previous=[stored isKindOfClass:NSArray.class]?stored:@[];
     if([previous.firstObject isEqualToString:key]) return;
@@ -832,7 +833,7 @@ static UIColor *FMSwitchGreen(void) {
 static CGFloat FMOrbScale(void) {
     return Clamp(FloatPref(@"orbScale",Clamp(FloatPref(@"orbWidth",12)/12.,.70,1.90)),.70,1.90);
 }
-// Ball appearance (launcher bead capsule panel): size reuses orbScale
+// Ball appearance (managed in the floating-button settings): size reuses orbScale
 // (54pt at 1.0), blink interval 0 = off, colour is an index into the palette.
 static NSArray<UIColor *> *FMOrbColors(void) {
     return @[UIColor.whiteColor,
@@ -849,6 +850,13 @@ static NSInteger FMOrbColorIndex(void) {
 static CGFloat FMOrbBlinkInterval(void) {
     CGFloat value=FloatPref(@"fmOrbBlinkInterval",0);
     return isfinite(value)?Clamp(value,0,3):0;
+}
+static NSString *FMOrbBlinkText(CGFloat value) {
+    if(value<.1) return @"关闭";
+    NSString *text=[NSString stringWithFormat:@"%.2f",value];
+    while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
+    if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
+    return [text stringByAppendingString:@"s"];
 }
 // Floating dock (悬浮坞): the classic drawer is now always the edge-docked
 // vertical icon strip from LC's multitask settings screenshot -- icons only,
@@ -1194,7 +1202,7 @@ static void FMAddOrbBall(UIView *glass) {
     ring.lineWidth=MAX(1.2,d*.03);
     [glass.layer addSublayer:ring];
     // Small centre dot (~20% of the ball diameter); colour and blink from
-    // the bead capsule panel apply to this dot only (red / no blink by
+    // the floating-button settings apply to this dot only (red / no blink by
     // default), never to the glass shell or the white ring.
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.dot";
@@ -2603,15 +2611,17 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     button.userInteractionEnabled=!self.isOpen;
     button.accessibilityElementsHidden=self.isOpen;
     button.accessibilityLabel=@"LC 悬浮菜单";
-    button.accessibilityHint=@"轻触以 iPhone 布局展开，双击切换 iPad 布局，拖动移动，长按进入菜单设置";
-    button.accessibilityTraits=UIAccessibilityTraitButton;
-    [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
-    // Single tap opens the iPhone adaptive layout; double tap toggles the
-    // iPad adaptive layout (double-tap again to switch back). The per-app
-    // anti-mistouch option keeps opening on double tap only.
+    // The per-app anti-mistouch option keeps opening on double tap only.
+    // Otherwise multitask keeps its layout toggle, while classic mode uses
+    // double tap for settings (single tap still opens the dock).
     BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
         BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
-    SEL doubleTapAction=antiMistouch?@selector(orbTapIPhoneLayout:):@selector(orbDoubleTapToggleLayout:);
+    button.accessibilityHint=antiMistouch?@"双击展开，拖动移动，长按进入菜单设置":
+        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，拖动移动，长按进入菜单设置":
+         @"轻触打开悬浮坞，双击进入菜单设置，拖动移动，长按进入菜单设置");
+    button.accessibilityTraits=UIAccessibilityTraitButton;
+    [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
+    SEL doubleTapAction=antiMistouch?@selector(orbTapIPhoneLayout:):@selector(orbDoubleTap:);
     UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
         initWithTarget:self action:doubleTapAction];
     doubleTap.numberOfTapsRequired=2;
@@ -2633,10 +2643,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self.overlayView addSubview:button];
     self.orb=button;
 }
-// Layout is gesture-driven, not a settings entry: single tap always opens
-// the iPhone adaptive layout, double tap toggles iPad/iPhone and opens it.
-// Outside the LC host (or with multitask off) the classic drawer opens and
-// the stored presentation is left untouched.
+// Layout is gesture-driven, not a settings entry: with multitask on, single
+// tap opens the iPhone adaptive layout and double tap toggles iPad/iPhone.
+// With multitask off, single tap opens the classic dock and double tap opens
+// settings; the stored presentation is left untouched.
 - (void)applyTaskSwitcherPresentation:(NSInteger)presentation {
     if(!FMHostUI() || ![LCOrbitMultitask isEnabled]) return;
     if([LCOrbitMultitask taskSwitcherPresentation]==presentation) return;
@@ -2651,8 +2661,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self applyTaskSwitcherPresentation:0];
     [self toggle];
 }
-- (void)orbDoubleTapToggleLayout:(UITapGestureRecognizer *)gesture {
+- (void)orbDoubleTap:(UITapGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateRecognized) return;
+    if(![LCOrbitMultitask isEnabled]) {
+        FMHaptic(UIImpactFeedbackStyleMedium,.55);
+        FMLog(@"settings-gesture",@"orb-double-tap");
+        [self openSettings];
+        return;
+    }
     [self applyTaskSwitcherPresentation:[LCOrbitMultitask taskSwitcherPresentation]==1?0:1];
     [self toggle];
 }
@@ -2700,8 +2716,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     FMShakeStart();
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
-        // 顶部「微珠」胶囊面板改了大小/闪烁/颜色后实时刷新悬浮球
-        [[NSNotificationCenter defaultCenter] addObserverForName:@"LCBeadAppearanceChanged" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self refreshUI]; }];
     });
     BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden &&
                  FMHostTabAllowsBead(self.window.windowScene); // 宿主只在 App 标签显示
@@ -3743,7 +3757,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (NSArray<NSDictionary *> *)orderedAppsForMenu {
     NSArray<NSDictionary *> *apps=[self visibleApps];
-    if(!BoolPref(@"recentAppsFirst",NO) || apps.count<2) return apps;
+    if(apps.count<2) return apps;
+    BOOL recentFirst=BoolPref(@"recentAppsFirst",NO);
     id preference=[HostDefaults() objectForKey:Pref(@"recentOpenedAppKeys")];
     NSArray *recent=[preference isKindOfClass:NSArray.class]?preference:@[];
     NSMutableArray<NSDictionary *> *sorted=[apps mutableCopy];
@@ -3773,7 +3788,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         NSNumber *ra=recentRank[FMAppKey(a)]?:nil, *rb=recentRank[FMAppKey(b)]?:nil;
         NSUInteger indexA=ra?ra.unsignedIntegerValue:NSNotFound;
         NSUInteger indexB=rb?rb.unsignedIntegerValue:NSNotFound;
-        if(indexA!=indexB) return indexA<indexB?NSOrderedAscending:NSOrderedDescending;
+        if(recentFirst) {
+            if(indexA!=indexB) return indexA<indexB?NSOrderedAscending:NSOrderedDescending;
+        } else {
+            // 置顶开关关时其余保持手动/标题序，但刚从列表点开的
+            // （最近记录第一名）优先排最上，当前应用已在上面先排。
+            BOOL lastA=indexA==0,lastB=indexB==0;
+            if(lastA!=lastB) return lastA?NSOrderedAscending:NSOrderedDescending;
+        }
         NSNumber *ma=manualRank[[NSValue valueWithPointer:(__bridge const void *)a]];
         NSNumber *mb=manualRank[[NSValue valueWithPointer:(__bridge const void *)b]];
         NSUInteger manualA=ma?ma.unsignedIntegerValue:NSNotFound;
@@ -4410,7 +4432,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回），长按悬浮球进设置。" in:s];
+            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击进设置。长按悬浮球也可进设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
@@ -4470,6 +4492,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *rotCard=FMCreateGroupedCard(@[rotRow],16);
         if(rotCard) [s addArrangedSubview:rotCard];
         [self note:@"LiveContainer 右横屏有 BUG，可按需开启锁定禁右横屏。" in:s];
+        [self spacer:s size:14];
+        [self section:@"悬浮按钮外观" sub:nil in:s];
+        [self settingOrbAppearance:s];
         [self spacer:s size:14];
         [self section:@"微珠：切换手势" sub:nil in:s];
         [self settingHapticSlider:s];
@@ -4777,6 +4802,108 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     seconds.text=FMLongPressSeconds(slider.value);
     UIView *card=FMCreateGroupedCard(@[row],16);
     if(card) [s addArrangedSubview:card];
+}
+
+// 悬浮球大小 / 小圆点闪烁间隔 / 小圆点颜色：在悬浮按钮设置界面管理
+// 三项共用
+// 原偏好键，改动即时刷新设置页悬浮球预览，关设置后球体按新值重绘。
+- (UIView *)orbAppearanceSliderRow:(NSString *)title value:(NSString *)value
+                               tag:(NSInteger)tag min:(float)min max:(float)max
+                           current:(float)current {
+    UIView *row=[UIView new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    [row.heightAnchor constraintEqualToConstant:74].active=YES;
+    UILabel *name=[self label:title size:15 weight:UIFontWeightMedium];
+    name.translatesAutoresizingMaskIntoConstraints=NO;
+    [row addSubview:name];
+    UILabel *val=[self label:value size:12 weight:UIFontWeightMedium];
+    val.tag=tag+1000;
+    val.textAlignment=NSTextAlignmentRight;
+    val.textColor=FMThemeColor(FMColorSecondary);
+    val.translatesAutoresizingMaskIntoConstraints=NO;
+    [val setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [val setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
+    [row addSubview:val];
+    UISlider *slider=[UISlider new];
+    slider.minimumValue=min;slider.maximumValue=max;slider.value=current;
+    slider.tag=tag;slider.continuous=YES;
+    slider.tintColor=FMAccent();
+    slider.accessibilityLabel=title;
+    slider.translatesAutoresizingMaskIntoConstraints=NO;
+    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    [row addSubview:slider];
+    [NSLayoutConstraint activateConstraints:@[
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [val.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
+        [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:name.trailingAnchor constant:8],
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:8]
+    ]];
+    return row;
+}
+- (void)settingOrbAppearance:(UIStackView *)s {
+    CGFloat diameter=FMOrbDiameter();
+    UIView *sizeRow=[self orbAppearanceSliderRow:@"悬浮球大小"
+        value:[NSString stringWithFormat:@"%d",(int)lround(diameter)]
+        tag:116 min:40 max:72 current:diameter];
+    CGFloat blink=FMOrbBlinkInterval();
+    UIView *blinkRow=[self orbAppearanceSliderRow:@"小圆点闪烁间隔"
+        value:FMOrbBlinkText(blink) tag:118 min:0 max:3 current:blink];
+    UIView *colorRow=[UIView new];
+    colorRow.translatesAutoresizingMaskIntoConstraints=NO;
+    [colorRow.heightAnchor constraintEqualToConstant:82].active=YES;
+    UILabel *colorName=[self label:@"小圆点颜色" size:15 weight:UIFontWeightMedium];
+    colorName.translatesAutoresizingMaskIntoConstraints=NO;
+    [colorRow addSubview:colorName];
+    UIStackView *dots=[UIStackView new];
+    dots.translatesAutoresizingMaskIntoConstraints=NO;
+    dots.axis=UILayoutConstraintAxisHorizontal;
+    dots.alignment=UIStackViewAlignmentCenter;
+    dots.distribution=UIStackViewDistributionEqualSpacing;
+    [colorRow addSubview:dots];
+    NSArray<NSString *> *names=@[@"白色",@"黑色",@"蓝色",@"绿色",@"橙色",@"红色",@"紫色"];
+    NSInteger selected=FMOrbColorIndex();
+    for(NSInteger i=0;i<7;i++) {
+        UIButton *dot=[UIButton buttonWithType:UIButtonTypeCustom];
+        dot.tag=2100+i;
+        dot.backgroundColor=FMOrbColors()[i];
+        dot.layer.cornerRadius=17;
+        dot.layer.borderWidth=i==selected?3:.8;
+        dot.layer.borderColor=(i==selected?FMThemeColor(FMColorText)
+            :[FMThemeColor(FMColorSecondary) colorWithAlphaComponent:.45]).CGColor;
+        dot.accessibilityLabel=names[i];
+        dot.translatesAutoresizingMaskIntoConstraints=NO;
+        [dot.widthAnchor constraintEqualToConstant:34].active=YES;
+        [dot.heightAnchor constraintEqualToConstant:34].active=YES;
+        [dot addTarget:self action:@selector(orbColorTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [dots addArrangedSubview:dot];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [colorName.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
+        [colorName.topAnchor constraintEqualToAnchor:colorRow.topAnchor constant:12],
+        [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:16],
+        [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-16],
+        [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:8],
+        [dots.heightAnchor constraintEqualToConstant:34]
+    ]];
+    UIView *card=FMCreateGroupedCard(@[sizeRow,blinkRow,colorRow],16);
+    if(card) [s addArrangedSubview:card];
+}
+- (void)orbColorTapped:(UIButton *)dot {
+    NSInteger index=dot.tag-2100;
+    if(index<0||index>6) return;
+    SetPref(@"fmOrbColor",@(index));
+    for(UIView *view in dot.superview.subviews) {
+        if(![view isKindOfClass:UIButton.class]) continue;
+        BOOL selected=view.tag==dot.tag;
+        view.layer.borderWidth=selected?3:.8;
+        view.layer.borderColor=(selected?FMThemeColor(FMColorText)
+            :[FMThemeColor(FMColorSecondary) colorWithAlphaComponent:.45]).CGColor;
+    }
+    [self refreshOrbPreview];
 }
 - (void)settingSlider:(UIStackView*)s title:(NSString*)title key:(NSString*)key min:(float)min max:(float)max def:(float)def tag:(NSInteger)tag {
     UILabel *l=[self label:title size:14 weight:UIFontWeightMedium];
@@ -5607,6 +5734,24 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self draw]; // 重建微珠使长按时长立即生效
         return;
     }
+    if(slider.tag==116) {
+        CGFloat diameter=round(Clamp(slider.value,40,72));
+        slider.value=diameter;
+        ((UILabel *)[slider.superview viewWithTag:1116]).text=
+            [NSString stringWithFormat:@"%d",(int)diameter];
+        SetPref(@"orbScale",@(diameter/54.0));
+        [self refreshOrbPreview];
+        return;
+    }
+    if(slider.tag==118) {
+        CGFloat blink=round(Clamp(slider.value,0,3)*20)/20;
+        if(blink<.1) blink=0;
+        slider.value=blink;
+        ((UILabel *)[slider.superview viewWithTag:1118]).text=FMOrbBlinkText(blink);
+        SetPref(@"fmOrbBlinkInterval",@(blink));
+        [self refreshOrbPreview];
+        return;
+    }
     if(slider.tag==117) {
         CGFloat percent=round(Clamp(slider.value,0,100));
         slider.value=percent;
@@ -5714,8 +5859,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         if(![LCOrbitMultitask setEnabled:YES error:&multitaskError])
             [LCOrbitMultitask setEnabled:NO error:nil];
     } else SetPref(@"fullscreenMultitask",@YES);
-    // No stored presentation = device default (single tap iPhone layout,
-    // double tap toggles iPad), so clear the choice instead of pinning one.
+    // No stored presentation = device default (with multitask on, single tap
+    // iPhone layout and double tap toggles iPad), so clear the choice instead
+    // of pinning one.
     [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
     SetPref(@"fmShowDock",@YES);
     SetPref(@"unlockOrientation",@YES);

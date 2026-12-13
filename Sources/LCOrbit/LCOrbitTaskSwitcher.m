@@ -307,6 +307,7 @@ static UIImage *TaskIcon(NSDictionary *task) {
 - (void)animateReflowFromFrames:(NSDictionary<NSString *,NSValue *> *)frames;
 - (void)finishEntrance;
 - (void)stopRebound;
+- (CGRect)deckFrameForCard:(LCOrbitTaskCard *)card;
 - (void)activateCard:(LCOrbitTaskCard *)card;
 - (void)closeCard:(LCOrbitTaskCard *)card;
 - (void)restorePlacementsForClose;
@@ -352,7 +353,7 @@ static UIWindow *OverviewWindow;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
-    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=YES;self.pages.delaysContentTouches=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
@@ -455,7 +456,7 @@ static UIWindow *OverviewWindow;
         if([card.touchShield.layer respondsToSelector:opaqueHitTest])
             ((void(*)(id,SEL,BOOL))objc_msgSend)(card.touchShield.layer,opaqueHitTest,YES);
         UITapGestureRecognizer *tap=[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(cardTapped:)];tap.delegate=self;[card addGestureRecognizer:tap];
-        UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cardPanned:)];pan.delegate=self;[card addGestureRecognizer:pan];[tap requireGestureRecognizerToFail:pan];[self.pages.panGestureRecognizer requireGestureRecognizerToFail:pan];
+        UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(cardPanned:)];pan.delegate=self;[card addGestureRecognizer:pan];[tap requireGestureRecognizerToFail:pan];
         __weak LCOrbitTaskCard *weakCard=card;
         card.accessibilityCustomActions=@[[[UIAccessibilityCustomAction alloc] initWithName:@"打开 App" actionHandler:^BOOL(UIAccessibilityCustomAction *action){[weakCard.owner activateCard:weakCard];return YES;}],[[UIAccessibilityCustomAction alloc] initWithName:@"关闭 App" actionHandler:^BOOL(UIAccessibilityCustomAction *action){[weakCard.owner closeCard:weakCard];return YES;}]];
     }
@@ -573,6 +574,14 @@ static UIWindow *OverviewWindow;
     [self updateDeck];
     [self updateLiveGeometry];
 }
+- (CGRect)deckFrameForCard:(LCOrbitTaskCard *)card {
+    // transformed view 的 .frame 每帧取用开销大且易触发布局，按 center/
+    // bounds/transform 直接算包围盒，滑动回调里只做算术。
+    CGFloat w=card.bounds.size.width*fabs(card.transform.a);
+    CGFloat h=card.bounds.size.height*fabs(card.transform.d);
+    return CGRectMake(card.center.x+card.transform.tx-w/2,
+                      card.center.y+card.transform.ty-h/2,w,h);
+}
 - (void)updateLiveGeometry {
     if(self.restoring)return;
     // During a swipe, update only the currently visible cards and one
@@ -585,7 +594,7 @@ static UIWindow *OverviewWindow;
                              self.pages.bounds.size.width+preload*2,
                              self.pages.bounds.size.height+2);
     for(LCOrbitTaskCard *card in self.cards) {
-        if(scrolling&&!CGRectIntersectsRect(card.frame,nearby))continue;
+        if(scrolling&&!CGRectIntersectsRect([self deckFrameForCard:card],nearby))continue;
         if(card.staticPoster) {
             UIView *poster=card.staticPoster;
             CGRect frame=[card.preview convertRect:card.preview.bounds toView:poster.superview];
@@ -635,14 +644,14 @@ static UIWindow *OverviewWindow;
                              self.pages.bounds.size.width+preload*2,
                              self.pages.bounds.size.height+2);
     for(LCOrbitTaskCard *card in self.cards) {
-        if(scrolling&&!CGRectIntersectsRect(card.frame,nearby))continue;
+        if(scrolling&&!CGRectIntersectsRect([self deckFrameForCard:card],nearby))continue;
         card.restingTransform=CGAffineTransformIdentity;
         if(!self.gridPresentation) {
             CGFloat distance=(CGFloat)card.index-pagePosition;
             CGFloat pageX=distance*self.stride;
             // Earlier cards compress behind the focal card, with matching scroll speed at the focal point.
             CGFloat deckX=distance<0?pageX/(1-2.25*distance):pageX;
-            CGFloat scale=1+.018*MAX(-3,MIN(1,distance));
+            CGFloat scale=1+.018*(1.2*tanh(distance/1.2));
             card.restingTransform=CGAffineTransformMake(scale,0,0,scale,deckX-pageX,0);
         }
         if(card!=self.draggingCard&&card!=self.reboundingCard &&
@@ -657,12 +666,13 @@ static UIWindow *OverviewWindow;
     }
     CGFloat leftEdge=self.pages.contentOffset.x,rightEdge=leftEdge+self.pages.bounds.size.width;
     for(LCOrbitTaskCard *card in self.cards) {
-        CGRect cardFrame=card.frame;
+        if(scrolling&&!CGRectIntersectsRect([self deckFrameForCard:card],nearby))continue;
+        CGRect cardFrame=[self deckFrameForCard:card];
         CGFloat left=MAX(leftEdge+12,CGRectGetMinX(cardFrame));
         CGFloat right=MIN(rightEdge-12,CGRectGetMaxX(cardFrame));
         if(!self.gridPresentation&&card.index+1<self.cards.count)
-            right=MIN(right,CGRectGetMinX(self.cards[card.index+1].frame)-5);
-        CGFloat iconX=[card convertPoint:CGPointMake(left,0) fromView:self.pages].x;
+            right=MIN(right,CGRectGetMinX([self deckFrameForCard:self.cards[card.index+1]])-5);
+        CGFloat iconX=(left-(card.center.x+card.transform.tx))/MAX(.01,card.transform.a)+card.bounds.size.width/2;
         card.icon.alpha=MAX(0,MIN(1,(right-left-16)/9));
         card.icon.frame=CGRectMake(iconX,0,25,25);
         CGFloat titleWidth=MAX(0,(right-left)/card.transform.a-33);
@@ -698,14 +708,17 @@ static UIWindow *OverviewWindow;
 }
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)offset {
     if(scrollView!=self.pages||!self.stride||!self.cards.count)return;
+    // 原生 iPhone 切换器物理：松手按速度投影落点再吸附最近卡片，
+    // 轻甩进一卡、重甩可连跨多卡滑行，不再限制最多跨一卡硬停。
+    // velocity 单位 pt/ms，投影时长约 220ms 与系统减速曲线衔接。
     CGFloat current=scrollView.contentOffset.x/self.stride;
-    CGFloat page=round(current);
-    if(fabs(velocity.x)>.25) {
-        // The finger can cross multiple cards. Release momentum can only
-        // advance within one page of the drag start or settle the page reached.
-        CGFloat start=self.scrollingDeck?self.dragStartPage:page;
-        CGFloat directional=velocity.x>0?floor(current+.05)+1:ceil(current-.05)-1;
-        page=MIN(MAX(directional,MIN(page,start-1)),MAX(page,start+1));
+    CGFloat projected=(scrollView.contentOffset.x+velocity.x*220)/self.stride;
+    CGFloat page=round(projected);
+    if(velocity.x>.3)page=MAX(page,floor(current+.001)+1);
+    else if(velocity.x<-.3)page=MIN(page,ceil(current-.001)-1);
+    if(self.gridPresentation) {
+        CGFloat start=self.scrollingDeck?self.dragStartPage:round(current);
+        page=MIN(MAX(page,start-1),start+1);
     }
     page=MIN(MAX(0,page),(self.cards.count-1)/self.cardsPerPage);
     offset->x=page*self.stride;offset->y=0;
@@ -728,6 +741,11 @@ static UIWindow *OverviewWindow;
     if(self.restoring||self.transitioning)return NO;
     if([gesture isKindOfClass:UIPanGestureRecognizer.class]) { CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.view];return fabs(velocity.y)>fabs(velocity.x)*1.2; }
     return YES;
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)other {
+    // 横滑立刻跟手，不等竖滑关闭手势判失败；竖滑时两者同行，
+    // scrollView 的 directionalLock 保证横向不漂移，卡片照常上拖关闭。
+    return other==self.pages.panGestureRecognizer&&[gesture.view isKindOfClass:LCOrbitTaskCard.class];
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gesture shouldReceiveTouch:(UITouch *)touch {
     if(gesture.view==self.view) { if([touch.view isDescendantOfView:self.dock])return NO;for(LCOrbitTaskCard *card in self.cards)if([touch.view isDescendantOfView:card])return NO; }

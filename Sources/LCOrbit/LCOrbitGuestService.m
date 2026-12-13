@@ -189,6 +189,7 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
         [host removeObjectForKey:@"launchAppUrlScheme"];
         [host setObject:target[@"path"] forKey:@"selected"];
         [host setObject:target[@"uuid"] forKey:@"selectedContainer"];
+        [host synchronize];
         BOOL accepted=((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(utils,direct,0);
         if(!accepted) {
             [host removeObjectForKey:@"selected"];[host removeObjectForKey:@"selectedContainer"];
@@ -275,6 +276,12 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
     NSUserDefaults *host=[LCOrbitHost hostDefaults];
     [host setObject:@"ui" forKey:@"selected"];[host removeObjectForKey:@"selectedContainer"];
     [host setBool:NO forKey:@"LCOpenSideStore"];
+    // 从 App 列表点软件走 livecontainer-launch URL 启动，会留下
+    // launchAppUrlScheme；不清除时重启回首页会被它带回原应用，
+    // 表现为坞里点房子没反应（坞点启动已清除，所以坞点不一样）。
+    [host removeObjectForKey:@"launchAppUrlScheme"];
+    // selected=ui 必须在进程重启前落盘，否则旧 selected 会把原应用再拉起来。
+    [host synchronize];
     BOOL accepted=((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(utils,home,0);
     if(!accepted) [host removeObjectForKey:@"selected"];
     return accepted?YES:Fail(error,LCOrbitGuestErrorRejected,@"LC 未能接受返回首页请求。");
@@ -287,6 +294,7 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
     NSUserDefaults *host=[LCOrbitHost hostDefaults];
     [host setBool:NO forKey:@"LCOpenSideStore"];[host setObject:@"builtinSideStore" forKey:@"selected"];
     [host removeObjectForKey:@"selectedContainer"];[host removeObjectForKey:@"launchAppUrlScheme"];
+    [host synchronize];
     BOOL accepted=((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(utils,launch,0);
     if(!accepted) { [host removeObjectForKey:@"selected"];return Fail(error,LCOrbitGuestErrorRejected,@"LC 没有接受 SideStore 启动请求。"); }
     return YES;

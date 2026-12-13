@@ -99,7 +99,14 @@ static void SetVisible(id window,BOOL visible) {
     SEL pip=NSSelectorFromString(@"shouldIgnoreSceneUpdates");
     if([scene respondsToSelector:pip] && ((BOOL(*)(id,SEL))objc_msgSend)(scene,pip)) return;
     SEL selector=NSSelectorFromString(@"orbit_setVisible:");
-    if([window respondsToSelector:selector]) ((void(*)(id,SEL,BOOL))objc_msgSend)(window,selector,visible);
+    if([window respondsToSelector:selector]) { ((void(*)(id,SEL,BOOL))objc_msgSend)(window,selector,visible); return; }
+    // 钩子未装上时 orbit_setVisible: 不存在，旧逻辑直接无操作，
+    // 从列表打开的窗口点房子就没反应。兜底直接隐藏/显示窗口视图。
+    id view=Call(window,@"view");
+    SEL setHidden=NSSelectorFromString(@"setHidden:");
+    SEL setAlpha=NSSelectorFromString(@"setAlpha:");
+    if([view respondsToSelector:setAlpha]) ((void(*)(id,SEL,double))objc_msgSend)(view,setAlpha,visible?1:0);
+    if([view respondsToSelector:setHidden]) ((void(*)(id,SEL,BOOL))objc_msgSend)(view,setHidden,!visible);
 }
 static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(PendingLaunch!=token) return;
@@ -403,8 +410,24 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     // 记意图，微珠宿主轮询消费并选中 App 标签（经典房子按钮同口径）。
     [[LCOrbitStorage preferences] setBool:YES forKey:@"LCFloatingMenu.fmReturnAppTab"];
     DismissTaskOverview();
-    if([self usesNativeTaskWindows]) {
-        Class manager=NativeManager();SEL home=NSSelectorFromString(@"orbitShowHome");
+    // 从 App 列表点软件与坞点不一样：窗口可能没走插件启动登记
+    // （列表走 LC 原生启动），回家前先扫一遍现有窗口再隐藏，
+    // 否则 windows 为空、点房子毫无反应。
+    if([self respondsToSelector:@selector(recordExistingWindows)])
+        [self recordExistingWindows];
+    // 原生系统窗口同样：只要有原生任务在前台就走原生回家，
+    // 不只在 iPad 布局（usesNativeTaskWindows）时才调用。
+    Class manager=NativeManager();
+    BOOL nativeActive=[self usesNativeTaskWindows];
+    if(!nativeActive) {
+        id nativeTasks=Call(manager,@"orbitRunningTasks");
+        if([nativeTasks isKindOfClass:NSArray.class])
+            for(id task in nativeTasks)
+                if([task isKindOfClass:NSDictionary.class] &&
+                   ([task[@"active"] boolValue] || [task[@"running"] boolValue])) { nativeActive=YES; break; }
+    }
+    if(nativeActive) {
+        SEL home=NSSelectorFromString(@"orbitShowHome");
         if([manager respondsToSelector:home]) ((BOOL(*)(id,SEL))objc_msgSend)(manager,home);
     }
     for(id window in [self windows]) SetVisible(window,NO);
