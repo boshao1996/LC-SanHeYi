@@ -33,6 +33,9 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 + (instancetype)sharedUpdater;
 
 @property (atomic, strong, nullable, readonly) LCUpdaterSelfUpdateInfo *latestInfo;
+/// Newest stable Release older than the installed version, once fetched
+/// (恢复上一版本). Nil until fetchPreviousReleaseCompletion: succeeds.
+@property (atomic, strong, nullable, readonly) LCUpdaterSelfUpdateInfo *previousInfo;
 @property (nonatomic, copy, readonly) NSString *installedVersion;
 @property (nonatomic, copy) NSString *repositoryFullName;
 
@@ -83,6 +86,20 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 
 - (void)installLatestWithProgress:(nullable void (^)(int64_t received, int64_t expected))progress
                        completion:(void (^)(BOOL success, NSString *message, BOOL needsRestart))completion;
+
+/// Find the previous version: the highest stable (non-prerelease, non-test)
+/// Release older than the installed version, with its LC-SanHeYi .dylib
+/// asset. Cached in previousInfo. Completion runs on the main queue.
+- (void)fetchPreviousReleaseCompletion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
+
+/// Download, verify (size + SHA-256 when provided), back up the current
+/// plugin to Documents, replace and sign the given Release — the same
+/// pipeline as installLatest, for restoring the previous version.
+/// On success the version being left is recorded as skipped, so automatic
+/// update detection does not immediately offer it again.
+- (void)restorePreviousVersion:(LCUpdaterSelfUpdateInfo *)info
+                      progress:(nullable void (^)(int64_t received, int64_t expected))progress
+                    completion:(void (^)(BOOL success, NSString *message, BOOL needsRestart))completion;
 
 - (BOOL)restartLiveContainer:(NSError * _Nullable * _Nullable)error;
 @end

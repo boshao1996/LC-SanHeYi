@@ -193,6 +193,10 @@ static NSString *LCStripTag(NSString *tag) {
 - (void)fetchWebFallbackForRepo:(NSString *)repo
                installedVersion:(NSString *)installedVersion
                      completion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
+- (void)installReleaseInfo:(LCUpdaterSelfUpdateInfo *)info
+                 restoring:(BOOL)restoring
+                  progress:(void (^ _Nullable)(int64_t, int64_t))progress
+                completion:(void (^)(BOOL, NSString *, BOOL))completion;
 @end
 
 
@@ -227,8 +231,10 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     if (!documents.length) return nil;
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *base = [[destination lastPathComponent] stringByDeletingPathExtension];
     NSString *candidate = [documents stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"LC-SanHeYi_backup_%@.dylib",
+        [NSString stringWithFormat:@"%@_backup_%@.dylib",
+            base.length ? base : @"LC-SanHeYi",
             [formatter stringFromDate:[NSDate date]]]];
     return [[NSFileManager defaultManager] copyItemAtPath:destination toPath:candidate error:nil]
         ? candidate : nil;
@@ -983,6 +989,105 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
 
 - (void)installLatestWithProgress:(void (^)(int64_t, int64_t))progress
                        completion:(void (^)(BOOL, NSString *, BOOL))completion {
+    LCUpdaterSelfUpdateInfo *info = self.latestInfo;
+    if (!info.isNewer || (!info.apiAssetURL && !info.browserDownloadURL)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(NO, LCLocalized(@"没有可安装的新版本。请先检查更新。"), NO);
+        });
+        return;
+    }
+    [self installReleaseInfo:info restoring:NO progress:progress completion:completion];
+}
+
+- (void)restorePreviousVersion:(LCUpdaterSelfUpdateInfo *)info
+                      progress:(void (^)(int64_t, int64_t))progress
+                    completion:(void (^)(BOOL, NSString *, BOOL))completion {
+    if (!info || (!info.apiAssetURL && !info.browserDownloadURL) ||
+        !LCVersionIsOlder(info.version, nil, self.installedVersion, nil)) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(NO, LCLocalized(@"没有可恢复的上一版本。"), NO);
+        });
+        return;
+    }
+    [self installReleaseInfo:info restoring:YES progress:progress completion:completion];
+}
+
+- (void)fetchPreviousReleaseCompletion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
+    void (^finishOnMain)(LCUpdaterSelfUpdateInfo *, NSError *) = ^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(info, err);
+        });
+    };
+    if (self.previousInfo) {
+        finishOnMain(self.previousInfo, nil);
+        return;
+    }
+    NSString *installed = self.installedVersion;
+    __weak typeof(self) weakSelf = self;
+    // Stop paging once a stable older Release is in hand; the first page
+    // (100 Releases) covers it in practice.
+    BOOL (^hasPrevious)(NSArray<NSDictionary *> *) = ^BOOL(NSArray<NSDictionary *> *releases) {
+        for (NSDictionary *release in releases ?: @[]) {
+            if (![release isKindOfClass:[NSDictionary class]]) continue;
+            if ([release[@"draft"] respondsToSelector:@selector(boolValue)] && [release[@"draft"] boolValue]) continue;
+            if ([release[@"prerelease"] respondsToSelector:@selector(boolValue)] && [release[@"prerelease"] boolValue]) continue;
+            NSString *tag = LCSafeString(release[@"tag_name"]);
+            if (!tag.length || [tag isEqualToString:@"test"]) continue;
+            if (LCVersionIsOlder(LCStripTag(tag), nil, installed, nil)) return YES;
+        }
+        return NO;
+    };
+    [self fetchReleasesForRepo:self.repositoryFullName decision:hasPrevious
+                    completion:^(NSArray<NSDictionary *> *releases, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf) {
+            finishOnMain(nil, LCUpdateError(LCLocalized(@"更新失败")));
+            return;
+        }
+        if (error) {
+            finishOnMain(nil, error);
+            return;
+        }
+        // Highest stable version below the installed one (not merely the
+        // first older entry: Release order is by creation date).
+        LCUpdaterSelfUpdateInfo *best = nil;
+        for (NSDictionary *release in releases ?: @[]) {
+            if (![release isKindOfClass:[NSDictionary class]]) continue;
+            if ([release[@"draft"] respondsToSelector:@selector(boolValue)] && [release[@"draft"] boolValue]) continue;
+            if ([release[@"prerelease"] respondsToSelector:@selector(boolValue)] && [release[@"prerelease"] boolValue]) continue;
+            NSString *tag = LCSafeString(release[@"tag_name"]);
+            if (!tag.length || [tag isEqualToString:@"test"]) continue;
+            NSString *version = LCStripTag(tag);
+            if (!LCVersionIsOlder(version, nil, installed, nil)) continue;
+            if (best && !LCVersionIsOlder(best.version, nil, version, nil)) continue;
+            NSString *preferred = [NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", version];
+            NSString *assetName = nil;
+            for (NSDictionary *asset in LCUpdaterDylibAssetsInReleaseJSON(release)) {
+                NSString *name = LCSafeString(asset[@"name"]);
+                if ([name isEqualToString:preferred]) { assetName = name; break; }
+                if (!assetName && [name hasPrefix:@"LC-SanHeYi"]) assetName = name;
+            }
+            if (!assetName) continue;
+            LCUpdaterSelfUpdateInfo *info = [strongSelf infoFromReleaseJSON:release
+                                                                  assetName:assetName
+                                                         preferredAssetName:nil
+                                                           installedVersion:installed];
+            if (info) best = info;
+        }
+        if (!best) {
+            finishOnMain(nil, LCUpdateError(LCLocalized(@"没有可恢复的上一版本。")));
+            return;
+        }
+        best.isNewer = NO;
+        strongSelf->_previousInfo = best;
+        finishOnMain(best, nil);
+    }];
+}
+
+- (void)installReleaseInfo:(LCUpdaterSelfUpdateInfo *)info
+                 restoring:(BOOL)restoring
+                  progress:(void (^)(int64_t, int64_t))progress
+                completion:(void (^)(BOOL, NSString *, BOOL))completion {
 #if LCUPDATER_SELF_UPDATE_DISABLED
     if (completion) {
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1002,9 +1107,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         done(NO, LCLocalized(@"请在 LiveContainer 主界面中更新插件。"), NO);
         return;
     }
-    LCUpdaterSelfUpdateInfo *info = self.latestInfo;
-    if (!info.isNewer || (!info.apiAssetURL && !info.browserDownloadURL)) {
-        done(NO, LCLocalized(@"没有可安装的新版本。请先检查更新。"), NO);
+    if (!info || (!info.apiAssetURL && !info.browserDownloadURL)) {
+        done(NO, LCLocalized(@"没有可安装的版本。请先检查更新。"), NO);
         return;
     }
     NSString *destination = [self installedDylibPath];
@@ -1069,7 +1173,9 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             });
         }
         NSString *installedVersion = info.version;
-        NSString *successMessage = LCLocalizedFormat(@"已更新到 %@ 并完成签名。请重启 LiveContainer 后生效。", installedVersion.length ? installedVersion : LCLocalized(@"新版本"));
+        NSString *successMessage = restoring
+            ? LCLocalizedFormat(@"已恢复到 %@ 并完成签名。请重启 LiveContainer 后生效。", installedVersion.length ? installedVersion : LCLocalized(@"上一版本"))
+            : LCLocalizedFormat(@"已更新到 %@ 并完成签名。请重启 LiveContainer 后生效。", installedVersion.length ? installedVersion : LCLocalized(@"新版本"));
         [strongSelf replaceAndSign:data destination:destination signer:utils signSelector:signSel successMessage:successMessage needsRestart:YES completion:^(BOOL ok, NSString *message, BOOL restart) {
             if (ok) {
                 // 1.5.10: tell the Tweaks tab the plugin is now the new
@@ -1083,6 +1189,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                 [[LCUpdaterTweakManager sharedManager] recordPluginSelfUpdateToVersion:installedVersion
                                                                                  sha256:payloadSHA
                                                                             destination:destination];
+                if (restoring) {
+                    // Do not let automatic detection immediately offer
+                    // the version just rolled back from.
+                    [[NSUserDefaults standardUserDefaults] setObject:LCUpdaterVersion
+                                                              forKey:@"LC-SanHeYi.skippedUpdateVersion"];
+                }
             }
             done(ok, message, restart);
         }];
@@ -1175,6 +1287,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         dispatch_async(dispatch_get_main_queue(), ^{
             if (finished) return;
             finished = YES;
+            NSString *backupPath = LCUpdaterBackupOldPlugin(destination);
             if (signedOK) {
                 if (rename(temporary.fileSystemRepresentation, destination.fileSystemRepresentation) != 0) {
                     [fm removeItemAtPath:stagingDirectory error:nil];
@@ -1190,7 +1303,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             [binary writeToFile:temporary options:NSDataWritingAtomic error:nil];
             chmod(temporary.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
             LCUpdaterTryPatchRPath(temporary);
-            NSString *backupPath = LCUpdaterBackupOldPlugin(destination);
             NSError *replaceError = nil;
             BOOL replaced = NO;
             if ([fm removeItemAtPath:destination error:&replaceError]) {

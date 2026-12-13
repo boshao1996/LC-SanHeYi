@@ -527,6 +527,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self scheduleNavigationGeometrySettlePass];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection &&
+        previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        // 自动日夜：生效预设变了会广播，onSettingsChanged 负责整页刷新。
+        [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
+    }
+}
+
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     self.wasAway = NO;

@@ -4324,6 +4324,88 @@ BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host) {
     return YES;
 }
 
+NSString *LCUpdaterRestorePreviousTitle(void) {
+    NSString *version = [LCUpdaterSelfUpdate sharedUpdater].previousInfo.version;
+    return version.length
+        ? LCLocalizedFormat(@"恢复上一版本(v%@)", version)
+        : LCLocalized(@"恢复上一版本");
+}
+
+void LCUpdaterRefreshPreviousVersion(void (^completion)(void)) {
+    if ([LCUpdaterSelfUpdate sharedUpdater].previousInfo) {
+        if (completion) completion();
+        return;
+    }
+    [[LCUpdaterSelfUpdate sharedUpdater] fetchPreviousReleaseCompletion:^(__unused LCUpdaterSelfUpdateInfo *info, __unused NSError *error) {
+        if (completion) completion();
+    }];
+}
+
+static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpdateInfo *info) {
+    UIViewController *presenter = LCUpdaterPreferredPresenter(host);
+    if (!presenter) return;
+    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"正在恢复上一版本(v%@)", info.version ?: @"")
+                                                                  message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
+                                                           preferredStyle:UIAlertControllerStyleAlert];
+    __weak UIAlertController *weakWait = wait;
+    [presenter presentViewController:wait animated:YES completion:^{
+        [[LCUpdaterSelfUpdate sharedUpdater] restorePreviousVersion:info progress:^(int64_t received, int64_t expected) {
+            UIAlertController *alert = weakWait;
+            if (!alert) return;
+            if (expected > 0 && received < expected) {
+                alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %.0f%%", (double)received / (double)expected * 100.0);
+            } else if (expected > 0) {
+                alert.message = LCLocalized(@"正在校验并签名…");
+            } else {
+                alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %@", LCFormatSize(@(received)));
+            }
+        } completion:^(BOOL success, NSString *message, BOOL needsRestart) {
+            [wait dismissViewControllerAnimated:YES completion:^{
+                UIViewController *top = LCUpdaterPreferredPresenter(presenter);
+                if (success && needsRestart) {
+                    LCUpdaterShowRestartPrompt(top, message);
+                    return;
+                }
+                UIAlertController *result = [UIAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复完成") : LCLocalized(@"恢复失败")
+                                                                                message:message
+                                                                         preferredStyle:UIAlertControllerStyleAlert];
+                [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                [top presentViewController:result animated:YES completion:nil];
+            }];
+        }];
+    }];
+}
+
+void LCUpdaterPresentRestorePreviousVersion(UIViewController *host) {
+    UIViewController *presenter = LCUpdaterPreferredPresenter(host);
+    if (!presenter || presenter.presentedViewController) return;
+    [[LCUpdaterSelfUpdate sharedUpdater] fetchPreviousReleaseCompletion:^(LCUpdaterSelfUpdateInfo *info, NSError *error) {
+        UIViewController *top = LCUpdaterPreferredPresenter(presenter);
+        if (!top || top.presentedViewController) return;
+        if (!info) {
+            UIAlertController *fail = [UIAlertController alertControllerWithTitle:LCLocalized(@"恢复失败")
+                                                                          message:error.localizedDescription ?: LCLocalized(@"没有可恢复的上一版本。")
+                                                                   preferredStyle:UIAlertControllerStyleAlert];
+            [fail addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+            [top presentViewController:fail animated:YES completion:nil];
+            return;
+        }
+        NSString *message = LCLocalizedFormat(@"当前版本 v%@ 将恢复为 v%@。当前版本会自动备份到 Documents，恢复后需重启 LiveContainer 生效。",
+                                              LCUpdaterVersion, info.version ?: @"");
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
+                                                                       message:message
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+        UIAlertAction *restore = [UIAlertAction actionWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
+                                                          style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            LCUpdaterStartPluginRestore(top, info);
+        }];
+        [alert addAction:restore];
+        alert.preferredAction = restore;
+        [top presentViewController:alert animated:YES completion:nil];
+    }];
+}
+
 static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat width) {
     LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
     if (!info.isNewer) {
@@ -4415,6 +4497,10 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     [super viewWillAppear:animated];
     [self refreshHeaderCard];
     [self.tableView reloadData];
+    __weak typeof(self) weakSelf = self;
+    LCUpdaterRefreshPreviousVersion(^{
+        [weakSelf.tableView reloadData];
+    });
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
@@ -4530,11 +4616,12 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     }
     if (section == 1) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
-        // Rows are check + GitHub repository + "view full release notes"
-        // (when there are notes to show). The repository row mirrors the
-        // FloatingMenu settings entry and opens the fixed project repo;
-        // version and install live in the header card.
-        return (info.isNewer && info.notes.length) ? 3 : 2;
+        // Rows are check + restore previous + GitHub repository + author
+        // copyright + "view full release notes" (when there are notes to
+        // show). The repository row mirrors the FloatingMenu settings
+        // entry and opens the fixed project repo; version and install
+        // live in the header card.
+        return (info.isNewer && info.notes.length) ? 5 : 4;
     }
     return 0;
 }
@@ -4617,7 +4704,23 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             return cell;
         }
         if (indexPath.row == 1) {
-            // GitHub repository entry directly below Check for Updates,
+            // 恢复上一版本(vX.X), directly below Check for Updates,
+            // mirroring the FloatingMenu settings row.
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"restore"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"restore"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"arrow.uturn.backward.circle.fill" tint:[UIColor systemOrangeColor]];
+            cell.textLabel.text = LCUpdaterRestorePreviousTitle();
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCLocalized(@"回退到上一个正式版，当前版本自动备份");
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
+        if (indexPath.row == 2) {
+            // GitHub repository entry below Restore Previous Version,
             // matching the FloatingMenu settings row (title, subtitle,
             // link icon); tapping opens the project repository.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"repo"];
@@ -4633,7 +4736,22 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        // Row 2 (only when a newer version has notes): full release notes.
+        if (indexPath.row == 3) {
+            // Author copyright, mirroring the FloatingMenu settings row.
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"copyright"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"copyright"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"c.circle.fill" tint:[UIColor secondaryLabelColor]];
+            cell.textLabel.text = @"Developed By Boshao";
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = nil;
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        // Row 4 (only when a newer version has notes): full release notes.
         // The Current Version row and the Install row moved into the
         // header card (1.5.0); the install pill no longer sits in a cell.
         UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"notes"];
@@ -4676,13 +4794,17 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         return;
     }
     if (indexPath.section == 1 && indexPath.row == 1) {
+        LCUpdaterPresentRestorePreviousVersion(self);
+        return;
+    }
+    if (indexPath.section == 1 && indexPath.row == 2) {
         NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi"];
         if (url) {
             [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
         }
         return;
     }
-    if (indexPath.section == 1 && indexPath.row == 2) {
+    if (indexPath.section == 1 && indexPath.row == 4) {
         LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
         LCUpdaterPresentFullNotes(self, LCLocalizedFormat(@"更新说明 · %@", info.version ?: @""), info.notes, YES);
         return;

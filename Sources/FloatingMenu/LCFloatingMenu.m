@@ -32,6 +32,10 @@
 // 查看完整说明; 立即更新 runs the online install (backup + manual-sign
 // fallback). Declared here to avoid importing the Updater headers.
 BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController *host);
+// 恢复上一版本(vX.X): shared title/refresh/confirm+restore from Updater.
+NSString *LCUpdaterRestorePreviousTitle(void);
+void LCUpdaterRefreshPreviousVersion(void (^ _Nullable completion)(void));
+void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
@@ -759,6 +763,39 @@ static CGFloat FMOrbBlinkInterval(void) {
     CGFloat value=FloatPref(@"fmOrbBlinkInterval",0);
     return isfinite(value)?Clamp(value,0,3):0;
 }
+// Floating dock (悬浮坞): the classic drawer is now always the edge-docked
+// vertical icon strip from LC's multitask settings screenshot -- icons only,
+// house tile at the foot returns home. The old list/compact choice is gone;
+// compactMode is kept only as a legacy stored key.
+static BOOL FMDockStyle(void) { return YES; }
+static CGFloat FMDockWidth(void) {
+    CGFloat value=FloatPref(@"fmDockWidth",80);
+    return Clamp(isfinite(value)?value:80,64,96);
+}
+static CGFloat FMDockIconSize(void) { return Clamp(FMDockWidth()-26,38,58); }
+static CGFloat FMDockRowHeight(void) { return MAX(63,FMDockIconSize()+12); }
+// Backdrop blur behind the expanded dock, 0...1 (screenshot default 100%).
+static CGFloat FMDockBlur(void) {
+    CGFloat value=FloatPref(@"fmDockBlur",1);
+    return Clamp(isfinite(value)?value:1,0,1);
+}
+// 侧滑速切: slide across the dock icons to pick, release to switch.
+static BOOL FMDockSideSwipe(void) { return BoolPref(@"fmDockSideSwipe",YES); }
+static NSArray<UIColor *> *FMDockBreathColors(void) {
+    return @[[UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],   // 雾霭蓝
+             [UIColor colorWithRed:1 green:.23 blue:.19 alpha:1],   // 红
+             [UIColor colorWithRed:.19 green:.88 blue:.47 alpha:1], // 绿
+             [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],     // 橙
+             [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1],   // 紫
+             UIColor.whiteColor];                                   // 白
+}
+static NSArray<NSString *> *FMDockBreathColorNames(void) {
+    return @[@"雾霭蓝",@"红",@"绿",@"橙",@"紫",@"白"];
+}
+static NSInteger FMDockBreathColorIndex(void) {
+    return (NSInteger)Clamp(FloatPref(@"fmDockBreathColor",0),0,5);
+}
+static UIColor *FMDockBreathColor(void) { return FMDockBreathColors()[FMDockBreathColorIndex()]; }
 // The shape a drawer morph is built with, caught up with the staged values. Each key is
 // asked for again only after one of them changes: the geometry reads several, and the store
 // behind them is a file.
@@ -2010,6 +2047,10 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (UIView *)switchRowWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (UIView *)switchColumnWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (void)settingHapticSlider:(UIStackView *)s;
+- (void)settingDockSlider:(UIStackView *)s title:(NSString *)title tag:(NSInteger)tag
+                      min:(float)min max:(float)max value:(float)value text:(NSString *)text;
+- (void)settingDockCycleRow:(UIStackView *)s title:(NSString *)title value:(NSString *)value
+                        dot:(UIColor *)dot action:(SEL)action;
 - (void)hapticSliderReleased:(UISlider *)slider;
 - (void)updateEasterEggSnowEffect;
 - (void)stopEasterEggSnowEffect;
@@ -2327,7 +2368,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     //
     // 精简模式保持原样：窄抽屉里那层不透明的夜间底把磨砂压成了实心色块，
     // 拖拽时尤其明显。这一档只做宿主界面原有的轻微底衬。
-    BOOL compactDrawer=BoolPref(@"compactMode",NO);
+    BOOL compactDrawer=FMDockStyle();
     BOOL wantsBacking=strong && (FMHostUI() || (nativeGlass && FMMenuDark() && !compactDrawer));
     if(wantsBacking) {
         UIView *backing=[[UIView alloc] initWithFrame:material.contentView.bounds];
@@ -2857,7 +2898,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     _morphScale=scale;
     _morphRestCenter=panel.center;
     _morphShift=CGPointMake(dx,shift*scale);
-    _morphCompact=BoolPref(@"compactMode",NO);
+    _morphCompact=FMDockStyle();
     // Read the style once per transition; the preference store is a file.
     _morphDrawer=FMDrawerNotchParams(pw,ph,_morphCompact);
     _morphShadow=panel.layer.shadowOpacity;
@@ -3202,7 +3243,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 - (void)updateScrubLabel {
     [_scrubLabel removeFromSuperview];
     _scrubLabel=nil;
-    if(!BoolPref(@"compactMode",NO) || !_scrubLens || _scrubCancelling ||
+    if(!FMDockStyle() || !_scrubLens || _scrubCancelling ||
        _scrubIndex<0 || _scrubIndex>=(NSInteger)_scrubControls.count) return;
     NSDictionary *app=objc_getAssociatedObject(_scrubControls[_scrubIndex],@selector(switchFromRow:));
     UILabel *text=[self label:FMAppRowTitle(app) size:13 weight:UIFontWeightSemibold];
@@ -3264,7 +3305,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     lens.center=CGPointMake(CGRectGetMidX(box),FMScrubLensCenter(_scrubPoint.y,_scrubFirstMid,_scrubLastMid));
     // Icon-only rows are clear, so the lens goes under them like the dock's;
     // the standard rows are cards, so there it goes over them.
-    if(BoolPref(@"compactMode",NO)) [content insertSubview:lens belowSubview:self.appsScroll];
+    if(FMDockStyle()) [content insertSubview:lens belowSubview:self.appsScroll];
     else [content insertSubview:lens aboveSubview:self.appsScroll];
     _scrubLens=lens;
     lens.alpha=0;
@@ -3497,11 +3538,11 @@ static UIView *FMRunningBreathingLight(CGFloat size) {
     light.accessibilityIdentifier=@"fm.running.breathing-light";
     UIView *halo=[[UIView alloc] initWithFrame:CGRectInset(light.bounds,1,1)];
     halo.layer.cornerRadius=CGRectGetWidth(halo.bounds)*.5;
-    halo.backgroundColor=[UIColor colorWithRed:.16 green:.79 blue:.41 alpha:.28];
+    halo.backgroundColor=[FMDockBreathColor() colorWithAlphaComponent:.28];
     [light addSubview:halo];
     CGFloat coreSize=MAX(5,MIN(7,size*.50));
     UIView *core=[[UIView alloc] initWithFrame:CGRectMake((size-coreSize)*.5,(size-coreSize)*.5,coreSize,coreSize)];
-    core.backgroundColor=[UIColor colorWithRed:.19 green:.88 blue:.47 alpha:1];
+    core.backgroundColor=FMDockBreathColor();
     core.layer.cornerRadius=coreSize*.5;
     core.layer.shadowColor=core.backgroundColor.CGColor;
     core.layer.shadowRadius=2;
@@ -3756,21 +3797,22 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // Split-view transitions may temporarily leave no room for a valid panel.
     if(!isfinite(available) || available<96 || bounds.size.width<90) return;
     BOOL small=[self.page isEqualToString:@"apps"];
-    BOOL compact=BoolPref(@"compactMode",NO);
+    BOOL compact=FMDockStyle();
     CGFloat shoulder=FMMenuStyleValue(@"menuExtension")*(compact?22./28:1);
     // Compact drawer is 76pt before scaling; only the icon column scrolls.
     // Keep the 63pt logical row hit region even when users choose 50% visual scale.
     UIEdgeInsets safe=self.window.safeAreaInsets;
     CGFloat usableWidth=bounds.size.width-safe.left-safe.right;
-    CGFloat pw=MIN(small?(compact?76:240):346,usableWidth-24);
+    CGFloat pw=MIN(small?FMDockWidth():346,usableWidth-24);
     if(pw<=0) return;
     // A real side drawer: apps and actions share one continuous vertical
     // capsule. Heights depend on the number of visible guests and footer keys.
     NSUInteger appCount=[self visibleApps].count;
     // Nothing pinned (or everything pinned): no strip, and no band reserved for one.
     BOOL showsFavorites=small && !compact && [self pinnedApps].count>0;
-    // Compact drawer has exactly one footer control: LC home.
-    NSUInteger compactActions=1+([LCOrbitMultitask isPiPActive]?1:0);
+    // Dock footer: house (home) first, then restart in a guest and PiP stop.
+    NSUInteger compactActions=1+((!FMHostUI() && BoolPref(@"showRestart",YES))?1:0)
+        +([LCOrbitMultitask isPiPActive]?1:0);
     CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
@@ -3782,21 +3824,21 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         self.panelContentScale=actualScale;
         BOOL tight=available/actualScale<360;
         self.panelShowsHeader=showsFavorites && !tight;
-        footerHeight=compact?(tight?MAX(50,44/actualScale)*compactActions+4:10+compactActions*63+3):
+        footerHeight=compact?(tight?MAX(50,44/actualScale)*compactActions+4:10+compactActions*FMDockRowHeight()+3):
                               (small?44:(tight?MAX(60,44/actualScale)+8:74));
         CGFloat headroom=[self menuHeadroom:compact];
         top=headroom+(self.panelShowsHeader?[self menuHeaderDepth]:0);
         bottom=footerHeight+6+shoulder;
-        CGFloat rowHeight=compact?63:[self appRowHeight];
+        CGFloat rowHeight=compact?FMDockRowHeight():[self appRowHeight];
         if(!small || (top+bottom+rowHeight)*actualScale<=available) { fits=YES;break; }
         if(actualScale<=.50) break;
         actualScale=MAX(.50,actualScale*.95);
     }
     if(!fits) return;
     self.panelFooterHeight=footerHeight;
-    CGFloat target=small?(compact?MIN(566,top+bottom+MAX(1,MIN(appCount,5))*65+18):
+    CGFloat target=small?(compact?MIN(566,top+bottom+MAX(1,MIN(appCount,5))*(FMDockRowHeight()+2)+18):
         top+bottom+MAX(1,MIN(appCount,5))*([self appRowHeight]+4)):610;
-    if(small) target=MAX(target,top+bottom+(compact?63:[self appRowHeight]));
+    if(small) target=MAX(target,top+bottom+(compact?FMDockRowHeight():[self appRowHeight]));
     if([self.page isEqualToString:@"manage"]) target=620;
     if([self.page isEqualToString:@"diy"]) target=675;
     CGFloat ph=MIN(available/actualScale,target);
@@ -3815,6 +3857,21 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     CGFloat centerY=topY+visualH*.5;
     UIControl *under=[[UIControl alloc] initWithFrame:bounds];
     under.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.06];
+    if(small && FMDockBlur()>0) {
+        // 展开模糊: expanding the dock blurs everything behind it; the
+        // setting is the blur view's opacity. It rides on the dismiss layer
+        // so it leaves with the panel on every close path.
+        UIVisualEffectView *backdrop=[[UIVisualEffectView alloc]
+            initWithEffect:[UIBlurEffect effectWithStyle:
+                FMMenuDark()?UIBlurEffectStyleSystemUltraThinMaterialDark
+                           :UIBlurEffectStyleSystemUltraThinMaterialLight]];
+        backdrop.frame=bounds;
+        backdrop.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        backdrop.userInteractionEnabled=NO;
+        backdrop.alpha=FMDockBlur();
+        backdrop.accessibilityIdentifier=@"fm.dock.backdrop-blur";
+        [under addSubview:backdrop];
+    }
     [under addTarget:self action:@selector(toggle) forControlEvents:UIControlEventTouchUpInside];
     [self.overlayView addSubview:under];
     self.dismissLayer=under;
@@ -3843,7 +3900,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     shadow.layer.shadowRadius=small?18:22;
     shadow.layer.shadowOffset=CGSizeMake(0,3);
     // Both layouts share the same inward-curved side-notch silhouette.
-    CGFloat radius=small?(compact?MIN(25,pw*.33):29):32;
+    CGFloat radius=small?(compact?MIN(36,pw*.42):29):32;
     UIView *glass=[self glass:shadow.bounds radius:radius strong:YES];
     glass.tag=9230; // The drawer morph reshapes this view's clip, rim and shadow.
     if(small) {
@@ -3883,12 +3940,16 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         // Hold an app for a moment and a glass lens slides over the list (after
         // the wloc dock): slide to pick, let go to switch. Moving before the
         // delay is a scroll or a tap, as before.
-        UILongPressGestureRecognizer *scrubPress=[[UILongPressGestureRecognizer alloc]
-            initWithTarget:self action:@selector(scrubPress:)];
-        scrubPress.minimumPressDuration=.28;
-        scrubPress.allowableMovement=10;
-        scrubPress.delegate=self;
-        [scroll addGestureRecognizer:scrubPress];
+        if(FMDockSideSwipe()) {
+            // 侧滑速切 on: a short hold arms the lens, sliding picks the app
+            // and letting go switches. Off: icons are plain taps only.
+            UILongPressGestureRecognizer *scrubPress=[[UILongPressGestureRecognizer alloc]
+                initWithTarget:self action:@selector(scrubPress:)];
+            scrubPress.minimumPressDuration=.12;
+            scrubPress.allowableMovement=10;
+            scrubPress.delegate=self;
+            [scroll addGestureRecognizer:scrubPress];
+        }
         self.appsScrollRestorePending=YES;
         [self appPage:stack];
         CGFloat offset=self.appsScrollOffset;
@@ -4078,14 +4139,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         displayApps = normalApps;
     }
 
-    if(BoolPref(@"compactMode",NO)) {
+    if(FMDockStyle()) {
         if(hiddenApps.count >= 2 && _hiddenAppsExpanded) {
             [self addRow:[self compactHiddenCollapseBarWithCount:hiddenApps.count] height:22 to:stack];
         }
         for(NSDictionary *app in displayApps) {
             // Preserve the 63pt full-width hit area, independent of the
             // smaller 46pt icon and its painted backing.
-            UIControl *row=[[UIControl alloc] initWithFrame:CGRectMake(0,0,88,63)];
+            UIControl *row=[[UIControl alloc] initWithFrame:CGRectMake(0,0,88,FMDockRowHeight())];
             row.backgroundColor=UIColor.clearColor;
             // The 63pt row stays clickable, but its painted backing is inset
             // around the app icon so compact/single-task tiles feel lighter. The plate
@@ -4102,14 +4163,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                 [NSLayoutConstraint activateConstraints:@[
                     [backing.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
                     [backing.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-                    [backing.widthAnchor constraintEqualToConstant:54],
-                    [backing.heightAnchor constraintEqualToConstant:54]
+                    [backing.widthAnchor constraintEqualToConstant:FMDockIconSize()+8],
+                    [backing.heightAnchor constraintEqualToConstant:FMDockIconSize()+8]
                 ]];
             }
             row.accessibilityLabel=FMAppCaption(app);
             row.accessibilityTraits=UIAccessibilityTraitButton;
             row.enabled=![LCOrbitGuestService isCurrentGuest:app];
-            CGFloat iconSize=FMMenuStyleValue(@"menuCompactIconSize");
+            CGFloat iconSize=FMDockIconSize();
             UIView *icon=[self iconViewForApp:app size:iconSize];
             icon.translatesAutoresizingMaskIntoConstraints=NO;
             [row addSubview:icon];
@@ -4125,7 +4186,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                 forControlEvents:UIControlEventTouchUpInside];
             if([LCOrbitMultitask isRunningGuest:app]) {
                 CGFloat closeSize=MIN(32,24/MAX(.70,self.panelContentScale?:1));
-                UIView *container=[[UIView alloc] initWithFrame:CGRectMake(0,0,70,63)];
+                UIView *container=[[UIView alloc] initWithFrame:CGRectMake(0,0,70,FMDockRowHeight())];
                 // A bounded corner target preserves the icon's center for
                 // switching and keeps running/nonrunning rows equally tall.
                 row.translatesAutoresizingMaskIntoConstraints=NO;
@@ -4134,7 +4195,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                     [row.leadingAnchor constraintEqualToAnchor:container.leadingAnchor],
                     [row.trailingAnchor constraintEqualToAnchor:container.trailingAnchor],
                     [row.topAnchor constraintEqualToAnchor:container.topAnchor],
-                    [row.heightAnchor constraintEqualToConstant:63]
+                    [row.heightAnchor constraintEqualToConstant:FMDockRowHeight()]
                 ]];
                 UIButton *close=[FMCloseHitButton buttonWithType:UIButtonTypeCustom];
                 close.translatesAutoresizingMaskIntoConstraints=NO;
@@ -4153,11 +4214,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                     [close.widthAnchor constraintEqualToConstant:closeSize],
                     [close.heightAnchor constraintEqualToConstant:closeSize]
                 ]];
-                [self addRow:container height:63 to:stack];
-            } else [self addRow:row height:63 to:stack];
+                [self addRow:container height:FMDockRowHeight() to:stack];
+            } else [self addRow:row height:FMDockRowHeight() to:stack];
         }
         if(hiddenApps.count >= 2 && !_hiddenAppsExpanded) {
-            CGFloat iconSize=FMMenuStyleValue(@"menuCompactIconSize");
+            CGFloat iconSize=FMDockIconSize();
             CGFloat totalHeight=(hiddenApps.count - 1) * 14.0 + iconSize;
             UIView *deck=[self compactHiddenAppsStackView:hiddenApps];
             [self addRow:deck height:totalHeight to:stack];
@@ -4180,7 +4241,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UILabel *empty=[self label:@"暂无应用" size:13 weight:UIFontWeightMedium];
         empty.textAlignment=NSTextAlignmentCenter;
         empty.textColor=FMClearGlassEnabled()?FMThemeColor(FMColorText):FMThemeColor(FMColorSecondary);
-        [self addRow:empty height:BoolPref(@"compactMode",NO)?68:[self appRowHeight] to:stack];
+        [self addRow:empty height:FMDockStyle()?FMDockRowHeight():[self appRowHeight] to:stack];
     }
 }
 - (void)buildAppHeader:(UIView *)glass {
@@ -4190,7 +4251,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     CGFloat w=glass.bounds.size.width, inner=w-24;
     // Favorites show icons only; app names remain available to VoiceOver.
     NSArray<NSDictionary *> *pinned=[self pinnedApps];
-    BOOL compact=BoolPref(@"compactMode",NO);
+    BOOL compact=FMDockStyle();
     CGFloat gap=4,cell=(inner-gap*3)/4;
     // Fewer than four sit in the middle instead of leaving the whole gap at one end.
     CGFloat left=12+(inner-(cell*pinned.count+gap*(pinned.count?pinned.count-1:0)))*.5;
@@ -4230,7 +4291,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 
 - (UIView *)compactHiddenAppsStackView:(NSArray<NSDictionary *> *)hiddenApps {
-    CGFloat iconSize=FMMenuStyleValue(@"menuCompactIconSize");
+    CGFloat iconSize=FMDockIconSize();
     CGFloat step=14.0;
     UIControl *stackControl=[UIControl new];
     stackControl.translatesAutoresizingMaskIntoConstraints=NO;
@@ -4353,12 +4414,15 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     return pinned.count<apps.count?pinned:@[];
 }
 - (void)buildAppFooter:(UIView *)glass {
-    BOOL compact=BoolPref(@"compactMode",NO);
+    BOOL compact=FMDockStyle();
     NSMutableArray<NSArray*> *items=[NSMutableArray array];
     if(compact) {
-        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回首页"]];
+        // The house tile is the dock's way back to the LC desktop.
+        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回桌面"]];
+        if(!FMHostUI() && BoolPref(@"showRestart",YES))
+            [items addObject:@[@"arrow.clockwise",NSStringFromSelector(@selector(restart)),@"重新启动"]];
         // AVKit's PiP close affordance varies across iOS versions. Give the
-        // compact drawer an explicit stop control only while PiP is active.
+        // dock an explicit stop control only while PiP is active.
         if([LCOrbitMultitask isPiPActive])
             [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
     } else {
@@ -4402,7 +4466,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         button.accessibilityLabel=spec[2];
         button.accessibilityTraits=UIAccessibilityTraitButton;
         button.accessibilityHint=@"轻触执行";
-        CGFloat tileSize=compact?50:36;
+        CGFloat tileSize=compact?FMDockIconSize():36;
         UIView *tile=[[UIView alloc] initWithFrame:
             CGRectMake((hit.size.width-tileSize)*.5,(hit.size.height-tileSize)*.5,
                        tileSize,tileSize)];
@@ -4426,10 +4490,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         tile.layer.shadowRadius=3;
         [button addSubview:tile];
         UIImageSymbolConfiguration *conf=[UIImageSymbolConfiguration
-           configurationWithPointSize:compact?23:22 weight:UIImageSymbolWeightSemibold];
+           configurationWithPointSize:compact?tileSize*.44:22 weight:UIImageSymbolWeightSemibold];
         UIImageView *glyph=[[UIImageView alloc] initWithImage:
                                      [UIImage systemImageNamed:spec[0] withConfiguration:conf]];
-        glyph.frame=CGRectInset(tile.bounds,compact?12:7,compact?12:7);
+        glyph.frame=CGRectInset(tile.bounds,compact?tileSize*.22:7,compact?tileSize*.22:7);
         glyph.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         glyph.contentMode=UIViewContentModeScaleAspectFit;
         BOOL easterEgg=BoolPref(@"easterEggIOSTheme",NO);
@@ -4653,7 +4717,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         {
             [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回），长按悬浮球进设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
-            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:NO tag:45];
+            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
             mtRow.axis=UILayoutConstraintAxisHorizontal;
@@ -4677,6 +4741,19 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
+        [self section:@"悬浮坞" sub:@"单击悬浮球展开贴边竖排图标，点房子回桌面；长按悬浮坞进设置，运行中应用点红 × 关闭。" in:s];
+        [self settingDockSlider:s title:@"悬浮坞宽度" tag:116 min:64 max:96
+                          value:FMDockWidth() text:[NSString stringWithFormat:@"%dpx",(int)lround(FMDockWidth())]];
+        [self settingDockCycleRow:s title:@"呼吸灯颜色"
+                            value:FMDockBreathColorNames()[FMDockBreathColorIndex()]
+                              dot:FMDockBreathColor() action:@selector(dockBreathColorTapped)];
+        [self settingDockCycleRow:s title:@"坞图标动画"
+                            value:@[@"逐个弹出",@"同时弹出",@"关闭"][FMPopMode()] dot:nil
+                           action:@selector(dockAnimationTapped)];
+        [self settingSwitch:s title:@"侧滑速切" key:@"fmDockSideSwipe" defaultValue:YES tag:46];
+        [self settingDockSlider:s title:@"展开模糊程度" tag:117 min:0 max:100
+                          value:FMDockBlur()*100 text:[NSString stringWithFormat:@"%d%%",(int)lround(FMDockBlur()*100)]];
+        [self spacer:s size:14];
         [self section:@"屏幕与旋转" sub:@"开启后跟随设备自由进入横屏自适应，播放视频时可保持屏幕常亮防息屏。" in:s];
         UIView *sw1=[self switchColumnWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:YES tag:22];
         UIView *sw2=[self switchColumnWithTitle:@"锁定禁右横屏" key:@"lockBanRightLandscape" defaultValue:NO tag:24];
@@ -4926,6 +5003,110 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [sw.topAnchor constraintEqualToAnchor:l.bottomAnchor constant:10]
     ]];
     return col;
+}
+// Dock slider card, same layout as the haptic/long-press sliders: title
+// left, current value right, slider below. Tags 116/117 save in
+// sliderChanged:; the value label tag is 1000+ the slider tag.
+- (void)settingDockSlider:(UIStackView *)s title:(NSString *)title tag:(NSInteger)tag
+                      min:(float)min max:(float)max value:(float)value text:(NSString *)text {
+    UIView *row=[UIView new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    [row.heightAnchor constraintEqualToConstant:74].active=YES;
+    UILabel *label=[self label:title size:15 weight:UIFontWeightMedium];
+    label.translatesAutoresizingMaskIntoConstraints=NO;
+    [row addSubview:label];
+    UILabel *valueLabel=[self label:text size:12 weight:UIFontWeightMedium];
+    valueLabel.tag=1000+tag;
+    valueLabel.textAlignment=NSTextAlignmentRight;
+    valueLabel.textColor=FMThemeColor(FMColorSecondary);
+    valueLabel.translatesAutoresizingMaskIntoConstraints=NO;
+    [row addSubview:valueLabel];
+    UISlider *slider=[UISlider new];
+    slider.minimumValue=min;slider.maximumValue=max;slider.value=value;slider.tag=tag;
+    slider.continuous=YES;
+    slider.tintColor=FMAccent();
+    slider.accessibilityLabel=title;
+    slider.translatesAutoresizingMaskIntoConstraints=NO;
+    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
+    // Dragging only updates the value label; the release writes the pref.
+    [slider addTarget:self action:@selector(dockSliderReleased:)
+     forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
+    [row addSubview:slider];
+    [NSLayoutConstraint activateConstraints:@[
+        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [label.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [valueLabel.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [valueLabel.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
+        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [slider.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8]
+    ]];
+    UIView *card=FMCreateGroupedCard(@[row],16);
+    if(card) [s addArrangedSubview:card];
+}
+// Tap-to-cycle row (breathing-light colour, icon animation): title left,
+// optional colour dot + current value + chevron right.
+- (void)settingDockCycleRow:(UIStackView *)s title:(NSString *)title value:(NSString *)value
+                        dot:(UIColor *)dot action:(SEL)action {
+    UIControl *row=[UIControl new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    [row.heightAnchor constraintEqualToConstant:52].active=YES;
+    row.accessibilityLabel=title;
+    row.accessibilityValue=value;
+    row.accessibilityTraits=UIAccessibilityTraitButton;
+    [row addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
+    UILabel *label=[self label:title size:15 weight:UIFontWeightMedium];
+    label.translatesAutoresizingMaskIntoConstraints=NO;
+    label.userInteractionEnabled=NO;
+    [row addSubview:label];
+    UIImageView *chevron=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
+    chevron.translatesAutoresizingMaskIntoConstraints=NO;
+    chevron.tintColor=FMThemeColor(FMColorSecondary);
+    chevron.contentMode=UIViewContentModeScaleAspectFit;
+    chevron.userInteractionEnabled=NO;
+    [row addSubview:chevron];
+    UILabel *valueLabel=[self label:value size:14 weight:UIFontWeightRegular];
+    valueLabel.translatesAutoresizingMaskIntoConstraints=NO;
+    valueLabel.textColor=FMThemeColor(FMColorSecondary);
+    valueLabel.userInteractionEnabled=NO;
+    [row addSubview:valueLabel];
+    NSMutableArray<NSLayoutConstraint *> *constraints=[NSMutableArray arrayWithArray:@[
+        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
+        [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [chevron.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
+        [chevron.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [chevron.widthAnchor constraintEqualToConstant:14],
+        [chevron.heightAnchor constraintEqualToConstant:14],
+        [valueLabel.trailingAnchor constraintEqualToAnchor:chevron.leadingAnchor constant:-6],
+        [valueLabel.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
+    ]];
+    if(dot) {
+        UIView *dotView=[UIView new];
+        dotView.translatesAutoresizingMaskIntoConstraints=NO;
+        dotView.backgroundColor=dot;
+        dotView.layer.cornerRadius=6;
+        dotView.userInteractionEnabled=NO;
+        [row addSubview:dotView];
+        [constraints addObjectsFromArray:@[
+            [dotView.trailingAnchor constraintEqualToAnchor:valueLabel.leadingAnchor constant:-8],
+            [dotView.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+            [dotView.widthAnchor constraintEqualToConstant:12],
+            [dotView.heightAnchor constraintEqualToConstant:12]
+        ]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
+    UIView *card=FMCreateGroupedCard(@[row],16);
+    if(card) [s addArrangedSubview:card];
+}
+- (void)dockBreathColorTapped {
+    SetPref(@"fmDockBreathColor",@((FMDockBreathColorIndex()+1)%6));
+    FMHaptic(UIImpactFeedbackStyleLight,.40);
+    [self refreshUI];
+}
+- (void)dockAnimationTapped {
+    SetPref(@"popAnimation",@((FMPopMode()+1)%3));
+    FMHaptic(UIImpactFeedbackStyleLight,.40);
+    [self refreshUI];
 }
 - (void)settingSwitch:(UIStackView*)s title:(NSString*)title key:(NSString*)key defaultValue:(BOOL)def tag:(NSInteger)tag {
     UIView *row=[self switchRowWithTitle:title key:key defaultValue:def tag:tag];
@@ -5366,7 +5547,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"orbScale",@(1.0));
     SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
-    SetPref(@"compactMode",@NO);SetPref(@"panelScale",@(1.0));
+    SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
+    SetPref(@"fmDockWidth",@80);SetPref(@"fmDockBlur",@1);
+    SetPref(@"fmDockBreathColor",@0);SetPref(@"fmDockSideSwipe",@YES);
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
     SetPref(@"roundedTop",@YES);SetPref(@"previewFollowsMode",@YES);
     SetPref(@"glassTint",@(0));SetPref(@"clearGlass",@NO);
@@ -5801,6 +5984,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
+        case 46:key=@"fmDockSideSwipe";break;
         default:return;
     }
     SetPref(key,@(sw.isOn));
@@ -5849,6 +6033,20 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self draw]; // 重建微珠使长按时长立即生效
         return;
     }
+    if(slider.tag==116) {
+        CGFloat width=round(Clamp(slider.value,64,96));
+        slider.value=width;
+        ((UILabel *)[slider.superview viewWithTag:1116]).text=
+            [NSString stringWithFormat:@"%dpx",(int)width];
+        return;
+    }
+    if(slider.tag==117) {
+        CGFloat percent=round(Clamp(slider.value,0,100));
+        slider.value=percent;
+        ((UILabel *)[slider.superview viewWithTag:1117]).text=
+            [NSString stringWithFormat:@"%d%%",(int)percent];
+        return;
+    }
     if(slider.tag!=12) return;
     SetPref([@"appAlpha." stringByAppendingString:GuestID()],@(slider.value));
     [self refreshOrbPreview];
@@ -5856,6 +6054,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
     self.orb.alpha=alpha;
+}
+// Dock width/blur sliders write once, on release.
+- (void)dockSliderReleased:(UISlider *)slider {
+    if(slider.tag==116) SetPref(@"fmDockWidth",@(round(Clamp(slider.value,64,96))));
+    else if(slider.tag==117) SetPref(@"fmDockBlur",@(round(Clamp(slider.value,0,100))/100));
 }
 // Settle the haptic strength slider: snap to the 5% grid, store it, preview it.
 - (void)hapticSliderReleased:(UISlider*)slider {
@@ -5952,7 +6155,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // No stored presentation = device default (single tap iPhone layout,
     // double tap toggles iPad), so clear the choice instead of pinning one.
     [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
-    SetPref(@"fmShowDock",@NO);
+    SetPref(@"fmShowDock",@YES);
     SetPref(@"unlockOrientation",@YES);
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
@@ -6207,7 +6410,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [self removePanel];[self drawOrb];
     [self rememberCurrentApp];
     NSArray *apps=[self orderedAppsForMenu];
-    BOOL compact=BoolPref(@"compactMode",NO);
+    BOOL compact=FMDockStyle();
     // Adaptive Dock is a different surface from the legacy drawer. Its icon
     // size follows the dedicated slider, regardless of compact/list mode.
     CGFloat iconSize=36;
@@ -6428,6 +6631,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 - (void)viewDidAppear:(BOOL)animated {
     [super viewDidAppear:animated];
     [self tryAutomaticUpdatePrompt];
+    __weak typeof(self) weakSelf = self;
+    LCUpdaterRefreshPreviousVersion(^{
+        if ([weakSelf isSettingsRootVisible]) [weakSelf rebuild];
+    });
 }
 - (void)versionRowTapped:(id)sender {
     NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
@@ -6599,6 +6806,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     };
     ((void (*)(id, SEL, BOOL, id))objc_msgSend)(updater, @selector(checkForUpdateForced:completion:), YES, done);
 }
+- (void)restorePreviousVersion {
+    LCUpdaterPresentRestorePreviousVersion(self);
+}
 - (void)openCompatibility {
     FMSettingsSectionController *detail=[[FMSettingsSectionController alloc] initWithSection:@"compatibility"];
     [self.navigationController pushViewController:detail animated:YES];
@@ -6718,17 +6928,31 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         action:@selector(checkForUpdates)];
     // 右边保持原来的箭头样式，整行点击检测更新
     [checkRow.heightAnchor constraintEqualToConstant:60].active=YES;
+    UIControl *restoreRow=[self navigationRow:LCUpdaterRestorePreviousTitle()
+        subtitle:@"回退到上一个正式版，当前版本自动备份"
+        symbol:@"arrow.uturn.backward.circle.fill"
+        badgeColor:[UIColor colorWithRed:255/255.0 green:149/255.0 blue:0/255.0 alpha:1.0]
+        action:@selector(restorePreviousVersion)];
+    [restoreRow.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *repository=[self navigationRow:@"GitHub 仓库"
         subtitle:@"github.com/boshao1996/LC-SanHeYi"
         symbol:@"link.circle.fill"
         badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
         action:@selector(openRepository)];
     [repository.heightAnchor constraintEqualToConstant:60].active=YES;
+    UIControl *copyright=[self navigationRow:@"Developed By Boshao"
+        subtitle:nil
+        symbol:@"c.circle.fill"
+        badgeColor:[UIColor colorWithRed:142/255.0 green:142/255.0 blue:147/255.0 alpha:1.0]
+        action:NULL];
+    [copyright.heightAnchor constraintEqualToConstant:60].active=YES;
     NSMutableArray<UIView *> *configRows=[NSMutableArray array];
     if(versionRow) [configRows addObject:versionRow];
     if(autoUpdateRow) [configRows addObject:autoUpdateRow];
     if(checkRow) [configRows addObject:checkRow];
+    if(restoreRow) [configRows addObject:restoreRow];
     if(repository) [configRows addObject:repository];
+    if(copyright) [configRows addObject:copyright];
     UIView *configCard=FMCreateGroupedCard(configRows,58);
     if(configCard) [stack addArrangedSubview:configCard];
     [manager note:@"" in:stack];

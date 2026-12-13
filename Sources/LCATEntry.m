@@ -346,6 +346,8 @@ static void LCAnimeThemeInitialize(void) {
                 [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
             }];
             [nc addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                // 后台期间系统深浅可能已切换，回前台补一次自动日夜判定。
+                [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
                 LCATDiscoveryTick(YES);
                 LCATScheduleSettleBurst();
                 if (!LCATMultitaskSuspended) {

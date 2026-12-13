@@ -31,4 +31,15 @@ void LCUpdaterResumeAutoInstallChainIfNeeded(void);
 /// callers that prompt automatically check that themselves.
 BOOL LCUpdaterPresentPluginUpdateAlert(UIViewController * _Nullable host);
 
+/// 恢复上一版本(vX.X) row title: carries the previous stable version once
+/// fetched, plain 恢复上一版本 before that.
+NSString *LCUpdaterRestorePreviousTitle(void);
+/// Fetch the previous stable version (for the row title) if not cached yet;
+/// completion (main queue) fires either way so callers can refresh the row.
+void LCUpdaterRefreshPreviousVersion(void (^ _Nullable completion)(void));
+/// Confirm and restore the previous stable version from `host`: fetches it
+/// if needed, confirms 当前 → 上一版本， then downloads/verifies/backups/
+/// replaces/signs through the unified pipeline and offers a restart.
+void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
+
 NS_ASSUME_NONNULL_END

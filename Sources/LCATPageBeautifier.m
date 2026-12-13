@@ -92,6 +92,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     [super traitCollectionDidChange:previousTraitCollection];
     if (previousTraitCollection &&
         previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
         [self applyThemeWithCachedImage:self.wallpaperView.image];
     }
 }

@@ -135,7 +135,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:store.fontSize + 1.0 weight:UIFontWeightBold];
     self.titleLabel.textColor = [store resolvedTextColor];
 
-    self.subLabel.text = [NSString stringWithFormat:@"实时预览 · 玻璃 %@", store.liquidGlassEnabled ? @"开" : @"关"];
+    self.subLabel.text = store.autoDayNightThemeEnabled
+        ? [NSString stringWithFormat:@"实时预览 · 自动日夜（%@）· 玻璃 %@",
+           [store isSystemDarkAppearance] ? @"夜间" : @"日间",
+           store.liquidGlassEnabled ? @"开" : @"关"]
+        : [NSString stringWithFormat:@"实时预览 · 玻璃 %@", store.liquidGlassEnabled ? @"开" : @"关"];
     self.subLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, store.fontSize - 2.0) weight:UIFontWeightRegular];
     self.subLabel.textColor = [store resolvedSecondaryTextColor];
 
@@ -199,6 +203,16 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     [self.previewHeader refreshPreview];
 }
 
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection &&
+        previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
+        [self.tableView reloadData];
+        [self.previewHeader refreshPreview];
+    }
+}
+
 - (void)dismissSelf {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
@@ -231,7 +245,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 5;  // Preset selector / Primary color / Text color / Card border color / Rana decor toggle
+        case 0: return 8;  // Auto day/night / Light preset / Dark preset / Preset selector / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
         case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
@@ -323,10 +337,13 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) return [self valueCellTitle:@"切换内置二次元主题（9 套）" detail:s.activePreset.displayName colorDot:nil];
-        if (row == 1) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
-        if (row == 2) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
-        if (row == 3) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
+        if (row == 0) return [self switchCellTitle:@"自动切换日夜间模式（跟随系统深浅）" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
+        if (row == 1) return [self valueCellTitle:@"日间主题" detail:s.lightPreset.displayName colorDot:nil];
+        if (row == 2) return [self valueCellTitle:@"夜间主题" detail:s.darkPreset.displayName colorDot:nil];
+        if (row == 3) return [self valueCellTitle:@"切换内置二次元主题（9 套）" detail:s.activePreset.displayName colorDot:nil];
+        if (row == 4) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
+        if (row == 5) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
+        if (row == 6) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
         return [self switchCellTitle:@"要乐奈（Kaname Rāna）元素装饰" value:s.ranaDecorationsEnabled tag:100 action:@selector(switchChanged:)];
     }
     if (sec == 1) {
@@ -411,6 +428,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (void)switchChanged:(UISwitch *)sw {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     BOOL on = sw.on;
+    if (sw.tag == 135) {
+        [s applyAutoDayNightThemeEnabled:on];
+        [self.tableView reloadData];
+        [self.previewHeader refreshPreview];
+        return;
+    }
     switch (sw.tag) {
         case 100: s.ranaDecorationsEnabled = on; break;
         case 101: s.parallaxEnabled = on; break;
@@ -475,10 +498,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) [self showPresetPicker];
-        else if (row == 1) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
-        else if (row == 2) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
-        else if (row == 3) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
+        if (row == 1) [self showPresetPickerDark:NO];
+        else if (row == 2) [self showPresetPickerDark:YES];
+        else if (row == 3) [self showPresetPicker];
+        else if (row == 4) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
+        else if (row == 5) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
+        else if (row == 6) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
     } else if (sec == 1) {
         if (row == 0) [self showMediaSourceSheetForTarget:LCATPickerTargetPortraitBg allowVideo:YES];
         else if (row == 1) [self showMediaSourceSheetForTarget:LCATPickerTargetLandscapeBg allowVideo:YES];
@@ -545,8 +570,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)showPresetPicker {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"内置二次元主题（9 套）" message:@"选择后立即生效，无需重启" preferredStyle:UIAlertControllerStyleActionSheet];
+    [self showPresetPickerTitle:@"内置二次元主题（9 套）" darkFilter:nil];
+}
+
+- (void)showPresetPickerDark:(BOOL)dark {
+    [self showPresetPickerTitle:dark ? @"夜间主题（深色）" : @"日间主题（浅色）"
+                     darkFilter:@(dark)];
+}
+
+- (void)showPresetPickerTitle:(NSString *)title darkFilter:(NSNumber *)darkFilter {
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:@"选择后立即生效，无需重启" preferredStyle:UIAlertControllerStyleActionSheet];
     for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
+        if (darkFilter && p.isDark != darkFilter.boolValue) continue;
         NSString *label = [NSString stringWithFormat:@"%@ — %@", p.displayName, p.subtitle];
         [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             [[LCATSettingsStore shared] applyPresetWithId:p.presetId];

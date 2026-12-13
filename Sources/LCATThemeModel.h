@@ -136,6 +136,11 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 
 // Active Theme
 @property (nonatomic, copy) NSString *activePresetId;
+// 自动切换日夜间模式：开启后跟随系统深浅外观，
+// 日间用 lightPresetId（浅色预设）、夜间用 darkPresetId（深色预设）。
+@property (nonatomic) BOOL autoDayNightThemeEnabled;
+@property (nonatomic, copy) NSString *lightPresetId;
+@property (nonatomic, copy) NSString *darkPresetId;
 @property (nonatomic, copy, nullable) NSString *customPrimaryColorHex;
 @property (nonatomic, copy, nullable) NSString *customTextColorHex;
 @property (nonatomic, copy, nullable) NSString *customCardBorderColorHex;
@@ -203,6 +208,14 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 
 // Computed resolved styling
 - (LCATThemePreset *)activePreset;
+- (LCATThemePreset *)lightPreset;
+- (LCATThemePreset *)darkPreset;
+- (BOOL)isSystemDarkAppearance;
+// 开/关自动日夜：开启时把当前主题记入对应日/夜槽位；
+// 关闭时停留在当前生效的主题。内部保存并广播。
+- (void)applyAutoDayNightThemeEnabled:(BOOL)enabled;
+// 系统深浅变化后调用：生效预设变了才广播刷新。
+- (void)refreshAutoDayNightThemeIfNeeded;
 - (UIColor *)resolvedPrimaryColor;
 - (UIColor *)resolvedTextColor;
 - (UIColor *)resolvedSecondaryTextColor;

@@ -285,6 +285,7 @@
 @interface LCATSettingsStore ()
 @property (nonatomic, strong) NSMutableDictionary<NSString *, LCATGameCustomConfig *> *gameConfigCache;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, LCATLayoutConfig *> *layoutConfigs;
+@property (nonatomic, copy, nullable) NSString *lastEffectivePresetId;
 @end
 
 @implementation LCATSettingsStore
@@ -340,12 +341,16 @@
         _gameConfigCache = [NSMutableDictionary dictionary];
         [self loadDefaultsInMemory];
         [self loadFromDisk];
+        _lastEffectivePresetId = [self activePreset].presetId;
     }
     return self;
 }
 
 - (void)loadDefaultsInMemory {
     self.activePresetId = @"rana_matcha";
+    self.autoDayNightThemeEnabled = NO;
+    self.lightPresetId = @"rana_matcha";
+    self.darkPresetId = @"star_sea";
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
@@ -427,6 +432,13 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if (![d isKindOfClass:NSDictionary.class]) return;
 
     self.activePresetId = LCATOptStr(d, @"activePresetId", self.activePresetId);
+    self.autoDayNightThemeEnabled = LCATOptBool(d, @"autoDayNightThemeEnabled", self.autoDayNightThemeEnabled);
+    // 旧配置没有日/夜槽位时，把当前主题记入对应槽位，另一槽位用默认。
+    LCATThemePreset *storedPreset = [LCATThemePreset presetForId:self.activePresetId];
+    self.lightPresetId = LCATOptStr(d, @"lightPresetId",
+        storedPreset.isDark ? self.lightPresetId : storedPreset.presetId);
+    self.darkPresetId = LCATOptStr(d, @"darkPresetId",
+        storedPreset.isDark ? storedPreset.presetId : self.darkPresetId);
     self.customPrimaryColorHex = LCATOptStr(d, @"customPrimaryColorHex", nil);
     self.customTextColorHex = LCATOptStr(d, @"customTextColorHex", nil);
     self.customCardBorderColorHex = LCATOptStr(d, @"customCardBorderColorHex", nil);
@@ -523,6 +535,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (NSDictionary *)serializedDictionary {
     NSMutableDictionary *d = [NSMutableDictionary dictionary];
     d[@"activePresetId"] = self.activePresetId ?: @"rana_matcha";
+    d[@"autoDayNightThemeEnabled"] = @(self.autoDayNightThemeEnabled);
+    d[@"lightPresetId"] = [self lightPreset].presetId;
+    d[@"darkPresetId"] = [self darkPreset].presetId;
     if (self.customPrimaryColorHex.length) d[@"customPrimaryColorHex"] = self.customPrimaryColorHex;
     if (self.customTextColorHex.length) d[@"customTextColorHex"] = self.customTextColorHex;
     if (self.customCardBorderColorHex.length) d[@"customCardBorderColorHex"] = self.customCardBorderColorHex;
@@ -594,6 +609,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if (data) {
         [data writeToFile:[self settingsFilePath] atomically:YES];
     }
+    self.lastEffectivePresetId = [self activePreset].presetId;
     [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:self];
 }
 
@@ -608,14 +624,63 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (void)applyPresetWithId:(NSString *)presetId {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
     self.activePresetId = p.presetId;
+    // 手动选的主题同步记入日/夜槽位，自动模式下选浅色改日间、选深色改夜间。
+    if (p.isDark) self.darkPresetId = p.presetId;
+    else self.lightPresetId = p.presetId;
     self.customPrimaryColorHex = nil;
     self.customTextColorHex = nil;
     self.customCardBorderColorHex = nil;
     [self saveAndNotify];
 }
 
+- (LCATThemePreset *)presetForId:(NSString *)presetId dark:(BOOL)dark fallbackId:(NSString *)fallbackId {
+    for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
+        if ([p.presetId isEqualToString:presetId] && p.isDark == dark) return p;
+    }
+    return [LCATThemePreset presetForId:fallbackId];
+}
+
+- (LCATThemePreset *)lightPreset {
+    return [self presetForId:self.lightPresetId dark:NO fallbackId:@"rana_matcha"];
+}
+
+- (LCATThemePreset *)darkPreset {
+    return [self presetForId:self.darkPresetId dark:YES fallbackId:@"star_sea"];
+}
+
+- (BOOL)isSystemDarkAppearance {
+    // UIScreen 是设备本身的深浅选择，不受客体/宿主强制外观影响。
+    return UIScreen.mainScreen.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+}
+
 - (LCATThemePreset *)activePreset {
+    if (self.autoDayNightThemeEnabled) {
+        return [self isSystemDarkAppearance] ? [self darkPreset] : [self lightPreset];
+    }
     return [LCATThemePreset presetForId:self.activePresetId];
+}
+
+- (void)applyAutoDayNightThemeEnabled:(BOOL)enabled {
+    if (enabled == self.autoDayNightThemeEnabled) return;
+    if (enabled) {
+        LCATThemePreset *current = [LCATThemePreset presetForId:self.activePresetId];
+        if (current.isDark) self.darkPresetId = current.presetId;
+        else self.lightPresetId = current.presetId;
+        self.autoDayNightThemeEnabled = YES;
+    } else {
+        // 关闭后停留在当前生效主题，不跳回开启前的那套。
+        self.activePresetId = [self activePreset].presetId;
+        self.autoDayNightThemeEnabled = NO;
+    }
+    [self saveAndNotify];
+}
+
+- (void)refreshAutoDayNightThemeIfNeeded {
+    if (!self.autoDayNightThemeEnabled) return;
+    NSString *effectiveId = [self activePreset].presetId;
+    if ([effectiveId isEqualToString:self.lastEffectivePresetId]) return;
+    self.lastEffectivePresetId = effectiveId;
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:self];
 }
 
 - (UIColor *)resolvedPrimaryColor {
