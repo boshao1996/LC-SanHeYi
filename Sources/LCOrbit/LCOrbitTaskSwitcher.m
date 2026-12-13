@@ -8,11 +8,11 @@
 static id TaskObject(id object,SEL selector) {
     return [object respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(object,selector):nil;
 }
-// 「显示 Dock 栏」开关（默认开）：关掉后自适应切换界面不建底部 Dock，
-// 卡片区回收 Dock 预留的底部空间。
+// 「显示 Dock 栏」开关（默认关）：关掉后自适应切换界面不建底部 Dock，
+// 卡片区回收 Dock 预留的底部空间。已有存值照旧，只改缺省。
 static BOOL TaskShowDock(void) {
     id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmShowDock"];
-    return stored?[stored boolValue]:YES;
+    return stored?[stored boolValue]:NO;
 }
 // One overview element fading in after the others, so the switcher mirrors the
 // drawer's staggered pop-in. The model alpha stays at its final value and the

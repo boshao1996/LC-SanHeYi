@@ -4744,14 +4744,14 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             }
             [self styleSettingsCell:cell];
             [self setSettingsRowIcon:cell symbol:@"c.circle.fill" tint:[UIColor secondaryLabelColor]];
-            cell.textLabel.text = @"Developed By Boshao VX:BoShao_Btc";
+            cell.textLabel.text = @"反馈Bug联系VX:BoShao_Btc";
             cell.textLabel.numberOfLines = 1;
             cell.textLabel.adjustsFontSizeToFitWidth = YES;
             cell.textLabel.minimumScaleFactor = 0.7;
             cell.textLabel.textColor = [UIColor labelColor];
             cell.detailTextLabel.text = nil;
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
         // Row 4 (only when a newer version has notes): full release notes.
@@ -4804,6 +4804,25 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi"];
         if (url) {
             [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
+        return;
+    }
+    if (indexPath.section == 1 && indexPath.row == 3) {
+        [UIPasteboard generalPasteboard].string = @"BoShao_Btc";
+        NSURL *url = [NSURL URLWithString:@"weixin://"];
+        BOOL canOpen = url && [UIApplication.sharedApplication canOpenURL:url];
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"已复制微信号")
+                                                                       message:canOpen ? @"BoShao_Btc，正在打开微信，添加朋友粘贴搜索" : @"BoShao_Btc"
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [self presentViewController:alert animated:YES completion:nil];
+        if (canOpen) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                [alert dismissViewControllerAnimated:YES completion:^{
+                    [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+                }];
+            });
+        } else {
+            [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
         }
         return;
     }

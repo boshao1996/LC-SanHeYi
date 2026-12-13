@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.5"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -2283,7 +2283,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 - (CGFloat)orbHeight { return FMOrbDiameter(); }
 - (CGRect)orbFrame {
     CGRect b=self.window.bounds;
-    CGFloat w=self.orbWidth*.85,h=self.orbHeight*.85; // Settings preview only, ~15% smaller.
+    CGFloat w=self.orbWidth,h=self.orbHeight; // Real orb: full size. The ~15% shrink belongs to the settings preview only (refreshOrbPreview).
     CGFloat x=self.left?8:b.size.width-w-8;
     CGFloat top=MAX(25,self.window.safeAreaInsets.top+6);
     CGFloat bottom=MAX(24,self.window.safeAreaInsets.bottom+8);
@@ -2628,7 +2628,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，拖动移动，长按进入菜单设置":
          @"轻触打开悬浮坞，双击进入菜单设置，拖动移动，长按进入菜单设置");
     button.accessibilityTraits=UIAccessibilityTraitButton;
-    [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
+    // No TouchDown wake target: waking/scheduling idle fade on touch-down
+    // must never sit in front of the tap recognizers. A faded orb still
+    // receives the tap; toggle cancels the fade and restores alpha.
     // Original tap handling: system tap recognizers. Anti-mistouch apps
     // open on double tap only; otherwise single tap waits for the double
     // tap recognizer to fail, exactly as the original floating menu did.
@@ -2647,6 +2649,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
     [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
+    pan.delegate=self; // orb pan needs a real drag (see gestureRecognizerShouldBegin:)
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
@@ -2904,7 +2907,11 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.isOpen=opening; self.page=@"apps";
     // 主动开坞时记下当下有没有活动 Guest：列表里单击开坞为 NO，draw
     // 不会误收；应用里开坞为 YES，回列表后残留坞会被收掉。
-    _dockSawActiveGuest=opening && [LCOrbitMultitask hasVisibleTaskWindow];
+    // Only a dock opened inside a guest counts as residual when back on
+    // the host list; a manual tap-open on the host must never be closed
+    // by draw's residual-dock cleanup (incl. a stuck fmReturnAppTab).
+    _dockSawActiveGuest=opening && !FMHostUI() && [LCOrbitMultitask hasVisibleTaskWindow];
+    if(opening && FMHostUI()) SetPref(@"fmReturnAppTab",@NO);
     if(self.isOpen) {
         self.apps=InstalledAppsCached();
         [self rememberCurrentApp];
@@ -3189,6 +3196,12 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         return !overRow;
     }
     if(![gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) return YES;
+    // Orb drag (tag 9200): require a deliberate drag so a plain tap is
+    // never swallowed by the pan recognizer cancelling touches.
+    if(gestureRecognizer.view.tag==9200) {
+        CGPoint move=[(UIPanGestureRecognizer *)gestureRecognizer translationInView:self.overlayView];
+        return hypot(move.x,move.y)>8;
+    }
     if(!self.isOpen || _morphActive || UIAccessibilityIsReduceMotionEnabled()) return NO;
     CGPoint move=[(UIPanGestureRecognizer *)gestureRecognizer translationInView:self.overlayView];
     // Only a deliberate horizontal drag toward the edge belongs to the drawer;
@@ -4465,7 +4478,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     UIView *host=self.orbPreviewHost;if(!host) return;
     if(self.settingsWindow) host.frame=self.settingsWindow.bounds;
     for(UIView *view in [host.subviews copy]) [view removeFromSuperview];
-    CGFloat w=self.orbWidth,h=self.orbHeight;
+    CGFloat w=self.orbWidth*.85,h=self.orbHeight*.85; // Settings preview only, ~15% smaller; never shrink the real orb.
     CGFloat position=Clamp(FloatPref(@"orbY",self.orbY>0?self.orbY:.5),.1,.9);
     CGFloat y=Clamp(host.bounds.size.height*position-h*.5,0,MAX(0,host.bounds.size.height-h));
     BOOL left=BoolPref(@"onLeft",self.left);
@@ -4498,7 +4511,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         {
             [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局；未开启时单击开悬浮坞、双击或长按进设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
-            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
+            UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:NO tag:45];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
             mtRow.axis=UILayoutConstraintAxisHorizontal;
@@ -4572,11 +4585,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self spacer:s size:14];
         [self section:@"悬浮管理" sub:nil in:s];
         // Two rows of two equal-width columns; FillEqually adapts to width.
-        UIView *sw4=[self switchColumnWithTitle:@"最近app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
+        UIView *sw4=[self switchColumnWithTitle:@"打开的app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIView *swIdle=[self switchColumnWithTitle:@"闲置淡出" key:@"idleFade" defaultValue:YES tag:46];
+        UIView *swIdle=[self switchColumnWithTitle:@"悬浮按钮闲置淡出" key:@"idleFade" defaultValue:YES tag:46];
         BOOL appDark=FMMenuDark();
         UIColor *appSepColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
         NSMutableArray<UIView *> *appRows=[NSMutableArray array];
@@ -5008,7 +5021,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)settingsPage:(UIStackView*)s {
     [self section:@"微珠：切换手势" sub:nil in:s];
-    [self settingSwitch:s title:@"最近app置顶"
+    [self settingSwitch:s title:@"打开的app置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
     [self spacer:s size:10];
@@ -5948,7 +5961,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // iPhone layout and double tap toggles iPad), so clear the choice instead
     // of pinning one.
     [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
-    SetPref(@"fmShowDock",@YES);
+    SetPref(@"fmShowDock",@NO);
     SetPref(@"unlockOrientation",@YES);
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
@@ -5964,6 +5977,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"recentAppsFirst",@NO);
     SetPref(@"autoLaunchLastApp",@NO);
     SetPref(@"autoCheckUpdate",@YES);
+    SetPref(@"fmReturnAppTab",@NO); // 内部回家标志一并清掉，避免残留收坞
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
     // keys are only cleaned up, never written back.
@@ -6482,6 +6496,24 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSURL *url=[NSURL URLWithString:FMRepositoryURL];
     if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
+- (void)openWeChatContact {
+    [UIPasteboard generalPasteboard].string=@"BoShao_Btc";
+    NSURL *url=[NSURL URLWithString:@"weixin://"];
+    BOOL canOpen=url && [UIApplication.sharedApplication canOpenURL:url];
+    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"已复制微信号"
+        message:canOpen?@"BoShao_Btc，正在打开微信，添加朋友粘贴搜索":@"BoShao_Btc"
+        preferredStyle:UIAlertControllerStyleAlert];
+    [self presentViewController:alert animated:YES completion:nil];
+    if(canOpen) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            [alert dismissViewControllerAnimated:YES completion:^{
+                [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+            }];
+        });
+    } else {
+        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    }
+}
 - (void)dealloc {
     if(self.updateReleaseObserver) [NSNotificationCenter.defaultCenter removeObserver:self.updateReleaseObserver];
     if(self.updateActivationObserver) [NSNotificationCenter.defaultCenter removeObserver:self.updateActivationObserver];
@@ -6806,11 +6838,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
         action:@selector(openRepository)];
     [repository.heightAnchor constraintEqualToConstant:60].active=YES;
-    UIControl *copyright=[self navigationRow:@"Developed By Boshao VX:BoShao_Btc"
+    UIControl *copyright=[self navigationRow:@"反馈Bug联系VX:BoShao_Btc"
         subtitle:nil
         symbol:@"c.circle.fill"
         badgeColor:[UIColor colorWithRed:142/255.0 green:142/255.0 blue:147/255.0 alpha:1.0]
-        action:NULL];
+        action:@selector(openWeChatContact)];
     [copyright.heightAnchor constraintEqualToConstant:60].active=YES;
     NSMutableArray<UIView *> *configRows=[NSMutableArray array];
     if(versionRow) [configRows addObject:versionRow];
