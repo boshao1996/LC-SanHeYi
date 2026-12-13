@@ -12,6 +12,7 @@
 #import "LCATSettingsViewController.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATEmbeddedAssets.h"
+#import "LCOrbit/LCOrbitHostSettings.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -1481,6 +1482,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 #pragma mark - Selection & Game Launch (Zero Artificial Delay!)
 
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
+    // 双指长按恢复手势刚打开微珠设置时，同一组触摸抬起不能顺带
+    // 点选/启动手指底下的应用（设置窗为 key window 时启动会让 LC
+    // 把设置导航控制器当多任务窗口父控制器，containment 崩溃）。
+    if ([LCOrbitHostSettings recoveryGestureRecentlyFired]) return;
     if (self.jiggleEditMode) return;
     if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return;
     LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];

@@ -1,16 +1,6 @@
 # NOTICE
 
-LCStrengthen 是下面三个项目的合并衍生作品。合并后的整体按 **AGPL-3.0** 分发。
-
-## 图标网格模块 — LCGridLayout
-
-- 作品：LCGridLayout — LiveContainer 宿主侧图标网格插件
-- 原始作者：Kan9e（<https://github.com/Kan9e>）
-- 原始仓库：<https://github.com/Kan9e/LCGridLayout>
-- 许可：GNU Affero General Public License v3.0
-- 本仓库采用的版本：wdlaoshu/LCGridLayout 1.2.2（在 Kan9e v24 基础上二次开发）
-
-对应源码：上游为 `Sources/LCGridKit.m`；**无网格版已移除该模块，不再包含其代码**，此处保留署名以说明衍生来源。
+LC三合一是下面三个项目的合并衍生作品。合并后的整体按 **AGPL-3.0** 分发。
 
 ## 悬浮微珠模块 — LCFloatingMenu
 
@@ -39,7 +29,7 @@ LCStrengthen 是下面三个项目的合并衍生作品。合并后的整体按 
 
 ## 合并时的统一改动
 
-- 身份：dylib 名 / Release 仓库 / Asset 前缀 / install name / 更新状态键 / 日志与数据目录改为 `LCStrengthen`；设置项键名保留 `LCGridLayout.*` 以便老用户升级不丢布局。
+- 身份：dylib 名 / Release 仓库 / Asset 前缀 / install name 改为 `LC-SanHeYi`。
 - 悬浮微珠模块（LCFloatingMenu，作者 dompling）：自动检查更新默认开启，手动检查转交 LC三合一模块设置；左横屏自适应（方向解锁）默认开启。
 - 更新模块：入口与手势收敛到网格页「管理与更新」。
 - 三个模块共用 `-DLCSTRENGTHEN_VERSION` 注入的版本号。

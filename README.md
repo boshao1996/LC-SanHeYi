@@ -2,7 +2,7 @@
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 悬浮坞，带应用更新与软件源管理，并融合了桌面网格布局主题（二次元液态玻璃美化、九套内置主题）。
 
-基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留更新模块，并合并了 [dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) 二次元液态玻璃美化模块（以 v1.4.1 为融合基底，另选择性同步 v1.4.2/v1.4.3 的第 2、4–7 项，见下）。
+融合 [wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 管理与更新（应用更新与软件源管理）、[dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) 二次元液态玻璃美化模块（以 v1.4.1 为融合基底，另选择性同步 v1.4.2/v1.4.3 的第 2、4–7 项，见下）。
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
@@ -123,9 +123,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 与原版的区别
 
-原版由图标网格、切换器、更新三个模块合并而成；本版去掉图标网格模块（LCGridLayout，`Sources/LCGridKit.m` 不再编译），切换器与更新模块保持原样，并融合 LCAnimeTheme 桌面网格布局主题模块（`Sources/LCAT*.m`）。
-
-网格模块原先提供的冲突检测、版本号接口，由 `Sources/LCNoGridCompat.m` 补齐；插件去 GitHub 自动更新自身的功能已去掉。
+本版由三个模块融合而成：wdlaoshu/LCAppUpdater 管理与更新、dompling/LCFloatingMenu 悬浮微珠、123huaiyy/LCAnimeTheme 桌面网格布局主题（`Sources/LCAT*.m`，v1.4.1 基底 + 选择性同步 v1.4.2/v1.4.3 第 2、4–7 项）。旧插件冲突检测、版本号接口由 `Sources/LCNoGridCompat.m` 提供。
 
 ---
 
@@ -140,7 +138,7 @@ VERSION                   版本号（决定产物文件名）
 
 - **修订号**（1.0.x）：修 bug、调交互
 - **次版本号**（1.x.0）：加功能
-- 正式版直接 `v<版本>`，测试版 `v<版本>-betaNN`
+- 正式版与测试版均直接用 `v<版本>`（测试版版本号比正式版大一档、标 Pre-release）
 
 ---
 

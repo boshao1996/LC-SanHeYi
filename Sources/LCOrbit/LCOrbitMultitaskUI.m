@@ -117,11 +117,28 @@ static id Dock(void) {
 }
 static UIViewController *HostingParentController(UIViewController *requested) {
     id dock=Dock();SEL hosting=NSSelectorFromString(@"windowHostingView");
-    if(![dock respondsToSelector:hosting]) return requested;
-    UIResponder *responder=((id(*)(id,SEL))objc_msgSend)(dock,hosting);
-    while(responder) {
-        if([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder;
-        responder=responder.nextResponder;
+    if([dock respondsToSelector:hosting]) {
+        UIResponder *responder=((id(*)(id,SEL))objc_msgSend)(dock,hosting);
+        while(responder) {
+            if([responder isKindOfClass:UIViewController.class]) return (UIViewController *)responder;
+            responder=responder.nextResponder;
+        }
+    }
+    // Fallback: LC passes keyWindow.rootViewController, which is our
+    // settings navigation controller (or an alert window) whenever a
+    // launch slips through while settings are open. The decorated
+    // window's view already lives in LC's hosting container, so its
+    // parent must be LC's SwiftUI hosting controller; returning the
+    // requested nav/alert controller crashes on containment. Scan the
+    // scene windows for the real hosting controller instead.
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class]) continue;
+        for(UIWindow *window in ((UIWindowScene *)scene).windows) {
+            UIViewController *root=window.rootViewController;
+            if(root && root!=requested &&
+               [NSStringFromClass(root.class) containsString:@"UIHostingController"])
+                return root;
+        }
     }
     return requested;
 }

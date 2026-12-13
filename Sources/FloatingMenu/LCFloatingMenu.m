@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.5"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -1241,13 +1241,13 @@ static void FMAddOrbBall(UIView *glass) {
     ring.strokeColor=[UIColor.whiteColor colorWithAlphaComponent:.5].CGColor;
     ring.lineWidth=MAX(1.2,d*.03);
     [glass.layer addSublayer:ring];
-    // Small centre dot (~20% of the ball diameter); colour and blink from
-    // the floating-button settings apply to this dot only (red / no blink by
-    // default), never to the glass shell or the white ring.
+    // Small centre dot (~15% of the ball diameter); colour and blink from
+    // the floating-button settings apply to this dot only (red, blinking every
+    // 0.5s by default), never to the glass shell or the white ring.
     CAShapeLayer *core=[CAShapeLayer layer];
     core.name=@"fm.orb.dot";
     core.frame=glass.bounds;
-    CGFloat coreInset=d*.40;
+    CGFloat coreInset=d*.425;
     core.path=[UIBezierPath bezierPathWithOvalInRect:CGRectInset(glass.bounds,coreInset,coreInset)].CGPath;
     core.fillColor=[FMOrbColors()[FMOrbColorIndex()] colorWithAlphaComponent:.95].CGColor;
     core.strokeColor=UIColor.clearColor.CGColor;
@@ -2563,7 +2563,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     presenting=YES;
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：\n单击打开坞列表，双击或者长按进入设置页面。\n\n开启多任务后：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n\n配合应用栏开启使用更佳。"
+        message:@"默认单任务：\n单击打开坞列表，双击或者长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n\n配合应用栏开启使用更佳。"
         preferredStyle:LCATGlassAlertStyleAlert];
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
@@ -4619,6 +4619,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局；未开启时单击开悬浮坞、双击或长按进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
+            UIView *mt3=[self switchColumnWithTitle:@"微珠模块" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
             mtRow.axis=UILayoutConstraintAxisHorizontal;
@@ -4627,29 +4628,41 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             mtRow.spacing=0;
             [mtRow addArrangedSubview:mt1];
             [mtRow addArrangedSubview:mt2];
-            UIView *mtSep=[UIView new];
-            mtSep.translatesAutoresizingMaskIntoConstraints=NO;
-            mtSep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
-            [mtRow addSubview:mtSep];
-            [NSLayoutConstraint activateConstraints:@[
-                [mtSep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
-                [mtSep.centerXAnchor constraintEqualToAnchor:mtRow.centerXAnchor],
-                [mtSep.topAnchor constraintEqualToAnchor:mtRow.topAnchor constant:12],
-                [mtSep.bottomAnchor constraintEqualToAnchor:mtRow.bottomAnchor constant:-12]
-            ]];
+            [mtRow addArrangedSubview:mt3];
+            // Vertical hairlines between the three columns.
+            BOOL mtDark=FMMenuDark();
+            for(int i=1;i<3;i++) {
+                UIView *mtSep=[UIView new];
+                mtSep.translatesAutoresizingMaskIntoConstraints=NO;
+                mtSep.backgroundColor=mtDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+                [mtRow addSubview:mtSep];
+                [NSLayoutConstraint activateConstraints:@[
+                    [mtSep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+                    [mtSep.topAnchor constraintEqualToAnchor:mtRow.topAnchor constant:12],
+                    [mtSep.bottomAnchor constraintEqualToAnchor:mtRow.bottomAnchor constant:-12]
+                ]];
+                // Proportional position: centerX at 1/3 and 2/3 of the row width.
+                [NSLayoutConstraint constraintWithItem:mtSep
+                    attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
+                    toItem:mtRow attribute:NSLayoutAttributeTrailing
+                    multiplier:(CGFloat)i/3.0 constant:0].active=YES;
+            }
             UIView *mtCard=FMCreateGroupedCard(@[mtRow],16);
             if(mtCard) [s addArrangedSubview:mtCard];
             if(!moduleOn) {
-                // 模块关时多任务开关显示含模块态：置灰，实际不生效。
-                mtCard.alpha=.45;mtCard.userInteractionEnabled=NO;
-                [self note:@"微珠模块当前已关闭：「开启多任务」即使打开也不会生效。先打开下面「微珠模块」再调整。" in:s];
+                // 模块关时多任务/应用栏置灰不生效；微珠模块本身保持可点，
+                // 否则同排后会被整卡置灰锁死、无法在本页重新打开。
+                mt1.alpha=.45;mt1.userInteractionEnabled=NO;
+                mt2.alpha=.45;mt2.userInteractionEnabled=NO;
+                [self note:@"微珠模块当前已关闭：「开启多任务」即使打开也不会生效。先打开右侧「微珠模块」再调整。" in:s];
             }
             if(FMHostUI()) {
-                [self settingSwitch:s title:@"微珠模块" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
-                [self note:@"关闭微珠模块后悬浮球消失、本页会关闭；恢复入口：在 LC 设置页长按「数据管理」，或双指长按屏幕，重新打开本页再打开此开关。" in:s];
+                [self note:@"关闭微珠模块后悬浮球消失、本页会关闭；\n恢复入口：双指长按屏幕，重新打开本页再打开此开关。" in:s];
             } else {
+                // guest 内不给开关（与搬动前一致）：第三列置灰，只留状态说明。
+                mt3.alpha=.45;mt3.userInteractionEnabled=NO;
                 [self note:moduleOn?@"微珠模块当前已开启（在 LC 本体设置页可关闭/恢复）。"
-                                    :@"微珠模块当前已关闭，请回 LC 本体设置页打开（LC 设置页长按「数据管理」或双指长按）。" in:s];
+                                    :@"微珠模块当前已关闭，请双指长按屏幕打开本页再打开此开关。" in:s];
             }
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
@@ -4910,6 +4923,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     l.minimumScaleFactor=.75;
     [col addSubview:l];
     UISwitch *sw=[UISwitch new]; sw.on=BoolPref(key,def); sw.tag=tag;
+    if(tag==47) sw.on=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
     sw.translatesAutoresizingMaskIntoConstraints=NO;
     sw.onTintColor=FMSwitchGreen();
     [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
@@ -5075,7 +5089,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         value:FMOrbBlinkText(blink) tag:118 min:0 max:3 current:blink];
     UIView *colorRow=[UIView new];
     colorRow.translatesAutoresizingMaskIntoConstraints=NO;
-    [colorRow.heightAnchor constraintEqualToConstant:68].active=YES;
+    [colorRow.heightAnchor constraintEqualToConstant:62].active=YES;
     UILabel *colorName=[self label:@"小圆点颜色" size:13 weight:UIFontWeightMedium];
     colorName.translatesAutoresizingMaskIntoConstraints=NO;
     [colorRow addSubview:colorName];
@@ -5091,14 +5105,14 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIButton *dot=[UIButton buttonWithType:UIButtonTypeCustom];
         dot.tag=2100+i;
         dot.backgroundColor=FMOrbColors()[i];
-        dot.layer.cornerRadius=14;
-        dot.layer.borderWidth=i==selected?3:.8;
+        dot.layer.cornerRadius=11;
+        dot.layer.borderWidth=i==selected?2.5:.8;
         dot.layer.borderColor=(i==selected?FMThemeColor(FMColorText)
             :[FMThemeColor(FMColorSecondary) colorWithAlphaComponent:.45]).CGColor;
         dot.accessibilityLabel=names[i];
         dot.translatesAutoresizingMaskIntoConstraints=NO;
-        [dot.widthAnchor constraintEqualToConstant:28].active=YES;
-        [dot.heightAnchor constraintEqualToConstant:28].active=YES;
+        [dot.widthAnchor constraintEqualToConstant:22].active=YES;
+        [dot.heightAnchor constraintEqualToConstant:22].active=YES;
         [dot addTarget:self action:@selector(orbColorTapped:) forControlEvents:UIControlEventTouchUpInside];
         [dots addArrangedSubview:dot];
     }
@@ -5108,7 +5122,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [dots.leadingAnchor constraintEqualToAnchor:colorRow.leadingAnchor constant:13],
         [dots.trailingAnchor constraintEqualToAnchor:colorRow.trailingAnchor constant:-13],
         [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:6],
-        [dots.heightAnchor constraintEqualToConstant:28]
+        [dots.heightAnchor constraintEqualToConstant:22]
     ]];
     UIView *card=FMCreateGroupedCard(@[sizeRow,blinkRow,colorRow],16);
     if(card) [s addArrangedSubview:card];
@@ -5120,7 +5134,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     for(UIView *view in dot.superview.subviews) {
         if(![view isKindOfClass:UIButton.class]) continue;
         BOOL selected=view.tag==dot.tag;
-        view.layer.borderWidth=selected?3:.8;
+        view.layer.borderWidth=selected?2.5:.8;
         view.layer.borderColor=(selected?FMThemeColor(FMColorText)
             :[FMThemeColor(FMColorSecondary) colorWithAlphaComponent:.45]).CGColor;
     }
@@ -6166,7 +6180,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"会恢复：触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本、微珠模块开关。"
+        message:@"会恢复：微珠模块（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -6183,6 +6197,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // Only features that still exist get their defaults written back:
     // touch ball (snap/fade/shape/position), multitask + Dock, gestures,
     // keep-alive, app switching and update checking.
+    // 微珠模块默认打开，恢复默认也回到打开（与 isModuleEnabled 无存值
+    // 时默认 YES 一致）；关着时经双指恢复进本页重置，顺带重新启用。
+    [[LCOrbitCore sharedCore] setModule:@"FloatingMenu" enabled:YES];
     [self resetDockSettings];
     SetPref(@"onLeft",@NO);SetPref(@"orbY",@(.5));
     self.left=NO;self.orbY=.5;

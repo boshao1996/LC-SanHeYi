@@ -13,6 +13,7 @@ static id SettingsObserver;
 static NSMutableArray *LifecycleObservers;
 static LCOrbitHostSettings *GestureTarget;
 static char DataManagementPressKey,TwoFingerPressKey;
+static NSTimeInterval LastRecoveryOpenAt;
 
 // Recognize the real localized SwiftUI setting, not a hard-coded screen Y value.
 static BOOL IsDataManagementTitle(NSString *label) {
@@ -65,6 +66,10 @@ static BOOL HasDataManagementAtPoint(UIView *view,UIWindow *window,CGPoint point
 @interface LCOrbitHostSettings () <UIGestureRecognizerDelegate>
 @end
 @implementation LCOrbitHostSettings
++ (BOOL)recoveryGestureRecentlyFired {
+    return LastRecoveryOpenAt>0 &&
+        NSDate.date.timeIntervalSince1970-LastRecoveryOpenAt<2;
+}
 + (void)installWithOpenSettings:(void (^)(UIWindowScene *))openSettings {
     if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
     OpenPluginSettings=[openSettings copy];
@@ -117,7 +122,12 @@ static BOOL HasDataManagementAtPoint(UIView *view,UIWindow *window,CGPoint point
                 initWithTarget:GestureTarget action:@selector(openFromLongPress:)];
             recovery.numberOfTouchesRequired=2;
             recovery.minimumPressDuration=1.2;
-            recovery.cancelsTouchesInView=NO;
+            // Must cancel: with NO the same touches still reach the app
+            // list underneath, and lifting the fingers selects/launches
+            // the app under them while the settings window is key, which
+            // makes LC hand our navigation controller to the multitask
+            // window as its parent and crash on containment.
+            recovery.cancelsTouchesInView=YES;
             recovery.delegate=GestureTarget;
             [window addGestureRecognizer:recovery];
             objc_setAssociatedObject(window,&TwoFingerPressKey,recovery,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -144,6 +154,7 @@ static BOOL HasDataManagementAtPoint(UIView *view,UIWindow *window,CGPoint point
     if(![window isKindOfClass:UIWindow.class]) return;
     UIWindowScene *scene=window.windowScene;
     if(!scene || scene!=[LCOrbitHost activeScene]) return;
+    LastRecoveryOpenAt=NSDate.date.timeIntervalSince1970;
     [LCOrbitLog appendEvent:@"recovery-settings-opened" details:nil kind:@"runtime"];
     OpenPluginSettings(scene);
 }
