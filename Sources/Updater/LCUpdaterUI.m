@@ -4744,7 +4744,10 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             }
             [self styleSettingsCell:cell];
             [self setSettingsRowIcon:cell symbol:@"c.circle.fill" tint:[UIColor secondaryLabelColor]];
-            cell.textLabel.text = @"Developed By Boshao";
+            cell.textLabel.text = @"Developed By Boshao VX:BoShao_Btc";
+            cell.textLabel.numberOfLines = 1;
+            cell.textLabel.adjustsFontSizeToFitWidth = YES;
+            cell.textLabel.minimumScaleFactor = 0.7;
             cell.textLabel.textColor = [UIColor labelColor];
             cell.detailTextLabel.text = nil;
             cell.accessoryType = UITableViewCellAccessoryNone;

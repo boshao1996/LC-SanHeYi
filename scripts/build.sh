@@ -2,7 +2,7 @@
 # Builds one dylib WITHOUT icon grid and WITHOUT LCSwitcher: updater,
 # LCNoGridCompat.m providing the symbols the grid module used to export, and the
 # LCAnimeTheme module (LCAT*, from 123huaiyy/LCAnimeTheme v1.4.1 base +
-# selectively synced v1.4.2/v1.4.3 items 2-7, MIT; no host bridge class).
+# selectively synced v1.4.2/v1.4.3 items 2,4-7, MIT; item 3 native-settings entry removed as duplicate fallback; no host bridge class).
 # Prefixes do not overlap, so no symbols collide.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"

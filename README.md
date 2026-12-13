@@ -2,11 +2,11 @@
 
 **给 LiveContainer 3.8.0+ 的宿主增强插件**：把多任务侧边栏换成一个可拖动的贴边微珠 + 悬浮坞，带应用更新与软件源管理，并融合了桌面网格布局主题（二次元液态玻璃美化、九套内置主题）。
 
-基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留更新模块，并合并了 [dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) 二次元液态玻璃美化模块（以 v1.4.1 为融合基底，另选择性同步 v1.4.2/v1.4.3 的第 2–7 项，见下）。
+基于 [wdlaoshu/LCStrengthen](https://github.com/wdlaoshu/LCStrengthen) v1.8.5 修改，**已去掉图标网格 LCGridLayout**，保留更新模块，并合并了 [dompling/LCFloatingMenu](https://github.com/dompling/LC-SS-widget-export) 悬浮微珠切换与 [123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme) 二次元液态玻璃美化模块（以 v1.4.1 为融合基底，另选择性同步 v1.4.2/v1.4.3 的第 2、4–7 项，见下）。
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
-许可：[AGPL-3.0](LICENSE) · 当前正式版 **v2.3**（测试版 **v2.4** 预发布）· 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+许可：[AGPL-3.0](LICENSE) · 当前正式版 **v2.4**· 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
@@ -24,7 +24,7 @@ LiveContainer 里有三件事一直别扭：
 | --- | --- | --- |
 | **悬浮微珠模块**（`FM*` / `LCOrbit*`，来自 LCFloatingMenu，作者 dompling） | 贴边微珠、悬浮坞、回 APP 界面/关闭任务、收藏、后台保活、共享插件管理 | LC 宿主与游客应用 |
 | **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater 1.5.20） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
-| **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1 基底 + 1.4.2/1.4.3 第 2–7 项） | 二次元液态玻璃主题启动器、九套内置主题 | LC 宿主主进程 |
+| **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1 基底 + 1.4.2/1.4.3 第 2、4–7 项） | 二次元液态玻璃主题启动器、九套内置主题 | LC 宿主主进程 |
 
 ---
 
@@ -60,7 +60,7 @@ LiveContainer 里有三件事一直别扭：
 - **九套内置二次元主题**，默认要乐奈·抹茶主题；支持自定义背景导入；主题美化自动识别日夜默认开启，按本机时间在日间/夜间主题间自动切换（06:00–18:00 日间、18:00–06:00 夜间；日间从浅色 5 套、夜间从深色 4 套中各选一套）
 - **每款应用独立外观**：自定义名称、图标、封面、主题色与简介，不修改原 IPA 与存档
 - iOS 26/27 原生液态玻璃，低版本自动回退毛玻璃材质
-- **上游 v1.4.2/v1.4.3 选择性同步（第 2–7 项）**：长按菜单「添加到主屏幕」补齐保存应用图标 / 创建应用剪辑（独立模式兜底）、「设置」入口（无桥时打开游戏详情兜底）、卸载并删除数据容器时清理钥匙串、JIT 脚本补 `auto` / `Geode.js` / `maciOS.js`、内置 StikDebug 3.3.0 显示名称、空闲巡检省电（守卫 1.2 秒、切回原版界面停稳态轮询、跳过冗余控制器搜索）。未同步第 1 项长按多任务/启动，未实现 `LCBuiltInThemeHostBridge` 桥类
+- **上游 v1.4.2/v1.4.3 选择性同步（第 2、4–7 项）**：长按菜单「添加到主屏幕」补齐保存应用图标 / 创建应用剪辑（独立模式兜底）、卸载并删除数据容器时清理钥匙串、JIT 脚本补 `auto` / `Geode.js` / `maciOS.js`、内置 StikDebug 3.3.0 显示名称、空闲巡检省电（守卫 1.2 秒、切回原版界面停稳态轮询、跳过冗余控制器搜索）。未同步第 1 项长按多任务/启动，未实现 `LCBuiltInThemeHostBridge` 桥类；第 3 项跳转原生应用设置无桥时只能兜底打开游戏详情、与已有「游戏详情与设置」重复，已按要求去掉该「设置」入口
 
 详细说明见 `docs/LCAnimeTheme/`。
 
@@ -159,6 +159,6 @@ VERSION                   版本号（决定产物文件名）
 
 - **LCAppUpdater** — 更新与源管理模块（[wdlaoshu/LCAppUpdater](https://github.com/wdlaoshu/LCAppUpdater) 1.5.20），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
-- **LCAnimeTheme** — 桌面网格布局主题（美化）模块。作者 123huaiyy（[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme)），MIT（见 `LICENSE-LCAnimeTheme`）；融合基底为 v1.4.1，另选择性同步 v1.4.2/v1.4.3 第 2–7 项（未同步第 1 项长按多任务/启动，未实现 `LCBuiltInThemeHostBridge` 桥类，相关功能走独立模式兜底）；合并后整体按 AGPL-3.0 分发，原作者署名保留。
+- **LCAnimeTheme** — 桌面网格布局主题（美化）模块。作者 123huaiyy（[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme)），MIT（见 `LICENSE-LCAnimeTheme`）；融合基底为 v1.4.1，另选择性同步 v1.4.2/v1.4.3 第 2、4–7 项（未同步第 1 项长按多任务/启动；第 3 项原生应用设置入口因无桥兜底与「游戏详情与设置」重复已去掉；未实现 `LCBuiltInThemeHostBridge` 桥类，相关功能走独立模式兜底）；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 完整署名与改动记录见 [NOTICE.md](NOTICE.md)。`LICENSE` 为 AGPL-3.0 原文，未做修改。

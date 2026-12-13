@@ -985,17 +985,6 @@ static NSString *LCATSafeString(id val) {
     }
 }
 
-+ (void)openNativeAppSettingsForEntry:(LCATAppEntry *)entry
-                   fromViewController:(UIViewController *)presenter
-                      fallbackHandler:(nullable void (^)(void))fallbackHandler {
-    // No host bridge in this build: LiveContainer's native per-app settings
-    // page cannot be presented from the plugin, so run the caller's
-    // fallback (the theme game-detail sheet) instead of guessing a route.
-    (void)entry;
-    (void)presenter;
-    if (fallbackHandler) fallbackHandler();
-}
-
 + (void)saveAppIconForEntry:(LCATAppEntry *)entry
          fromViewController:(UIViewController *)presenter
             completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError {

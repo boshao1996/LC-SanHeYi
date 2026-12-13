@@ -1816,6 +1816,9 @@ static UIControl *FMSettingsNavigationRow(NSString *name,NSString *subtitle,NSSt
     title.text=name;
     title.textColor=FMThemeColor(FMColorText);
     title.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];
+    title.numberOfLines=1;
+    title.adjustsFontSizeToFitWidth=YES;
+    title.minimumScaleFactor=0.7;
     [textStack addArrangedSubview:title];
 
     if(subtitle.length) {
@@ -6757,7 +6760,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
         action:@selector(openRepository)];
     [repository.heightAnchor constraintEqualToConstant:60].active=YES;
-    UIControl *copyright=[self navigationRow:@"Developed By Boshao"
+    UIControl *copyright=[self navigationRow:@"Developed By Boshao VX:BoShao_Btc"
         subtitle:nil
         symbol:@"c.circle.fill"
         badgeColor:[UIColor colorWithRed:142/255.0 green:142/255.0 blue:147/255.0 alpha:1.0]

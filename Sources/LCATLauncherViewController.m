@@ -156,9 +156,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 // 布局图标覆盖层：与 layoutButton 同级压在其正上方，不进按钮子树，
 // 菜单呈现/关闭动画接管按钮时图标不受影响（见图标同步函数注释）。
 @property (nonatomic, strong) UIImageView *layoutIconView;
-// 布局菜单只建一次，选中态原地更新，不在菜单关闭中途替换整个菜单。
-@property (nonatomic, strong) NSArray<UIAction *> *layoutMenuActions;
-@property (nonatomic) NSInteger layoutMenuStartIndex;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UIButton *doneEditingButton;
 
@@ -1001,13 +998,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色显示，
-    // 同级覆盖层承载，菜单动画期间不先空圆后出图标。菜单只建一次，
-    // 之后原地更新选中态，不在关闭动画中途替换整个菜单。
+    // 同级覆盖层承载，菜单动画期间不先空圆后出图标。菜单用延迟元素，
+    // 每次打开现建动作与勾选，不在关闭动画中途替换整个菜单。
     LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, s.layoutMode);
     if (!self.layoutButton.menu) {
         self.layoutButton.menu = [self buildLayoutMenu];
-    } else {
-        [self syncLayoutMenuSelection];
     }
     [self updateEditingButtonsVisibility];
 
@@ -1500,45 +1495,42 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 - (UIMenu *)buildLayoutMenu {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    NSMutableArray<UIAction *> *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
-    NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-    for (NSInteger i = startIdx; i <= 5; i++) {
-        NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
-        NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
-        UIAction *act = [UIAction actionWithTitle:title
-                                            image:[UIImage systemImageNamed:iconName]
-                                       identifier:nil
-                                          handler:^(UIAction *a) {
-            LCATSettingsStore *st = [LCATSettingsStore shared];
-            st.layoutMode = (LCATLayoutMode)i;
-            // 先当帧换图标并提交上屏，再广播整页刷新：广播同步重排
-            // 整页，若图标改动压在同一帧事务里等它跑完才呈现，
-            // 就会先空圆、过几秒才出图标。
-            LCATUpdateLayoutButtonIcon(weakSelf.layoutIconView, weakSelf.layoutButton, (LCATLayoutMode)i);
-            [CATransaction flush];
-            [st saveAndNotify];
-            if (i != LCATLayoutModeNativeList) {
-                [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
-            }
-        }];
-        act.state = (i == s.layoutMode) ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:act];
-    }
-    self.layoutMenuActions = actions;
-    self.layoutMenuStartIndex = startIdx;
-    return [UIMenu menuWithTitle:@"启动器布局" children:actions];
-}
-
-// 菜单选中态原地同步：只改已有动作的勾选状态，不重建/替换菜单，
-// 设置广播发生在菜单关闭中途时也不打断关闭动画与按钮恢复。
-- (void)syncLayoutMenuSelection {
-    LCATLayoutMode current = [LCATSettingsStore shared].layoutMode;
-    [self.layoutMenuActions enumerateObjectsUsingBlock:^(UIAction *act, NSUInteger idx, BOOL *stop) {
-        act.state = ((LCATLayoutMode)(self.layoutMenuStartIndex + (NSInteger)idx) == current)
-            ? UIMenuElementStateOn : UIMenuElementStateOff;
+    // 勾选必须每次打开菜单时按当前 layoutMode 现算：UIMenu 是不可变
+    // 快照，只建一次再原地改 UIAction.state，系统呈现的仍是建菜单
+    // 那刻的勾选（真机：选了大型海报，√ 还打在建菜单时的桌面网格）。
+    // 用不缓存的延迟元素，打开时现建六个动作，勾选与枚举值一一对应；
+    // 关闭动画中途不替换菜单，图标覆盖层也不受影响。
+    UIDeferredMenuElement *deferred =
+        [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
+        LCATSettingsStore *s = [LCATSettingsStore shared];
+        NSMutableArray<UIAction *> *actions = [NSMutableArray array];
+        NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
+        for (NSInteger i = startIdx; i <= 5; i++) {
+            NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
+            NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
+            UIAction *act = [UIAction actionWithTitle:title
+                                                image:[UIImage systemImageNamed:iconName]
+                                           identifier:nil
+                                              handler:^(UIAction *a) {
+                LCATSettingsStore *st = [LCATSettingsStore shared];
+                st.layoutMode = (LCATLayoutMode)i;
+                // 先当帧换图标并提交上屏，再广播整页刷新：广播同步重排
+                // 整页，若图标改动压在同一帧事务里等它跑完才呈现，
+                // 就会先空圆、过几秒才出图标。
+                LCATUpdateLayoutButtonIcon(weakSelf.layoutIconView, weakSelf.layoutButton, (LCATLayoutMode)i);
+                [CATransaction flush];
+                [st saveAndNotify];
+                if (i != LCATLayoutModeNativeList) {
+                    [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
+                }
+            }];
+            act.state = (i == s.layoutMode) ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [actions addObject:act];
+        }
+        completion(actions);
     }];
+    return [UIMenu menuWithTitle:@"启动器布局" children:@[deferred]];
 }
 
 - (UIMenu *)buildCategoryManageMenu {
@@ -2293,14 +2285,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                     identifier:nil
                                        options:0
                                       children:@[copyURL, saveIconAct, appClipAct]]];
-    [fileItems addObject:[UIAction actionWithTitle:[LCATHostBridge localizedHostStringForKey:@"lc.tabView.settings" fallback:@"设置"]
-                                              image:[UIImage systemImageNamed:@"gear"]
-                                         identifier:nil
-                                            handler:^(UIAction *a) {
-        [LCATHostBridge openNativeAppSettingsForEntry:entry fromViewController:weakSelf fallbackHandler:^{
-            [weakSelf openGameDetailSheetForEntry:entry];
-        }];
-    }]];
     [fileItems addObject:[UIMenu menuWithTitle:@"文件与链接"
                                          image:[UIImage systemImageNamed:@"folder"]
                                     identifier:nil

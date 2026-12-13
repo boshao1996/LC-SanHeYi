@@ -86,12 +86,12 @@ NS_ASSUME_NONNULL_BEGIN
 + (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry jitLaunchScriptJs:(nullable NSString *)scriptJs error:(NSError * _Nullable * _Nullable)error;
 + (NSArray<NSString *> *)availableTweakFolders;
-// Add-to-Home-Screen / native-settings standalone fallbacks (LCAnimeTheme
-// v1.4.2/v1.4.3 items 2-3; no LCBuiltInThemeHostBridge class is implemented
-// or required -- these always take the independent-mode path).
-+ (void)openNativeAppSettingsForEntry:(LCATAppEntry *)entry
-                   fromViewController:(UIViewController *)presenter
-                      fallbackHandler:(nullable void (^)(void))fallbackHandler;
+// Add-to-Home-Screen standalone fallbacks (LCAnimeTheme v1.4.2/v1.4.3
+// item 2; no LCBuiltInThemeHostBridge class is implemented or required --
+// these always take the independent-mode path). Item 3 (native app
+// settings) was removed at the owner's request: without the bridge it
+// only fell back to the game-detail sheet, duplicating the existing
+// 「游戏详情与设置」 menu entry.
 + (void)saveAppIconForEntry:(LCATAppEntry *)entry
          fromViewController:(UIViewController *)presenter
             completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
