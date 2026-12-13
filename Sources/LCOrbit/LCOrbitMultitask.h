@@ -61,7 +61,6 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 + (void)forgetWindow:(nullable id)window;
 + (void)didActivateWindow:(id)window;
 + (void)didHideWindow:(id)window;
-+ (void)requestMenu;
 @end
 
 // UIKit adapter installs guarded runtime hooks without linking LC classes.

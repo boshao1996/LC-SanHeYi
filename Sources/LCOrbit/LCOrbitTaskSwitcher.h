@@ -5,13 +5,8 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
 // Phone overview keeps live task views in their original hierarchy. A
 // transparent window above the host captures whole-card task gestures.
 @interface LCOrbitTaskSwitcher : NSObject
-+ (BOOL)presentInScene:(UIWindowScene *)scene error:(NSError * _Nullable * _Nullable)error;
 // The drawer supplies its cached, ordered inventory. Dock selection restores
 // task visibility/input before the drawer's normal validated launch path.
-+ (BOOL)presentInScene:(UIWindowScene *)scene
-                  apps:(NSArray<NSDictionary *> * _Nullable)apps
-         launchHandler:(void (^ _Nullable)(NSDictionary *app))handler
-                 error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)presentInScene:(UIWindowScene *)scene
                   apps:(NSArray<NSDictionary *> * _Nullable)apps
           dockIconSize:(CGFloat)size
@@ -24,7 +19,6 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
 // underneath. No icon zoom. App-to-app switching animates the real
 // windows in LCOrbitMultitaskUI instead; this only covers going home.
 + (void)playWindowSwitchTransitionInScene:(UIWindowScene *)scene homeward:(BOOL)homeward;
-+ (void)dismissAnimated;
 + (void)dismissAnimatedWithHome;
 // Remains YES until saved visibility/input has been restored. Runtime hooks
 // must leave these controllers alone while their live previews are presented.

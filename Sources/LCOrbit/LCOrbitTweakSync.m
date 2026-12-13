@@ -83,21 +83,6 @@ static BOOL SyncError(NSError **error,NSString *message) {
         return YES;
     }
 }
-+ (void)setAutomaticSyncEnabled:(BOOL)enabled { [self setAutomaticSyncEnabled:enabled error:nil]; }
-+ (BOOL)setAutomaticSyncEnabled:(BOOL)enabled error:(NSError **)error {
-    // Legacy callers cannot opt every plugin in. Only explicit names authorize
-    // automatic sharing; an old global=true preference is deliberately ignored.
-    @synchronized(self) {
-        if(![LCOrbitHost isHostUI]) return SyncError(error,@"请从 LC 主界面调整自动共享。");
-        if(enabled) return [self automaticSyncEnabled] || SyncError(error,@"请在插件详情中逐个开启自动共享。");
-        if(![self automaticSyncEnabled]) return YES;
-        [[LCOrbitStorage preferences] setObject:@[] forKey:AutomaticPluginNamesKey];
-        NSError *writeError=[LCOrbitStorage lastError];
-        if(writeError) { if(error) *error=writeError;return NO; }
-        [LCOrbitTweakAudit appendEvent:@"automatic-sync all-explicit-selections disabled"];
-        return YES;
-    }
-}
 + (NSString *)syncAutomaticallyIfNeeded {
     @synchronized(self) {
         if(![LCOrbitHost isHostUI]) return @"";

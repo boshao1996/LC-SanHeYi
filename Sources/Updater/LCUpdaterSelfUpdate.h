@@ -2,7 +2,6 @@
 // Copyright (c) 2026 LCAppUpdater contributors. MIT License.
 
 #import <Foundation/Foundation.h>
-#import "LCUpdaterMachO.h"
 
 // LC-SanHeYi: this is the unified update channel (module settings,
 // floating-bead manual check and the Tweaks-list self entry all use it).
@@ -10,13 +9,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateRepoDefaultsKey; // LCAppUpdaterSelfUpdateRepo
 FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDefaultRepo;     // boshao1996/LC-SanHeYi
 FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 
 @interface LCUpdaterSelfUpdateInfo : NSObject
 @property (nonatomic, copy) NSString *version;
-@property (nonatomic, copy) NSString *tagName;
 @property (nonatomic, copy, nullable) NSString *notes;
 @property (nonatomic, strong, nullable) NSURL *browserDownloadURL;
 @property (nonatomic, strong, nullable) NSURL *apiAssetURL;
@@ -37,7 +34,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSelfUpdateDidChangeNotification;
 /// (恢复上一版本). Nil until fetchPreviousReleaseCompletion: succeeds.
 @property (atomic, strong, nullable, readonly) LCUpdaterSelfUpdateInfo *previousInfo;
 @property (nonatomic, copy, readonly) NSString *installedVersion;
-@property (nonatomic, copy) NSString *repositoryFullName;
 
 - (nullable NSString *)installedDylibPath;
 

@@ -198,8 +198,6 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic) NSUInteger selectedIndex;
 @property(nonatomic,weak) LCOrbitTaskCard *draggingCard, *reboundingCard;
 @property(nonatomic) CGFloat dragStartOffset;
-@property(nonatomic) BOOL closingTaskInPlace;
-@property(nonatomic,copy) NSString *lastDockVisibilityReason;
 - (void)stopAndRestore;
 - (void)animateDismissWithCompletion:(void(^)(void))completion;
 - (void)animateReflowFromFrames:(NSDictionary<NSString *,NSValue *> *)frames;
@@ -636,7 +634,6 @@ static UIWindow *WindowSwitchWindow;
 - (void)backgroundTapped:(UITapGestureRecognizer *)tap { if(tap.state==UIGestureRecognizerStateEnded)[LCOrbitTaskSwitcher dismissAnimatedWithHome]; }
 - (void)setDockVisible:(BOOL)visible {
     visible=visible && self.dockEnabled;
-    self.lastDockVisibilityReason=visible?@"visible":@"hidden";
     self.dock.transform=visible?CGAffineTransformIdentity:CGAffineTransformMakeTranslation(0,32);
     self.dockGlass.effect=visible?[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]:nil;
     self.dockScroll.alpha=visible?1:0;
@@ -854,21 +851,10 @@ static UIWindow *WindowSwitchWindow;
         placement.view.alpha=1;
         [self updateDeck];
         [self updateLiveGeometry];
-        NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
-        UIViewController *presenter=CurrentOverview?:scene.keyWindow.rootViewController;
-        LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:LCATGlassAlertStyleAlert];
-        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
-        [presenter presentViewController:alert animated:NO completion:nil];
-        return;
     } else {
         BOOL success=[LCOrbitMultitask activateTask:task error:&error];
         if(success)return;
         [LCOrbitTaskSwitcher dismiss];
-        NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
-        UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
-        LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:LCATGlassAlertStyleAlert];
-        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     }
     NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
@@ -1065,12 +1051,6 @@ static UIWindow *WindowSwitchWindow;
 @end
 
 @implementation LCOrbitTaskSwitcher
-+ (BOOL)presentInScene:(UIWindowScene *)scene error:(NSError **)error {
-    return [self presentInScene:scene apps:nil launchHandler:nil error:error];
-}
-+ (BOOL)presentInScene:(UIWindowScene *)scene apps:(NSArray<NSDictionary *> * _Nullable)apps launchHandler:(void (^ _Nullable)(NSDictionary *))handler error:(NSError **)error {
-    return [self presentInScene:scene apps:apps dockIconSize:48 iconProvider:nil launchHandler:handler error:error];
-}
 + (BOOL)presentInScene:(UIWindowScene *)scene apps:(NSArray<NSDictionary *> *)apps dockIconSize:(CGFloat)size
           iconProvider:(LCOrbitTaskDockIconProvider)provider launchHandler:(void (^)(NSDictionary *))handler error:(NSError **)error {
     return [self presentInScene:scene apps:apps dockIconSize:size iconProvider:provider launchHandler:handler
@@ -1202,10 +1182,6 @@ static UIWindow *WindowSwitchWindow;
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self dismiss];});return;}
     LCOrbitTaskOverviewController *controller=CurrentOverview;if(!controller||controller.restoring)return;
     [controller dismissViewControllerAnimated:NO completion:nil];OverviewWindow.hidden=YES;[controller stopAndRestore];OverviewWindow.rootViewController=nil;OverviewWindow=nil;CurrentOverview=nil;
-}
-+ (void)dismissAnimated {
-    if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self dismissAnimated];});return;}
-    [CurrentOverview animateDismissWithCompletion:^{[self dismiss];}];
 }
 + (void)dismissAnimatedWithHome {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self dismissAnimatedWithHome];});return;}

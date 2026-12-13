@@ -13,7 +13,6 @@
 #import <mach-o/loader.h>
 #import <objc/message.h>
 #import <sys/stat.h>
-#import <unistd.h>
 
 NSString * const LCUpdaterTweakSourcesDefaultsKey = @"LCAppUpdaterTweakSources";
 

@@ -7,16 +7,12 @@
 #import "LCUpdaterModel.h"
 #import "LCUpdaterReleaseSelection.h"
 #import "LCUpdaterTweaks.h"
+#import "LCUpdaterMachO.h"
 #import <objc/message.h>
-#import <objc/runtime.h>
 #import <dlfcn.h>
 #import <mach-o/loader.h>
-#import <stdio.h>
-#import <string.h>
 #import <sys/stat.h>
-#import <unistd.h>
 
-NSString * const LCUpdaterSelfUpdateRepoDefaultsKey = @"LCAppUpdaterSelfUpdateRepo";
 NSString * const LCUpdaterSelfUpdateDefaultRepo = @"boshao1996/LC-SanHeYi";
 NSString * const LCUpdaterSelfUpdateDidChangeNotification = @"LCUpdaterSelfUpdateDidChange";
 
@@ -286,19 +282,11 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     return LCUpdaterVersion;
 }
 
-/// 1.5.1 product decision: the self-update repo is FIXED to the default
-/// wdlaoshu/LCAppUpdater and is not changeable in the UI. The getter
-/// always returns the default, so a stale custom value saved by an
-/// earlier build can never switch the repo. The setter is a no-op kept
-/// for source compatibility. (LCNormalizeRepo is still used by
-/// fetchLatestReleaseForRepo: for per-tweak update sources.)
-- (NSString *)repositoryFullName {
-    return LCUpdaterSelfUpdateDefaultRepo;
-}
-
-- (void)setRepositoryFullName:(NSString *)name {
-    (void)name;
-}
+/// 1.5.1 product decision: the self-update repo is FIXED to
+/// LCUpdaterSelfUpdateDefaultRepo and is not changeable in the UI, so a
+/// stale custom value saved by an earlier build can never switch the
+/// repo. (LCNormalizeRepo is still used by fetchLatestReleaseForRepo:
+/// for per-tweak update sources.)
 
 - (NSString *)installedDylibPath {
     NSString *loaded = nil;
@@ -437,7 +425,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         return nil;
     }
     LCUpdaterSelfUpdateInfo *info = [[LCUpdaterSelfUpdateInfo alloc] init];
-    info.tagName = tag;
     info.version = LCStripTag(tag);
     info.notes = LCSafeString(json[@"body"]);
     info.browserDownloadURL = LCSafeURL(chosen[@"browser_download_url"], nil);
@@ -526,7 +513,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                 return;
             }
             LCUpdaterSelfUpdateInfo *info = [[LCUpdaterSelfUpdateInfo alloc] init];
-            info.tagName = tag;
             info.version = version;
             info.notes = LCLocalized(@"（备用通道获取，未包含更新说明）");
             info.browserDownloadURL = [NSURL URLWithString:download];
@@ -571,7 +557,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         self->_checking = YES;
         self->_lastAttempt = [NSDate date];
-        NSString *repo = self.repositoryFullName;
+        NSString *repo = LCUpdaterSelfUpdateDefaultRepo;
         NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/releases/latest?t=%lld", repo, (long long)[NSDate date].timeIntervalSince1970]];
         [self fetchJSON:url completion:^(id json, NSInteger status, NSError *error) {
             void (^finish)(LCUpdaterSelfUpdateInfo *, NSError *) = ^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
@@ -689,7 +675,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         return nil;
     }
     LCUpdaterSelfUpdateInfo *info = [[LCUpdaterSelfUpdateInfo alloc] init];
-    info.tagName = tag;
     info.version = LCStripTag(tag);
     info.notes = LCSafeString(release[@"body"]);
     info.browserDownloadURL = LCSafeURL(asset[@"browser_download_url"], nil);
@@ -1037,7 +1022,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         return NO;
     };
-    [self fetchReleasesForRepo:self.repositoryFullName decision:hasPrevious
+    [self fetchReleasesForRepo:LCUpdaterSelfUpdateDefaultRepo decision:hasPrevious
                     completion:^(NSArray<NSDictionary *> *releases, NSError *error) {
         __strong typeof(weakSelf) strongSelf = weakSelf;
         if (!strongSelf) {

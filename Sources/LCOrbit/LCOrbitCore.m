@@ -1,7 +1,6 @@
 #import "LCOrbitCore.h"
 #import "LCOrbitHost.h"
 #import "LCOrbitOverlayManager.h"
-#import "LCOrbitEventBus.h"
 #import "LCOrbitStorage.h"
 #import "LCOrbitGuestUIKitDiagnostics.h"
 #import <objc/message.h>
@@ -10,7 +9,6 @@
 - (instancetype)init {
     if((self=[super init])) {
         _overlays=[LCOrbitOverlayManager new];
-        _events=[LCOrbitEventBus new];
     }
     return self;
 }
@@ -74,8 +72,6 @@
             [_runningModules removeObject:identifier];
             if([module respondsToSelector:@selector(orbitWillStop)]) [module orbitWillStop];
         }
-        [self.context.events publish:@"orbit.module.enabledChanged"
-            payload:@{@"module":identifier,@"enabled":@(enabled)}];
     }
 }
 - (void)notifyModules:(NSString *)event scene:(UIWindowScene *)scene {
@@ -88,9 +84,6 @@
         else if([module respondsToSelector:@selector(orbitDidReceiveLifecycleEvent:)])
             [module orbitDidReceiveLifecycleEvent:event];
     }
-    if([LCOrbitHost guestInfo])
-        [self.context.events publish:@"orbit.guest.lifecycle"
-                            payload:@{@"event":event,@"guestID":[LCOrbitHost guestIdentifier]}];
 }
 - (void)start {
     NSAssert(NSThread.isMainThread,@"Orbit must start on main thread");

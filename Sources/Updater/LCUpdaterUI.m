@@ -3,7 +3,6 @@
 
 #import "LCUpdaterUI.h"
 #import "LCATGlassAlert.h"
-#import "LCUpdaterEntry.h"
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterService.h"
@@ -11,12 +10,11 @@
 
 // 由网格模块提供：合并后更新通道统一由 LCStrengthen 负责。
 extern NSString *LCStrengthenCurrentVersion(void);
-extern void LCStrengthenCheckForUpdate(void);
 #import "LCUpdaterTweaks.h"
 #import <objc/runtime.h>
-#import <objc/message.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
+#import <ImageIO/ImageIO.h>
 
 // Entries since 1.5.18: the sources grid overlay (LCUpdaterSourceGrid.m)
 // plus the long-press tab-bar fallback. No floating pill on the Apps page.
@@ -658,7 +656,6 @@ static const CGFloat kCellPaddingY = 12.0;
 static const CGFloat kAppCellPaddingY = 10.0;
 static const CGFloat kIconTextGap = 12.0;
 static const CGFloat kTextButtonGap = 10.0;
-static NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
 static NSString * const LCUpdaterSourcesDidChangeNotification = @"LCUpdaterSourcesDidChange";
 
 // Tweaks tab view controllers (defined below the tab-wiring function;
@@ -1048,7 +1045,8 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
     self = [super init];
     if (self) {
         _memory = [[NSCache alloc] init];
-        _memory.countLimit = 200;
+        _memory.countLimit = 600;
+        _memory.totalCostLimit = 32 * 1024 * 1024;
         _pending = [NSMutableDictionary dictionary];
         _queue = dispatch_queue_create("com.lcappupdater.icons", DISPATCH_QUEUE_SERIAL);
         NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
@@ -1061,6 +1059,41 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
         _diskDirectory = directory;
     }
     return self;
+}
+
+/// Icons render at ~48-64pt; decoding a 1024px original for every row
+/// (and re-decoding after cache eviction) is what made fast scrolling
+/// hitch. Thumbnail at 192px once, cache that, store that on disk.
+- (UIImage *)thumbnailFromData:(NSData *)data {
+    if (!data.length) {
+        return nil;
+    }
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) {
+        return [UIImage imageWithData:data];
+    }
+    NSDictionary *options = @{(NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                              (NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
+                              (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES};
+    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!thumb) {
+        return [UIImage imageWithData:data];
+    }
+    UIImage *image = [UIImage imageWithCGImage:thumb];
+    CGImageRelease(thumb);
+    return image;
+}
+
+- (void)cacheImage:(UIImage *)image key:(NSString *)key writeDisk:(BOOL)writeDisk {
+    NSUInteger cost = (NSUInteger)(image.size.width * image.scale * image.size.height * image.scale * 4);
+    [_memory setObject:image forKey:key cost:cost];
+    if (writeDisk) {
+        NSData *png = UIImagePNGRepresentation(image);
+        if (png.length) {
+            [png writeToFile:[self diskPathForKey:key] atomically:YES];
+        }
+    }
 }
 
 - (NSString *)diskPathForKey:(NSString *)key {
@@ -1078,10 +1111,9 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
 - (void)resolveURL:(NSURL *)url key:(NSString *)key data:(NSData *)data error:(NSError *)error {
     UIImage *image = nil;
     if (!error && data.length > 0 && data.length <= 5 * 1024 * 1024) {
-        image = [UIImage imageWithData:data];
+        image = [self thumbnailFromData:data];
         if (image) {
-            [_memory setObject:image forKey:key];
-            [data writeToFile:[self diskPathForKey:key] atomically:YES];
+            [self cacheImage:image key:key writeDisk:YES];
         }
     }
     dispatch_async(_queue, ^{
@@ -1109,9 +1141,10 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
         }
         NSData *diskData = [NSData dataWithContentsOfFile:[self diskPathForKey:key]];
         if (diskData.length) {
-            UIImage *diskImage = [UIImage imageWithData:diskData];
+            UIImage *diskImage = [self thumbnailFromData:diskData];
             if (diskImage) {
-                [self->_memory setObject:diskImage forKey:key];
+                // Rewrites legacy full-size disk entries as thumbnails.
+                [self cacheImage:diskImage key:key writeDisk:diskData.length > 64 * 1024];
                 [self deliverImage:diskImage toBlocks:completion ? @[completion] : @[]];
                 return;
             }
@@ -2264,9 +2297,6 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         [self refreshWarningHeader];
     }
 }
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-}
 - (void)close {
     [self.tabBarController dismissViewControllerAnimated:YES completion:nil];
 }
@@ -2423,9 +2453,6 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
         [controller applySnapshot:snapshot];
     }];
-}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
 }
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     NSUInteger count = [self filteredUpdates].count;
@@ -2586,9 +2613,6 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
         [self refreshWarningHeader];
     }
-}
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)close {
     [self.tabBarController dismissViewControllerAnimated:YES completion:nil];
@@ -2929,9 +2953,6 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     }
 }
 
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-}
 
 - (void)snapshotArrived:(NSNotification *)note {
     if ([note.object isKindOfClass:[LCUpdaterSnapshot class]]) {
@@ -3672,6 +3693,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     UISearchController *_search;
     UIRefreshControl *_refresh;
     NSMutableSet<NSString *> *_collapsedSourceKeys;
+    NSUInteger _filterGeneration;
+    NSTimer *_searchDebounceTimer;
+    NSString *_appliedQuery;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -3707,9 +3731,20 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     [self.tableView registerClass:[LCUpdaterSourceHeaderView class] forHeaderFooterViewReuseIdentifier:@"sourceHeader"];
     [self applySnapshot:[LCUpdaterService sharedService].latestSnapshot];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(snapshotArrived:) name:LCUpdaterSnapshotDidRefreshNotification object:nil];
-}
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+    if (!_snapshot) {
+        // Local first: paint the on-disk cache immediately, then let the
+        // TTL refresh swap in stale sources one by one (notification).
+        __weak typeof(self) weakSelf = self;
+        [[LCUpdaterService sharedService] loadCachedSnapshotWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+            LCUpdaterBrowseViewController *controller = weakSelf;
+            if (snapshot && controller && !controller->_snapshot) {
+                [controller applySnapshot:snapshot];
+            }
+        }];
+        [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+            [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
+        }];
+    }
 }
 - (void)close {
     // Inside the manager this dismisses the whole sheet; presented on its own
@@ -3764,41 +3799,102 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     }];
 }
 - (void)applyFilter {
+    // Filtering/sorting used to run here on the main thread: every page
+    // entry and every search keystroke re-sorted every source's apps
+    // (localizedStandardCompare over tens of thousands of rows) and
+    // reloaded the whole table — that was the entry hitch. Apps now
+    // arrive pre-sorted with a lowercase search index (built in the
+    // background with the snapshot); the remaining scan also runs off
+    // the main thread, and only the changed sections reload.
     NSString *query = [_search.searchBar.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
-    NSArray *sources = [(_snapshot.jsonStatuses ?: @[]) arrayByAddingObjectsFromArray:_snapshot.gitHubStatuses ?: @[]];
-    sources = [sources sortedArrayUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
-    NSMutableArray<LCUpdaterSourceAppsSection *> *sections = [NSMutableArray array];
-    for (LCSourceStatus *status in sources) {
-        NSArray *apps = [status.apps sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
-            return [a.name localizedStandardCompare:b.name];
-        }];
-        if (query.length) {
-            NSMutableArray *filtered = [NSMutableArray array];
-            for (LCSourceApp *app in apps) {
-                if (LCUpdaterStringContainsQuery(app.name, query) ||
-                    LCUpdaterStringContainsQuery(app.bundleIdentifier, query) ||
-                    LCUpdaterStringContainsQuery(app.sourceName, query) ||
-                    LCUpdaterStringContainsQuery(app.gitHubFullName, query)) {
-                    [filtered addObject:app];
+    LCUpdaterSnapshot *snapshot = _snapshot;
+    NSUInteger generation = ++_filterGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray<LCSourceStatus *> *sources = snapshot.browseStatuses;
+        if (!sources) {
+            sources = [(snapshot.jsonStatuses ?: @[]) arrayByAddingObjectsFromArray:snapshot.gitHubStatuses ?: @[]];
+            sources = [sources sortedArrayUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
+                return [a.name localizedStandardCompare:b.name];
+            }];
+        }
+        NSMutableArray<LCUpdaterSourceAppsSection *> *sections = [NSMutableArray array];
+        for (LCSourceStatus *status in sources) {
+            NSArray<LCSourceApp *> *apps = status.sortedApps;
+            if (!apps) {
+                apps = [(status.apps ?: @[]) sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
+                    return [a.name localizedStandardCompare:b.name];
+                }];
+            }
+            if (query.length) {
+                NSMutableArray<LCSourceApp *> *filtered = [NSMutableArray array];
+                for (LCSourceApp *app in apps) {
+                    BOOL hit = app.searchIndexText
+                        ? [app.searchIndexText containsString:query]
+                        : (LCUpdaterStringContainsQuery(app.name, query) ||
+                           LCUpdaterStringContainsQuery(app.bundleIdentifier, query) ||
+                           LCUpdaterStringContainsQuery(app.sourceName, query) ||
+                           LCUpdaterStringContainsQuery(app.gitHubFullName, query));
+                    if (hit) {
+                        [filtered addObject:app];
+                    }
+                }
+                if (filtered.count == 0) {
+                    continue;
+                }
+                apps = filtered;
+            }
+            LCUpdaterSourceAppsSection *section = [[LCUpdaterSourceAppsSection alloc] init];
+            section.status = status;
+            section.apps = apps;
+            [sections addObject:section];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCUpdaterBrowseViewController *controller = weakSelf;
+            if (!controller || generation != controller->_filterGeneration) {
+                return; // a newer filter/snapshot superseded this one
+            }
+            NSArray<LCUpdaterSourceAppsSection *> *old = controller->_sections;
+            BOOL sameShape = old.count == sections.count && sections.count > 0 &&
+                [query isEqualToString:controller->_appliedQuery ?: @""];
+            NSMutableIndexSet *changed = [NSMutableIndexSet indexSet];
+            if (sameShape) {
+                for (NSUInteger i = 0; i < sections.count; i++) {
+                    LCUpdaterSourceAppsSection *before = old[i];
+                    LCUpdaterSourceAppsSection *after = sections[i];
+                    if (![LCUpdaterSourceKeyForStatus(before.status)
+                            isEqualToString:LCUpdaterSourceKeyForStatus(after.status)]) {
+                        sameShape = NO;
+                        break;
+                    }
+                    if (before.status != after.status || before.apps != after.apps) {
+                        [changed addIndex:i];
+                    }
                 }
             }
-            apps = filtered;
-            if (apps.count == 0) {
-                continue;
+            controller->_sections = sections;
+            controller->_appliedQuery = query;
+            if (sameShape) {
+                // Incremental: only the source(s) that just refreshed
+                // reload; scroll position and other sections untouched.
+                if (changed.count) {
+                    [controller.tableView reloadSections:changed
+                                        withRowAnimation:UITableViewRowAnimationNone];
+                }
+            } else {
+                [controller.tableView reloadData];
             }
-        }
-        LCUpdaterSourceAppsSection *section = [[LCUpdaterSourceAppsSection alloc] init];
-        section.status = status;
-        section.apps = apps;
-        [sections addObject:section];
-    }
-    _sections = sections;
-    [self.tableView reloadData];
+        });
+    });
 }
 - (void)updateSearchResultsForSearchController:(UISearchController *)searchController {
-    [self applyFilter];
+    // Debounce: one background scan per pause in typing, not per key.
+    [_searchDebounceTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    _searchDebounceTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:NO
+        block:^(__unused NSTimer *timer) {
+            [weakSelf applyFilter];
+        }];
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return _sections.count > 0 ? (NSInteger)_sections.count : 1;
@@ -4023,9 +4119,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 - (void)cancel {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 1;
-}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     return 1;
 }
@@ -4204,6 +4297,7 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     __weak LCATGlassAlertController *weakWait = wait;
     [presenter presentViewController:wait animated:YES completion:^{
         // 1.5.7: the progress block used to be nil, so this alert sat on
@@ -4323,6 +4417,7 @@ static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpd
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"正在恢复上一版本(v%@)", info.version ?: @"")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     __weak LCATGlassAlertController *weakWait = wait;
     [presenter presentViewController:wait animated:YES completion:^{
         [[LCUpdaterSelfUpdate sharedUpdater] restorePreviousVersion:info progress:^(int64_t received, int64_t expected) {
@@ -4484,9 +4579,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
         [self refreshHeaderCard];
     }
-}
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)selfUpdateChanged {
     _checkingStrengthen = NO;
@@ -4790,6 +4882,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制微信号")
                                                                        message:canOpen ? @"BoShao_Btc，正在打开微信，添加朋友粘贴搜索" : @"BoShao_Btc"
                                                                 preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
         [self presentViewController:alert animated:YES completion:nil];
         if (canOpen) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4797,8 +4890,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
                     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
                 }];
             });
-        } else {
-            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
         }
         return;
     }
@@ -4926,9 +5017,6 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     UIView *banner = LCUpdaterMakeSelfUpdateBanner(self, self.tableView.bounds.size.width ?: self.view.bounds.size.width);
     LCSizeTableHeader(self.tableView, banner);
 }
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
-}
 - (void)addSource {
     LCUpdaterPresentAddSource(self);
 }
@@ -4974,6 +5062,11 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     display.library = _snapshot.library;
     display.jsonStatuses = keepJSON;
     display.gitHubStatuses = keepGitHub;
+    NSMutableArray<LCSourceStatus *> *keepBrowse = [NSMutableArray array];
+    for (LCSourceStatus *item in _snapshot.browseStatuses ?: @[]) {
+        if (!matches(item)) [keepBrowse addObject:item];
+    }
+    display.browseStatuses = keepBrowse;
     display.refreshedAt = _snapshot.refreshedAt;
     display.updateCount = _snapshot.updateCount;
     _snapshot = display;
@@ -5246,9 +5339,6 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     if (bindingChanged) {
         [self manualRefresh];
     }
-}
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)snapshotArrived:(NSNotification *)note {
     if ([note.object isKindOfClass:[LCUpdaterSnapshot class]]) {
@@ -6195,6 +6285,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{
         [[LCUpdaterTweakManager sharedManager] installUpdateForItem:item updateInfo:info completion:^(BOOL success, NSString *message, BOOL needsRestart) {
@@ -6378,6 +6469,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在获取 Release…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{
         [[LCUpdaterSelfUpdate sharedUpdater] fetchDylibAssetNamesForRepo:repo completion:^(NSArray<NSString *> *names, NSError *error) {
@@ -6422,6 +6514,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在下载…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     // Same as importFromURL: capture the folder before the block; do not
     // read _folder through weakSelf inside it.
     NSString *folder = _folder;
@@ -6536,6 +6629,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在下载…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     // Capture the folder now: _folder must not be read through weakSelf
     // inside the completion block (the compiler forbids dereferencing a
     // __weak pointer's ivar).
@@ -6625,6 +6719,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在签名")
                                                                   message:LCLocalized(@"正在为当前文件夹的插件签名…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     // Same as importFromURL: capture the folder before the block; do not
     // read _folder through weakSelf inside it.
     NSString *folder = _folder;
@@ -7375,6 +7470,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    wait.showsActivityIndicator = YES;
     void (^onChange)(void) = _onChange;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{

@@ -6,7 +6,6 @@
 #import "LCUpdaterUI.h"
 #import "LCUpdaterEntry.h"
 #import <objc/message.h>
-#import <objc/runtime.h>
 
 typedef id (*LCIdImp)(id, SEL);
 typedef bool (*LCBoolImp)(id, SEL);

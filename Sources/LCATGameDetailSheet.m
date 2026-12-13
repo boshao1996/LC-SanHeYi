@@ -109,7 +109,7 @@
 
     UIColor *accent = cfg.themeColorHex.length
         ? [LCATSettingsStore colorFromHex:cfg.themeColorHex fallback:[s resolvedPrimaryColor]]
-        : (s.autoGameAccentColor ? (LCATExtractDominantColorForImage(self.initialIcon, self.entry.storageKey) ?: [s resolvedPrimaryColor]) : [s resolvedPrimaryColor]);
+        : ((!s.customPrimaryColorHex.length && s.autoGameAccentColor) ? (LCATExtractDominantColorForImage(self.initialIcon, self.entry.storageKey) ?: [s resolvedPrimaryColor]) : [s resolvedPrimaryColor]);
     UIColor *textColor = [s resolvedTextColor];
     UIColor *subText = [s resolvedSecondaryTextColor];
 

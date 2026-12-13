@@ -86,10 +86,11 @@ static void LCATUpdateLayoutButtonIcon(UIImageView *iconView, UIButton *button, 
         [LCATSettingsStore nameForLayoutMode:mode]];
 }
 
-// APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
-// 阴影，底色固定系统蓝；布局按钮图标随当前选中布局。
+// APP 页左右下角圆按钮（主题在左、布局在右）：48 圆、白图标、阴影；
+// 底色默认系统蓝，用户设了全局主题主色则跟随主色。布局图标随选中布局。
 static void LCATStyleCornerButton(UIButton *button) {
-    button.backgroundColor = UIColor.systemBlueColor;
+    LCATSettingsStore *store = [LCATSettingsStore shared];
+    button.backgroundColor = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor] : UIColor.systemBlueColor;
     button.tintColor = UIColor.whiteColor;
     [button setTitle:nil forState:UIControlStateNormal];
     button.layer.cornerRadius = 24.0;
@@ -190,7 +191,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 // Data & Caches
 @property (nonatomic, copy) NSArray<LCATAppEntry *> *entries;
 @property (nonatomic, copy) NSArray<LCATAppEntry *> *filtered;
-@property (nonatomic, strong) LCATScanStats *lastStats;
 @property (nonatomic, strong) NSCache<NSString *, UIImage *> *customAssetCache;
 @property (nonatomic, strong) NSMutableSet<NSString *> *pendingAssetLoads;
 @property (nonatomic) NSInteger focusedIndex;
@@ -770,7 +770,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
     // 原胶囊行占的高度全部还给内容。
-    CGFloat contentTop = toolbarBottom + 8.0;
+    // 分类条上下各再留一些间距（上 16 / 下 14），与 APP 标题行、应用列表对称。
+    CGFloat contentTop = toolbarBottom + 16.0;
     // 编辑模式「完成」按钮压在分类条右端（仅编辑时显示，临时盖住
     // 最右侧分类，不占常驻布局高度）。
     self.doneEditingButton.frame = CGRectMake(MAX(12.0, w - safe.right - 78.0),
@@ -780,7 +781,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.categoryScrollView.hidden = !s.showCategoryBar;
     if (!self.categoryScrollView.hidden) {
         self.categoryScrollView.frame = CGRectMake(12, contentTop, MAX(0, w - 24), 32.0); // 固定区域：左右各留12，滑动内容在此裁剪不贴屏边
-        contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 6.0;
+        contentTop = CGRectGetMaxY(self.categoryScrollView.frame) + 14.0;
     }
 
     CGFloat bottomSafe = safe.bottom + 8.0;
@@ -949,8 +950,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.layoutButton.hidden = native;
     self.layoutIconView.hidden = native;
     LCATStyleCornerButton(self.settingsButton);
-    // 布局圆按钮样式创建时已定死，这里不再重刷：设置广播常发生在
-    // 菜单关闭动画中途，改按钮外观会触发其内容重建、拖慢图标恢复。
+    // 布局圆按钮只同步底色（全局主色），不重刷图标/菜单，避免菜单
+    // 关闭动画中途触发内容重建、拖慢图标恢复。
+    UIColor *cornerColor = s.customPrimaryColorHex.length ? primary : UIColor.systemBlueColor;
+    if (![self.layoutButton.backgroundColor isEqual:cornerColor]) {
+        self.layoutButton.backgroundColor = cornerColor;
+    }
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
@@ -1088,41 +1093,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }
 }
 
-- (void)restoreHostBarsIfNeeded {
-    [self updateHostNavTitleHidden:NO];
-    [self updateHostSearchHidden:NO];
-    UITabBarController *tbc = self.tabBarController;
-    UINavigationController *nav = self.navigationController;
-    if (tbc && tbc.tabBar) {
-        tbc.tabBar.tintColor = nil;
-        if (!LCATIsNativeLiquidGlassAvailable()) {
-            UITabBarAppearance *def = [UITabBarAppearance new];
-            [def configureWithDefaultBackground];
-            tbc.tabBar.standardAppearance = def;
-            tbc.tabBar.scrollEdgeAppearance = nil;
-        }
-    }
-    if (nav && nav.navigationBar) {
-        UINavigationBarAppearance *def = [UINavigationBarAppearance new];
-        [def configureWithDefaultBackground];
-        nav.navigationBar.standardAppearance = def;
-        nav.navigationBar.scrollEdgeAppearance = nil;
-        nav.navigationBar.tintColor = nil;
-        if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
-            nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
-        }
-    }
-}
-
 #pragma mark - App Scanning & Filtering
 
 - (void)refreshApps {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATScanStats *stats = nil;
     self.entries = [LCATHostBridge scanInstalledAppsIncludingHidden:self.hiddenUnlocked
-                                                         savedOrder:s.appSortOrder
-                                                           statsOut:&stats];
-    self.lastStats = stats;
+                                                         savedOrder:s.appSortOrder];
     [self filterApps];
     [self.collectionView.refreshControl endRefreshing];
 }
@@ -1420,7 +1396,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         UIColor *accent = nil;
         if (cfg.themeColorHex.length) {
             accent = [LCATSettingsStore colorFromHex:cfg.themeColorHex fallback:[s resolvedPrimaryColor]];
-        } else if (s.autoGameAccentColor) {
+        } else if (!s.customPrimaryColorHex.length && s.autoGameAccentColor) {
             UIImage *sample = [self resolvedIconForEntry:entry];
             accent = LCATExtractDominantColorForImage(sample, entry.storageKey);
         }
@@ -1669,12 +1645,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            // 选中分类胶囊液态玻璃，底色固定系统蓝，
-            // 不强制跟随主题色，无灰底无阴影
+            // 选中分类胶囊液态玻璃，底色默认系统蓝；
+            // 用户设了全局主题主色则跟随主色，无灰底无阴影
             pill.backgroundColor = UIColor.clearColor;
             pill.clipsToBounds = YES;
             pill.layer.shadowOpacity = 0;
-            UIColor *capsuleColor = UIColor.systemBlueColor;
+            UIColor *capsuleColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
             LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:13.0];
             glass.interactiveGlass = YES;
             glass.enhancedRim = YES;

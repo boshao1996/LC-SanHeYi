@@ -11,7 +11,8 @@ static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
     if (gameConfig.themeColorHex.length > 0) {
         return [LCATSettingsStore colorFromHex:gameConfig.themeColorHex fallback:[settings resolvedPrimaryColor]];
     }
-    if (settings.autoGameAccentColor) {
+    // 用户明确设了全局主色时盖过智能取色；每应用独立主题色仍优先（上方）
+    if (!settings.customPrimaryColorHex.length && settings.autoGameAccentColor) {
         UIImage *sample = cover ?: icon;
         NSString *key = cover ? [entry.storageKey stringByAppendingString:@":cover"] : entry.storageKey;
         UIColor *autoColor = LCATExtractDominantColorForImage(sample, key);
@@ -291,11 +292,12 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                 isSelected:(BOOL)isSelected {
     [super configureWithEntry:entry gameConfig:gameConfig icon:icon cover:cover settings:settings isSelected:isSelected];
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
-    UIColor *iconTint = LCATExtractDominantColorForImage(icon, entry.storageKey) ?: accent;
+    UIColor *iconTint = (gameConfig.themeColorHex.length || settings.customPrimaryColorHex.length)
+        ? accent : (LCATExtractDominantColorForImage(icon, entry.storageKey) ?: accent);
     LCATThemePreset *preset = [settings activePreset];
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeDesktopGrid];
     [self.glassCard applyThemeWithTint:iconTint
-                           borderColor:[UIColor colorWithWhite:1.0 alpha:0.55]
+                           borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : [UIColor colorWithWhite:1.0 alpha:0.55]
                                opacity:cfg.cardOpacity
                                 isDark:preset.isDark
                           glassEnabled:YES
@@ -314,7 +316,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.titleLabel.layer.shadowOpacity = 0.0;
     self.versionLabel.text = entry.version.length ? entry.version : entry.bundleId;
     self.versionLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, cfg.fontSize + 0.5) weight:UIFontWeightRegular];
-    self.versionLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : ([settings hasCustomBackgroundImage] ? [UIColor.whiteColor colorWithAlphaComponent:0.65] : [UIColor colorWithWhite:0.15 alpha:0.55]);
+    self.versionLabel.textColor = (cfg.appTextColorHex.length || settings.customTextColorHex.length) ? [appText colorWithAlphaComponent:0.55] : ([settings hasCustomBackgroundImage] ? [UIColor.whiteColor colorWithAlphaComponent:0.65] : [UIColor colorWithWhite:0.15 alpha:0.55]);
     self.versionLabel.hidden = !cfg.showAppNames;
 
     self.jitBadge.hidden = !(cfg.showJITBadge && entry.isJITNeeded);
@@ -434,7 +436,8 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
     LCATThemePreset *preset = [settings activePreset];
     UIColor *accent = LCATResolveGameAccent(entry, gameConfig, cover, icon, settings);
-    UIColor *border = (isSelected || settings.autoGameAccentColor) ? accent : [settings resolvedCardBorderColor];
+    UIColor *border = settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor]
+        : ((isSelected || settings.autoGameAccentColor) ? accent : [settings resolvedCardBorderColor]);
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeAnimeCard];
     [self.glassCard applyThemeWithTint:preset.cardTintColor
@@ -601,7 +604,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeHorizontalCover];
     [self.glassCard applyThemeWithTint:accent
-                           borderColor:isSelected ? accent : [settings resolvedCardBorderColor]
+                           borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : (isSelected ? accent : [settings resolvedCardBorderColor])
                                opacity:cfg.cardOpacity
                                 isDark:YES
                           glassEnabled:settings.liquidGlassEnabled
@@ -618,7 +621,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
     self.titleLabel.font = [[LCATFontManager shared] fontOfSize:cfg.fontSize + 3.0 weight:UIFontWeightBold];
     UIColor *appText = [settings resolvedAppTextColorForMode:LCATLayoutModeHorizontalCover fallback:UIColor.whiteColor];
     self.titleLabel.textColor = appText;
-    self.bioLabel.textColor = cfg.appTextColorHex.length ? [appText colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.88 alpha:1.0];
+    self.bioLabel.textColor = (cfg.appTextColorHex.length || settings.customTextColorHex.length) ? [appText colorWithAlphaComponent:0.55] : [UIColor colorWithWhite:0.88 alpha:1.0];
     self.titleLabel.hidden = !cfg.showAppNames;
 
     self.bioLabel.text = gameConfig.gameBio.length ? gameConfig.gameBio : (entry.remark.length ? entry.remark : @"轻点启动 · 长按自定义专属封面与主题");
@@ -724,7 +727,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
 
     LCATLayoutConfig *cfg = [settings layoutConfigForMode:LCATLayoutModeLargePoster];
     [self.glassCard applyThemeWithTint:preset.cardTintColor
-                           borderColor:isSelected ? accent : [settings resolvedCardBorderColor]
+                           borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : (isSelected ? accent : [settings resolvedCardBorderColor])
                                opacity:cfg.cardOpacity
                                 isDark:preset.isDark
                           glassEnabled:settings.liquidGlassEnabled
@@ -732,7 +735,7 @@ static void LCATApplyIconDecoration(UIImageView *iconView,
                         glassIntensity:settings.glassIntensity];
 
     [self.bottomPlate applyThemeWithTint:preset.cardTintColor
-                             borderColor:accent
+                             borderColor:settings.customCardBorderColorHex.length ? [settings resolvedCardBorderColor] : accent
                                  opacity:MIN(0.92, cfg.cardOpacity + 0.14)
                                   isDark:preset.isDark
                             glassEnabled:settings.liquidGlassEnabled

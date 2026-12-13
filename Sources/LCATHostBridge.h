@@ -21,14 +21,6 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic) BOOL isLocked;
 @property (nonatomic) BOOL isJITNeeded;
 @property (nonatomic) BOOL is32Bit;
-@property (nonatomic) BOOL isBuiltinSideStore;
-@end
-
-@interface LCATScanStats : NSObject
-@property (nonatomic) NSUInteger visibleCount;
-@property (nonatomic) NSUInteger hiddenCount;
-@property (nonatomic) NSUInteger ambiguousCount;
-@property (nonatomic) NSUInteger damagedCount;
 @end
 
 @interface LCATHostBridge : NSObject
@@ -53,8 +45,7 @@ NS_ASSUME_NONNULL_BEGIN
 
 // App scanning (read-only on .app bundles)
 + (NSArray<LCATAppEntry *> *)scanInstalledAppsIncludingHidden:(BOOL)includeHidden
-                                                   savedOrder:(nullable NSArray<NSString *> *)savedOrder
-                                                     statsOut:(LCATScanStats * _Nullable * _Nullable)statsOut;
+                                                   savedOrder:(nullable NSArray<NSString *> *)savedOrder;
 
 // Fast & async icon provider (reuses LiveContainer's UIImage +generateIconForBundleURL:style:hasBorder:)
 + (BOOL)isDarkModeIconEnabled;
@@ -71,7 +62,6 @@ NS_ASSUME_NONNULL_BEGIN
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
-+ (void)launchBuiltInSideStoreWithCompletion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
 
 // App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers with live LCAppInfo RAM sync)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;

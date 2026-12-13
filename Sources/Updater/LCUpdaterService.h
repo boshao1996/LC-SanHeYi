@@ -6,6 +6,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Posted (main queue, object = LCUpdaterSnapshot) as each stale source
+/// finishes refreshing, so open source pages can swap in that one source
+/// instead of waiting for every source and reloading wholesale.
+FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
+
 @interface LCUpdaterService : NSObject
 + (instancetype)sharedService;
 

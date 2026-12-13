@@ -495,11 +495,6 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if([self isDockWindowMode]) [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
 }
-+ (void)requestMenu {
-    if(!NSThread.isMainThread || ![self isEnabled] || [self usesSystemMenu]) return;
-    [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
-        object:self userInfo:@{@"expanded":@YES}];
-}
 + (BOOL)isCurrentGuest:(NSDictionary *)guest {
     // 不带开关门控：没开多任务时宿主里列表打开的窗口也是当前应用，
     // 否则红叉/房子认不出当前应用、点了没反应。

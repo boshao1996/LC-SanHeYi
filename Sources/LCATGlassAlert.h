@@ -1,8 +1,9 @@
-// LCATGlassAlert — 插件统一弹窗（图三样式）：背景压暗、居中深色玻璃
-// 卡片（半透明模糊+大圆角）、标题/正文左对齐、胶囊按钮纵排。
+// LCATGlassAlert — 插件统一弹窗：背景轻压暗、居中清透原生液态玻璃
+// 卡片（长按菜单同款半透明模糊+大圆角+黑字）、标题/正文左对齐、
+// 清透玻璃胶囊按钮纵排（原生顶部胶囊同款），圆润系统字体。
 // API 与 UIAlertController/UIAlertAction 对齐，调用方只换类名，
-// 按钮文案/顺序/回调/输入框行为不变：preferredAction 蓝底白字，
-// destructive 红字，cancel 排最后，长正文在卡片内滚动。
+// 按钮文案/顺序/回调/输入框行为不变：preferredAction 蓝玻璃蓝字，
+// destructive 红字，cancel 黑字排最后，长正文在卡片内滚动。
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -38,6 +39,9 @@ typedef void (^LCATGlassAlertActionHandler)(LCATGlassAlertAction *action);
 @property (nonatomic, readonly) NSArray<LCATGlassAlertAction *> *actions;
 @property (nonatomic, readonly, nullable) NSArray<UITextField *> *textFields;
 @property (nonatomic, strong, nullable) LCATGlassAlertAction *preferredAction;
+// 仅明确等待（下载/导入/签名等）才置 YES 显示转圈且无按钮；
+// 默认 NO：无按钮时自动补「好」，不会误当等待卡死。
+@property (nonatomic) BOOL showsActivityIndicator;
 
 + (instancetype)alertControllerWithTitle:(nullable NSString *)title
                                  message:(nullable NSString *)message
@@ -46,7 +50,7 @@ typedef void (^LCATGlassAlertActionHandler)(LCATGlassAlertAction *action);
 - (void)addTextFieldWithConfigurationHandler:(void (^ _Nullable)(UITextField *textField))configurationHandler;
 
 // 长内容说明页（更新说明等）：同款居中玻璃卡片，正文可滚动，
-// 底部一个胶囊关闭按钮。doneTitle 为空时用「完成」。
+// 底部一个玻璃胶囊关闭按钮。doneTitle 为空时用「完成」。
 + (instancetype)notesControllerWithTitle:(nullable NSString *)title
                           attributedText:(nullable NSAttributedString *)attributedText
                                plainText:(nullable NSString *)plainText

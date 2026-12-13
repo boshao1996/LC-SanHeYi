@@ -10,9 +10,6 @@
 @implementation LCATAppEntry
 @end
 
-@implementation LCATScanStats
-@end
-
 // Export-picker delegate for the standalone "save app icon" fallback
 // (LCAnimeTheme v1.4.2): owns the temp directory until the picker finishes.
 static const void *kLCATExportDelegateAssocKey = &kLCATExportDelegateAssocKey;
@@ -279,10 +276,8 @@ static NSString *LCATSafeString(id val) {
 }
 
 + (NSArray<LCATAppEntry *> *)scanInstalledAppsIncludingHidden:(BOOL)includeHidden
-                                                   savedOrder:(nullable NSArray<NSString *> *)savedOrder
-                                                     statsOut:(LCATScanStats **)statsOut {
+                                                   savedOrder:(nullable NSArray<NSString *> *)savedOrder {
     NSFileManager *fm = NSFileManager.defaultManager;
-    LCATScanStats *stats = [LCATScanStats new];
     BOOL secondaryLC = [self isSecondaryLiveContainer];
 
     NSMutableArray<NSDictionary *> *roots = [NSMutableArray array];
@@ -340,7 +335,6 @@ static NSString *LCATSafeString(id val) {
             BOOL metaExists = [fm fileExistsAtPath:metaURL.path];
             NSDictionary *meta = metaExists ? LCATReadPlist(metaURL) : nil;
             if (!info || (metaExists && !meta)) {
-                stats.damagedCount++;
                 continue;
             }
             // Skip 32-bit emulator runtime helper entries
@@ -349,10 +343,7 @@ static NSString *LCATSafeString(id val) {
             // 隐藏状态只认 LCAppInfo.plist（与微珠坞/源模块一致）；
             // Info.plist 里的同名字段不是 LC 的隐藏开关，读它会造成桌面隐藏、坞里不隐藏且取消不掉。
             BOOL hidden = [meta[@"isHidden"] boolValue];
-            if (hidden) {
-                stats.hiddenCount++;
-                if (!includeHidden) continue;
-            }
+            if (hidden && !includeHidden) continue;
 
             LCATAppEntry *entry = [LCATAppEntry new];
             entry.bundleURL = url;
@@ -417,12 +408,10 @@ static NSString *LCATSafeString(id val) {
     if (ambiguousFolders.count > 0) {
         NSMutableSet<NSString *> *privateFolders = [NSMutableSet set];
         for (LCATAppEntry *e in entries) if (!e.isShared) [privateFolders addObject:e.folderName];
-        NSUInteger before = entries.count;
         [entries filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(LCATAppEntry *e, NSDictionary *b) {
             if (e.isShared && [privateFolders containsObject:e.folderName]) return NO;
             return YES;
         }]];
-        stats.ambiguousCount = before - entries.count;
     }
 
     NSMutableDictionary<NSString *, NSNumber *> *rank = [NSMutableDictionary dictionary];
@@ -444,8 +433,6 @@ static NSString *LCATSafeString(id val) {
     if (repairPollutedLocks && lockRepairComplete) {
         [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"LCATPollutedLockRepairV1"];
     }
-    stats.visibleCount = entries.count;
-    if (statsOut) *statsOut = stats;
     return entries;
 }
 
@@ -590,7 +577,7 @@ static NSString *LCATSafeString(id val) {
     // 从 App 列表点软件也要进微珠的最近记录并优先排最上：
     // 坞点启动会记，列表走原生 URL 启动此前不记，坞里顺序不变。
     // identity 口径与微珠 FMAppKey 一致：private|shared/<folder>。
-    if (!entry.isBuiltinSideStore && entry.folderName.length > 0) {
+    if (entry.folderName.length > 0) {
         NSString *identity = [NSString stringWithFormat:@"%@/%@",
             entry.isShared ? @"shared" : @"private", entry.folderName];
         id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
@@ -610,28 +597,6 @@ static NSString *LCATSafeString(id val) {
             if (completion) {
                 completion(success, success ? nil : @"系统拒绝了启动请求，请切回原版列表尝试。");
             }
-        });
-    }];
-}
-
-+ (void)launchBuiltInSideStoreWithCompletion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
-    if (![self isBuiltInSideStoreAvailable]) {
-        if (completion) completion(NO, @"当前 LiveContainer 未内置 SideStore");
-        return;
-    }
-    [NSNotificationCenter.defaultCenter postNotificationName:LCATPrepareForGameLaunchNotification object:nil];
-    NSString *scheme = [self appUrlScheme];
-    if (scheme.length == 0) {
-        if (completion) completion(NO, @"未找到 LiveContainer URL Scheme");
-        return;
-    }
-    NSURLComponents *comp = [NSURLComponents new];
-    comp.scheme = scheme;
-    comp.host = @"livecontainer-launch";
-    comp.queryItems = @[[NSURLQueryItem queryItemWithName:@"bundle-name" value:@"builtinSideStore"]];
-    [UIApplication.sharedApplication openURL:comp.URL options:@{} completionHandler:^(BOOL success) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            if (completion) completion(success, success ? nil : @"无法启动内置 SideStore");
         });
     }];
 }

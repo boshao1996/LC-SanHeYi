@@ -15,11 +15,11 @@
 #import <Foundation/Foundation.h>
 #import "LCATGlassAlert.h"
 #import <UIKit/UIKit.h>
-#import <objc/runtime.h>
 #import "LCUpdaterCore.h"
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
 #import "LCATSpringBoardUI.h"
+#import <ImageIO/ImageIO.h>
 
 #pragma mark - Constants & Keys
 
@@ -29,7 +29,6 @@ static NSString *const kLCSGEnabledKey       = @"LCStrengthen.sourceGrid.enabled
 static NSString *const kLCSGNavModeKey       = @"LCSourceGrid.navMode";      // 0 = Mode A (Flat), 1 = Mode B (Two-Level)
 static NSString *const kLCSGLayoutModeKey    = @"LCSourceGrid.layoutMode";   // 0 = 2-col Cards, 1 = 4-col Grid, 2 = Card List
 static NSString *const kLCSGSortModeKey      = @"LCSourceGrid.sortMode";     // 0 = Default, 1 = Date Desc, 2 = Name A-Z
-static NSString *const kLCSGLogFileName      = @"LCSourceGrid.log";
 
 typedef NS_ENUM(NSInteger, LCSGNavMode) {
     LCSGNavModeFlat = 0,      // 方案 A：顶部胶囊切换源，直接看全部 IPA
@@ -96,40 +95,6 @@ static NSString *LCSGHashString(NSString *str) {
     return [NSString stringWithFormat:@"%016lx", (unsigned long)h];
 }
 
-#pragma mark - Logger
-
-static void LCSGLog(NSString *fmt, ...) {
-    va_list args;
-    va_start(args, fmt);
-    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
-    va_end(args);
-    NSLog(@"[LCSourceGrid] %@", msg);
-
-    static dispatch_queue_t logQueue;
-    static NSString *logPath;
-    static dispatch_once_t onceToken;
-    dispatch_once(&onceToken, ^{
-        logQueue = dispatch_queue_create("com.lcsourcegrid.log", DISPATCH_QUEUE_SERIAL);
-        NSArray *paths = NSSearchPathForDirectoriesInDomains(NSLibraryDirectory, NSUserDomainMask, YES);
-        NSString *logsDir = [paths.firstObject stringByAppendingPathComponent:@"Logs"];
-        [[NSFileManager defaultManager] createDirectoryAtPath:logsDir withIntermediateDirectories:YES attributes:nil error:nil];
-        logPath = [logsDir stringByAppendingPathComponent:kLCSGLogFileName];
-    });
-
-    dispatch_async(logQueue, ^{
-        NSString *line = [NSString stringWithFormat:@"[%@] %@\n", [NSDate date], msg];
-        NSData *data = [line dataUsingEncoding:NSUTF8StringEncoding];
-        if ([[NSFileManager defaultManager] fileExistsAtPath:logPath]) {
-            NSFileHandle *fh = [NSFileHandle fileHandleForWritingAtPath:logPath];
-            [fh seekToEndOfFile];
-            [fh writeData:data];
-            [fh closeFile];
-        } else {
-            [data writeToFile:logPath atomically:YES];
-        }
-    });
-}
-
 #pragma mark - Data Models
 
 @interface LCSGAppVersion : NSObject
@@ -153,15 +118,47 @@ static void LCSGLog(NSString *fmt, ...) {
 @property (nonatomic, copy) NSString *tintColorHex;
 @property (nonatomic, copy) NSString *version;
 @property (nonatomic, copy) NSString *versionDate;
-@property (nonatomic, copy) NSString *versionDescription;
 @property (nonatomic, copy) NSString *downloadURL;
 @property (nonatomic, assign) long long size;
 @property (nonatomic, copy) NSString *sourceName;
 @property (nonatomic, copy) NSString *sourceURL;
 @property (nonatomic, strong) NSArray<LCSGAppVersion *> *versions;
+/// Backing snapshot app. Versions map lazily from it on first access
+/// (detail sheet), so rebuilding the grid no longer copies every
+/// version of every app up front.
+@property (nonatomic, strong) LCSourceApp *sourceApp;
+@property (nonatomic, copy) NSString *searchIndexText;
 @end
 
 @implementation LCSGAppItem
+- (NSArray<LCSGAppVersion *> *)versions {
+    if (!_versions && _sourceApp) {
+        NSMutableArray<LCSGAppVersion *> *mapped = [NSMutableArray array];
+        for (LCSourceVersion *version in _sourceApp.versions) {
+            LCSGAppVersion *item = nil;
+            if (version.downloadURL) {
+                item = [[LCSGAppVersion alloc] init];
+                NSString *raw = version.version ?: @"";
+                if (raw.length > 1 && ([raw hasPrefix:@"v"] || [raw hasPrefix:@"V"])) {
+                    unichar second = [raw characterAtIndex:1];
+                    if (second >= '0' && second <= '9') raw = [raw substringFromIndex:1];
+                }
+                item.version = raw;
+                item.date = version.releaseDate
+                    ? [NSISO8601DateFormatter stringFromDate:version.releaseDate
+                                                    timeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]
+                                               formatOptions:NSISO8601DateFormatWithInternetDateTime]
+                    : @"";
+                item.downloadURL = version.downloadURL.absoluteString;
+                item.localizedDescription = version.localizedDescription ?: @"";
+                item.size = version.size.longLongValue;
+            }
+            if (item) [mapped addObject:item];
+        }
+        _versions = mapped;
+    }
+    return _versions ?: @[];
+}
 @end
 
 @interface LCSGSourceRepo : NSObject
@@ -206,7 +203,8 @@ static void LCSGLog(NSString *fmt, ...) {
     self = [super init];
     if (self) {
         _memCache = [[NSCache alloc] init];
-        _memCache.countLimit = 400;
+        _memCache.countLimit = 600;
+        _memCache.totalCostLimit = 32 * 1024 * 1024;
         _inflight = [NSMutableDictionary dictionary];
         _syncQueue = dispatch_queue_create("com.lcsourcegrid.imgcache", DISPATCH_QUEUE_SERIAL);
 
@@ -220,6 +218,23 @@ static void LCSGLog(NSString *fmt, ...) {
         _session = [NSURLSession sessionWithConfiguration:cfg];
     }
     return self;
+}
+
+/// Same 192px thumbnailing as the list page: never decode/store the
+/// full-size original for a ~56pt grid icon.
+- (UIImage *)thumbnailFromData:(NSData *)data {
+    if (!data.length) return nil;
+    CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) return [UIImage imageWithData:data];
+    NSDictionary *options = @{(NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                              (NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
+                              (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES};
+    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!thumb) return [UIImage imageWithData:data];
+    UIImage *image = [UIImage imageWithCGImage:thumb];
+    CGImageRelease(thumb);
+    return image;
 }
 
 - (void)loadImageURL:(NSString *)urlString completion:(void (^)(UIImage *, NSString *))completion {
@@ -239,9 +254,13 @@ static void LCSGLog(NSString *fmt, ...) {
     dispatch_async(_syncQueue, ^{
         if ([[NSFileManager defaultManager] fileExistsAtPath:diskPath]) {
             NSData *data = [NSData dataWithContentsOfFile:diskPath];
-            UIImage *img = data ? [UIImage imageWithData:data] : nil;
+            UIImage *img = data ? [self thumbnailFromData:data] : nil;
             if (img) {
-                [self->_memCache setObject:img forKey:urlString];
+                [self->_memCache setObject:img forKey:urlString
+                                      cost:(NSUInteger)(img.size.width * img.scale * img.size.height * img.scale * 4)];
+                if (data.length > 64 * 1024) {
+                    [UIImagePNGRepresentation(img) writeToFile:diskPath atomically:YES];
+                }
                 dispatch_async(dispatch_get_main_queue(), ^{
                     if (completion) completion(img, urlString);
                 });
@@ -271,10 +290,11 @@ static void LCSGLog(NSString *fmt, ...) {
         NSURLSessionDataTask *task = [self->_session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             UIImage *img = nil;
             if (data.length > 0 && !error) {
-                img = [UIImage imageWithData:data];
+                img = [self thumbnailFromData:data];
                 if (img) {
-                    [self->_memCache setObject:img forKey:urlString];
-                    [data writeToFile:diskPath atomically:YES];
+                    [self->_memCache setObject:img forKey:urlString
+                                          cost:(NSUInteger)(img.size.width * img.scale * img.size.height * img.scale * 4)];
+                    [UIImagePNGRepresentation(img) writeToFile:diskPath atomically:YES];
                 }
             }
             dispatch_async(self->_syncQueue, ^{
@@ -306,6 +326,7 @@ static void LCSGLog(NSString *fmt, ...) {
 + (instancetype)shared;
 - (void)reloadAllSourcesForceNetwork:(BOOL)forceNetwork onUpdate:(void (^)(void))onUpdate;
 - (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot;
+- (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion;
 - (void)addCustomSourceURL:(NSString *)urlString;
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc;
 @end
@@ -335,19 +356,6 @@ static NSString *LCSGVersionText(NSString *raw) {
     return raw ?: @"";
 }
 
-static LCSGAppVersion *LCSGVersionFromSourceVersion(LCSourceVersion *version) {
-    if (!version.downloadURL) {
-        return nil;
-    }
-    LCSGAppVersion *item = [[LCSGAppVersion alloc] init];
-    item.version = LCSGVersionText(version.version);
-    item.date = LCSGISO8601(version.releaseDate);
-    item.downloadURL = version.downloadURL.absoluteString;
-    item.localizedDescription = version.localizedDescription ?: @"";
-    item.size = version.size.longLongValue;
-    return item;
-}
-
 static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
     LCSourceVersion *latest = app.latestVersion ?: app.versions.firstObject;
     if (!latest || !latest.downloadURL) {
@@ -363,19 +371,14 @@ static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
     item.iconURL = app.iconURL.absoluteString ?: @"";
     item.version = LCSGVersionText(latest.version);
     item.versionDate = LCSGISO8601(latest.releaseDate);
-    item.versionDescription = latest.localizedDescription ?: @"";
     item.downloadURL = latest.downloadURL.absoluteString;
     item.size = latest.size.longLongValue;
     item.sourceName = app.sourceName ?: @"";
     item.sourceURL = app.sourceURL.absoluteString ?: @"";
-    NSMutableArray<LCSGAppVersion *> *versions = [NSMutableArray array];
-    for (LCSourceVersion *version in app.versions) {
-        LCSGAppVersion *mapped = LCSGVersionFromSourceVersion(version);
-        if (mapped) {
-            [versions addObject:mapped];
-        }
-    }
-    item.versions = versions;
+    item.sourceApp = app; // versions map lazily from here
+    item.searchIndexText = app.searchIndexText
+        ?: [[@[item.name, item.bundleIdentifier, item.subtitle, item.sourceName]
+             componentsJoinedByString:@"\n"] lowercaseString];
     return item;
 }
 
@@ -387,7 +390,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     repo.errorMessage = status.errorMessage;
     repo.isLoading = NO;
     NSMutableArray<LCSGAppItem *> *apps = [NSMutableArray array];
-    for (LCSourceApp *app in status.apps) {
+    for (LCSourceApp *app in status.sortedApps ?: status.apps) {
         LCSGAppItem *mapped = LCSGAppFromSourceApp(app);
         if (mapped) {
             [apps addObject:mapped];
@@ -406,7 +409,12 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     return repo;
 }
 
-@implementation LCSGSourceManager
+@implementation LCSGSourceManager {
+    // Mapped repo per snapshot status object: a status reused across
+    // snapshots (TTL hit / not yet refreshed) keeps its mapped repo, so
+    // an incremental publish only re-maps the source that changed.
+    NSMutableDictionary<NSValue *, LCSGSourceRepo *> *_repoByStatus;
+}
 
 + (instancetype)shared {
     static LCSGSourceManager *inst;
@@ -422,6 +430,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     if (self) {
         _repos = [NSMutableArray array];
         _diagnosticNotes = [NSMutableArray array];
+        _repoByStatus = [NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -429,12 +438,8 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 - (void)reloadAllSourcesForceNetwork:(BOOL)forceNetwork onUpdate:(void (^)(void))onUpdate {
     __weak typeof(self) weakSelf = self;
     void (^finish)(LCUpdaterSnapshot *) = ^(LCUpdaterSnapshot *snapshot) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [weakSelf rebuildFromSnapshot:snapshot];
-            if (onUpdate) {
-                onUpdate();
-            }
-        });
+        // Mapping thousands of apps happens off the main thread now.
+        [weakSelf rebuildFromSnapshotAsync:snapshot completion:onUpdate];
     };
     if (forceNetwork) {
         [[LCUpdaterService sharedService] refreshAllWithCompletion:finish];
@@ -443,32 +448,61 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     }
 }
 
+- (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion {
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        [self rebuildFromSnapshot:snapshot];
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), completion);
+        }
+    });
+}
+
+/// Builds into locals, then swaps on the main queue, so the grid never
+/// reads a half-rebuilt repo list. Safe to call from any queue.
 - (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot {
     NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary];
     for (LCInstalledApp *app in snapshot.installedApps) {
         if (app.bundleIdentifier.length && app.version.length) installed[app.bundleIdentifier] = app.version;
     }
-    self.installedVersionByBundleID = installed;
-    [self.repos removeAllObjects];
-    [self.diagnosticNotes removeAllObjects];
-    for (LCSourceStatus *status in snapshot.jsonStatuses) {
-        [self.repos addObject:LCSGRepoFromStatus(status)];
+    NSMutableArray<LCSGSourceRepo *> *repos = [NSMutableArray array];
+    NSMutableDictionary<NSValue *, LCSGSourceRepo *> *cache = [NSMutableDictionary dictionary];
+    NSArray<LCSourceStatus *> *statuses = snapshot.browseStatuses
+        ?: [(snapshot.jsonStatuses ?: @[]) arrayByAddingObjectsFromArray:snapshot.gitHubStatuses ?: @[]];
+    @synchronized (self) {
+        for (LCSourceStatus *status in statuses) {
+            NSValue *key = [NSValue valueWithPointer:(__bridge const void *)status];
+            LCSGSourceRepo *repo = _repoByStatus[key];
+            if (!repo) {
+                repo = LCSGRepoFromStatus(status);
+            }
+            cache[key] = repo;
+            [repos addObject:repo];
+        }
+        _repoByStatus = cache; // prune statuses that left the snapshot
     }
-    for (LCSourceStatus *status in snapshot.gitHubStatuses) {
-        [self.repos addObject:LCSGRepoFromStatus(status)];
-    }
+    NSMutableArray<NSString *> *notes = [NSMutableArray array];
     NSUInteger appCount = 0;
-    for (LCSGSourceRepo *repo in self.repos) {
+    for (LCSGSourceRepo *repo in repos) {
         appCount += repo.apps.count;
         if (repo.errorMessage.length) {
-            [self.diagnosticNotes addObject:[NSString stringWithFormat:@"%@：%@", repo.name, repo.errorMessage]];
+            [notes addObject:[NSString stringWithFormat:@"%@：%@", repo.name, repo.errorMessage]];
         }
     }
-    [self.diagnosticNotes insertObject:[NSString stringWithFormat:@"%lu 个源 · %lu 个应用 · 数据时间 %@",
-                                       (unsigned long)self.repos.count,
+    [notes insertObject:[NSString stringWithFormat:@"%lu 个源 · %lu 个应用 · 数据时间 %@",
+                                       (unsigned long)repos.count,
                                        (unsigned long)appCount,
                                        LCSGISO8601(snapshot.refreshedAt)]
                                atIndex:0];
+    void (^apply)(void) = ^{
+        self.installedVersionByBundleID = installed;
+        self.repos = repos;
+        self.diagnosticNotes = notes;
+    };
+    if ([NSThread isMainThread]) {
+        apply();
+    } else {
+        dispatch_sync(dispatch_get_main_queue(), apply);
+    }
 }
 
 - (void)addCustomSourceURL:(NSString *)urlString {
@@ -1314,6 +1348,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 @property (nonatomic, strong) UIRefreshControl *refreshControl;
 
 @property (nonatomic, strong) NSArray<LCSGAppItem *> *displayedApps;
+@property (nonatomic, assign) NSUInteger rebuildGeneration;
+@property (nonatomic, strong, nullable) NSTimer *searchDebounceTimer;
 @end
 
 @implementation LCSGOverlayViewController
@@ -1342,12 +1378,9 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     __weak typeof(self) weakSelf = self;
     [[LCUpdaterService sharedService] loadCachedSnapshotWithCompletion:^(LCUpdaterSnapshot *snapshot) {
         if (!snapshot) return;
-        dispatch_async(dispatch_get_main_queue(), ^{
-            LCSGOverlayViewController *self_ = weakSelf;
-            if (!self_) return;
-            [[LCSGSourceManager shared] rebuildFromSnapshot:snapshot];
-            [self_ rebuildDisplayedApps];
-        });
+        [[LCSGSourceManager shared] rebuildFromSnapshotAsync:snapshot completion:^{
+            [weakSelf rebuildDisplayedApps];
+        }];
     }];
     [self reloadSourcesForce:NO];
 }
@@ -1548,70 +1581,78 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)rebuildDisplayedApps {
-    NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
-    NSMutableArray<LCSGAppItem *> *result = [NSMutableArray array];
-
-    if (self.navMode == LCSGNavModeTwoLevel && self.activeRepo != nil) {
-        [result addObjectsFromArray:self.activeRepo.apps ?: @[]];
-    } else if (self.navMode == LCSGNavModeFlat) {
-        if (self.selectedPillIndex <= 0 || (NSUInteger)(self.selectedPillIndex - 1) >= repos.count) {
-            for (LCSGSourceRepo *r in repos) {
-                [result addObjectsFromArray:r.apps ?: @[]];
+    // Flatten + search + sort over every app used to run on the main
+    // thread on entry and per search keystroke. It now runs in the
+    // background over a copied repo list (apps arrive pre-sorted with a
+    // search index); only the result swap + reload touches main.
+    NSArray<LCSGSourceRepo *> *repos = [[LCSGSourceManager shared].repos copy] ?: @[];
+    LCSGNavMode navMode = self.navMode;
+    LCSGSourceRepo *activeRepo = self.activeRepo;
+    NSInteger pill = self.selectedPillIndex;
+    NSString *query = self.searchQuery ?: @"";
+    LCSGSortMode sortMode = self.sortMode;
+    NSUInteger generation = ++self.rebuildGeneration;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSMutableArray<LCSGAppItem *> *result = [NSMutableArray array];
+        BOOL singleRepo = NO;
+        if (navMode == LCSGNavModeTwoLevel && activeRepo != nil) {
+            [result addObjectsFromArray:activeRepo.apps ?: @[]];
+            singleRepo = YES;
+        } else if (navMode == LCSGNavModeFlat) {
+            if (pill <= 0 || (NSUInteger)(pill - 1) >= repos.count) {
+                for (LCSGSourceRepo *repo in repos) {
+                    [result addObjectsFromArray:repo.apps ?: @[]];
+                }
+            } else {
+                [result addObjectsFromArray:repos[(NSUInteger)(pill - 1)].apps ?: @[]];
+                singleRepo = YES;
             }
-        } else {
-            LCSGSourceRepo *r = repos[(NSUInteger)(self.selectedPillIndex - 1)];
-            [result addObjectsFromArray:r.apps ?: @[]];
-        }
-    } else if (self.searchQuery.length > 0) {
-        // Two-level mode with active search searches across ALL repos
-        for (LCSGSourceRepo *r in repos) {
-            [result addObjectsFromArray:r.apps ?: @[]];
-        }
-    }
-
-    // Search Filter
-    if (self.searchQuery.length > 0) {
-        NSString *q = self.searchQuery.lowercaseString;
-        NSMutableArray<LCSGAppItem *> *filtered = [NSMutableArray array];
-        for (LCSGAppItem *app in result) {
-            if ([app.name.lowercaseString containsString:q] ||
-                [app.bundleIdentifier.lowercaseString containsString:q] ||
-                [app.subtitle.lowercaseString containsString:q] ||
-                [app.sourceName.lowercaseString containsString:q]) {
-                [filtered addObject:app];
+        } else if (query.length > 0) {
+            for (LCSGSourceRepo *repo in repos) {
+                [result addObjectsFromArray:repo.apps ?: @[]];
             }
         }
-        result = filtered;
-    }
-
-    // Sort
-    if (self.sortMode == LCSGSortModeNameAsc) {
-        [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
-            return [a.name localizedCaseInsensitiveCompare:b.name];
-        }];
-    } else if (self.sortMode == LCSGSortModeDateDesc) {
-        [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
-            NSString *da = a.versionDate ?: @"";
-            NSString *db = b.versionDate ?: @"";
-            return [db compare:da];
-        }];
-    }
-
-    self.displayedApps = result;
-    [self updateChromeState];
-
-    if (repos.count == 0) {
-        _emptyLabel.hidden = NO;
-        _emptyLabel.text = @"未自动检测到订阅源\n\n点击右上角设置按钮可「手动导入源链接」\n或查看「诊断信息」";
-    } else if (![self isShowingSourceList] && self.displayedApps.count == 0) {
-        _emptyLabel.hidden = NO;
-        _emptyLabel.text = self.searchQuery.length > 0 ? @"没有匹配的 IPA" : @"正在拉取订阅源或该源为空";
-    } else {
-        _emptyLabel.hidden = YES;
-    }
-
-    [_pillCollectionView reloadData];
-    [_mainCollectionView reloadData];
+        if (query.length > 0) {
+            NSString *q = query.lowercaseString;
+            NSMutableArray<LCSGAppItem *> *filtered = [NSMutableArray array];
+            for (LCSGAppItem *app in result) {
+                if ([app.searchIndexText containsString:q]) {
+                    [filtered addObject:app];
+                }
+            }
+            result = filtered;
+        }
+        if (sortMode == LCSGSortModeNameAsc && !singleRepo) {
+            // Single-repo lists are already name-sorted from the snapshot.
+            [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
+                return [a.name localizedCaseInsensitiveCompare:b.name];
+            }];
+        } else if (sortMode == LCSGSortModeDateDesc) {
+            [result sortUsingComparator:^NSComparisonResult(LCSGAppItem *a, LCSGAppItem *b) {
+                return [(b.versionDate ?: @"") compare:(a.versionDate ?: @"")];
+            }];
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            LCSGOverlayViewController *controller = weakSelf;
+            if (!controller || generation != controller.rebuildGeneration) {
+                return;
+            }
+            controller.displayedApps = result;
+            [controller updateChromeState];
+            if (repos.count == 0) {
+                controller.emptyLabel.hidden = NO;
+                controller.emptyLabel.text = @"未自动检测到订阅源\n\n点击右上角设置按钮可「手动导入源链接」\n或查看「诊断信息」";
+            } else if (![controller isShowingSourceList] && controller.displayedApps.count == 0) {
+                controller.emptyLabel.hidden = NO;
+                controller.emptyLabel.text = controller.searchQuery.length > 0 ? @"没有匹配的 IPA" : @"正在拉取订阅源或该源为空";
+            } else {
+                controller.emptyLabel.hidden = YES;
+            }
+            [controller.pillCollectionView reloadData];
+            [controller.mainCollectionView reloadData];
+        });
+    });
 }
 
 - (void)reloadSourcesForce:(BOOL)force {
@@ -1720,7 +1761,12 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 - (void)searchBar:(UISearchBar *)searchBar textDidChange:(NSString *)searchText {
     self.searchQuery = searchText ?: @"";
-    [self rebuildDisplayedApps];
+    [self.searchDebounceTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.searchDebounceTimer = [NSTimer scheduledTimerWithTimeInterval:0.18 repeats:NO
+        block:^(__unused NSTimer *timer) {
+            [weakSelf rebuildDisplayedApps];
+        }];
 }
 
 - (void)searchBarSearchButtonClicked:(UISearchBar *)searchBar {
@@ -1879,7 +1925,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
     // LCStrengthen 合并：源页网格默认关闭，可在设置里打开。
     self.overlayActive = [defaults objectForKey:kLCSGEnabledKey] ? [defaults boolForKey:kLCSGEnabledKey] : NO;
-    LCSGLog(@"Coordinator starting (initial overlayActive=%d)", self.overlayActive);
+    NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
         self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.25
@@ -2041,7 +2087,7 @@ static void LCSGInit(void) {
             return;
         }
         NSDictionary *info = [[NSBundle mainBundle] infoDictionary];
-        LCSGLog(@"Loaded inside LiveContainer %@ (%@)",
+        NSLog(@"[LCSourceGrid] Loaded inside LiveContainer %@ (%@)",
                 info[@"CFBundleShortVersionString"] ?: @"?",
                 info[@"CFBundleVersion"] ?: @"?");
         [[LCSGHostCoordinator shared] start];

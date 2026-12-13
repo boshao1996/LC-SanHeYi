@@ -5,15 +5,10 @@ NS_ASSUME_NONNULL_BEGIN
 - (nullable id)objectForKey:(NSString *)key;
 - (void)setObject:(nullable id)value forKey:(NSString *)key;
 - (void)removeObjectForKey:(NSString *)key;
-- (BOOL)boolForKey:(NSString *)key;
-- (NSInteger)integerForKey:(NSString *)key;
-- (double)doubleForKey:(NSString *)key;
-- (nullable NSString *)stringForKey:(NSString *)key;
 - (nullable NSArray *)arrayForKey:(NSString *)key;
 - (void)setBool:(BOOL)value forKey:(NSString *)key;
 - (void)setInteger:(NSInteger)value forKey:(NSString *)key;
 - (NSDictionary *)dictionaryRepresentation;
-- (BOOL)synchronize;
 @end
 /// Existing LCFloatingMenu.* preference keys remain intact across migration.
 @interface LCOrbitStorage : NSObject

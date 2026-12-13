@@ -1,11 +1,10 @@
 #import <UIKit/UIKit.h>
 #import "../SDK/LCOrbitModule.h"
-@class LCOrbitOverlayManager, LCOrbitEventBus;
+@class LCOrbitOverlayManager;
 
 NS_ASSUME_NONNULL_BEGIN
 @interface LCOrbitContext : NSObject
 @property (nonatomic, strong, readonly) LCOrbitOverlayManager *overlays;
-@property (nonatomic, strong, readonly) LCOrbitEventBus *events;
 @end
 
 @interface LCOrbitCore : NSObject

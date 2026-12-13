@@ -1,5 +1,105 @@
 // LCATGlassAlert 实现：见头文件。无主题/宿主依赖，宿主与 guest 内均可呈现。
 #import "LCATGlassAlert.h"
+#import <objc/message.h>
+
+// 浅色液态玻璃（长按菜单/顶部胶囊同款）+ 圆润系统字体。
+static UIFont *LCATGlassRoundedFont(CGFloat size, UIFontWeight weight) {
+    UIFont *base = [UIFont systemFontOfSize:size weight:weight];
+    UIFontDescriptor *descriptor = [base.fontDescriptor
+        fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+    return descriptor ? [UIFont fontWithDescriptor:descriptor size:size] : base;
+}
+// iOS 原生清透液态玻璃：优先 UIGlassEffect Clear（更透、强折射
+// 高光边缘），按钮用 Regular + interactive 带按压形变；tint 只给
+// 极淡一层，绝不糊成不透明白。旧系统退回浅色超薄模糊。
+static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL clear, BOOL interactive) {
+    if (@available(iOS 26.0, *)) {
+        Class glassClass = NSClassFromString(@"UIGlassEffect");
+        SEL factory = NSSelectorFromString(@"effectWithStyle:");
+        if (glassClass && [glassClass respondsToSelector:factory]) {
+            // UIGlassEffectStyleRegular == 0, UIGlassEffectStyleClear == 1
+            id glass = ((id (*)(id, SEL, NSInteger))objc_msgSend)(
+                glassClass, factory, clear ? 1 : 0);
+            if ([glass isKindOfClass:UIVisualEffect.class]) {
+                SEL setTint = NSSelectorFromString(@"setTintColor:");
+                if (tint && [glass respondsToSelector:setTint]) {
+                    ((void (*)(id, SEL, id))objc_msgSend)(glass, setTint, tint);
+                }
+                SEL setInteractive = NSSelectorFromString(@"setInteractive:");
+                if ([glass respondsToSelector:setInteractive]) {
+                    ((void (*)(id, SEL, BOOL))objc_msgSend)(glass, setInteractive, interactive);
+                }
+                return (UIVisualEffect *)glass;
+            }
+        }
+    }
+    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
+}
+// 顶部镜面高光：原生玻璃的折射亮边，旧系统靠它补清透感。
+static void LCATGlassAddSpecular(UIView *host, CGFloat radius) {
+    CAGradientLayer *sheen = [CAGradientLayer layer];
+    sheen.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.28].CGColor,
+                     (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+    sheen.locations = @[@0.0, @0.45];
+    sheen.cornerRadius = radius;
+    sheen.cornerCurve = kCACornerCurveContinuous;
+    sheen.masksToBounds = YES;
+    sheen.frame = host.bounds;
+    sheen.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
+    [host.layer addSublayer:sheen];
+}
+// 调用方富文本多按旧深色卡写白字：近白灰阶色换黑字，彩色（链接等）保留；
+// 字体统一圆润设计，保留原字号与粗细。
+static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text) {
+    if (!text.length) { return text; }
+    NSMutableAttributedString *result = [text mutableCopy];
+    NSRange full = NSMakeRange(0, result.length);
+    // 先收集再改，避免枚举中改属性。
+    NSMutableArray<NSArray *> *changes = [NSMutableArray array];
+    [result enumerateAttributesInRange:full options:0
+        usingBlock:^(NSDictionary<NSAttributedStringKey, id> *attrs, NSRange range, BOOL *stop) {
+        UIColor *color = attrs[NSForegroundColorAttributeName];
+        CGFloat r = 0, g = 0, b = 0, a = 1;
+        if ([color getRed:&r green:&g blue:&b alpha:&a]) {
+            CGFloat hi = MAX(r, MAX(g, b)), lo = MIN(r, MIN(g, b));
+            if (hi > 0.7 && hi - lo < 0.12) {
+                [changes addObject:@[NSForegroundColorAttributeName,
+                    [UIColor colorWithWhite:0.08 alpha:MAX(0.45, a * 0.88)],
+                    [NSValue valueWithRange:range]]];
+            }
+        }
+        UIFont *font = attrs[NSFontAttributeName];
+        if (font) {
+            UIFontDescriptor *d = [font.fontDescriptor
+                fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+            if (d) {
+                [changes addObject:@[NSFontAttributeName,
+                    [UIFont fontWithDescriptor:d size:font.pointSize],
+                    [NSValue valueWithRange:range]]];
+            }
+        }
+    }];
+    for (NSArray *change in changes) {
+        [result addAttribute:change[0] value:change[1]
+                       range:[change[2] rangeValue]];
+    }
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineSpacing = 4.0;
+    [result addAttribute:NSParagraphStyleAttributeName value:paragraph range:full];
+    return result;
+}
+static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
+                                               UIColor *color, CGFloat kern) {
+    if (!text.length) { return nil; }
+    NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
+    paragraph.lineSpacing = 4.0;
+    return [[NSAttributedString alloc] initWithString:text attributes:@{
+        NSFontAttributeName: font,
+        NSForegroundColorAttributeName: color,
+        NSKernAttributeName: @(kern),
+        NSParagraphStyleAttributeName: paragraph,
+    }];
+}
 
 @interface LCATGlassAlertAction ()
 @property (nonatomic, copy, readwrite, nullable) NSString *title;
@@ -30,6 +130,8 @@
 @property (nonatomic, strong, nullable) UILabel *messageLabel;
 @property (nonatomic, strong, nullable) UIView *cardView;
 @property (nonatomic, strong, nullable) NSLayoutConstraint *cardCenterY;
+@property (nonatomic, strong, nullable) UIStackView *contentStack;
+@property (nonatomic, strong, nullable) UIView *actionAreaView;
 @end
 
 @implementation LCATGlassAlertController
@@ -72,26 +174,35 @@
     return self.mutableTextFields.count ? [self.mutableTextFields copy] : nil;
 }
 - (void)addAction:(LCATGlassAlertAction *)action {
-    if (action) { [self.mutableActions addObject:action]; }
+    if (!action) { return; }
+    [self.mutableActions addObject:action];
+    // 呈现后才加按钮（旧调用顺序）也要立刻显示，不能只进数组。
+    if (self.isViewLoaded) { [self rebuildActionArea]; }
+}
+- (void)setShowsActivityIndicator:(BOOL)showsActivityIndicator {
+    _showsActivityIndicator = showsActivityIndicator;
+    if (self.isViewLoaded) { [self rebuildActionArea]; }
 }
 - (void)addTextFieldWithConfigurationHandler:(void (^)(UITextField *))configurationHandler {
     UITextField *field = [[UITextField alloc] init];
     field.borderStyle = UITextBorderStyleNone;
-    field.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.12];
-    field.textColor = UIColor.whiteColor;
-    field.tintColor = UIColor.whiteColor;
+    field.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.16];
+    field.layer.borderWidth = 0.5;
+    field.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.85].CGColor;
+    field.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
+    field.tintColor = UIColor.systemBlueColor;
     field.layer.cornerRadius = 14.0;
     field.layer.cornerCurve = kCACornerCurveContinuous;
-    field.font = [UIFont systemFontOfSize:16.0];
+    field.font = LCATGlassRoundedFont(16.0, UIFontWeightRegular);
     field.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 1)];
     field.leftViewMode = UITextFieldViewModeAlways;
     field.rightView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 14, 1)];
     field.rightViewMode = UITextFieldViewModeAlways;
     field.delegate = self;
     if (configurationHandler) { configurationHandler(field); }
-    // 配置回调可能改了外观字段；深色卡片上保证文字可见。
-    if (!field.textColor || [field.textColor isEqual:UIColor.labelColor]) {
-        field.textColor = UIColor.whiteColor;
+    // 配置回调可能改了外观字段；浅色卡片上保证黑字可见。
+    if (!field.textColor || [field.textColor isEqual:UIColor.whiteColor]) {
+        field.textColor = [UIColor colorWithWhite:0.08 alpha:1.0];
     }
     [self.mutableTextFields addObject:field];
 }
@@ -99,13 +210,15 @@
 - (void)setMessage:(NSString *)message {
     _message = [message copy];
     if (self.messageLabel && !self.attributedMessage) {
-        self.messageLabel.text = message;
+        self.messageLabel.attributedText = LCATGlassStyledText(message,
+            LCATGlassRoundedFont(15.0, UIFontWeightRegular),
+            [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
     }
 }
 - (void)setAttributedMessage:(NSAttributedString *)attributedMessage {
     _attributedMessage = [attributedMessage copy];
     if (self.messageLabel && attributedMessage) {
-        self.messageLabel.attributedText = attributedMessage;
+        self.messageLabel.attributedText = LCATGlassNormalizedText(attributedMessage);
     }
 }
 
@@ -113,7 +226,8 @@
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.45];
+    self.view.backgroundColor = [UIColor colorWithWhite:0.0 alpha:0.12];
+    self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self
                                                                           action:@selector(dimTapped:)];
     tap.cancelsTouchesInView = NO;
@@ -123,21 +237,31 @@
     card.translatesAutoresizingMaskIntoConstraints = NO;
     card.layer.cornerRadius = 28.0;
     card.layer.cornerCurve = kCACornerCurveContinuous;
-    card.layer.masksToBounds = YES;
-    card.layer.borderWidth = 0.5;
-    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.18].CGColor;
+    card.layer.masksToBounds = NO;
+    card.layer.borderWidth = 0.75;
+    card.backgroundColor = UIColor.clearColor;
+    card.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    card.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.90].CGColor;
+    card.layer.shadowColor = UIColor.blackColor.CGColor;
+    card.layer.shadowOpacity = 0.14;
+    card.layer.shadowRadius = 24.0;
+    card.layer.shadowOffset = CGSizeMake(0, 10);
     [self.view addSubview:card];
     self.cardView = card;
 
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc]
-        initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialDark]];
+    // 原生清透液态玻璃：UIGlassEffect Clear + 极淡 tint，像 iOS
+    // 原生长按菜单那样透背景、边缘折射高光，黑字仍可读。
+    UIVisualEffect *effect = LCATGlassEffect(
+        [UIColor colorWithWhite:1.0 alpha:0.08], YES, NO);
+    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:effect];
     glass.translatesAutoresizingMaskIntoConstraints = NO;
+    glass.backgroundColor = UIColor.clearColor;
+    glass.layer.cornerRadius = 28.0;
+    glass.layer.cornerCurve = kCACornerCurveContinuous;
+    glass.layer.masksToBounds = YES;
     [card addSubview:glass];
-    UIView *tint = [[UIView alloc] init];
-    tint.translatesAutoresizingMaskIntoConstraints = NO;
-    tint.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.07];
-    [card addSubview:tint];
-    for (UIView *fill in @[glass, tint]) {
+    LCATGlassAddSpecular(glass.contentView, 28.0);
+    for (UIView *fill in @[glass]) {
         [NSLayoutConstraint activateConstraints:@[
             [fill.leadingAnchor constraintEqualToAnchor:card.leadingAnchor],
             [fill.trailingAnchor constraintEqualToAnchor:card.trailingAnchor],
@@ -151,12 +275,13 @@
     stack.spacing = 12.0;
     stack.translatesAutoresizingMaskIntoConstraints = NO;
     [card addSubview:stack];
+    self.contentStack = stack;
 
     if (self.title.length) {
         UILabel *titleLabel = [[UILabel alloc] init];
-        titleLabel.text = self.title;
-        titleLabel.font = [UIFont systemFontOfSize:20.0 weight:UIFontWeightSemibold];
-        titleLabel.textColor = UIColor.whiteColor;
+        titleLabel.attributedText = LCATGlassStyledText(self.title,
+            LCATGlassRoundedFont(20.0, UIFontWeightBold),
+            [UIColor colorWithWhite:0.06 alpha:1.0], 0.3);
         titleLabel.numberOfLines = 0;
         titleLabel.textAlignment = NSTextAlignmentLeft;
         [stack addArrangedSubview:titleLabel];
@@ -168,18 +293,17 @@
         textView.editable = NO;
         textView.selectable = YES;
         textView.backgroundColor = UIColor.clearColor;
-        textView.textColor = [UIColor colorWithWhite:1.0 alpha:0.85];
-        textView.font = [UIFont systemFontOfSize:15.0];
+        textView.textColor = [UIColor colorWithWhite:0.12 alpha:0.82];
+        textView.font = LCATGlassRoundedFont(15.0, UIFontWeightRegular);
+        textView.tintColor = UIColor.systemBlueColor;
         textView.textContainerInset = UIEdgeInsetsZero;
         textView.textContainer.lineFragmentPadding = 0;
         if (self.notesAttributedText.length) {
-            NSMutableAttributedString *text = [self.notesAttributedText mutableCopy];
-            [text addAttribute:NSForegroundColorAttributeName
-                         value:[UIColor colorWithWhite:1.0 alpha:0.88]
-                         range:NSMakeRange(0, text.length)];
-            textView.attributedText = text;
+            textView.attributedText = LCATGlassNormalizedText(self.notesAttributedText);
         } else {
-            textView.text = self.notesPlainText;
+            textView.attributedText = LCATGlassStyledText(self.notesPlainText,
+                LCATGlassRoundedFont(15.0, UIFontWeightRegular),
+                [UIColor colorWithWhite:0.12 alpha:0.82], 0.2);
         }
         [textView.heightAnchor constraintLessThanOrEqualToConstant:420.0].active = YES;
         [textView.heightAnchor constraintGreaterThanOrEqualToConstant:60.0].active = YES;
@@ -188,12 +312,12 @@
         UILabel *messageLabel = [[UILabel alloc] init];
         messageLabel.numberOfLines = 0;
         messageLabel.textAlignment = NSTextAlignmentLeft;
-        messageLabel.font = [UIFont systemFontOfSize:15.0];
-        messageLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.78];
         if (self.attributedMessage.length) {
-            messageLabel.attributedText = self.attributedMessage;
+            messageLabel.attributedText = LCATGlassNormalizedText(self.attributedMessage);
         } else {
-            messageLabel.text = self.message;
+            messageLabel.attributedText = LCATGlassStyledText(self.message,
+                LCATGlassRoundedFont(15.0, UIFontWeightRegular),
+                [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
         }
         self.messageLabel = messageLabel;
         UIScrollView *scroll = [[UIScrollView alloc] init];
@@ -205,7 +329,11 @@
             [messageLabel.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
             [messageLabel.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
             [messageLabel.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
-            [scroll.heightAnchor constraintLessThanOrEqualToConstant:300.0],
+            // ScrollView 无固有高度：按正文实测高度定高，否则正文会被压没。
+            [scroll.heightAnchor constraintEqualToConstant:
+                MIN(300.0, ceil([messageLabel sizeThatFits:CGSizeMake(
+                    MIN(360.0, UIScreen.mainScreen.bounds.size.width - 40.0) - 44.0,
+                    CGFLOAT_MAX)].height))],
         ]];
         [stack addArrangedSubview:scroll];
     }
@@ -216,52 +344,7 @@
         [stack addArrangedSubview:field];
     }
 
-    // 无按钮 = 等待提示（下载/导入/签名中），转圈代替按钮区。
-    if (!self.mutableActions.count && !isNotes) {
-        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
-            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
-        spinner.color = UIColor.whiteColor;
-        [spinner startAnimating];
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[spinner]];
-        row.alignment = UIStackViewAlignmentLeading;
-        [stack addArrangedSubview:row];
-    }
-
-    UIStackView *buttons = [[UIStackView alloc] init];
-    buttons.axis = UILayoutConstraintAxisVertical;
-    buttons.spacing = 10.0;
-    NSMutableArray<LCATGlassAlertAction *> *ordered = [NSMutableArray array];
-    LCATGlassAlertAction *cancel = nil;
-    for (LCATGlassAlertAction *action in self.mutableActions) {
-        if (action.style == LCATGlassAlertActionStyleCancel && !cancel) {
-            cancel = action;
-        } else {
-            [ordered addObject:action];
-        }
-    }
-    if (cancel) { [ordered addObject:cancel]; }
-    if (isNotes) {
-        [ordered addObject:[LCATGlassAlertAction
-            actionWithTitle:self.notesDoneTitle.length ? self.notesDoneTitle : @"完成"
-                      style:LCATGlassAlertActionStyleDefault handler:nil]];
-    }
-    for (LCATGlassAlertAction *action in ordered) {
-        [buttons addArrangedSubview:[self buttonForAction:action]];
-    }
-    if (ordered.count) {
-        UIScrollView *buttonScroll = [[UIScrollView alloc] init];
-        buttons.translatesAutoresizingMaskIntoConstraints = NO;
-        [buttonScroll addSubview:buttons];
-        [NSLayoutConstraint activateConstraints:@[
-            [buttons.leadingAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.leadingAnchor],
-            [buttons.trailingAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.trailingAnchor],
-            [buttons.topAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.topAnchor],
-            [buttons.bottomAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.bottomAnchor],
-            [buttons.widthAnchor constraintEqualToAnchor:buttonScroll.frameLayoutGuide.widthAnchor],
-            [buttonScroll.heightAnchor constraintLessThanOrEqualToConstant:360.0],
-        ]];
-        [stack addArrangedSubview:buttonScroll];
-    }
+    [self rebuildActionArea];
 
     CGFloat width = MIN(360.0, UIScreen.mainScreen.bounds.size.width - 40.0);
     self.cardCenterY = [card.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor];
@@ -283,29 +366,113 @@
                                                object:nil];
 }
 
+- (void)rebuildActionArea {
+    if (!self.contentStack) { return; }
+    [self.actionAreaView removeFromSuperview];
+    self.actionAreaView = nil;
+    BOOL isNotes = self.notesAttributedText.length || self.notesPlainText.length;
+    UIView *area = nil;
+    if (self.showsActivityIndicator && !isNotes) {
+        // 只有明确等待才转圈；调用方负责完成后 dismiss。
+        UIActivityIndicatorView *spinner = [[UIActivityIndicatorView alloc]
+            initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+        spinner.color = [UIColor colorWithWhite:0.15 alpha:0.8];
+        [spinner startAnimating];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[spinner]];
+        row.alignment = UIStackViewAlignmentLeading;
+        area = row;
+    } else {
+        UIStackView *buttons = [[UIStackView alloc] init];
+        buttons.axis = UILayoutConstraintAxisVertical;
+        buttons.spacing = 10.0;
+        NSMutableArray<LCATGlassAlertAction *> *ordered = [NSMutableArray array];
+        LCATGlassAlertAction *cancel = nil;
+        for (LCATGlassAlertAction *action in self.mutableActions) {
+            if (action.style == LCATGlassAlertActionStyleCancel && !cancel) {
+                cancel = action;
+            } else {
+                [ordered addObject:action];
+            }
+        }
+        if (cancel) { [ordered addObject:cancel]; }
+        if (isNotes) {
+            [ordered addObject:[LCATGlassAlertAction
+                actionWithTitle:self.notesDoneTitle.length ? self.notesDoneTitle : @"完成"
+                          style:LCATGlassAlertActionStyleDefault handler:nil]];
+        }
+        if (!ordered.count) {
+            // 非等待又无按钮（如已复制提示）：自动补「好」，绝不卡死。
+            [ordered addObject:[LCATGlassAlertAction actionWithTitle:@"好"
+                style:LCATGlassAlertActionStyleDefault handler:nil]];
+        }
+        for (LCATGlassAlertAction *action in ordered) {
+            [buttons addArrangedSubview:[self buttonForAction:action]];
+        }
+        UIScrollView *buttonScroll = [[UIScrollView alloc] init];
+        buttons.translatesAutoresizingMaskIntoConstraints = NO;
+        [buttonScroll addSubview:buttons];
+        [NSLayoutConstraint activateConstraints:@[
+            [buttons.leadingAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.leadingAnchor],
+            [buttons.trailingAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.trailingAnchor],
+            [buttons.topAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.topAnchor],
+            [buttons.bottomAnchor constraintEqualToAnchor:buttonScroll.contentLayoutGuide.bottomAnchor],
+            [buttons.widthAnchor constraintEqualToAnchor:buttonScroll.frameLayoutGuide.widthAnchor],
+            [buttonScroll.heightAnchor constraintEqualToConstant:
+                MIN(360.0, ordered.count * 52.0 + (ordered.count - 1) * 10.0)],
+        ]];
+        area = buttonScroll;
+    }
+    self.actionAreaView = area;
+    [self.contentStack addArrangedSubview:area];
+}
+
 - (UIButton *)buttonForAction:(LCATGlassAlertAction *)action {
     UIButton *button = [UIButton buttonWithType:UIButtonTypeCustom];
     [button setTitle:action.title forState:UIControlStateNormal];
-    button.titleLabel.font = [UIFont systemFontOfSize:17.0
-                                               weight:action == self.preferredAction
-                                                   ? UIFontWeightSemibold : UIFontWeightRegular];
+    button.titleLabel.font = LCATGlassRoundedFont(17.0, UIFontWeightSemibold);
     button.titleLabel.numberOfLines = 2;
     button.titleLabel.textAlignment = NSTextAlignmentCenter;
     button.contentEdgeInsets = UIEdgeInsetsMake(6, 16, 6, 16);
     button.layer.cornerRadius = 26.0;
     button.layer.cornerCurve = kCACornerCurveContinuous;
+    button.layer.borderWidth = 0.75;
+    button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.90].CGColor;
+    button.layer.shadowColor = UIColor.blackColor.CGColor;
+    button.layer.shadowOpacity = 0.07;
+    button.layer.shadowRadius = 8.0;
+    button.layer.shadowOffset = CGSizeMake(0, 3);
     button.enabled = action.enabled;
+    // 清透玻璃胶囊（原生顶部胶囊同款）：极淡 tint + 高光描边。
+    UIColor *tint = nil;
+    UIColor *titleColor = nil;
     if (action == self.preferredAction) {
-        button.backgroundColor = UIColor.systemBlueColor;
-        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        tint = [UIColor.systemBlueColor colorWithAlphaComponent:0.10];
+        titleColor = UIColor.systemBlueColor;
     } else if (action.style == LCATGlassAlertActionStyleDestructive) {
-        button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.13];
-        [button setTitleColor:UIColor.systemRedColor forState:UIControlStateNormal];
+        tint = [UIColor.systemRedColor colorWithAlphaComponent:0.07];
+        titleColor = UIColor.systemRedColor;
     } else {
-        button.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.13];
-        [button setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+        tint = [UIColor colorWithWhite:1.0 alpha:0.10];
+        titleColor = [UIColor colorWithWhite:0.08 alpha:1.0];
     }
-    [button setTitleColor:[UIColor colorWithWhite:1.0 alpha:0.35] forState:UIControlStateDisabled];
+    UIVisualEffectView *capsule = [[UIVisualEffectView alloc]
+        initWithEffect:LCATGlassEffect(tint, NO, YES)];
+    capsule.userInteractionEnabled = NO;
+    capsule.layer.cornerRadius = 26.0;
+    capsule.layer.cornerCurve = kCACornerCurveContinuous;
+    capsule.layer.masksToBounds = YES;
+    capsule.translatesAutoresizingMaskIntoConstraints = NO;
+    LCATGlassAddSpecular(capsule.contentView, 26.0);
+    [button insertSubview:capsule atIndex:0];
+    [NSLayoutConstraint activateConstraints:@[
+        [capsule.leadingAnchor constraintEqualToAnchor:button.leadingAnchor],
+        [capsule.trailingAnchor constraintEqualToAnchor:button.trailingAnchor],
+        [capsule.topAnchor constraintEqualToAnchor:button.topAnchor],
+        [capsule.bottomAnchor constraintEqualToAnchor:button.bottomAnchor],
+    ]];
+    [button setTitleColor:titleColor forState:UIControlStateNormal];
+    [button setTitleColor:[UIColor colorWithWhite:0.08 alpha:0.30]
+                 forState:UIControlStateDisabled];
     [button.heightAnchor constraintGreaterThanOrEqualToConstant:52.0].active = YES;
     __weak __typeof(self) weakSelf = self;
     [button addAction:[UIAction actionWithHandler:^(__unused UIAction *uiAction) {

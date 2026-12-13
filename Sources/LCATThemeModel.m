@@ -774,6 +774,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 }
 
 - (UIColor *)resolvedAppInterfaceSecondaryTextColor {
+    if (self.customTextColorHex.length) return [[self resolvedTextColor] colorWithAlphaComponent:0.75];
     if ([self hasCustomBackgroundImage]) return [UIColor.whiteColor colorWithAlphaComponent:0.75];
     return [self resolvedSecondaryTextColor];
 }
@@ -781,6 +782,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback {
     NSString *hex = [self layoutConfigForMode:mode].appTextColorHex;
     if (hex.length) return [LCATSettingsStore colorFromHex:hex fallback:fallback];
+    // 全局文字颜色盖过各布局写死 fallback（桌面近黑/横向白字等）；
+    // 未设全局色时保持原 fallback 外观不变。布局独立色仍优先（上方）。
+    if (self.customTextColorHex.length) return [self resolvedTextColor];
     return fallback;
 }
 

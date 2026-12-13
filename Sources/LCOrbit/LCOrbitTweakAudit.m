@@ -162,7 +162,6 @@ static void AuditItem(NSURL *url, BOOL recursive, NSString *scope,
 + (void)appendEvent:(NSString *)event {
     [LCOrbitLog appendEvent:@"sync-event" details:event kind:@"tweaks"];
 }
-+ (NSString *)logPath { return [LCOrbitLog pathForKind:@"tweaks"]; }
 + (NSString *)captureSnapshot {
     NSString *context=nil;
     NSDictionary *guest=nil;

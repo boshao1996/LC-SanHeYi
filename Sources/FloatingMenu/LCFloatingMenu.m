@@ -9,7 +9,6 @@
 #import "../LCOrbit/LCOrbitUpdateRelease.h"
 #import "../LCOrbit/LCOrbitStorage.h"
 #import "../LCOrbit/LCOrbitLog.h"
-#import "../LCOrbit/LCOrbitEventBus.h"
 #import "../LCOrbit/LCOrbitOverlayManager.h"
 #import "../LCOrbit/LCOrbitGuestService.h"
 #import "../LCOrbit/LCOrbitMultitask.h"
@@ -41,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.5"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -849,7 +848,7 @@ static NSInteger FMOrbColorIndex(void) {
     return (NSInteger)Clamp(FloatPref(@"fmOrbColor",5),0,6);
 }
 static CGFloat FMOrbBlinkInterval(void) {
-    CGFloat value=FloatPref(@"fmOrbBlinkInterval",0);
+    CGFloat value=FloatPref(@"fmOrbBlinkInterval",0.5);
     return isfinite(value)?Clamp(value,0,3):0;
 }
 static NSString *FMOrbBlinkText(CGFloat value) {
@@ -1671,7 +1670,6 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
 }
 
 @interface FMHitButton : UIButton
-@property(nonatomic,assign) BOOL docksLeft;
 @end
 @implementation FMHitButton
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
@@ -1858,7 +1856,6 @@ static UIControl *FMSettingsNavigationRow(NSString *name,NSString *subtitle,NSSt
 
 @interface FMSettingsRootController : UIViewController
 @property(nonatomic,strong) UIScrollView *contentScroll;
-@property(nonatomic,weak) UILabel *updateStatusLabel;
 @property(nonatomic,assign) BOOL checkingUpdate;
 @property(nonatomic,assign) BOOL requestedAutomaticUpdate;
 @property(nonatomic,strong) NSMutableSet<NSString *> *automaticallyOfferedVersions;
@@ -1990,7 +1987,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchMultitaskMode;
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
 @property(nonatomic,assign) NSTimeInterval dockHoldUntil;
-@property(nonatomic,strong) UIView *settingsScreen;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
 @property(nonatomic,strong) UINavigationController *settingsNavigation;
@@ -2599,7 +2595,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CGRect f=[self orbFrame];
     FMHitButton *button=[FMHitButton buttonWithType:UIButtonTypeCustom];
     button.tag=9200;
-    button.docksLeft=self.left;
     button.frame=f;
     button.layer.shadowColor=UIColor.blackColor.CGColor;
     button.layer.shadowOpacity=FMMenuDark()?.30:.18;
@@ -2842,7 +2837,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         _isPanning=NO;
         if(g.state==UIGestureRecognizerStateEnded) {
             self.left=self.orb.center.x<self.window.bounds.size.width*.5;
-            ((FMHitButton *)self.orb).docksLeft=self.left;
             self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
             SetPref(@"onLeft",@(self.left));SetPref(@"orbY",@(self.orbY));
         }
@@ -2872,8 +2866,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 }
 - (void)announceDrawerState {
     FMLog(self.isOpen?@"menu-open":@"menu-close",nil);
-    [self.orbitContext.events publish:@"orbit.floatingMenu.visibility"
-                          payload:@{@"open":@(self.isOpen),@"guestID":GuestID()}];
     FMHaptic(UIImpactFeedbackStyleRigid,.45);
 }
 // A pull that was let go far enough: the state flips now, the spring finishes.
@@ -3738,11 +3730,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // mutating its center here caused the handle to jump every time.
     shadow.alpha=1;
     shadow.transform=CGAffineTransformMakeScale(actualScale,actualScale);
-}
-- (void)header:(UIStackView *)stack title:(NSString *)title sub:(NSString *)sub {
-    UILabel *a=[self label:title size:22 weight:UIFontWeightBold]; [stack addArrangedSubview:a];
-    UILabel *b=[self label:sub size:12 weight:UIFontWeightRegular]; b.textColor=FMThemeColor(FMColorSecondary);
-    [stack addArrangedSubview:b]; [self spacer:stack size:8];
 }
 - (NSArray<NSDictionary*> *)visibleApps {
     // Visibility is not launch eligibility. Keep the current app and blocked
@@ -4729,7 +4716,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [self.orbPreviewHost removeFromSuperview];self.orbPreviewHost=nil;
     self.settingsWindow=nil;
     self.settingsNavigation=nil;
-    self.settingsScreen=nil;
     self.settingsScroll=nil;
     // The next scene/process may create a new manager instance.
     if(self.appsScroll) [self persistAppsScroll];
@@ -5344,7 +5330,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     for(NSDictionary *option in FMMenuStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     SetPref(@"orbScale",@(1.0));
-    SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
+    SetPref(@"fmOrbBlinkInterval",@0.5);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
     SetPref(@"iconFrame",@NO);
@@ -5378,18 +5364,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [pins removeObject:key];
     SetPref(@"favoritePaths",pins);
     [self refreshUI];
-}
-- (void)promoteApp:(UIControl *)button {
-    NSDictionary *app=objc_getAssociatedObject(button,@selector(promoteApp:));
-    NSArray *items=[self visibleApps];
-    NSMutableArray *order=[NSMutableArray array];
-    for(NSDictionary *item in items) [order addObject:FMAppKey(item)];
-    NSUInteger index=[order indexOfObject:FMAppKey(app)];
-    if(index!=NSNotFound && index>0) {
-        [order exchangeObjectAtIndex:index withObjectAtIndex:index-1];
-        SetPref(@"menuOrder",order);
-    }
-    [self draw];
 }
 - (void)sortDrag:(UILongPressGestureRecognizer *)gesture {
     if(!self.manageRows.count) return;
@@ -6010,7 +5984,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
         return;
     }
-    // Reserve before sharing (and before publishing events that may reenter).
+    // Reserve before sharing.
     // A mode change must cancel this request rather than choose a new backend.
     NSUInteger generation=++self.launchGeneration;
     self.launchPending=YES;
@@ -6041,8 +6015,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         });
     } else { [self closeDockImmediately];[self draw]; }
     FMLog(@"switch-request",FMAppKey(target));
-    [context.events publish:@"orbit.guest.switchRequested"
-        payload:@{@"target":FMAppKey(target),@"guestID":guestID}];
     __weak typeof(self) weakSelf=self;
     FMSyncSharedTweaks(^{
         typeof(self) manager=weakSelf;
@@ -6131,8 +6103,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self showMessage:@"不可安全切换" details:@"目标 App 不存在、已锁定、需要 JIT，或补丁需要在 LC 中重新签名。请先返回 LC 启动。"];
         return;
     }
-    [self.orbitContext.events publish:@"orbit.guest.switchRequested"
-                          payload:@{@"target":path,@"guestID":GuestID()}];
     NSError *error=nil;
     // The service revalidates eligibility before invoking LC's launcher.
     if(![LCOrbitGuestService launchGuestPath:path uuid:uuid error:&error]) {
@@ -6490,7 +6460,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 - (UIControl *)navigationRow:(NSString *)name subtitle:(NSString *)subtitle
                      symbol:(NSString *)symbol badgeColor:(UIColor *)badgeColor action:(SEL)action {
     UIControl *row=FMSettingsNavigationRow(name,subtitle,symbol,badgeColor,self,action);
-    if(action==@selector(checkForUpdates)) self.updateStatusLabel=(UILabel *)[row viewWithTag:9235];
     return row;
 }
 - (void)openRepository {
@@ -6504,6 +6473,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"已复制微信号"
         message:canOpen?@"BoShao_Btc，正在打开微信，添加朋友粘贴搜索":@"BoShao_Btc"
         preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
     if(canOpen) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
@@ -6511,8 +6481,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
                 [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
             }];
         });
-    } else {
-        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     }
 }
 - (void)dealloc {

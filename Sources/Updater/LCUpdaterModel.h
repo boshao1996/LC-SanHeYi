@@ -90,6 +90,11 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, strong, nullable) NSURL *sourceURL;
 @property (nonatomic, assign) BOOL isGitHub;
 @property (nonatomic, copy, nullable) NSString *gitHubFullName;
+/// Lowercase name/bundle/source/developer/subtitle joined once on a
+/// background queue when the snapshot is built, so source-page search
+/// is a single containsString: per app instead of lowercasing fields
+/// on every keystroke.
+@property (nonatomic, copy, nullable) NSString *searchIndexText;
 @end
 
 @interface LCAppUpdateMatch : NSObject
@@ -107,6 +112,10 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, assign) NSUInteger appCount;
 @property (nonatomic, copy) NSArray<LCSourceApp *> *apps;
+/// `apps` pre-sorted by name once (background, at snapshot build).
+/// The source page must never re-sort thousands of apps on the main
+/// thread when it appears or on each search keystroke.
+@property (nonatomic, copy, nullable) NSArray<LCSourceApp *> *sortedApps;
 @property (nonatomic, copy, nullable) NSString *errorMessage;
 @property (nonatomic, assign) BOOL usedCache;
 @property (nonatomic, strong, nullable) NSDate *lastRefresh;
@@ -135,6 +144,8 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, copy) NSArray<LCSourceApp *> *library;
 @property (nonatomic, copy) NSArray<LCSourceStatus *> *jsonStatuses;
 @property (nonatomic, copy) NSArray<LCSourceStatus *> *gitHubStatuses;
+/// JSON + GitHub statuses merged and sorted by name once at build time.
+@property (nonatomic, copy, nullable) NSArray<LCSourceStatus *> *browseStatuses;
 @property (nonatomic, strong, nullable) NSDate *refreshedAt;
 @property (nonatomic, assign) NSUInteger updateCount;
 @end
