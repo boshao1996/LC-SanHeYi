@@ -37,17 +37,31 @@ static UIVisualEffect *LCATGlassEffect(UIColor *tint, BOOL clear, BOOL interacti
     return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
 }
 // 顶部镜面高光：原生玻璃的折射亮边，旧系统靠它补清透感。
+// 用 UIView 承载渐变层并以约束贴满宿主（CALayer.autoresizingMask
+// 在 iOS 17 SDK 不可用），尺寸随宿主布局自动同步。
+@interface LCATGlassSpecularView : UIView
+@end
+@implementation LCATGlassSpecularView
++ (Class)layerClass { return CAGradientLayer.class; }
+@end
 static void LCATGlassAddSpecular(UIView *host, CGFloat radius) {
-    CAGradientLayer *sheen = [CAGradientLayer layer];
-    sheen.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.28].CGColor,
-                     (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
-    sheen.locations = @[@0.0, @0.45];
-    sheen.cornerRadius = radius;
-    sheen.cornerCurve = kCACornerCurveContinuous;
-    sheen.masksToBounds = YES;
-    sheen.frame = host.bounds;
-    sheen.autoresizingMask = kCALayerWidthSizable | kCALayerHeightSizable;
-    [host.layer addSublayer:sheen];
+    LCATGlassSpecularView *sheen = [[LCATGlassSpecularView alloc] init];
+    CAGradientLayer *gradient = (CAGradientLayer *)sheen.layer;
+    gradient.colors = @[(id)[UIColor colorWithWhite:1.0 alpha:0.28].CGColor,
+                        (id)[UIColor colorWithWhite:1.0 alpha:0.0].CGColor];
+    gradient.locations = @[@0.0, @0.45];
+    gradient.cornerRadius = radius;
+    gradient.cornerCurve = kCACornerCurveContinuous;
+    gradient.masksToBounds = YES;
+    sheen.userInteractionEnabled = NO;
+    sheen.translatesAutoresizingMaskIntoConstraints = NO;
+    [host addSubview:sheen];
+    [NSLayoutConstraint activateConstraints:@[
+        [sheen.leadingAnchor constraintEqualToAnchor:host.leadingAnchor],
+        [sheen.trailingAnchor constraintEqualToAnchor:host.trailingAnchor],
+        [sheen.topAnchor constraintEqualToAnchor:host.topAnchor],
+        [sheen.bottomAnchor constraintEqualToAnchor:host.bottomAnchor],
+    ]];
 }
 // 调用方富文本多按旧深色卡写白字：近白灰阶色换黑字，彩色（链接等）保留；
 // 字体统一圆润设计，保留原字号与粗细。
