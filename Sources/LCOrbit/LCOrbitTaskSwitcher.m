@@ -259,7 +259,7 @@ static LCOrbitDockLaunchCover *MakeLaunchCover(UIWindowScene *scene,NSDictionary
     // 经典/列表点开没有挂载信号：多任务时等窗口挂载（上限 2.2 秒），
     // 经典时展开播完就淡出揭示 LC 自己的启动画面，不长时间盖屏。
     cover.maxWait=timed?([LCOrbitMultitask isEnabled]?2.2:.55):30;
-    cover.token=<redacted>;
+    [cover setToken:[NSUUID UUID]];
     cover.launchWindow=[[UIWindow alloc] initWithWindowScene:scene];
     cover.launchWindow.accessibilityIdentifier=@"orbit.dock.launch-cover";
     // Keep the existing floating menu's alert presenter above the cover.
