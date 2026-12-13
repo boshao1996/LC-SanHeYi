@@ -226,9 +226,9 @@ static NSString *LCSGHashString(NSString *str) {
     if (!data.length) return nil;
     CGImageSourceRef source = CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
     if (!source) return [UIImage imageWithData:data];
-    NSDictionary *options = @{(NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
-                              (NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
-                              (NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES};
+    NSDictionary *options = @{(__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+                              (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
+                              (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES};
     CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(source, 0, (__bridge CFDictionaryRef)options);
     CFRelease(source);
     if (!thumb) return [UIImage imageWithData:data];

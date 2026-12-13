@@ -1,6 +1,7 @@
 // LCATGlassAlert 实现：见头文件。无主题/宿主依赖，宿主与 guest 内均可呈现。
 #import "LCATGlassAlert.h"
 #import <objc/message.h>
+#import <QuartzCore/QuartzCore.h>
 
 // 浅色液态玻璃（长按菜单/顶部胶囊同款）+ 圆润系统字体。
 static UIFont *LCATGlassRoundedFont(CGFloat size, UIFontWeight weight) {
@@ -132,6 +133,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 @property (nonatomic, strong, nullable) NSLayoutConstraint *cardCenterY;
 @property (nonatomic, strong, nullable) UIStackView *contentStack;
 @property (nonatomic, strong, nullable) UIView *actionAreaView;
+- (void)rebuildActionArea;
 @end
 
 @implementation LCATGlassAlertController

@@ -23,6 +23,10 @@
 - (LCUpdaterSnapshot *)buildSnapshotForced:(BOOL)forced;
 - (void)prepareStatusForDisplay:(LCSourceStatus *)status;
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot;
+- (BOOL)loadParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
+- (void)saveParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
+- (NSDictionary<NSString *, NSString *> *)validatorsForKey:(NSString *)key;
+- (void)saveValidatorsFromResponse:(NSHTTPURLResponse *)response key:(NSString *)key;
 - (void)runBuildForced:(BOOL)forced;
 @end
 
