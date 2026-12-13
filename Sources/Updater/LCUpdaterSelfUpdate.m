@@ -1076,7 +1076,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
 #if LCUPDATER_SELF_UPDATE_DISABLED
     if (completion) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(NO, LCLocalized(@"更新已统一由 LCStrengthen 的更新通道负责。"), NO);
+            completion(NO, LCLocalized(@"更新已统一由 LC三合一 的更新通道负责。"), NO);
         });
     }
     return;

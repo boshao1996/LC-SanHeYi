@@ -76,7 +76,7 @@ LiveContainer 里有三件事一直别扭：
 
 ## 从旧插件迁移（重要）
 
-同时安装原版 LCStrengthen / LCFloatingMenu / LCAnimeTheme 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
+同时安装原版 LCAppUpdater / LCFloatingMenu / LCAnimeTheme 的独立 dylib 和本版，会因为**类名相同、Hook 相同**而互相递归，表现为 LiveContainer 一启动就闪退。
 
 1.7.9 起有保护：检测到旧插件时，本版会停用全部功能并弹窗提示，弹窗里有「清理旧插件」按钮，可直接删掉旧 dylib（不动其它文件），删完到 Tweaks 点签名、完全退出重开即可。
 
@@ -94,7 +94,7 @@ LiveContainer 里有三件事一直别扭：
 
 > 全局 Tweaks 只有 1 个条目时上游 `TweakLoader` 会跳过加载，目录里至少留两个条目。
 >
-> 从原版 LCStrengthen / LCFloatingMenu 过来：**先把旧 dylib 删掉再装这一个**，否则同一份代码会被加载多次。
+> 从原版 LCAppUpdater / LCFloatingMenu / LCAnimeTheme 过来：**先把旧 dylib 删掉再装这一个**，否则同一份代码会被加载多次。
 
 
 ---
