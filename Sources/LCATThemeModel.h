@@ -137,7 +137,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 // Active Theme
 @property (nonatomic, copy) NSString *activePresetId;
 // 自动切换日夜间模式：开启后跟随系统深浅外观，
-// 日间用 lightPresetId、夜间用 darkPresetId；两边都可从 9 套中任选，不限深浅。
+// 日间用 lightPresetId（浅色 5 套）、夜间用 darkPresetId（深色 4 套）。
 @property (nonatomic) BOOL autoDayNightThemeEnabled;
 @property (nonatomic, copy) NSString *lightPresetId;
 @property (nonatomic, copy) NSString *darkPresetId;
@@ -229,7 +229,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 
 // Apply preset (keeps media unless overridden)
 - (void)applyPresetWithId:(NSString *)presetId;
-// 只改日间（darkSlot=NO）或夜间（darkSlot=YES）槽位，9 套任选；
+// 只改日间（darkSlot=NO，浅色 5 套）或夜间（darkSlot=YES，深色 4 套）槽位；
 // 自动模式且正处该时段时立即生效，否则保存待系统深浅切换时生效，不动当前画面。
 - (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot;
 - (void)saveAndNotify;

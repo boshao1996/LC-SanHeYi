@@ -27,6 +27,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 // 系统会把那一行字体自动缩小，与其余 8 套大小不一、排版不对称。
 // 自绘列表固定字号：标题 16、副标题 12.5，9 套完全一致。
 @interface LCATPresetPickerViewController : UITableViewController
+@property (nonatomic, copy) NSArray<LCATThemePreset *> *presets;
 @property (nonatomic, copy) NSString *selectedPresetId;
 @property (nonatomic, copy) NSString *footerText;
 @property (nonatomic, copy) void (^onSelect)(LCATThemePreset *preset);
@@ -48,7 +49,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return (NSInteger)[LCATThemePreset allPresets].count;
+    return (NSInteger)(self.presets ?: [LCATThemePreset allPresets]).count;
 }
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
@@ -56,7 +57,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    LCATThemePreset *p = [LCATThemePreset allPresets][(NSUInteger)indexPath.row];
+    LCATThemePreset *p = (self.presets ?: [LCATThemePreset allPresets])[(NSUInteger)indexPath.row];
     UITableViewCell *cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
     cell.textLabel.text = [NSString stringWithFormat:@"%@（%@）", p.displayName, p.isDark ? @"深色" : @"浅色"];
     cell.textLabel.font = [UIFont systemFontOfSize:16.0 weight:UIFontWeightMedium];
@@ -70,7 +71,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    LCATThemePreset *p = [LCATThemePreset allPresets][(NSUInteger)indexPath.row];
+    LCATThemePreset *p = (self.presets ?: [LCATThemePreset allPresets])[(NSUInteger)indexPath.row];
     if (self.onSelect) self.onSelect(p);
     if (self.navigationController.viewControllers.firstObject != self) {
         [self.navigationController popViewControllerAnimated:YES];
@@ -397,7 +398,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) return [self switchCellTitle:@"自动切换日夜间模式（跟随系统深浅）" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
+        if (row == 0) return [self switchCellTitle:@"自动切换日夜间模式" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
         if (row == 1) return [self valueCellTitle:@"日间主题" detail:s.lightPreset.displayName colorDot:nil];
         if (row == 2) return [self valueCellTitle:@"夜间主题" detail:s.darkPreset.displayName colorDot:nil];
         if (row == 3) return [self valueCellTitle:@"切换内置二次元主题（9 套）" detail:s.activePreset.displayName colorDot:nil];
@@ -633,6 +634,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     __weak typeof(self) weakSelf = self;
     [self presentPresetPickerTitle:@"内置二次元主题（9 套）"
+                           presets:nil
                   selectedPresetId:s.activePreset.presetId
                         footerText:@"选择后立即生效，无需重启"
                            handler:^(LCATThemePreset *p) {
@@ -643,13 +645,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)showPresetPickerDark:(BOOL)dark {
-    // 日间、夜间都列满 9 套任选，不再只给浅色 5 套 / 深色 4 套。
+    // 日间只显示浅色 5 套，夜间只显示深色 4 套。
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    NSMutableArray<LCATThemePreset *> *filtered = [NSMutableArray array];
+    for (LCATThemePreset *p in [LCATThemePreset allPresets]) {
+        if (p.isDark == dark) [filtered addObject:p];
+    }
     __weak typeof(self) weakSelf = self;
-    [self presentPresetPickerTitle:dark ? @"夜间主题（9 套）" : @"日间主题（9 套）"
+    [self presentPresetPickerTitle:dark ? @"夜间主题（深色 4 套）" : @"日间主题（浅色 5 套）"
+                           presets:filtered
                   selectedPresetId:dark ? s.darkPreset.presetId : s.lightPreset.presetId
-                        footerText:dark ? @"9 套任选，系统切换到深色时对应生效"
-                                        : @"9 套任选，系统切换到浅色时对应生效"
+                        footerText:dark ? @"只显示深色主题，系统切换到深色时对应生效"
+                                        : @"只显示浅色主题，系统切换到浅色时对应生效"
                            handler:^(LCATThemePreset *p) {
         [[LCATSettingsStore shared] applyDayNightPresetWithId:p.presetId darkSlot:dark];
         [weakSelf.tableView reloadData];
@@ -658,11 +665,13 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)presentPresetPickerTitle:(NSString *)title
+                         presets:(NSArray<LCATThemePreset *> *)presets
                 selectedPresetId:(NSString *)selectedPresetId
                       footerText:(NSString *)footerText
                          handler:(void (^)(LCATThemePreset *preset))handler {
     LCATPresetPickerViewController *picker = [LCATPresetPickerViewController new];
     picker.title = title;
+    picker.presets = presets;
     picker.selectedPresetId = selectedPresetId;
     picker.footerText = footerText;
     picker.onSelect = handler;

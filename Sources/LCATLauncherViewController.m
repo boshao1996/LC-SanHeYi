@@ -270,7 +270,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.settingsButton addTarget:self action:@selector(openThemeSettings) forControlEvents:UIControlEventTouchUpInside];
     [self.headerScrollView addSubview:self.settingsButton];
 
-    // 导航四胶囊：液态玻璃按钮（Liquid Glass），底色跟随主题，样式在主题刷新时统一设置
+    // 导航四胶囊：液态玻璃按钮（Liquid Glass），底色固定系统蓝，样式在主题刷新时统一设置
     NSMutableArray<LCATGlassView *> *capsuleGlasses = [NSMutableArray array];
     for (UIButton *btn in @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton]) {
         btn.clipsToBounds = YES;
@@ -454,13 +454,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.returnPillGlass.contentView addSubview:self.returnButton];
 
     // 左下角圆按钮（与源页右下角同款形状：48 圆、白图标、阴影），
-    // 底色跟随主题色（resolvedPrimaryColor，含自定义主题色），主题切换时
-    // 由 applyThemeAndSettings 同步刷新；点击隐藏顶部四胶囊导航，再点恢复；
+    // 底色固定系统蓝，不再强制跟随主题色；点击隐藏顶部四胶囊导航，再点恢复；
     // 只在 APP 页主题桌面显示，原生列表模式下隐藏（见 applyThemeAndSettings）。
     self.headerCapsulesHidden = [NSUserDefaults.standardUserDefaults boolForKey:LCATHeaderCapsulesHiddenKey];
     self.headerGlassBar.hidden = self.headerCapsulesHidden;
     self.capsuleToggleButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    self.capsuleToggleButton.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
+    self.capsuleToggleButton.backgroundColor = UIColor.systemBlueColor;
     self.capsuleToggleButton.tintColor = [UIColor whiteColor];
     self.capsuleToggleButton.layer.cornerRadius = 24;
     self.capsuleToggleButton.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -538,6 +537,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    // 在 guest/其他页期间系统深浅可能已切换（本页 trait 未必回调），
+    // 回 APP 页补一次自动日夜判定，夜间主题才能真正执行。
+    [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
     [self updateHostSearchHidden:!self.launcherPanel.hidden];
@@ -1053,16 +1055,16 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
-    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏；底色跟随主题色同步刷新
+    // 原生列表模式没有四胶囊，左下角切换按钮一并隐藏；底色固定系统蓝
     self.capsuleToggleButton.hidden = native;
-    self.capsuleToggleButton.backgroundColor = primary;
+    self.capsuleToggleButton.backgroundColor = UIColor.systemBlueColor;
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
 
     [self.backgroundEngine reloadFromSettings];
-    // 头部 APP 与筛选分类文字随主题深浅：浅色黑字、深色白字；
-    // 设置了自定义图片背景（透明压图）时一律白字
-    self.appTitleLabel.textColor = ([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor;
+    // 头部 APP 文字走全局文字颜色（未手动设置时跟随预设/自定义背景白字），
+    // 不再强制按主题深浅写死黑白
+    self.appTitleLabel.textColor = textColor;
 
     // Header & Search & Dock & Return Pill Liquid Glass
     [self.headerGlassBar applyThemeWithTint:UIColor.clearColor borderColor:UIColor.clearColor opacity:0
@@ -1097,25 +1099,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     }
     self.headerScrollView.scrollEnabled = NO;
     self.headerScrollView.alwaysBounceHorizontal = NO;
-    // 导航四胶囊底色跟随主题背景色：主题背景色（canvasTop）与主题强调色（primary）混合，
-    // 既随主题切换同步变化，又与背景拉开层次不至于融为一体；液态玻璃底、无灰底无阴影
-    UIColor *capsuleColor = primary;
-    {
-        CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
-        if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
-            [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
-            capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
-                                           green:bg * 0.45 + pg * 0.55
-                                            blue:bb * 0.45 + pb * 0.55
-                                           alpha:1.0];
-        }
-    }
+    // 导航四胶囊底色固定系统蓝，不再强制跟随主题色；液态玻璃底、无灰底无阴影
+    UIColor *capsuleColor = UIColor.systemBlueColor;
     NSArray<UIButton *> *capsuleButtons = @[self.settingsButton, self.layoutButton, self.beadButton, self.jitButton];
     for (NSUInteger i = 0; i < capsuleButtons.count; i++) {
         UIButton *btn = capsuleButtons[i];
         btn.backgroundColor = UIColor.clearColor;
         if (i < self.headerCapsuleGlasses.count) {
-            [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleColor borderColor:primary
+            [self.headerCapsuleGlasses[i] applyThemeWithTint:capsuleColor borderColor:capsuleColor
                                                       opacity:0.55 isDark:preset.isDark
                                                  glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
                                                glassIntensity:MAX(0.8, s.glassIntensity)];
@@ -1949,20 +1940,13 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     [self.launcherPanel addSubview:backdrop];
     self.beadPanelBackdrop = backdrop;
 
-    // 液态玻璃面板，底色与上方四胶囊同算法跟随主题
+    // 液态玻璃面板，底色与上方四胶囊同为固定系统蓝，不强制跟随主题色
     LCATGlassView *panel = [[LCATGlassView alloc] initWithCornerRadius:24.0];
     panel.interactiveGlass = YES;
     panel.enhancedRim = YES;
     panel.specularBoost = 1.25;
-    UIColor *capsuleColor = primary;
-    CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
-    if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
-        [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
-        capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
-                                       green:bg * 0.45 + pg * 0.55
-                                        blue:bb * 0.45 + pb * 0.55 alpha:1.0];
-    }
-    [panel applyThemeWithTint:capsuleColor borderColor:primary opacity:0.72
+    UIColor *capsuleColor = UIColor.systemBlueColor;
+    [panel applyThemeWithTint:capsuleColor borderColor:capsuleColor opacity:0.72
                        isDark:preset.isDark glassEnabled:YES
             preferNativeGlass:s.preferNativeLiquidGlass
                glassIntensity:MAX(0.8, s.glassIntensity)];
@@ -2235,7 +2219,6 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     }
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *preset = [s activePreset];
-    UIColor *primary = [s resolvedPrimaryColor];
     NSString *selected = s.selectedCategoryKey ?: @"__all__";
 
     NSArray<NSDictionary *> *items = [self categoryDescriptorList];
@@ -2254,27 +2237,19 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
         pill.tag = (NSInteger)i;
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         if (active) {
-            // 选中胶囊与上方导航四胶囊同款液态玻璃，底色跟随主题
-            // （canvasTop 与 primary 同比例混合），无灰底无阴影
+            // 选中胶囊与上方导航四胶囊同款液态玻璃，底色固定系统蓝，
+            // 不强制跟随主题色，无灰底无阴影
             pill.backgroundColor = UIColor.clearColor;
             pill.clipsToBounds = YES;
             pill.layer.shadowOpacity = 0;
-            UIColor *capsuleColor = primary;
-            CGFloat br = 0, bg = 0, bb = 0, ba = 0, pr = 0, pg = 0, pb = 0, pa = 0;
-            if ([preset.canvasTopColor getRed:&br green:&bg blue:&bb alpha:&ba] &&
-                [primary getRed:&pr green:&pg blue:&pb alpha:&pa]) {
-                capsuleColor = [UIColor colorWithRed:br * 0.45 + pr * 0.55
-                                               green:bg * 0.45 + pg * 0.55
-                                                blue:bb * 0.45 + pb * 0.55
-                                               alpha:1.0];
-            }
+            UIColor *capsuleColor = UIColor.systemBlueColor;
             LCATGlassView *glass = [[LCATGlassView alloc] initWithCornerRadius:13.0];
             glass.interactiveGlass = YES;
             glass.enhancedRim = YES;
             glass.specularBoost = 1.25;
             glass.userInteractionEnabled = NO;
             glass.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-            [glass applyThemeWithTint:capsuleColor borderColor:primary
+            [glass applyThemeWithTint:capsuleColor borderColor:capsuleColor
                               opacity:0.55 isDark:preset.isDark
                          glassEnabled:YES preferNativeGlass:s.preferNativeLiquidGlass
                        glassIntensity:MAX(0.8, s.glassIntensity)];
@@ -2287,11 +2262,11 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
                 [glass.bottomAnchor constraintEqualToAnchor:pill.bottomAnchor],
             ]];
             [pill bringSubviewToFront:pill.titleLabel];
-            [pill setTitleColor:(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) forState:UIControlStateNormal];
+            [pill setTitleColor:[s resolvedAppInterfaceTextColor] forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         } else {
             pill.backgroundColor = UIColor.clearColor;
-            [pill setTitleColor:[(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+            [pill setTitleColor:[[s resolvedAppInterfaceTextColor] colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
             pill.layer.borderWidth = 0.0;
         }
         [pill addTarget:self action:@selector(categoryPillTapped:) forControlEvents:UIControlEventTouchUpInside];
@@ -2306,7 +2281,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     manage.titleLabel.font = [[LCATFontManager shared] fontOfSize:11.5 weight:UIFontWeightRegular];
     manage.layer.cornerRadius = 13.0;
     manage.backgroundColor = UIColor.clearColor;
-    [manage setTitleColor:[(([s hasCustomBackgroundImage] || preset.isDark) ? UIColor.whiteColor : UIColor.blackColor) colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
+    [manage setTitleColor:[[s resolvedAppInterfaceTextColor] colorWithAlphaComponent:0.85] forState:UIControlStateNormal];
     [manage.heightAnchor constraintEqualToConstant:26.0].active = YES;
     manage.showsMenuAsPrimaryAction = YES;
     manage.menu = [self buildCategoryManageMenu];

@@ -348,7 +348,7 @@
 
 - (void)loadDefaultsInMemory {
     self.activePresetId = @"rana_matcha";
-    self.autoDayNightThemeEnabled = NO;
+    self.autoDayNightThemeEnabled = YES; // 默认开启
     self.lightPresetId = @"rana_matcha";
     self.darkPresetId = @"star_sea";
     self.customPrimaryColorHex = nil;
@@ -490,6 +490,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.selectedCategoryKey = LCATOptStr(d, @"selectedCategoryKey", @"__all__");
     self.showCategoryBar = LCATOptBool(d, @"showCategoryBar", self.showCategoryBar);
     NSInteger cfgRev = LCATOptInt(d, @"configRevision", 1, 1, 100);
+    // 自动日夜改为默认开启：旧配置里存的关闭值（此前默认关时写入）
+    // 只迁移一次强制开启，之后用户手动关闭会被 configRevision 4 记住。
+    if (cfgRev < 4) self.autoDayNightThemeEnabled = YES;
     self.showStatusPill = (cfgRev >= 2) ? LCATOptBool(d, @"showStatusPill", NO) : NO;
     self.autoGameAccentColor = LCATOptBool(d, @"autoGameAccentColor", self.autoGameAccentColor);
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
@@ -597,7 +600,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showStatusPill"] = @(self.showStatusPill);
     d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
-    d[@"configRevision"] = @3;
+    d[@"configRevision"] = @4;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     return d;
 }
@@ -624,39 +627,38 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (void)applyPresetWithId:(NSString *)presetId {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
     self.activePresetId = p.presetId;
-    // 手动选的主题同步记入日/夜槽位：自动模式下记入当前时段槽位，
-    // 保证选完立即生效且与日间/夜间行对应；非自动模式按主题深浅记入。
-    BOOL darkSlot = self.autoDayNightThemeEnabled ? [self isSystemDarkAppearance] : p.isDark;
+    // 手动选的主题按自身深浅记入对应槽位：浅色进日间、深色进夜间。
+    BOOL darkSlot = p.isDark;
     if (darkSlot) self.darkPresetId = p.presetId;
     else self.lightPresetId = p.presetId;
-    self.customPrimaryColorHex = nil;
-    self.customTextColorHex = nil;
-    self.customCardBorderColorHex = nil;
+    // 不再强制跟随主题色：手动设的全局主色/文字/边框颜色切主题后保留，
+    // 想跟随预设在颜色选择里选「跟随预设」手动清除。
     [self saveAndNotify];
 }
 
 - (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
-    // 日间、夜间都可从 9 套中任选，不再按深浅过滤或回退默认。
+    // 日间只接受浅色、夜间只接受深色，不对应则忽略。
+    if (p.isDark != darkSlot) return;
     if (darkSlot) self.darkPresetId = p.presetId;
     else self.lightPresetId = p.presetId;
     // 正处该时段且自动模式开启时立即生效；否则只保存，
-    // 不改当前主题与自定义颜色，避免改夜间却把日间画面也动了。
+    // 不改当前主题，避免改夜间却把日间画面也动了。
+    // 自定义全局颜色同样保留，不强制跟随主题色。
     if (self.autoDayNightThemeEnabled && darkSlot == [self isSystemDarkAppearance]) {
         self.activePresetId = p.presetId;
-        self.customPrimaryColorHex = nil;
-        self.customTextColorHex = nil;
-        self.customCardBorderColorHex = nil;
     }
     [self saveAndNotify];
 }
 
 - (LCATThemePreset *)lightPreset {
-    return [LCATThemePreset presetForId:self.lightPresetId];
+    LCATThemePreset *p = [LCATThemePreset presetForId:self.lightPresetId];
+    return p.isDark ? [LCATThemePreset presetForId:@"rana_matcha"] : p;
 }
 
 - (LCATThemePreset *)darkPreset {
-    return [LCATThemePreset presetForId:self.darkPresetId];
+    LCATThemePreset *p = [LCATThemePreset presetForId:self.darkPresetId];
+    return p.isDark ? p : [LCATThemePreset presetForId:@"star_sea"];
 }
 
 - (BOOL)isSystemDarkAppearance {
@@ -698,11 +700,11 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 - (void)applyAutoDayNightThemeEnabled:(BOOL)enabled {
     if (enabled == self.autoDayNightThemeEnabled) return;
     if (enabled) {
-        // 当前主题记入当前时段槽位（不按主题深浅分），开启瞬间画面不跳变，
-        // 另一时段保留此前选好的那套。
+        // 当前主题与当前时段深浅对应时记入该槽位，开启瞬间画面不跳变；
+        // 不对应则用该时段此前选好的那套。
         LCATThemePreset *current = [LCATThemePreset presetForId:self.activePresetId];
-        if ([self isSystemDarkAppearance]) self.darkPresetId = current.presetId;
-        else self.lightPresetId = current.presetId;
+        if ([self isSystemDarkAppearance] && current.isDark) self.darkPresetId = current.presetId;
+        else if (![self isSystemDarkAppearance] && !current.isDark) self.lightPresetId = current.presetId;
         self.autoDayNightThemeEnabled = YES;
     } else {
         // 关闭后停留在当前生效主题，不跳回开启前的那套。

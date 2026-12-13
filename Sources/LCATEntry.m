@@ -328,6 +328,7 @@ static void LCAnimeThemeInitialize(void) {
                 LCATScheduleSettleBurst();
             }];
             [nc addObserverForName:UISceneDidActivateNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
                 LCATDiscoveryTick(YES);
                 LCATScheduleSettleBurst();
             }];
