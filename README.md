@@ -8,6 +8,8 @@
 
 许可：[AGPL-3.0](LICENSE) · 当前正式版 **v2.4** · 测试版 **v2.5** · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
+另有独立插件 [`lc-hide-native-dock/`](lc-hide-native-dock/)（LC-HideNativeDock，单独编译一个 dylib 屏蔽 LC 原生悬浮坞，与三合一互不依赖）。
+
 ---
 
 ## 它解决什么问题
