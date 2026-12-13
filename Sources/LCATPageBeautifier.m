@@ -11,6 +11,7 @@ static const void *kLCATSecondaryBackdropKey = &kLCATSecondaryBackdropKey;
 static const void *kLCATBeautifyStateKey = &kLCATBeautifyStateKey;
 static const void *kLCATBarStyleRevisionKey = &kLCATBarStyleRevisionKey;
 static const void *kLCATOriginalScrollBgColorKey = &kLCATOriginalScrollBgColorKey;
+static const void *kLCATPluginPageKey = &kLCATPluginPageKey;
 static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
 
 @interface LCATBeautifyState : NSObject
@@ -348,6 +349,34 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     }
 }
 
+// Plugin-owned page (source grid overlay): same backdrop, mounted as the
+// rearmost subview of the page's own view — safe here because we own the
+// view hierarchy, unlike SwiftUI hosting views.
+- (void)applyBeautifyToPluginViewController:(UIViewController *)vc {
+    if (!vc || !vc.isViewLoaded || !vc.view) return;
+    objc_setAssociatedObject(vc, kLCATPluginPageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    BOOL enable = [self shouldBeautifyNow];
+    if (enable) [self ensureSharedWallpaperLoaded];
+    LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
+    if (enable) {
+        if (!bg) {
+            bg = [[LCATSecondaryBackdropView alloc] initWithFrame:vc.view.bounds];
+            objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        bg.frame = vc.view.bounds;
+        if (bg.superview != vc.view) [vc.view insertSubview:bg atIndex:0];
+        else [vc.view sendSubviewToBack:bg];
+        [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        vc.view.backgroundColor = UIColor.clearColor;
+    } else {
+        [bg removeFromSuperview];
+        objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        vc.view.backgroundColor = UIColor.systemBackgroundColor;
+    }
+    // Track even while disabled so flipping the switch on re-applies live.
+    [self.trackedControllers addObject:vc];
+}
+
 // Mounts backdrop STRICTLY via UICollectionView.backgroundView / UITableView.backgroundView.
 // NEVER inserts subviews into SwiftUI's _UIHostingView or window.rootViewController — makes it
 // architecturally impossible to ever cover page content, navigation bars, or the tab bar!
@@ -358,6 +387,10 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     NSString *clsName = NSStringFromClass(vc.class);
     if ([clsName hasPrefix:@"LCAT"] || [clsName hasPrefix:@"UIAlert"] || [clsName hasPrefix:@"PHPicker"] || [clsName hasPrefix:@"UIDocument"]) {
+        return;
+    }
+    if (objc_getAssociatedObject(vc, kLCATPluginPageKey)) {
+        [self applyBeautifyToPluginViewController:vc];
         return;
     }
     if (![clsName containsString:@"HostingController"]) return;

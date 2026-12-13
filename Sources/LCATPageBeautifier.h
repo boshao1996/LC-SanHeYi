@@ -16,6 +16,12 @@ NS_ASSUME_NONNULL_BEGIN
 // Refresh all currently tracked secondary backdrops immediately when user changes theme/settings.
 - (void)reloadAllActiveBackdrops;
 
+// Plugin-owned pages (e.g. the source grid overlay) are not SwiftUI hosting
+// controllers, so the window walk never reaches them. They call this from
+// viewDidLoad/viewWillAppear to get the same themed backdrop; turning
+// 美化其他页面 off restores the plain system background.
+- (void)applyBeautifyToPluginViewController:(UIViewController *)vc;
+
 // Performance & lifecycle guards
 - (void)suspendAndPurgeTextures:(BOOL)purge;
 - (void)resumeIfNeeded;

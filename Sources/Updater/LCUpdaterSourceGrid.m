@@ -20,6 +20,7 @@
 #import "LCUpdaterUI.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATGlassAndDecor.h"
+#import "LCATPageBeautifier.h"
 #import <ImageIO/ImageIO.h>
 
 #pragma mark - Constants & Keys
@@ -823,7 +824,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         self.contentView.backgroundColor = [UIColor clearColor];
         _glassView = [[LCATGlassView alloc] initWithCornerRadius:24];
         _glassView.interactiveGlass = NO;
-        _glassView.enhancedRim = YES;
+        _glassView.enhancedRim = NO; // 去描边：清透液态玻璃不加 rim 高光线
         _glassView.userInteractionEnabled = NO;
         _glassView.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:_glassView];
@@ -989,14 +990,16 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
     if (![glassKey isEqualToString:self.lastGlassKey]) {
         self.lastGlassKey = glassKey;
-        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.9 isDark:dark
-                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.85];
+        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.5 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.75];
+        _glassView.layer.borderWidth = 0; // 去描边
+        _glassView.layer.borderColor = nil;
     }
-    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.28];
-    _installButton.layer.borderWidth = 1;
-    _installButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
+    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.18];
+    _installButton.layer.borderWidth = 0; // 去描边
+    _installButton.layer.borderColor = nil;
     [_installButton setTitleColor:btn forState:UIControlStateNormal];
-    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.22];
+    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.15];
     _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.85];
     _iconView.tintColor = btn;
 
@@ -1041,7 +1044,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         self.contentView.backgroundColor = [UIColor clearColor];
         _glassView = [[LCATGlassView alloc] initWithCornerRadius:20];
         _glassView.interactiveGlass = NO;
-        _glassView.enhancedRim = YES;
+        _glassView.enhancedRim = NO; // 去描边：清透液态玻璃不加 rim 高光线
         _glassView.userInteractionEnabled = NO;
         _glassView.translatesAutoresizingMaskIntoConstraints = NO;
         [self.contentView addSubview:_glassView];
@@ -1168,14 +1171,16 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
     if (![glassKey isEqualToString:self.lastGlassKey]) {
         self.lastGlassKey = glassKey;
-        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.9 isDark:dark
-                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.85];
+        [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.5 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.75];
+        _glassView.layer.borderWidth = 0; // 去描边
+        _glassView.layer.borderColor = nil;
     }
-    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.28];
-    _installButton.layer.borderWidth = 1;
-    _installButton.layer.borderColor = [[UIColor whiteColor] colorWithAlphaComponent:0.75].CGColor;
+    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.18];
+    _installButton.layer.borderWidth = 0; // 去描边
+    _installButton.layer.borderColor = nil;
     [_installButton setTitleColor:btn forState:UIControlStateNormal];
-    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.30];
+    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.15];
     _sourcePillLabel.textColor = dark ? [UIColor whiteColor] : btn;
     _iconView.tintColor = btn;
 
@@ -1433,6 +1438,9 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
     [self setupUI];
+    // 美化其他页面（源/模块/设置）：源页是插件自己的覆盖层，不是 LC 原生
+    // SwiftUI 页，美化器的窗口遍历够不到，必须自己接主题背景。
+    [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
     // 缓存优先：先用磁盘里的快照把界面画出来（离线也有内容、秒开），
     // 再按 TTL 去补拉过期的源。以前只在网络回来后才有内容，所以每次进来都是转圈。
     __weak typeof(self) weakSelf = self;
@@ -1443,6 +1451,11 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         }];
     }];
     [self reloadSourcesForce:NO];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
 }
 
 - (void)setupUI {
