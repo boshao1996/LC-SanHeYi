@@ -76,7 +76,9 @@ static void LCHNDInstallHandleHooks(void);
 static NSUserDefaults *LCHNDAppGroupDefaults(void) {
     Class cls = NSClassFromString(@"LCSharedUtils");
     if (!cls || ![cls respondsToSelector:@selector(appGroupID)]) return nil;
-    NSString *suite = [cls performSelector:@selector(appGroupID)];
+    id suiteObj = [cls performSelector:@selector(appGroupID)];
+    if (![suiteObj isKindOfClass:NSString.class]) return nil;
+    NSString *suite = suiteObj;
     if (!suite.length || [suite isEqualToString:@"Unknown"]) return nil;
     return [[NSUserDefaults alloc] initWithSuiteName:suite];
 }
@@ -112,7 +114,10 @@ static void LCHNDInstallKeeperHook(void) {
     Method m = class_getClassMethod(keeper, @selector(bootstrapSingleTaskHandle));
     if (!m) return;
     LCHNDOrigBootstrap = (LCHNDClassVoidIMP)method_getImplementation(m);
-    method_setImplementation(m, (IMP)LCHNDBootstrap);
+    if (LCHNDOrigBootstrap == LCHNDBootstrap) { LCHNDKeeperHooked = YES; return; }
+    // 只换 keeper 元类上的实现，不改可能继承来的 Method 本体。
+    class_replaceMethod(object_getClass(keeper), @selector(bootstrapSingleTaskHandle),
+                        (IMP)LCHNDBootstrap, method_getTypeEncoding(m));
     LCHNDKeeperHooked = YES;
 }
 #endif
@@ -148,12 +153,26 @@ static NSHashTable<UIView *> *LCHNDSuppressedHandles(void) {
     return table;
 }
 
+typedef void (*LCHNDSetHiddenIMP2)(id, SEL, BOOL);
+typedef void (*LCHNDSetAlphaIMP2)(id, SEL, CGFloat);
+static LCHNDSetHiddenIMP2 LCHNDOrigSetHiddenFwd;
+static LCHNDSetAlphaIMP2 LCHNDOrigSetAlphaFwd;
+static BOOL LCHNDSuppressing;
 static void LCHNDSuppressHandle(UIView *view) {
-    if (!LCHNDIsNativeHandleView(view)) return;
+    if (LCHNDSuppressing || !LCHNDIsNativeHandleView(view)) return;
+    LCHNDSuppressing = YES;
     [LCHNDSuppressedHandles() addObject:view];
-    if (!view.hidden) view.hidden = YES;
-    if (view.alpha != 0) view.alpha = 0;
+    // 直调原始 IMP 绕开自家 hook，避免 setHidden->Suppress 递归链。
+    if (!view.hidden) {
+        if (LCHNDOrigSetHiddenFwd) LCHNDOrigSetHiddenFwd(view, @selector(setHidden:), YES);
+        else view.hidden = YES;
+    }
+    if (view.alpha != 0) {
+        if (LCHNDOrigSetAlphaFwd) LCHNDOrigSetAlphaFwd(view, @selector(setAlpha:), 0);
+        else view.alpha = 0;
+    }
     view.userInteractionEnabled = NO;
+    LCHNDSuppressing = NO;
 }
 
 static void LCHNDRestoreHandles(void) {
@@ -182,6 +201,7 @@ static void LCHNDSuppressExpandedSurface(void) {
         ? [mgrClass performSelector:@selector(shared)] : nil;
     UIViewController *hosting = nil;
     @try { hosting = [mgr valueForKey:@"hostingController"]; } @catch (__unused NSException *e) {}
+    if (![hosting isKindOfClass:UIViewController.class] || !hosting.isViewLoaded) return;
     UIView *surface = hosting.view;
     if (!surface || surface.hidden || surface.alpha < 0.5 || !surface.window) return;
     if (!CGRectIntersectsRect(surface.frame, surface.window.bounds)) return;
@@ -199,7 +219,7 @@ static void LCHNDRestoreSurface(void) {
 }
 
 static void LCHNDScanWindows(void) {
-    if (!LCHNDEnabled()) return;
+    if (!NSThread.isMainThread || !LCHNDEnabled()) return;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
@@ -233,7 +253,6 @@ static void LCHNDHandleSetHidden(id self, SEL _cmd, BOOL hidden) {
     // 开关开启时把手永远隐藏，SwiftUI 重渲染改回也压回去。
     if (LCHNDEnabled()) hidden = YES;
     if (LCHNDOrigSetHidden) LCHNDOrigSetHidden(self, _cmd, hidden);
-    if (LCHNDEnabled()) LCHNDSuppressHandle(self);
 }
 static void LCHNDHandleSetAlpha(id self, SEL _cmd, CGFloat alpha) {
     if (LCHNDEnabled()) alpha = 0;
@@ -248,12 +267,16 @@ static void LCHNDHandleDidMoveToWindow(id self, SEL _cmd) {
     if (LCHNDEnabled()) LCHNDSuppressHandle(self);
 }
 
+static Class LCHNDHookedClass;
 static BOOL LCHNDHookHandleClass(Class cls) {
-    if (!cls) return NO;
+    if (!cls || cls == LCHNDHookedClass) return cls != nil;
+    LCHNDHookedClass = cls;
     Method m;
     m = class_getInstanceMethod(cls, @selector(setHidden:));
     if (m) {
         LCHNDOrigSetHidden = (LCHNDSetHiddenIMP)method_getImplementation(m);
+        if ((IMP)LCHNDOrigSetHidden == (IMP)LCHNDHandleSetHidden) return YES;
+        LCHNDOrigSetHiddenFwd = (LCHNDSetHiddenIMP2)LCHNDOrigSetHidden;
         // 只在把手类上加/换实现，不动 UIView 基类，避免误伤全 App。
         class_replaceMethod(cls, @selector(setHidden:),
                             (IMP)LCHNDHandleSetHidden, method_getTypeEncoding(m));
@@ -261,6 +284,7 @@ static BOOL LCHNDHookHandleClass(Class cls) {
     m = class_getInstanceMethod(cls, @selector(setAlpha:));
     if (m) {
         LCHNDOrigSetAlpha = (LCHNDSetAlphaIMP)method_getImplementation(m);
+        LCHNDOrigSetAlphaFwd = (LCHNDSetAlphaIMP2)LCHNDOrigSetAlpha;
         class_replaceMethod(cls, @selector(setAlpha:),
                             (IMP)LCHNDHandleSetAlpha, method_getTypeEncoding(m));
     }
@@ -281,6 +305,10 @@ static BOOL LCHNDHookHandleClass(Class cls) {
 
 static BOOL LCHNDHandleHooked;
 static void LCHNDInstallHandleHooks(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ LCHNDInstallHandleHooks(); });
+        return;
+    }
 #if LCHND_VARIANT == 3
     LCHNDInstallKeeperHook();
 #endif
@@ -289,17 +317,24 @@ static void LCHNDInstallHandleHooks(void) {
     Class exact = NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView")
         ?: NSClassFromString(@"LCHiddenDockHandleView");
     if (exact && LCHNDHookHandleClass(exact)) { LCHNDHandleHooked = YES; return; }
-    int count = objc_getClassList(NULL, 0);
-    if (count <= 0) return;
-    // ARC 禁止 void * 隐式转 Class *，必须显式转换（Build #5 编译错误）。
-    Class *classes = (Class *)malloc(sizeof(Class) * count);
+    int capacity = objc_getClassList(NULL, 0);
+    if (capacity <= 0) return;
+    capacity += 256; // 注册竞态下新类涌入的余量
+    Class *classes = (Class *)malloc(sizeof(Class) * capacity);
     if (!classes) return;
-    count = objc_getClassList(classes, count);
+    int total = objc_getClassList(classes, capacity);
+    // 返回值是类总数，可能大于缓冲区容量；只遍历实际写入数，
+    // 旧代码按总数遍历会越界读（启动期类注册最密时闪退）。
+    int count = total < capacity ? total : capacity;
     for (int i = 0; i < count; i++) {
+        if (!classes[i]) continue;
         NSString *name = NSStringFromClass(classes[i]);
+        BOOL isView = NO;
+        for (Class c = classes[i]; c; c = class_getSuperclass(c)) {
+            if (c == UIView.class) { isView = YES; break; }
+        }
         if ([name containsString:@"HiddenDockHandle"] &&
-            ([name hasPrefix:@"LiveContainer"] || [name hasPrefix:@"LC"]) &&
-            [classes[i] isSubclassOfClass:UIView.class]) {
+            ([name hasPrefix:@"LiveContainer"] || [name hasPrefix:@"LC"]) && isView) {
             if (LCHNDHookHandleClass(classes[i])) LCHNDHandleHooked = YES;
             break;
         }
@@ -420,7 +455,13 @@ static void LCHNDViewWillAppear(id self, SEL _cmd, BOOL animated) {
 // 管理器/keeper/把手类全不存在——上一版在此 early-return，
 // 单任务把手永远压不到（run7 真机无用头号根源）。现在不 return：
 // dyld 新镜像回调 + 定时重试，类一出现就装 hook 并扫描。
+static volatile int32_t LCHNDImageDirty;
 static void LCHNDRetryInstall(void) {
+    if (!NSThread.isMainThread) {
+        dispatch_async(dispatch_get_main_queue(), ^{ LCHNDRetryInstall(); });
+        return;
+    }
+    LCHNDImageDirty = 0;
     LCHNDInstallHandleHooks();
 #if LCHND_VARIANT == 2
     LCHNDApplyShakeFlag();
@@ -428,35 +469,42 @@ static void LCHNDRetryInstall(void) {
     LCHNDApplyState();
 }
 static void LCHNDImageAdded(const struct mach_header *mh, intptr_t slide) {
+    // dyld 回调在镜像加载锁内、且注册时对已有镜像同步逐个调用：
+    // 只置标志，绝不在此做 ObjC/UI/GCD 操作。重试定时器与
+    // key window / viewWillAppear 在主队列消费该标志。
     (void)mh; (void)slide;
-    dispatch_async(dispatch_get_main_queue(), ^{ LCHNDRetryInstall(); });
+    LCHNDImageDirty = 1;
 }
 
 __attribute__((constructor))
 static void LCHNDInstall(void) {
-    // 新键 V2：旧键可能被 run4 时关开关持久化成 NO，
-    // registerDefaults 覆盖不了已存值，沿用旧键会永久禁用。
+    // 构造器在 dlopen/镜像加载期执行：只登记默认值与 dyld 标志回调，
+    // hook 安装/枚举类/扫描窗口全部延迟到主队列（run7 不闪退版
+    // 构造器在类不存在时直接 return，从不在此期枚举/扫描）。
     [NSUserDefaults.standardUserDefaults registerDefaults:@{LCHNDEnabledKey: @YES}];
-
-    LCHNDInstallHandleHooks();
     _dyld_register_func_for_add_image(LCHNDImageAdded);
-
-    Method appear = class_getInstanceMethod(UIViewController.class, @selector(viewWillAppear:));
-    if (appear) {
-        LCHNDOrigViewWillAppear = (LCHNDViewWillAppearIMP)method_getImplementation(appear);
-        method_setImplementation(appear, (IMP)LCHNDViewWillAppear);
-    }
-    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeKeyNotification
-        object:nil queue:NSOperationQueue.mainQueue
-        usingBlock:^(__unused NSNotification *note) { LCHNDRetryInstall(); }];
-
     dispatch_async(dispatch_get_main_queue(), ^{
+        LCHNDInstallHandleHooks();
+        Method appear = class_getInstanceMethod(UIViewController.class, @selector(viewWillAppear:));
+        if (appear && (IMP)LCHNDOrigViewWillAppear != (IMP)LCHNDViewWillAppear) {
+            LCHNDOrigViewWillAppear = (LCHNDViewWillAppearIMP)method_getImplementation(appear);
+            if ((IMP)LCHNDOrigViewWillAppear != (IMP)LCHNDViewWillAppear)
+                method_setImplementation(appear, (IMP)LCHNDViewWillAppear);
+        }
+        [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeKeyNotification
+            object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(__unused NSNotification *note) { LCHNDRetryInstall(); }];
         LCHNDRetryInstall();
-        // keeper tryAttach 自带 0.3s×40 重试，扫描节奏与它对齐，
-        // 覆盖把手晚 attach 的窗口。
         for (int i = 1; i <= 40; i++) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * i * NSEC_PER_SEC)),
                            dispatch_get_main_queue(), ^{ LCHNDRetryInstall(); });
+        }
+        // 框架晚加载兜底：之后每 2 秒查一次标志/类，共约 1 分钟。
+        for (int i = 1; i <= 30; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)((12 + 2 * i) * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{
+                               if (LCHNDImageDirty || !LCHNDHandleHooked) LCHNDRetryInstall();
+                           });
         }
     });
 }
