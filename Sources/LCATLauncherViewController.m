@@ -15,6 +15,7 @@
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
+#import "LCOrbitTaskSwitcher.h"
 
 @interface LCATPassThroughView : UIView
 @end
@@ -29,8 +30,22 @@ static BOOL LCATIsBuiltInHostManagedMode(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
 }
 
+// 布局菜单与右下角布局按钮共用同一套图标：按钮图标随当前选中的
+// 布局走（菜单里选中项的图标），只换成白色显示在蓝色圆按钮上。
+static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
+    switch (mode) {
+        case LCATLayoutModeNativeList: return @"list.bullet";
+        case LCATLayoutModeDesktopGrid: return @"square.grid.3x3.fill";
+        case LCATLayoutModeAnimeCard: return @"rectangle.grid.2x2.fill";
+        case LCATLayoutModeHorizontalCover: return @"rectangle.split.3x1.fill";
+        case LCATLayoutModeLargePoster: return @"photo.fill";
+        case LCATLayoutModeMinimalIcon: return @"circle.grid.3x3.fill";
+    }
+    return @"square.grid.3x3.fill";
+}
+
 // APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
-// 阴影，底色固定系统蓝，只显示各自原有图标。
+// 阴影，底色固定系统蓝；布局按钮图标随当前选中布局。
 static void LCATStyleCornerButton(UIButton *button) {
     button.backgroundColor = UIColor.systemBlueColor;
     button.tintColor = UIColor.whiteColor;
@@ -194,10 +209,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.appTitleLabel.userInteractionEnabled = NO;
     [self.launcherPanel addSubview:self.appTitleLabel];
 
-    // 布局按钮移右下角：蓝色圆按钮样式，只保留原布局图标，
-    // 点按仍弹出布局菜单（菜单在 applyThemeAndSettings 里装）。
+    // 布局按钮移右下角：蓝色圆按钮样式，图标随当前选中布局（白色），
+    // 点按仍弹出布局菜单（菜单与图标在 applyThemeAndSettings 里同步）。
     self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.layoutButton setImage:[UIImage systemImageNamed:@"square.grid.2x2.fill"] forState:UIControlStateNormal];
+    [self.layoutButton setImage:[[UIImage systemImageNamed:LCATLayoutIconName([LCATSettingsStore shared].layoutMode)]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+    self.layoutButton.tintColor = UIColor.whiteColor;
     self.layoutButton.accessibilityLabel = @"布局";
     self.layoutButton.showsMenuAsPrimaryAction = YES;
 
@@ -923,6 +940,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色模板图。
+    [self.layoutButton setImage:[[UIImage systemImageNamed:LCATLayoutIconName(s.layoutMode)]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
+    self.layoutButton.tintColor = UIColor.whiteColor;
+    self.layoutButton.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
+        [LCATSettingsStore nameForLayoutMode:s.layoutMode]];
     self.layoutButton.menu = [self buildLayoutMenu];
     [self updateEditingButtonsVisibility];
 
@@ -1391,14 +1414,34 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.view endEditing:YES];
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
 
-    // Immediate launch (LCATHostBridge posts LCATPrepareForGameLaunchNotification before openURL!)
-    __weak typeof(self) weakSelf = self;
-    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
-        if (!accepted && errorMessage.length) {
-            [weakSelf resumeForForeground];
-            [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
+    // 点开动画：图标从列表位置弹簧展开全屏承接启动，不再闪一下突兀进。
+    // 启动并行发起（只等展开起步的 0.14 秒），guest 挂载/经典淡出后揭示。
+    CGRect sourceFrame = CGRectZero;
+    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
+        if ([cell isKindOfClass:LCATBaseAppCell.class] &&
+            [((LCATBaseAppCell *)cell).representedKey isEqualToString:entry.storageKey]) {
+            UIView *target = [(LCATBaseAppCell *)cell contextMenuPreviewTargetView] ?: cell;
+            sourceFrame = [target convertRect:target.bounds toView:nil];
+            break;
         }
-    }];
+    }
+    UIWindowScene *scene = self.view.window.windowScene;
+    if (scene) {
+        [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
+            sourceFrame:sourceFrame icon:[self resolvedIconForEntry:entry]];
+    }
+    __weak typeof(self) weakSelf = self;
+    NSTimeInterval delay = UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.14;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+            if (!accepted && errorMessage.length) {
+                [LCOrbitTaskSwitcher endLaunchTransition];
+                [weakSelf resumeForForeground];
+                [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
+            }
+        }];
+    });
 }
 
 #pragma mark - Layout & Console Actions
@@ -1413,21 +1456,21 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (UIMenu *)buildLayoutMenu {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    NSArray<NSString *> *icons = @[@"list.bullet", @"square.grid.3x3.fill", @"rectangle.grid.2x2.fill", @"rectangle.split.3x1.fill", @"photo.fill", @"circle.grid.3x3.fill"];
     NSMutableArray<UIAction *> *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
     NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
     for (NSInteger i = startIdx; i <= 5; i++) {
         NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
+        NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
         UIAction *act = [UIAction actionWithTitle:title
-                                            image:[UIImage systemImageNamed:icons[(NSUInteger)i]]
+                                            image:[UIImage systemImageNamed:iconName]
                                        identifier:nil
                                           handler:^(UIAction *a) {
             LCATSettingsStore *st = [LCATSettingsStore shared];
             st.layoutMode = (LCATLayoutMode)i;
             [st saveAndNotify];
             if (i != LCATLayoutModeNativeList) {
-                [LCATToastBannerView showInView:weakSelf.view symbolName:icons[(NSUInteger)i] message:[NSString stringWithFormat:@"已切换为%@", title]];
+                [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
             }
         }];
         act.state = (i == s.layoutMode) ? UIMenuElementStateOn : UIMenuElementStateOff;

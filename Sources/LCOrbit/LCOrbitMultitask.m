@@ -382,6 +382,24 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     for(LCOrbitTaskWindow *entry in TaskWindows)
         if(entry.window && entry.window==ActiveWindow && [entry.bundle isEqual:guest[@"path"]] &&
            [entry.container isEqual:guest[@"uuid"]] && [entry.folder isEqual:CanonicalFolder(guest[@"folder"])]) return YES;
+    // 同步兜底：列表原生启动的窗口容器/作用域与坞扫描可能对不上
+    // （private/shared、容器 UUID 不同），身份严格匹配会让当前应用
+    // 不被认作当前、红叉关不掉。活动窗口同名且只有一个时认它。
+    NSUInteger sameName=0; BOOL activeSameName=NO;
+    for(LCOrbitTaskWindow *entry in TaskWindows) {
+        if(!entry.window || ![entry.bundle isEqual:guest[@"path"]]) continue;
+        sameName++; if(entry.window==ActiveWindow) activeSameName=YES;
+    }
+    if(activeSameName && sameName==1) return YES;
+    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+    if([nativeTasks isKindOfClass:NSArray.class]) {
+        NSUInteger nativeSame=0; BOOL nativeActive=NO;
+        for(id task in nativeTasks) {
+            if(![task isKindOfClass:NSDictionary.class] || ![task[@"bundle"] isEqual:guest[@"path"]]) continue;
+            nativeSame++; if([task[@"active"] boolValue]) nativeActive=YES;
+        }
+        if(nativeActive && nativeSame==1) return YES;
+    }
     return NO;
 }
 // Use LC's own PiPManager rather than creating another AVKit controller.
@@ -480,12 +498,34 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         if([manager respondsToSelector:close] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,guest[@"path"],guest[@"uuid"])) return YES;
         return Fail(error,@"系统窗口已经退出或暂不可关闭。");
     }
+    {   // 原生任务容器对不上时，同名唯一任务按它自己的容器关。
+        id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+        NSDictionary *only=nil; NSUInteger count=0;
+        if([nativeTasks isKindOfClass:NSArray.class]) for(id task in nativeTasks) {
+            if(![task isKindOfClass:NSDictionary.class] || ![task[@"bundle"] isEqual:guest[@"path"]] ||
+               ![task[@"running"] boolValue]) continue;
+            only=task; count++;
+        }
+        if(count==1 && TaskPathComponent(only[@"container"])) {
+            Class manager=NativeManager();SEL close=NSSelectorFromString(@"orbitCloseTaskWithBundleId:dataUUID:");
+            if([manager respondsToSelector:close] &&
+               ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,guest[@"path"],only[@"container"])) return YES;
+        }
+    }
     NSString *folder=CanonicalFolder(guest[@"folder"]);
+    // 先扫现有窗口（列表原生启动的窗口可能没登记），再按同名唯一兜底，
+    // 避免身份对不上时报“在其他任务中运行”关不掉（视频红叉问题）。
+    if([self respondsToSelector:@selector(recordExistingWindows)])
+        [self recordExistingWindows];
+    NSUInteger sameBundle=0;
+    for(LCOrbitTaskWindow *entry in TaskWindows)
+        if(entry.window && [entry.bundle isEqual:guest[@"path"]]) sameBundle++;
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window;
-        if(!window || ![entry.bundle isEqual:guest[@"path"]] ||
-           ![entry.container isEqual:guest[@"uuid"]] ||
-           (entry.folder && ![entry.folder isEqual:folder])) continue;
+        if(!window || ![entry.bundle isEqual:guest[@"path"]]) continue;
+        BOOL exact=[entry.container isEqual:guest[@"uuid"]] &&
+            (!entry.folder || [entry.folder isEqual:folder]);
+        if(!exact && sameBundle!=1) continue;
         // Never substitute the active task if this target has already exited.
         id scene=Call(window,@"appSceneVC");
         SEL isRunning=NSSelectorFromString(@"isAppRunning"), close=NSSelectorFromString(@"closeWindow");

@@ -15,7 +15,7 @@ static id TaskObject(id object,SEL selector) {
 static void TaskFadeInLayer(CALayer *layer,CFTimeInterval delay) {
     if(!layer)return;
     CABasicAnimation *fade=[CABasicAnimation animationWithKeyPath:@"opacity"];
-    fade.fromValue=@0;fade.toValue=@1;fade.duration=.26;
+    fade.fromValue=@0;fade.toValue=@1;fade.duration=.30;
     fade.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     fade.beginTime=[layer convertTime:CACurrentMediaTime() fromLayer:nil]+delay;
     fade.fillMode=kCAFillModeBackwards;
@@ -101,9 +101,9 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
         _shadow=[UIView new];
         _shadow.userInteractionEnabled=NO;
         _shadow.layer.shadowColor=UIColor.blackColor.CGColor;
-        _shadow.layer.shadowOpacity=.30;
-        _shadow.layer.shadowRadius=16;
-        _shadow.layer.shadowOffset=CGSizeMake(0,8);
+        _shadow.layer.shadowOpacity=.35;
+        _shadow.layer.shadowRadius=24;
+        _shadow.layer.shadowOffset=CGSizeMake(0,12);
         [_parent insertSubview:_shadow belowSubview:_view];
     }
     return self;
@@ -139,17 +139,24 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
 @property(nonatomic,strong) NSUUID *token;
 @property(nonatomic,strong) UIWindow *launchWindow;
 @property(nonatomic,strong) CADisplayLink *displayLink;
-@property(nonatomic) CFTimeInterval begunAt, mountedAt;
+@property(nonatomic,strong) UIView *surface;
+@property(nonatomic,strong) UIView *artwork;
+@property(nonatomic) CFTimeInterval begunAt, mountedAt, maxWait;
+@property(nonatomic) BOOL timed, transferred, fading;
 @property(nonatomic,weak) UIViewController *mountedGuest;
 - (void)begin;
 - (void)stop;
+- (void)fadeOut;
+- (void)expandToBounds:(CGRect)bounds completion:(void (^ _Nullable)(void))completion;
 @end
 static LCOrbitDockLaunchCover *ActiveLaunchCover;
 
 @implementation LCOrbitDockLaunchCover
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=UIColor.systemBackgroundColor; // 丝滑直进：不用深色遮罩，避免黑屏感
+    // 过渡层本身透明：展开面从点按位置长大，背景仍是列表/坞，
+    // 像原生点开图标那样缩放进入，而不是整屏闪一下换画面。
+    self.view.backgroundColor=UIColor.clearColor;
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(stopForNotification:) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(stopForNotification:) name:UISceneWillDeactivateNotification object:self.launchWindow.windowScene];
@@ -159,10 +166,11 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
 }
 - (void)stopForNotification:(NSNotification *)notification { [self stop]; }
 - (void)configurationChanged:(NSNotification *)notification {
+    if(self.timed)return;
     if(![LCOrbitMultitask usesAdaptiveSwitcher]||[LCOrbitMultitask usesNativeTaskWindows]||![LCOrbitMultitask isManagingWindows])[self stop];
 }
 - (void)launchFailed:(NSNotification *)notification {
-    if(self.begunAt)[self stop];
+    if(self.begunAt)[self fadeOut];
 }
 - (void)begin {
     if(self.begunAt)return;
@@ -171,9 +179,40 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
     self.displayLink.preferredFramesPerSecond=20;
     [self.displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
 }
+// 图标展开动画：展开面弹簧长到全屏、圆角收平，图标滑到中心并略放大。
+// 启动由调用方并行发起，动画不阻塞启动，只承接画面。
+- (void)expandToBounds:(CGRect)bounds completion:(void (^)(void))completion {
+    UIView *surface=self.surface,*artwork=self.artwork;
+    if(UIAccessibilityIsReduceMotionEnabled()) {
+        surface.frame=bounds;surface.layer.cornerRadius=0;
+        artwork.center=CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
+        if(completion)completion();
+        return;
+    }
+    [UIView animateWithDuration:.38 delay:0 usingSpringWithDamping:.92 initialSpringVelocity:0
+        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+        animations:^{
+            surface.frame=bounds;
+            surface.layer.cornerRadius=0;
+            artwork.center=CGPointMake(CGRectGetMidX(bounds),CGRectGetMidY(bounds));
+            artwork.transform=CGAffineTransformMakeScale(1.3,1.3);
+        } completion:^(BOOL finished){ if(completion)completion(); }];
+}
+- (void)fadeOut {
+    if(self.fading)return;
+    self.fading=YES;
+    [self.displayLink invalidate];self.displayLink=nil;
+    if(UIAccessibilityIsReduceMotionEnabled()) {[self stop];return;}
+    [UIView animateWithDuration:.26 delay:0 options:UIViewAnimationOptionCurveEaseOut
+        animations:^{ self.view.alpha=0; }
+        completion:^(BOOL finished){ [self stop]; }];
+}
 - (void)checkPresentedGuest:(CADisplayLink *)link {
-    if(link.timestamp-self.begunAt>30) {
-        [self stop];
+    CFTimeInterval elapsed=link.timestamp-self.begunAt;
+    // 展开动画没播完、展开面还没交到过渡窗前不揭示，避免半途闪断。
+    if(!self.transferred||elapsed<.5)return;
+    if(elapsed>(self.maxWait>0?self.maxWait:30)) {
+        [self fadeOut];
         return;
     }
     UIViewController *guest=[LCOrbitMultitask activeWindow];
@@ -181,7 +220,7 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
     UIView *content=TaskObject(guestScene,NSSelectorFromString(@"contentView"));
     BOOL ready=content.window.windowScene==self.launchWindow.windowScene
         && !CGRectIsEmpty(content.bounds) && !content.hidden && !guest.view.hidden && guest.view.alpha>.99;
-    if(ready && guest!=self.mountedGuest) {
+    if(ready && self.app && guest!=self.mountedGuest) {
         ready=NO;
         for(NSDictionary *task in [LCOrbitMultitask runningTasksForApps:@[self.app]]) {
             if(task[@"window"]==guest&&SameGuest(self.app,task)){ready=YES;break;}
@@ -200,9 +239,7 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
     // Let the mounted remote scene commit across display frames before
     // the cover reveals it. A process ID by itself is not a visual handoff.
     if(link.timestamp-self.mountedAt<.03)return;
-    [self.displayLink invalidate];self.displayLink=nil;
-    if(UIAccessibilityIsReduceMotionEnabled()) {[self stop];return;}
-    [UIView animateWithDuration:.12 animations:^{self.view.alpha=0;} completion:^(BOOL finished){[self stop];}];
+    [self fadeOut];
 }
 - (void)stop {
     [self.displayLink invalidate];self.displayLink=nil;
@@ -214,26 +251,44 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
 }
 @end
 
-static void KeepDockLaunchCover(UIWindowScene *scene,NSDictionary *app,UIView *surface,UIView *icon) {
+static LCOrbitDockLaunchCover *MakeLaunchCover(UIWindowScene *scene,NSDictionary *app,BOOL timed) {
     [ActiveLaunchCover stop];
     LCOrbitDockLaunchCover *cover=[LCOrbitDockLaunchCover new];
     cover.app=app;
-    cover.token=NSUUID.UUID;
+    cover.timed=timed;
+    // 经典/列表点开没有挂载信号：多任务时等窗口挂载（上限 2.2 秒），
+    // 经典时展开播完就淡出揭示 LC 自己的启动画面，不长时间盖屏。
+    cover.maxWait=timed?([LCOrbitMultitask isEnabled]?2.2:.55):30;
+    cover.token=<redacted>;
     cover.launchWindow=[[UIWindow alloc] initWithWindowScene:scene];
     cover.launchWindow.accessibilityIdentifier=@"orbit.dock.launch-cover";
     // Keep the existing floating menu's alert presenter above the cover.
     cover.launchWindow.windowLevel=UIWindowLevelNormal+74;
     cover.launchWindow.rootViewController=cover;
     cover.view.frame=cover.launchWindow.bounds;
-    [cover.view addSubview:surface];
-    surface.frame=cover.view.bounds;
-    surface.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    surface.layer.cornerRadius=0;
-    icon.center=CGPointMake(CGRectGetMidX(surface.bounds),CGRectGetMidY(surface.bounds));
-    icon.autoresizingMask=UIViewAutoresizingFlexibleLeftMargin|UIViewAutoresizingFlexibleRightMargin|
-                          UIViewAutoresizingFlexibleTopMargin|UIViewAutoresizingFlexibleBottomMargin;
     ActiveLaunchCover=cover;
     cover.launchWindow.hidden=NO;
+    return cover;
+}
+static UIView *MakeLaunchSurface(CGRect sourceFrame,UIView *artwork) {
+    UIView *surface=[[UIView alloc] initWithFrame:sourceFrame];
+    surface.accessibilityIdentifier=@"orbit.dock.launch";
+    surface.userInteractionEnabled=NO;
+    surface.backgroundColor=UIColor.systemBackgroundColor;
+    surface.layer.cornerCurve=kCACornerCurveContinuous;
+    surface.layer.cornerRadius=MIN(sourceFrame.size.width,sourceFrame.size.height)*.225;
+    surface.clipsToBounds=YES;
+    artwork.frame=CGRectMake(0,0,sourceFrame.size.width,sourceFrame.size.height);
+    [surface addSubview:artwork];
+    return surface;
+}
+// 切换器坞：展开面先在切换器内播展开动画，播完再交到过渡窗并关切换器，
+// guest 挂载后淡出。展开期间启动已并行发起。
+static void KeepDockLaunchCover(UIWindowScene *scene,NSDictionary *app,UIView *surface,UIView *icon) {
+    LCOrbitDockLaunchCover *cover=MakeLaunchCover(scene,app,NO);
+    cover.surface=surface;
+    cover.artwork=icon;
+    cover.transferred=NO;
 }
 
 static UIImage *TaskIcon(NSDictionary *task) {
@@ -353,7 +408,7 @@ static UIWindow *OverviewWindow;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
-    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=YES;self.pages.delaysContentTouches=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=0.992;self.pages.directionalLockEnabled=YES;self.pages.bounces=YES;self.pages.delaysContentTouches=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
@@ -388,7 +443,7 @@ static UIWindow *OverviewWindow;
         LCOrbitTaskCard *card=[LCOrbitTaskCard new];card.owner=self;card.index=index;card.accessibilityIdentifier=[@"orbit.task.card." stringByAppendingString:token];card.isAccessibilityElement=YES;card.accessibilityTraits=UIAccessibilityTraitButton;card.accessibilityLabel=task[@"title"]?:@"App";[self.pages addSubview:card];[self.cards addObject:card];
         card.icon=[[UIImageView alloc] initWithImage:TaskIcon(task)?:[UIImage systemImageNamed:@"app.fill"]];card.icon.accessibilityIdentifier=[@"orbit.task.icon." stringByAppendingString:token];card.icon.contentMode=UIViewContentModeScaleAspectFit;card.icon.layer.cornerRadius=6;card.icon.clipsToBounds=YES;card.icon.tintColor=UIColor.whiteColor;[card addSubview:card.icon];
         card.name=[UILabel new];card.name.text=card.accessibilityLabel;card.name.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];card.name.textColor=UIColor.whiteColor;card.name.numberOfLines=1;card.name.lineBreakMode=NSLineBreakByTruncatingTail;card.name.accessibilityIdentifier=[@"orbit.task.name." stringByAppendingString:token];[card addSubview:card.name];
-        card.preview=[UIView new];card.preview.accessibilityIdentifier=[@"orbit.task.preview." stringByAppendingString:token];card.preview.backgroundColor=UIColor.clearColor;card.preview.clipsToBounds=YES;card.preview.layer.cornerRadius=28;card.preview.layer.cornerCurve=kCACornerCurveContinuous;
+        card.preview=[UIView new];card.preview.accessibilityIdentifier=[@"orbit.task.preview." stringByAppendingString:token];card.preview.backgroundColor=UIColor.clearColor;card.preview.clipsToBounds=YES;card.preview.layer.cornerRadius=32;card.preview.layer.cornerCurve=kCACornerCurveContinuous;
         // Live App previews are already rounded and shadowed; an extra transparent
         // outline can draw across a neighboring card in the stacked switcher.
         [card addSubview:card.preview];
@@ -407,7 +462,7 @@ static UIWindow *OverviewWindow;
                 UIView *posterParent=self.placements.firstObject.parent ?: self.backdrop.superview;
                 UIView *poster=[UIView new];
                 poster.backgroundColor=[UIColor colorWithWhite:.16 alpha:1];
-                poster.layer.cornerRadius=28;
+                poster.layer.cornerRadius=32;
                 poster.layer.cornerCurve=kCACornerCurveContinuous;
                 poster.clipsToBounds=YES;
                 poster.layer.borderWidth=.5;
@@ -537,13 +592,13 @@ static UIWindow *OverviewWindow;
     CGFloat gridInset=MAX(safe.left,safe.right)+16;
     CGFloat cellWidth=(width-2*gridInset)/columns;
     CGFloat cellHeight=availableHeight/2;
-    CGFloat previewHeight=self.gridPresentation?MAX(1,cellHeight-46):MAX(1,MIN(height*.70,availableHeight-60));
-    CGFloat maxCardWidth=self.gridPresentation?MAX(1,cellWidth-12):(width>height?previewHeight*.78:width*.72);
-    CGFloat deckCenterX=width/2+(self.cards.count>1?maxCardWidth*.125:0);
+    CGFloat previewHeight=self.gridPresentation?MAX(1,cellHeight-46):MAX(1,MIN(height*.72,availableHeight-60));
+    CGFloat maxCardWidth=self.gridPresentation?MAX(1,cellWidth-12):(width>height?previewHeight*.78:width*.74);
+    CGFloat deckCenterX=width/2+(self.cards.count>1?maxCardWidth*.10:0);
     NSUInteger selectedIndex=self.selectedIndex;
     NSUInteger lastPage=self.cards.count?(self.cards.count-1)/self.cardsPerPage:0;
     self.pages.frame=bounds;
-    self.stride=self.gridPresentation?width:maxCardWidth*.77;
+    self.stride=self.gridPresentation?width:maxCardWidth*.68;
     self.pages.contentSize=CGSizeMake(width+self.stride*lastPage,height);
     for(NSUInteger index=0;index<self.cards.count;index++) {
         LCOrbitTaskCard *card=self.cards[index];
@@ -556,7 +611,7 @@ static UIWindow *OverviewWindow;
         // The preview begins 34pt below the card top, so its bottom is
         // centerY + 17 + cardHeight/2. Account for the deck's 1.018x
         // scale to keep even a non-focused card clear of the Dock.
-        CGFloat maxDeckScale=self.gridPresentation?1:1.018;
+        CGFloat maxDeckScale=1;
         centerY=MIN(centerY,cardBottom-maxDeckScale*(17+cardHeight*.5));
         card.transform=CGAffineTransformIdentity;
         card.bounds=CGRectMake(0,0,cardWidth,cardHeight+34);
@@ -646,13 +701,21 @@ static UIWindow *OverviewWindow;
     for(LCOrbitTaskCard *card in self.cards) {
         if(scrolling&&!CGRectIntersectsRect([self deckFrameForCard:card],nearby))continue;
         card.restingTransform=CGAffineTransformIdentity;
+        CGFloat dim=1;
         if(!self.gridPresentation) {
             CGFloat distance=(CGFloat)card.index-pagePosition;
             CGFloat pageX=distance*self.stride;
-            // Earlier cards compress behind the focal card, with matching scroll speed at the focal point.
-            CGFloat deckX=distance<0?pageX/(1-2.25*distance):pageX;
-            CGFloat scale=1+.018*(1.2*tanh(distance/1.2));
-            card.restingTransform=CGAffineTransformMake(scale,0,0,scale,deckX-pageX,0);
+            // 原生 iOS 切换器叠放：已滑过的卡片在左侧压缩成窄条，
+            // 右侧待选卡片以略慢于手指的视差跟随并露出边缘；
+            // 焦点卡最大最亮，离焦点越远越小、略下沉、略变暗，
+            // 全部用 tanh 平滑曲线，滑动中无斜率拐点。
+            CGFloat deckX=distance<0?pageX/(1-1.9*distance)
+                                     :pageX-self.stride*.10*tanh(distance/1.5);
+            CGFloat away=tanh(fabs(distance)/1.1);
+            CGFloat scale=1-.045*away;
+            CGFloat sink=7*away;
+            card.restingTransform=CGAffineTransformMake(scale,0,0,scale,deckX-pageX,sink);
+            dim=1-.16*away;
         }
         if(card!=self.draggingCard&&card!=self.reboundingCard &&
            !CGAffineTransformEqualToTransform(card.transform,card.restingTransform))
@@ -662,7 +725,11 @@ static UIWindow *OverviewWindow;
             card.placement.view.layer.zPosition=z;
         if(card.staticPoster && card.staticPoster.layer.zPosition!=z)
             card.staticPoster.layer.zPosition=z;
-        if(card.alpha!=1)card.alpha=1;
+        // 焦点变暗只作用于卡面与实时画面；入场动画期间 updateDeck
+        // 在动画块内执行，alpha 会随弹簧一起过渡，不会瞬间跳变。
+        if(fabs(card.alpha-dim)>.001)card.alpha=dim;
+        if(card.placement && fabs(card.placement.view.alpha-dim)>.001)
+            card.placement.view.alpha=dim;
     }
     CGFloat leftEdge=self.pages.contentOffset.x,rightEdge=leftEdge+self.pages.bounds.size.width;
     for(LCOrbitTaskCard *card in self.cards) {
@@ -710,9 +777,9 @@ static UIWindow *OverviewWindow;
     if(scrollView!=self.pages||!self.stride||!self.cards.count)return;
     // 原生 iPhone 切换器物理：松手按速度投影落点再吸附最近卡片，
     // 轻甩进一卡、重甩可连跨多卡滑行，不再限制最多跨一卡硬停。
-    // velocity 单位 pt/ms，投影时长约 220ms 与系统减速曲线衔接。
+    // velocity 单位 pt/ms，投影时长约 260ms 与系统减速曲线衔接。
     CGFloat current=scrollView.contentOffset.x/self.stride;
-    CGFloat projected=(scrollView.contentOffset.x+velocity.x*220)/self.stride;
+    CGFloat projected=(scrollView.contentOffset.x+velocity.x*260)/self.stride;
     CGFloat page=round(projected);
     if(velocity.x>.3)page=MAX(page,floor(current+.001)+1);
     else if(velocity.x<-.3)page=MIN(page,ceil(current-.001)-1);
@@ -728,9 +795,21 @@ static UIWindow *OverviewWindow;
     if(self.stride&&self.cards.count) {
         CGFloat target=(self.selectedIndex/self.cardsPerPage)*self.stride;
         if(fabs(scrollView.contentOffset.x-target)>=.5) {
-            BOOL animated=!UIAccessibilityIsReduceMotionEnabled();
-            [scrollView setContentOffset:CGPointMake(target,0) animated:animated];
-            if(animated)return;
+            if(UIAccessibilityIsReduceMotionEnabled()) {
+                [scrollView setContentOffset:CGPointMake(target,0) animated:NO];
+            } else {
+                // 慢拖松手用原生感弹簧吸附到最近卡片，而不是系统默认曲线硬停。
+                __weak typeof(self) weakSelf=self;
+                [UIView animateWithDuration:.34 delay:0 usingSpringWithDamping:.88
+                    initialSpringVelocity:0
+                    options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                    animations:^{ [scrollView setContentOffset:CGPointMake(target,0) animated:NO]; }
+                    completion:^(BOOL finished){
+                        if(finished&&!scrollView.dragging&&!scrollView.decelerating)
+                            weakSelf.scrollingDeck=NO;
+                    }];
+                return;
+            }
         }
     }
     self.scrollingDeck=NO;
@@ -811,7 +890,7 @@ static UIWindow *OverviewWindow;
 - (void)expandCard:(LCOrbitTaskCard *)card completion:(void (^)(void))completion {
     [self finishEntrance];
     [self stopRebound];
-    [self runTransitionWithDuration:.34 damping:.92 velocity:0 animations:^{
+    [self runTransitionWithDuration:.40 damping:.88 velocity:0 animations:^{
         self.backdrop.effect=nil;
         [self setDockVisible:NO];
         for(LCOrbitTaskCard *other in self.cards) {
@@ -822,6 +901,7 @@ static UIWindow *OverviewWindow;
             other.placement.view.alpha=0;
         }
         card.alpha=1;
+        card.placement.view.alpha=1;
         card.preview.alpha=card.placement?0:1;
         [self alignPreviewOfCard:card toFrame:[self expandedFrameForCard:card]];
         [self updateLiveGeometry];
@@ -856,26 +936,34 @@ static UIWindow *OverviewWindow;
         }
     }
     BOOL needsCover=handler&&[app[@"launchable"] boolValue]&&![app[@"builtin"] boolValue]&&![app[@"classicOnly"] boolValue];
-    if(UIAccessibilityIsReduceMotionEnabled()&&!needsCover){complete();return;}
-    UIView *surface=[[UIView alloc] initWithFrame:sourceFrame];
-    surface.accessibilityIdentifier=@"orbit.dock.launch";
-    surface.userInteractionEnabled=NO;
-    surface.backgroundColor=UIColor.systemBackgroundColor;
-    surface.layer.cornerCurve=kCACornerCurveContinuous;
-    surface.layer.cornerRadius=self.dockIconSize*.225;
-    surface.clipsToBounds=YES;
+    if(!handler||![app[@"launchable"] boolValue]){complete();return;}
+    // 点开动画：图标从坞里位置弹簧展开全屏、滑到中心，启动并行发起，
+    // 不再瞬间全屏闪一下。展开播完把展开面交到过渡窗再关切换器，
+    // guest 挂载后过渡层淡出揭示。
     UIView *icon=[self dockArtworkForApp:app size:self.dockIconSize current:NO];
-    [surface addSubview:icon];
+    UIView *surface=MakeLaunchSurface(sourceFrame,icon);
     [self.view addSubview:surface];
-    // 丝滑直进：点开立刻启动，不等遮罩展开动画走完（旧逻辑先播 .32s
-    // 深色展开再启动，观感就是黑屏重开）。遮罩直接全屏承接、图标居中，
-    // guest 挂载后淡出；启动与过渡并行。
-    surface.frame=self.view.bounds;
-    surface.layer.cornerRadius=0;
-    icon.center=CGPointMake(CGRectGetMidX(surface.bounds),CGRectGetMidY(surface.bounds));
-    icon.transform=CGAffineTransformMakeScale(1.3,1.3);
     if(needsCover)KeepDockLaunchCover(self.hostScene,app,surface,icon);
-    complete();
+    if(handler)handler(app);
+    LCOrbitDockLaunchCover *cover=needsCover?ActiveLaunchCover:nil;
+    void (^finish)(void)=^{
+        if(cover&&cover==ActiveLaunchCover) {
+            [cover.view addSubview:surface];
+            surface.frame=cover.view.bounds;
+            surface.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+            icon.center=CGPointMake(CGRectGetMidX(surface.bounds),CGRectGetMidY(surface.bounds));
+            cover.transferred=YES;
+        }
+        [LCOrbitTaskSwitcher dismiss];
+    };
+    if(cover) [cover expandToBounds:self.view.bounds completion:finish];
+    else {
+        // 内置 SideStore/经典模式应用：只播展开，播完关切换器，
+        // 后续过渡由微珠的通用点开动画承接。
+        LCOrbitDockLaunchCover *animator=[LCOrbitDockLaunchCover new];
+        animator.surface=surface;animator.artwork=icon;
+        [animator expandToBounds:self.view.bounds completion:finish];
+    }
 }
 - (BOOL)accessibilityPerformEscape { [LCOrbitTaskSwitcher dismiss];return YES; }
 - (void)stopRebound {
@@ -1075,22 +1163,35 @@ static UIWindow *OverviewWindow;
         other.placement.view.alpha=other==card&&fromApp?1:0;
     }
     if(fromApp) {
+        card.alpha=1;
         [self alignPreviewOfCard:card toFrame:[self expandedFrameForCard:card]];
+        // 其余卡片从右侧带视差滑入叠放位，像原生切换器展开，
+        // 而不是原地逐个淡入弹出。
+        for(LCOrbitTaskCard *other in self.cards) {
+            if(other==card)continue;
+            CGFloat side=other.index>self.selectedIndex?46:-30;
+            other.transform=CGAffineTransformConcat(
+                CGAffineTransformScale(other.restingTransform,.94,.94),
+                CGAffineTransformMakeTranslation(side,14));
+        }
     } else {
-        for(LCOrbitTaskCard *other in self.cards)
-            other.transform=CGAffineTransformConcat(CGAffineTransformScale(other.restingTransform,.91,.91),CGAffineTransformMakeTranslation(0,32));
+        for(LCOrbitTaskCard *other in self.cards) {
+            CGFloat side=((NSInteger)other.index-(NSInteger)self.selectedIndex)*22;
+            other.transform=CGAffineTransformConcat(
+                CGAffineTransformScale(other.restingTransform,.94,.94),
+                CGAffineTransformMakeTranslation(side,18));
+        }
     }
     [self updateLiveGeometry];
     if(fromApp)card.placement.view.layer.cornerRadius=card.placement.cornerRadius;
     __weak typeof(self) weakSelf=self;
-    UISpringTimingParameters *timing=[[UISpringTimingParameters alloc] initWithDampingRatio:.91];
-    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.38 timingParameters:timing];
+    UISpringTimingParameters *timing=[[UISpringTimingParameters alloc] initWithDampingRatio:.88];
+    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.42 timingParameters:timing];
     [self.entranceAnimator addAnimations:^{
         LCOrbitTaskOverviewController *owner=weakSelf;
         owner.backdrop.effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
         [owner setDockVisible:YES];
         [owner updateDeck];
-        for(LCOrbitTaskPlacement *placement in owner.placements)placement.view.alpha=1;
         [owner updateLiveGeometry];
         { // 逐个弹出
             // Stagger the visible cards only; the rest of the live scenes
@@ -1100,10 +1201,10 @@ static UIWindow *OverviewWindow;
             for(LCOrbitTaskCard *other in owner.cards) {
                 NSUInteger page=other.index/MAX((NSUInteger)1,owner.cardsPerPage);
                 if(page>currentPage+1 || (currentPage>0 && page+1<currentPage))continue;
-                TaskFadeInLayer(other.layer,.045*step);
-                TaskFadeInLayer(other.placement.view.layer,.045*step);
-                TaskFadeInLayer(other.placement.shadow.layer,.045*step);
-                TaskFadeInLayer(other.staticPoster.layer,.045*step);
+                TaskFadeInLayer(other.layer,.025*step);
+                TaskFadeInLayer(other.placement.view.layer,.025*step);
+                TaskFadeInLayer(other.placement.shadow.layer,.025*step);
+                TaskFadeInLayer(other.staticPoster.layer,.025*step);
                 step++;
             }
             NSUInteger buttonStep=0;
@@ -1112,7 +1213,7 @@ static UIWindow *OverviewWindow;
                                           owner.dockScroll.bounds.size.height);
             for(UIView *button in owner.dockScroll.subviews)
                 if(CGRectIntersectsRect(button.frame,visibleDock))
-                    TaskFadeInLayer(button.layer,.03*buttonStep++);
+                    TaskFadeInLayer(button.layer,.02*buttonStep++);
         }
     }];
     [self.entranceAnimator addCompletion:^(UIViewAnimatingPosition position){weakSelf.entranceAnimator=nil;}];
@@ -1131,8 +1232,8 @@ static UIWindow *OverviewWindow;
     }
     if(!moved)return;
     [self updateLiveGeometry];
-    UISpringTimingParameters *timing=[[UISpringTimingParameters alloc] initWithDampingRatio:.88];
-    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.28 timingParameters:timing];
+    UISpringTimingParameters *timing=[[UISpringTimingParameters alloc] initWithDampingRatio:.86];
+    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.34 timingParameters:timing];
     __weak typeof(self) weakSelf=self;
     [self.entranceAnimator addAnimations:^{[weakSelf updateDeck];[weakSelf updateLiveGeometry];}];
     [self.entranceAnimator addCompletion:^(UIViewAnimatingPosition position){weakSelf.entranceAnimator=nil;}];
@@ -1149,14 +1250,14 @@ static UIWindow *OverviewWindow;
     if(self.restoring||self.transitioning)return;
     [self finishEntrance];
     [self stopRebound];
-    [self runTransitionWithDuration:.28 damping:1 velocity:0 animations:^{
+    [self runTransitionWithDuration:.32 damping:.92 velocity:0 animations:^{
         self.backdrop.effect=nil;
         [self setDockVisible:NO];
         self.pages.alpha=0;
         for(LCOrbitTaskCard *card in self.cards) {
             [card.layer removeAnimationForKey:@"task.stagger.in"];
             [card.staticPoster.layer removeAnimationForKey:@"task.stagger.in"];
-            card.transform=CGAffineTransformConcat(CGAffineTransformScale(card.restingTransform,.86,.86),CGAffineTransformMakeTranslation(0,46));
+            card.transform=CGAffineTransformConcat(CGAffineTransformScale(card.restingTransform,.90,.90),CGAffineTransformMakeTranslation(0,28));
             card.placement.view.alpha=0;
             // pages.alpha alone cannot fade sibling views in the host.
             // UpdateLiveGeometry derives their opacity from preview.alpha.
@@ -1270,6 +1371,35 @@ static UIWindow *OverviewWindow;
         [self dismiss];[LCOrbitMultitask showHome];
     }];
 }
++ (void)beginLaunchTransitionInScene:(UIWindowScene *)scene
+                         sourceFrame:(CGRect)sourceFrame
+                                icon:(UIImage *)icon {
+    if(!NSThread.isMainThread||!scene||scene.activationState!=UISceneActivationStateForegroundActive)return;
+    if(ActiveLaunchCover)return; // 切换器坞的挂载等待型遮罩优先
+    CGRect bounds=scene.coordinateSpace.bounds;
+    if(CGRectIsEmpty(sourceFrame)||!CGRectIntersectsRect(sourceFrame,bounds)) {
+        CGFloat side=72;
+        sourceFrame=CGRectMake(CGRectGetMidX(bounds)-side/2,CGRectGetMidY(bounds)-side/2,side,side);
+    }
+    UIImageView *artwork=[[UIImageView alloc] initWithImage:icon?:[UIImage systemImageNamed:@"app.fill"]];
+    artwork.contentMode=UIViewContentModeScaleAspectFill;
+    artwork.clipsToBounds=YES;
+    artwork.layer.cornerCurve=kCACornerCurveContinuous;
+    artwork.layer.cornerRadius=MIN(sourceFrame.size.width,sourceFrame.size.height)*.225;
+    if(!icon)artwork.tintColor=UIColor.systemBlueColor;
+    UIView *surface=MakeLaunchSurface(sourceFrame,artwork);
+    LCOrbitDockLaunchCover *cover=MakeLaunchCover(scene,nil,YES);
+    cover.surface=surface;
+    cover.artwork=artwork;
+    cover.transferred=YES;
+    [cover.view addSubview:surface];
+    [cover begin];
+    [cover expandToBounds:bounds completion:nil];
+}
++ (void)endLaunchTransition {
+    if(ActiveLaunchCover.timed)[ActiveLaunchCover fadeOut];
+}
++ (BOOL)isOverviewPresenting { return CurrentOverview!=nil; }
 + (NSUUID *)dockLaunchTokenForApp:(NSDictionary *)app {
     return SameGuest(ActiveLaunchCover.app,app)?ActiveLaunchCover.token:nil;
 }

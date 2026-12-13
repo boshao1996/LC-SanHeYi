@@ -21,6 +21,15 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
 + (void)dismiss;
 + (void)dismissAnimated;
 + (void)dismissAnimatedWithHome;
+// 点开动画：图标从点按位置弹簧展开全屏承接启动，guest 挂载后淡出揭示，
+// 不再闪一下突兀进应用。列表/经典坞共用；启动由调用方并行发起。
++ (void)beginLaunchTransitionInScene:(UIWindowScene *)scene
+                         sourceFrame:(CGRect)sourceFrame
+                                icon:(nullable UIImage *)icon;
+// 启动失败时淡出收回过渡层（多任务挂载等待型遮罩不受影响）。
++ (void)endLaunchTransition;
+// 切换器是否正在展示（其内点开已自带展开动画，通用动画不要叠加）。
++ (BOOL)isOverviewPresenting;
 + (nullable NSUUID *)dockLaunchTokenForApp:(NSDictionary *)app;
 + (void)beginDockLaunch:(nullable NSUUID *)token;
 + (void)cancelDockLaunch:(nullable NSUUID *)token;

@@ -1985,6 +1985,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchPending;
 @property(nonatomic,assign) BOOL launchMultitaskMode;
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
+@property(nonatomic,assign) CGRect pendingLaunchSourceFrame;
+@property(nonatomic,strong) UIImage *pendingLaunchIcon;
 @property(nonatomic,strong) UIView *settingsScreen;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
@@ -2728,6 +2730,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self.orb removeFromSuperview];self.orb=nil;
         return;
     }
+    // 回到 LC 列表后坞不能还开着盖在列表上（视频里列表页残留坞）：
+    // 宿主界面且没有活动 Guest 窗口时强制收坞，只留悬浮球。
+    if(FMHostUI() && self.isOpen && ![LCOrbitMultitask activeWindow] &&
+       ![LCOrbitMultitask usesNativeTaskWindows]) self.isOpen=NO;
     if(self.isOpen && [self.page isEqualToString:@"apps"] && [self usesAdaptiveDrawer]) {
         [self presentAdaptiveDrawer];
         return;
@@ -3586,7 +3592,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UILongPressGestureRecognizer *settingsHold=
             [[UILongPressGestureRecognizer alloc] initWithTarget:self
                                                           action:@selector(holdPanel:)];
-        settingsHold.minimumPressDuration=.65;
+        // 与悬浮球一致：长按时长跟随设置「微珠：切换手势」里的长按时长。
+        settingsHold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
         settingsHold.delegate=self; // yields to the icon long-press over app rows
         [shadow addGestureRecognizer:settingsHold];
         shadow.accessibilityHint=@"长按打开微珠菜单设置";
@@ -3774,6 +3781,13 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         NSString *key=FMAppKey(app);
         if(key && !recentRank[key]) {
             NSUInteger recentIndex=[recent indexOfObject:key];
+            if(recentIndex==NSNotFound && [app[@"path"] length]) {
+                // 列表记录与坞扫描的 private/shared 作用域可能不一致，
+                // 按应用文件夹名兜底匹配，最近打开仍排最上（同步）。
+                NSString *suffix=[@"/" stringByAppendingString:app[@"path"]];
+                for(NSUInteger r=0;r<recent.count;r++)
+                    if([recent[r] isKindOfClass:NSString.class] && [recent[r] hasSuffix:suffix]) { recentIndex=r; break; }
+            }
             if(recentIndex!=NSNotFound) recentRank[key]=@(recentIndex);
         }
         manualRank[[NSValue valueWithPointer:(__bridge const void *)app]]=@(i);
@@ -4432,7 +4446,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击进设置。长按悬浮球也可进设置。" in:s];
+            [self section:@"多任务" sub:@"开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
@@ -5924,6 +5938,14 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSDictionary *target=[app copy];
     // Persist before launch: classic switching may destroy this Guest process.
     [self persistAppsScroll];
+    // 点开动画：图标从坞里位置展开全屏承接启动，不再闪一下进。
+    // 切换器坞已有挂载等待型遮罩（dockToken）时不重复建。
+    if(!dockToken && ![LCOrbitTaskSwitcher isOverviewPresenting]) {
+        [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
+            sourceFrame:self.pendingLaunchSourceFrame
+            icon:self.pendingLaunchIcon?:FMGuestIconSized(target,180)];
+    }
+    self.pendingLaunchSourceFrame=CGRectZero;self.pendingLaunchIcon=nil;
     // 点应用先收坞再启动：旧逻辑等启动接受后才收，坞面/玻璃在新应用
     // 或 LC 首页上闪一下。先收起，切换过程只剩应用本身。
     self.isOpen=NO;[self draw];
@@ -5959,6 +5981,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         manager.launchPending=NO;
         if(!accepted) {
             [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
+            [LCOrbitTaskSwitcher endLaunchTransition];
             FMLog(@"switch-rejected",error.localizedDescription);
             [manager showMessage:@"暂不可切换" details:error.localizedDescription];
             return;
@@ -6080,8 +6103,14 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)openBuiltinSideStore {
     [self persistAppsScroll];
+    UIWindowScene *scene=self.settingsWindow.windowScene?:self.window.windowScene;
+    if(scene && ![LCOrbitTaskSwitcher isOverviewPresenting]) [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
+        sourceFrame:self.pendingLaunchSourceFrame icon:self.pendingLaunchIcon];
+    self.pendingLaunchSourceFrame=CGRectZero;self.pendingLaunchIcon=nil;
+    self.isOpen=NO;[self draw];
     NSError *error=nil;
     if(![LCOrbitGuestService launchBuiltInSideStoreWithError:&error]) {
+        [LCOrbitTaskSwitcher endLaunchTransition];
         FMLog(@"sidestore-failed",error.domain?:@"unknown");
         NSString *title=error.code==LCOrbitGuestErrorSideStoreMissing?@"SideStore 不可用":@"切换失败";
         [self showMessage:title details:error.localizedDescription?:@"SideStore 启动失败"];
@@ -6209,6 +6238,16 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     NSError *error=nil;
     if(![LCOrbitMultitask closeGuest:target error:&error]) {
+        // 关的是当前/最后活跃应用却因身份对不上失败时，直接回 LC 列表，
+        // 不再弹“关闭任务失败”让人卡在应用里（视频红叉问题）。
+        NSString *last=StringPref(@"lastActiveAppKey",nil);
+        if(current || [last isEqualToString:FMAppKey(target)] ||
+           (last.length && [target[@"path"] length] &&
+            [last hasSuffix:[@"/" stringByAppendingString:target[@"path"]]])) {
+            FMLog(@"task-close-home-fallback",FMAppKey(target));
+            [self goHome];
+            return;
+        }
         FMLog(@"task-close-rejected",error.localizedDescription?:@"unknown");
         [self showMessage:@"关闭任务失败" details:error.localizedDescription?:@"请稍后重试。"];
         return;
@@ -6257,6 +6296,16 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)switchFromRow:(UIControl *)sender {
     NSDictionary *app=objc_getAssociatedObject(sender,@selector(switchFromRow:));
+    // 点开动画起点：记下被点图标在窗口中的位置，坞收起后从这里展开。
+    UIView *iconView=sender;
+    NSMutableArray<UIView *> *stack=[NSMutableArray arrayWithObject:sender];
+    while(stack.count) {
+        UIView *view=stack.lastObject;[stack removeLastObject];
+        if(view.tag==9233){iconView=view;break;}
+        [stack addObjectsFromArray:view.subviews];
+    }
+    self.pendingLaunchSourceFrame=[iconView convertRect:iconView.bounds toView:nil];
+    self.pendingLaunchIcon=FMGuestIconSized(app,180);
     [self switchToApp:app];
 }
 - (void)switchToApp:(NSDictionary *)app {

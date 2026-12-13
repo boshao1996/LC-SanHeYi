@@ -177,11 +177,38 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
             return Fail(error,LCOrbitGuestErrorIneligible,@"此 App 使用经典兼容模式，请从 LC 原入口启动。");
         return [LCOrbitMultitask launchGuest:target error:error];
     }
+    // 与 App 列表点开完全同一条路：livecontainer-launch 原生链接。
+    // 视频实测：列表点开直接进，坞里旧逻辑调
+    // launchToGuestAppWithClassicMode: 强制经典重启、黑屏像重开 LC；
+    // 且在多任务窗口的 Guest 进程里 isEnabled 为假，也会落到经典重启。
+    // 原生链接交回 LC 宿主处理（多任务切窗口/经典直开都由 LC 决定），
+    // 与第一次从列表打开的效果一致。
+    NSURLComponents *url=[NSURLComponents new];
+    url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
+    if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
+    if(url.scheme.length) {
+        url.host=@"livecontainer-launch";
+        NSMutableArray *items=[NSMutableArray arrayWithObject:
+            [NSURLQueryItem queryItemWithName:@"bundle-name" value:target[@"path"]]];
+        if([target[@"uuid"] length])
+            [items addObject:[NSURLQueryItem queryItemWithName:@"container-folder-name" value:target[@"uuid"]]];
+        NSDictionary *lc=[NSDictionary dictionaryWithContentsOfFile:
+            [String(target[@"folder"]) stringByAppendingPathComponent:@"LCAppInfo.plist"]];
+        if([lc isKindOfClass:NSDictionary.class] && lc[@"isJITNeeded"])
+            [items addObject:[NSURLQueryItem queryItemWithName:@"jit"
+                value:Flag(lc[@"isJITNeeded"])?@"true":@"false"]];
+        url.queryItems=items;
+        if(url.URL) {
+            NSUserDefaults *host=[LCOrbitHost hostDefaults];
+            [host setBool:NO forKey:@"LCOpenSideStore"];
+            [host removeObjectForKey:@"launchAppUrlScheme"];
+            [host synchronize];
+            [UIApplication.sharedApplication openURL:url.URL options:@{} completionHandler:nil];
+            return YES;
+        }
+    }
+    // 拿不到 Scheme 的老版本才走经典直达兜底。
     Class utils=NSClassFromString(@"LCSharedUtils");
-    // 经典单开直达启动（与 LC 桌面点应用、回首页、内置 SideStore 同一入口）：
-    // 先写 selected/selectedContainer 再调 classicMode，进程内直接切换。
-    // 旧逻辑走 launchToGuestAppWithURL: 的 URL 跳转，等于把 LC 重新打开一遍，
-    // 点坞里应用先闪一下/像重开 LC。URL 入口只留作老版本兜底。
     SEL direct=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
     if([utils respondsToSelector:direct]) {
         NSUserDefaults *host=[LCOrbitHost hostDefaults];
@@ -197,25 +224,7 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
         }
         return YES;
     }
-    SEL launch=NSSelectorFromString(@"launchToGuestAppWithURL:");
-    if(![utils respondsToSelector:launch])
-        return Fail(error,LCOrbitGuestErrorMissingAPI,@"当前 LC 版本不提供启动接口。");
-    NSURLComponents *url=[NSURLComponents new];
-    url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
-    if(!url.scheme.length) return Fail(error,LCOrbitGuestErrorMissingScheme,@"无法确认当前 LC 的 URL Scheme。");
-    url.host=@"livecontainer-launch";
-    url.queryItems=@[[NSURLQueryItem queryItemWithName:@"bundle-name" value:target[@"path"]],
-        [NSURLQueryItem queryItemWithName:@"container-folder-name" value:target[@"uuid"]]];
-    if(!url.URL) return Fail(error,LCOrbitGuestErrorInvalidURL,@"目标 URL 不合法。");
-    NSUserDefaults *host=[LCOrbitHost hostDefaults];
-    [host setBool:NO forKey:@"LCOpenSideStore"];
-    [host removeObjectForKey:@"launchAppUrlScheme"];
-    BOOL accepted=((BOOL(*)(id,SEL,NSURL*))objc_msgSend)(utils,launch,url.URL);
-    if(!accepted) {
-        [host removeObjectForKey:@"selected"];[host removeObjectForKey:@"selectedContainer"];
-        return Fail(error,LCOrbitGuestErrorRejected,@"LC 未能接受启动请求。");
-    }
-    return YES;
+    return Fail(error,LCOrbitGuestErrorMissingScheme,@"无法确认当前 LC 的 URL Scheme。");
 }
 NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 @implementation LCOrbitGuestService
@@ -288,6 +297,18 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 }
 + (BOOL)launchBuiltInSideStoreWithError:(NSError **)error {
     if(![self isBuiltInSideStoreAvailable]) return Fail(error,LCOrbitGuestErrorSideStoreMissing,@"当前 LC+SS 没有可用的内置 SideStore。");
+    // 与列表点 SideStore 同一条原生链接，不再经典重启。
+    NSURLComponents *url=[NSURLComponents new];
+    url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
+    if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
+    if(url.scheme.length) {
+        url.host=@"livecontainer-launch";
+        url.queryItems=@[[NSURLQueryItem queryItemWithName:@"bundle-name" value:@"builtinSideStore"]];
+        if(url.URL) {
+            [UIApplication.sharedApplication openURL:url.URL options:@{} completionHandler:nil];
+            return YES;
+        }
+    }
     Class utils=NSClassFromString(@"LCSharedUtils");
     SEL launch=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
     if(![utils respondsToSelector:launch]) return Fail(error,LCOrbitGuestErrorMissingAPI,@"当前 LC 缺少内置应用启动接口。");
