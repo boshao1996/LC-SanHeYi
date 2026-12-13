@@ -149,7 +149,7 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
 @implementation LCOrbitDockLaunchCover
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.view.backgroundColor=[UIColor colorWithWhite:.13 alpha:1];
+    self.view.backgroundColor=UIColor.systemBackgroundColor; // 丝滑直进：不用深色遮罩，避免黑屏感
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     [center addObserver:self selector:@selector(stopForNotification:) name:UIApplicationWillResignActiveNotification object:nil];
     [center addObserver:self selector:@selector(stopForNotification:) name:UISceneWillDeactivateNotification object:self.launchWindow.windowScene];
@@ -199,10 +199,10 @@ static LCOrbitDockLaunchCover *ActiveLaunchCover;
     }
     // Let the mounted remote scene commit across display frames before
     // the cover reveals it. A process ID by itself is not a visual handoff.
-    if(link.timestamp-self.mountedAt<.10)return;
+    if(link.timestamp-self.mountedAt<.03)return;
     [self.displayLink invalidate];self.displayLink=nil;
     if(UIAccessibilityIsReduceMotionEnabled()) {[self stop];return;}
-    [UIView animateWithDuration:.15 animations:^{self.view.alpha=0;} completion:^(BOOL finished){[self stop];}];
+    [UIView animateWithDuration:.12 animations:^{self.view.alpha=0;} completion:^(BOOL finished){[self stop];}];
 }
 - (void)stop {
     [self.displayLink invalidate];self.displayLink=nil;
@@ -842,32 +842,22 @@ static UIWindow *OverviewWindow;
     UIView *surface=[[UIView alloc] initWithFrame:sourceFrame];
     surface.accessibilityIdentifier=@"orbit.dock.launch";
     surface.userInteractionEnabled=NO;
-    surface.backgroundColor=[UIColor colorWithWhite:.13 alpha:1];
+    surface.backgroundColor=UIColor.systemBackgroundColor;
     surface.layer.cornerCurve=kCACornerCurveContinuous;
     surface.layer.cornerRadius=self.dockIconSize*.225;
     surface.clipsToBounds=YES;
     UIView *icon=[self dockArtworkForApp:app size:self.dockIconSize current:NO];
     [surface addSubview:icon];
     [self.view addSubview:surface];
-    [self runTransitionWithDuration:.32 damping:.93 velocity:0 animations:^{
-        self.pages.alpha=0;
-        for(LCOrbitTaskPlacement *placement in self.placements) {
-            placement.view.alpha=0;
-            placement.shadow.alpha=0;
-        }
-        // The icon-only cards live outside the overview's pages/window.
-        // Hide those host-layer posters alongside the live task views.
-        for(LCOrbitTaskCard *card in self.cards)
-            if(card.staticPoster)card.staticPoster.alpha=0;
-        [self setDockVisible:NO];
-        surface.frame=self.view.bounds;
-        surface.layer.cornerRadius=0;
-        icon.center=CGPointMake(CGRectGetMidX(surface.bounds),CGRectGetMidY(surface.bounds));
-        icon.transform=CGAffineTransformMakeScale(1.3,1.3);
-    } completion:^{
-        if(needsCover)KeepDockLaunchCover(self.hostScene,app,surface,icon);
-        complete();
-    }];
+    // 丝滑直进：点开立刻启动，不等遮罩展开动画走完（旧逻辑先播 .32s
+    // 深色展开再启动，观感就是黑屏重开）。遮罩直接全屏承接、图标居中，
+    // guest 挂载后淡出；启动与过渡并行。
+    surface.frame=self.view.bounds;
+    surface.layer.cornerRadius=0;
+    icon.center=CGPointMake(CGRectGetMidX(surface.bounds),CGRectGetMidY(surface.bounds));
+    icon.transform=CGAffineTransformMakeScale(1.3,1.3);
+    if(needsCover)KeepDockLaunchCover(self.hostScene,app,surface,icon);
+    complete();
 }
 - (BOOL)accessibilityPerformEscape { [LCOrbitTaskSwitcher dismiss];return YES; }
 - (void)stopRebound {

@@ -493,6 +493,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [nc addObserver:self selector:@selector(onPrepareForGameLaunch) name:LCATPrepareForGameLaunchNotification object:nil];
     __weak typeof(self) weakSelf = self;
     self.notificationTokens = [NSMutableArray array];
+    // 微珠坞里改了应用隐藏后桌面列表要立刻刷新，否则卡片还留着、
+    // 长按菜单按旧状态显示「隐藏应用」，被误藏的应用无处取消隐藏。
+    [self.notificationTokens addObject:[nc addObserverForName:@"LCAppHiddenStateChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+        if ([note.object isEqual:@"launcher"]) return;
+        [weakSelf refreshApps];
+    }]];
     [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];
@@ -2457,6 +2463,7 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
     [al addAction:[UIAlertAction actionWithTitle:@"从主屏幕隐藏" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
         NSError *err = nil;
         if ([LCATHostBridge setEntry:entry hidden:YES error:&err]) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCAppHiddenStateChanged" object:@"launcher"];
             [weakSelf refreshApps];
             [LCATToastBannerView showInView:weakSelf.view symbolName:@"eye.slash.fill" message:[NSString stringWithFormat:@"已隐藏「%@」", name]];
         } else {
@@ -2796,13 +2803,17 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
 
     // Group 4: Hide / Uninstall
     NSMutableArray<UIAction *> *dangerItems = [NSMutableArray array];
-    [dangerItems addObject:[UIAction actionWithTitle:entry.isHidden ? @"取消隐藏" : @"隐藏应用"
-                                               image:[UIImage systemImageNamed:entry.isHidden ? @"eye" : @"eye.slash"]
+    // 菜单按实时读盘状态显示：entry 是扫描时的旧值，坞里改过隐藏后
+    // 旧值会让被误藏的应用仍显示「隐藏应用」而无处取消。
+    BOOL currentlyHidden = [LCATHostBridge currentHiddenForEntry:entry];
+    [dangerItems addObject:[UIAction actionWithTitle:currentlyHidden ? @"取消隐藏" : @"隐藏应用"
+                                               image:[UIImage systemImageNamed:currentlyHidden ? @"eye" : @"eye.slash"]
                                           identifier:nil
                                              handler:^(UIAction *a) {
         NSError *err = nil;
-        BOOL targetHidden = !entry.isHidden;
+        BOOL targetHidden = ![LCATHostBridge currentHiddenForEntry:entry];
         if ([LCATHostBridge setEntry:entry hidden:targetHidden error:&err]) {
+            [NSNotificationCenter.defaultCenter postNotificationName:@"LCAppHiddenStateChanged" object:@"launcher"];
             [weakSelf refreshApps];
             // setEntry 已把 entry.isHidden 改成新值，提示必须按目标状态写，
             // 以前按改后的值判断，隐藏提示“已取消隐藏”、恢复提示“已隐藏”。

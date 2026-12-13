@@ -240,6 +240,16 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
     if(![app isKindOfClass:NSDictionary.class] || !OrbitGuestPathComponent(String(app[@"path"])) ||
        !OrbitGuestPathComponent(String(app[@"uuid"])) || !String(app[@"identity"]).length || !String(app[@"folder"]).length)
         return Fail(error,LCOrbitGuestErrorInvalidTarget,@"应用信息已失效，请刷新列表。");
+    // 丝滑直进：坞列表刚扫描过，点开不再全量重扫所有应用（逐个解析
+    // plist 会拖慢启动、拉长黑屏）。只复核目标一份 LCAppInfo 的隐藏/锁定。
+    if(Flag(app[@"launchable"]) && !Flag(app[@"builtin"])) {
+        NSDictionary *lc=[NSDictionary dictionaryWithContentsOfFile:
+            [String(app[@"folder"]) stringByAppendingPathComponent:@"LCAppInfo.plist"]];
+        if([lc isKindOfClass:NSDictionary.class] && !Flag(lc[@"isHidden"]) && !Flag(lc[@"isLocked"]))
+            return LaunchTarget(app,error);
+        if([lc isKindOfClass:NSDictionary.class])
+            return Fail(error,LCOrbitGuestErrorIneligible,@"应用已隐藏或锁定，请从 LC 处理。");
+    }
     for(NSDictionary *fresh in ScanInstalledApps(nil)) {
         if(![fresh[@"identity"] isEqualToString:app[@"identity"]] ||
            ![fresh[@"folder"] isEqualToString:app[@"folder"]]) continue;

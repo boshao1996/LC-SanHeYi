@@ -79,20 +79,11 @@ static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
 static Class WindowClass, DockClass;
 static IMP OriginalInit, OriginalSetup, OriginalVertical, OriginalFrame;
 static IMP OriginalSafeArea, OriginalSettings, OriginalExit, OriginalInitialized;
-static IMP OriginalLayout, OriginalShowDock, OriginalShowHidden, OriginalToggleDock;
-static IMP OriginalHideDockToSide, OriginalExpandDock, OriginalToggleCollapse;
+static IMP OriginalLayout;
 static IMP OriginalBringToFront;
 static IMP OriginalMinimize;
 static IMP OriginalPiPStopped;
 static IMP OriginalPiPStarting;
-static IMP OriginalWindowDidAddSubview;
-static IMP OriginalHandleSetHidden, OriginalHandleSetAlpha;
-static IMP OriginalHandleDidMoveToWindow, OriginalHandleLayout;
-static BOOL NativeDockHandleHooksInstalled;
-static void InstallNativeDockHandleHooks(void);
-static __weak UIView *NativeDockSurface;
-static BOOL NativeDockSuppressionActive;
-static char DockVisibilityKey;
 static IMP OriginalSceneSettings, OriginalPresenter;
 static IMP OriginalFinalSettings;
 static IMP OriginalInitialSettings;
@@ -1056,159 +1047,6 @@ static void Initialized(UIViewController *window,SEL selector,id scene,NSError *
         });
     }
 }
-// Native LC Swift calls showDock() directly from its own task registration.
-// Those calls can bypass ObjC IMP replacement, and dispatch later. We only
-// suppress the actual SwiftUI dock view, never the task manager or scene host.
-static BOOL AdaptiveMenu(void) {
-    return Fullscreen() && [LCOrbitMultitask usesAdaptiveSwitcher];
-}
-// The screenshot's edge dock is LC's own MultitaskDockManager SwiftUI surface,
-// not the plugin's bead dock. Keep the two independent: this preference only
-// suppresses LC's native surface and never touches the plugin overlay.
-static BOOL HideNativeDockEnabled(void) {
-    if(![LCOrbitMultitask shouldShowFloatingMenu]) return NO;
-    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmHideNativeDock"];
-    return stored?[stored boolValue]:YES;
-}
-static BOOL NativeDockSuppressed(void) {
-    return AdaptiveMenu() || HideNativeDockEnabled();
-}
-static BOOL OrbitDockShouldSuppress(BOOL suppress,NSString *name,BOOL rootView) {
-    if(!suppress || rootView || ![name isKindOfClass:NSString.class]) return NO;
-    return [name rangeOfString:@"HostingView"].location!=NSNotFound &&
-           [name rangeOfString:@"AnyView"].location!=NSNotFound;
-}
-static BOOL IsNativeDockSurface(UIView *view,UIWindow *window) {
-    return view && window && view.superview==window &&
-       OrbitDockShouldSuppress(YES,NSStringFromClass(view.class),view==window.rootViewController.view);
-}
-static BOOL IsNativeDockHandle(UIView *view);
-static void ApplyDockSurfaceVisibility(UIView *view,BOOL suppress) {
-    if(!view) return;
-    NSArray *saved=objc_getAssociatedObject(view,&DockVisibilityKey);
-    if(suppress) {
-        // The handle hooks may already have forced this view hidden/alpha 0
-        // before the first sync, so its pre-suppression state is the native
-        // collapsed state (visible), not the current forced values.
-        if(!saved) objc_setAssociatedObject(view,&DockVisibilityKey,
-            IsNativeDockHandle(view)?@[@NO,@YES,@1.0]
-                :@[@(view.hidden),@(view.userInteractionEnabled),@(view.alpha)],
-            OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        view.hidden=YES;view.userInteractionEnabled=NO;view.alpha=0;
-    } else if(saved) {
-        view.hidden=[saved[0] boolValue];view.userInteractionEnabled=[saved[1] boolValue];
-        view.alpha=saved.count>2?[saved[2] doubleValue]:1;
-        objc_setAssociatedObject(view,&DockVisibilityKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-}
-static BOOL IsNativeDockHandle(UIView *view) {
-    // LC's collapsed edge handle is a plain UIKit view, not part of the
-    // SwiftUI HostingView surface: LCHiddenDockHandleView (seen in the
-    // LiveContainerSwiftUI binary). Hiding only the hosting surface left
-    // this handle visible on the screen edge.
-    return view && [NSStringFromClass(view.class) rangeOfString:@"LCHiddenDockHandleView"].location!=NSNotFound;
-}
-// One-shot hiding is not enough: LC's SwiftUI dock re-renders the collapsed
-// handle (unhides / fades it back in) after our sync, and its internal
-// hideDockToSide call can bypass the ObjC selector hook, so the handle
-// reappeared on the edge. Force the state on the handle class itself.
-static void NativeDockHandleSetHidden(UIView *view,SEL selector,BOOL hidden) {
-    if(NativeDockSuppressed()) hidden=YES;
-    ((void(*)(id,SEL,BOOL))OriginalHandleSetHidden)(view,selector,hidden);
-}
-static void NativeDockHandleSetAlpha(UIView *view,SEL selector,CGFloat alpha) {
-    if(NativeDockSuppressed()) alpha=0;
-    ((void(*)(id,SEL,CGFloat))OriginalHandleSetAlpha)(view,selector,alpha);
-}
-static void ForceNativeDockHandleHidden(UIView *view) {
-    if(!NativeDockSuppressed()) return;
-    if(OriginalHandleSetHidden)
-        ((void(*)(id,SEL,BOOL))OriginalHandleSetHidden)(view,@selector(setHidden:),YES);
-    if(OriginalHandleSetAlpha)
-        ((void(*)(id,SEL,CGFloat))OriginalHandleSetAlpha)(view,@selector(setAlpha:),0);
-    view.userInteractionEnabled=NO;
-}
-static void NativeDockHandleDidMoveToWindow(UIView *view,SEL selector) {
-    ((void(*)(id,SEL))OriginalHandleDidMoveToWindow)(view,selector);
-    if(view.window) ForceNativeDockHandleHidden(view);
-}
-static void NativeDockHandleLayout(UIView *view,SEL selector) {
-    ((void(*)(id,SEL))OriginalHandleLayout)(view,selector);
-    ForceNativeDockHandleHidden(view);
-}
-static void CollectNativeDockViews(UIView *view,UIWindow *window,NSMutableArray *found) {
-    if(!view) return;
-    if(IsNativeDockSurface(view,window) || IsNativeDockHandle(view)) [found addObject:view];
-    for(UIView *sub in view.subviews) CollectNativeDockViews(sub,window,found);
-}
-static void SyncNativeDockSurface(void) {
-    if(![LCOrbitHost isHostUI] || !DockClass) return;
-    InstallNativeDockHandleHooks();
-    NSMutableArray *found=[NSMutableArray array];
-    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if(![scene isKindOfClass:UIWindowScene.class]) continue;
-        for(UIWindow *window in ((UIWindowScene *)scene).windows) {
-            // The handle may live in an overlay-level window, not Normal.
-            for(UIView *view in window.subviews) CollectNativeDockViews(view,window,found);
-        }
-    }
-    NativeDockSurface=found.firstObject;
-    BOOL suppress=NativeDockSuppressed();
-    for(UIView *view in found) ApplyDockSurfaceVisibility(view,suppress);
-    if(suppress) {
-        NativeDockSuppressionActive=YES;
-    } else if(NativeDockSuppressionActive) {
-        NativeDockSuppressionActive=NO;
-        if(OriginalShowDock && Dock() && [LCOrbitMultitask windows].count) {
-            dispatch_async(dispatch_get_main_queue(),^{
-                if(!NativeDockSuppressed() && OriginalShowDock && Dock())
-                    ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
-            });
-        }
-    }
-}
-static void WindowDidAddSubview(UIWindow *window,SEL selector,UIView *subview) {
-    ((void(*)(id,SEL,id))OriginalWindowDidAddSubview)(window,selector,subview);
-    NSMutableArray *found=[NSMutableArray array];
-    if([LCOrbitHost isHostUI]) CollectNativeDockViews(subview,window,found);
-    if(found.count) {
-        SyncNativeDockSurface();
-        [LCOrbitLog appendEvent:@"native-dock-attached"
-                        details:@{@"adaptive":@(AdaptiveMenu()),
-                                  @"hideNativeDock":@(HideNativeDockEnabled()),
-                                  @"suppressed":@(NativeDockSuppressed())}
-                           kind:@"runtime"];
-    }
-}
-static void ShowDock(id dock,SEL selector) {
-    if(NativeDockSuppressed()) {
-        // Task registration should not open another menu or show LC's Dock.
-        SyncNativeDockSurface();
-    } else ((void(*)(id,SEL))OriginalShowDock)(dock,selector);
-}
-static void ShowHidden(id dock,SEL selector) {
-    if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
-    else if(HideNativeDockEnabled()) SyncNativeDockSurface();
-    else ((void(*)(id,SEL))OriginalShowHidden)(dock,selector);
-}
-static void ToggleDock(id dock,SEL selector) {
-    if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
-    else if(HideNativeDockEnabled()) SyncNativeDockSurface();
-    else ((void(*)(id,SEL))OriginalToggleDock)(dock,selector);
-}
-static void HideDockToSide(id dock,SEL selector) {
-    ((void(*)(id,SEL))OriginalHideDockToSide)(dock,selector);
-    // Collapsing creates the edge handle; suppress it right away.
-    if(NativeDockSuppressed()) SyncNativeDockSurface();
-}
-static void ExpandDock(id dock,SEL selector) {
-    if(NativeDockSuppressed()) SyncNativeDockSurface();
-    else ((void(*)(id,SEL))OriginalExpandDock)(dock,selector);
-}
-static void ToggleCollapse(id dock,SEL selector) {
-    if(NativeDockSuppressed()) SyncNativeDockSurface();
-    else ((void(*)(id,SEL))OriginalToggleCollapse)(dock,selector);
-}
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
     ((void(*)(id,SEL,id))OriginalBringToFront)(hosting,selector,view);
     if(![LCOrbitMultitask isEnabled]) return;
@@ -1311,26 +1149,6 @@ static void PiPStarting(id manager,SEL selector,id controller) {
                        @"appOwnsTopInset":@(mode!=2)} kind:@"runtime"];
     [self refreshPresentation];
 }
-static void InstallNativeDockHandleHooks(void) {
-    if(NativeDockHandleHooksInstalled) return;
-    // Private Swift class: runtime name is mangled
-    // (_TtC20LiveContainerSwiftUIP33_...22LCHiddenDockHandleView), so scan
-    // the class list instead of NSClassFromString. Retry on later syncs if
-    // the framework has not registered it yet.
-    unsigned int count=0; Class *classes=objc_copyClassList(&count);
-    Class handleClass=nil;
-    for(unsigned int i=0;i<count;i++) {
-        if(strstr(class_getName(classes[i]),"LCHiddenDockHandleView")) { handleClass=classes[i]; break; }
-    }
-    free(classes);
-    if(!handleClass) return;
-    Replace(handleClass,@"setHidden:",(IMP)NativeDockHandleSetHidden,&OriginalHandleSetHidden);
-    Replace(handleClass,@"setAlpha:",(IMP)NativeDockHandleSetAlpha,&OriginalHandleSetAlpha);
-    Replace(handleClass,@"didMoveToWindow",(IMP)NativeDockHandleDidMoveToWindow,&OriginalHandleDidMoveToWindow);
-    Replace(handleClass,@"layoutSubviews",(IMP)NativeDockHandleLayout,&OriginalHandleLayout);
-    NativeDockHandleHooksInstalled=YES;
-    [LCOrbitLog appendEvent:@"native-dock-handle-hooks" details:@{} kind:@"runtime"];
-}
 + (BOOL)installHooksWithError:(NSError **)error {
     static BOOL installed=NO;
     if(installed) return YES;
@@ -1361,8 +1179,6 @@ static void InstallNativeDockHandleHooks(void) {
         [hostingClass isSubclassOfClass:UIView.class] && OrbitMethodMatches(hostingClass,@"bringSubviewToFront:",@encode(void),@[@"@"]);
     for(NSArray *method in methods)
         compatible=compatible && OrbitMethodMatches(WindowClass,method[0],[method[1] UTF8String],method[2]);
-    for(NSString *method in @[@"showDock",@"showDockFromHidden",@"toggleDockVisibility",@"hideDock"])
-        compatible=compatible && OrbitMethodMatches(DockClass,method,@encode(void),@[]);
     compatible=compatible && OrbitMethodMatches(sceneClass,@"updateSettingsWithBlock:",@encode(void),@[@"@?"])
         && OrbitMethodMatches(sceneClass,@"setUpAppPresenter",@encode(void),@[])
         && OrbitMethodMatches(sceneClass,@"delegate",@encode(id),@[])
@@ -1371,9 +1187,6 @@ static void InstallNativeDockHandleHooks(void) {
         && OrbitMethodMatches(sceneClass,@"presenter",@encode(id),@[])
         && OrbitMethodMatches(sceneClass,@"isAppRunning",@encode(BOOL),@[]);
     Class remoteClass=HostClass(@"FBScene");
-    // A real UIWindow callback catches Swift's deferred addSubview even if
-    // its internal showDock() call bypasses the Objective-C selector hook.
-    compatible=compatible && OrbitMethodMatches(UIWindow.class,@"didAddSubview:",@encode(void),@[@"@"]);
     compatible=compatible && (OrbitMethodMatches(remoteClass,@"_performUpdateWithoutActivation:",@encode(void),@[@"@?"]) ||
         OrbitMethodMatches(remoteClass,@"_performUpdateWithoutActivation:",@encode(void),@[@"@"]));
     Class parametersClass=HostClass(@"FBSMutableSceneParameters");
@@ -1397,16 +1210,8 @@ static void InstallNativeDockHandleHooks(void) {
     Replace(WindowClass,@"appSceneVC:didInitializeWithError:",(IMP)Initialized,&OriginalInitialized);
     Replace(WindowClass,@"viewDidLayoutSubviews",(IMP)Layout,&OriginalLayout);
     Replace(WindowClass,@"minimizeWindow",(IMP)Minimize,&OriginalMinimize);
-    Replace(DockClass,@"showDock",(IMP)ShowDock,&OriginalShowDock);
-    Replace(DockClass,@"showDockFromHidden",(IMP)ShowHidden,&OriginalShowHidden);
-    Replace(DockClass,@"toggleDockVisibility",(IMP)ToggleDock,&OriginalToggleDock);
-    if(OrbitMethodMatches(DockClass,@"hideDockToSide",@encode(void),@[]))
-        Replace(DockClass,@"hideDockToSide",(IMP)HideDockToSide,&OriginalHideDockToSide);
-    if(OrbitMethodMatches(DockClass,@"expandDockFromHidden",@encode(void),@[]))
-        Replace(DockClass,@"expandDockFromHidden",(IMP)ExpandDock,&OriginalExpandDock);
-    if(OrbitMethodMatches(DockClass,@"toggleDockCollapse",@encode(void),@[]))
-        Replace(DockClass,@"toggleDockCollapse",(IMP)ToggleCollapse,&OriginalToggleCollapse);
-    Replace(UIWindow.class,@"didAddSubview:",(IMP)WindowDidAddSubview,&OriginalWindowDidAddSubview);
+    // LC's native dock is left entirely to LC: no show/hide/toggle hooks,
+    // no surface/handle suppression. The plugin dock coexists with it.
     Replace(hostingClass,@"bringSubviewToFront:",(IMP)HostingBringToFront,&OriginalBringToFront);
     Replace(sceneClass,@"updateSettingsWithBlock:",(IMP)SceneSettings,&OriginalSceneSettings);
     Replace(parametersClass,@"updateSettingsWithBlock:",(IMP)InitialSceneSettings,&OriginalInitialSettings);
@@ -1428,8 +1233,6 @@ static void InstallNativeDockHandleHooks(void) {
     // the drawer's original red close buttons never appear. A hook
     // compatibility failure must not abort the scan either.
     if([LCOrbitHost isHostUI]) { NSError *error=nil; [self installHooksWithError:&error]; }
-    // Install the native-dock handle hooks even if no sync has run yet.
-    if([LCOrbitHost isHostUI]) SyncNativeDockSurface();
     if(!WindowClass) return;
     NSMutableSet *found=[NSMutableSet set];
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -1449,8 +1252,6 @@ static void InstallNativeDockHandleHooks(void) {
         for(UIWindow *window in ((UIWindowScene *)scene).windows)
             FindWindows(window.rootViewController,found);
     }
-    // Persist visibility across deferred native Dock animations and mode changes.
-    SyncNativeDockSurface();
     if(Fullscreen() && found.count) {
         InstallFinalSceneHook();
         UIViewController *active=[self activeWindow];
@@ -1461,20 +1262,7 @@ static void InstallNativeDockHandleHooks(void) {
         if(active && !OrbitPiPProtectedWindow(active))
             Activate(active,NSSelectorFromString(@"orbit_activate"));
     } else {
-        BOOL restored=NO;
-        for(UIViewController *window in found) {
-            restored|=objc_getAssociatedObject(window,&SnapshotKey)!=nil;
-            RestoreAppearance(window);
-        }
-        if(restored && OriginalShowDock && !NativeDockSuppressed()) {
-            ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
-            // LC's hide animation clears isVisible only in its completion.
-            // A quick off/on/off must not leave the restored Dock invisible.
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                if(!Fullscreen() && !NativeDockSuppressed() && [LCOrbitMultitask windows].count)
-                    ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
-            });
-        }
+        for(UIViewController *window in found) RestoreAppearance(window);
     }
 }
 @end

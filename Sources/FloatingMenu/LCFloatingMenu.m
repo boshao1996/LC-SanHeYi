@@ -705,6 +705,10 @@ static BOOL FMSetAppHidden(NSDictionary *app, BOOL hidden) {
     }
     if(ok) {
         FMInvalidateInstalledApps();
+        // 通知桌面启动器立刻刷新列表；不通知的话桌面卡片还留着、
+        // 长按菜单按旧状态显示「隐藏应用」，被误藏的应用无处取消隐藏。
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCAppHiddenStateChanged"
+                                                          object:@"floatingMenu"];
         FMLog(@"app-hide-toggle",[NSString stringWithFormat:@"app=%@ hidden=%d copies=%lu",
               FMAppKey(app),hidden,(unsigned long)folders.count]);
     }
@@ -2145,6 +2149,16 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         self.screenTouchObserver=[NSNotificationCenter.defaultCenter addObserverForName:@"LCOrbitScreenTouchedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             [weakSelf wakeOrb];
         }];
+        // 桌面改了应用隐藏后坞列表也要刷新（自己的改动已在 toggle 里刷新）。
+        [NSNotificationCenter.defaultCenter addObserverForName:@"LCAppHiddenStateChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            if([note.object isEqual:@"floatingMenu"]) return;
+            FMInvalidateInstalledApps();
+            __strong typeof(weakSelf) self=weakSelf;
+            if(self.isOpen && self.panel) {
+                self.apps=InstalledAppsCached();
+                [self refreshAppsContent];
+            }
+        }];
     }
     static BOOL fmKeepAliveObserversInstalled=NO;
     if(!fmKeepAliveObserversInstalled) {
@@ -3334,7 +3348,16 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)toggleAppHide:(NSDictionary *)app {
     if(!app || [app[@"builtin"] boolValue]) return;
+    // 同名私有/共享两份状态不一致时（旧数据一份藏一份显），任一份被藏
+    // 即算隐藏：长按可见那份先把两份一起恢复，而不是再藏一次越改越乱。
     BOOL current=[app[@"hidden"] boolValue];
+    if(!current && [app[@"path"] length]) {
+        for(NSDictionary *item in InstalledAppsCached()) {
+            if([item[@"path"] isEqualToString:app[@"path"]] && [item[@"hidden"] boolValue]) {
+                current=YES;break;
+            }
+        }
+    }
     BOOL target=!current;
     // 当前应用不许隐藏，但已被隐藏的当前应用要能恢复。
     if(target && [LCOrbitGuestService isCurrentGuest:app]) return;
@@ -4397,8 +4420,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             ]];
             UIView *mtCard=FMCreateGroupedCard(@[mtRow],16);
             if(mtCard) [s addArrangedSubview:mtCard];
-            // 屏蔽开关只关 LC 自带悬浮坞，不影响微珠悬浮坞；默认开启。
-            [self settingSwitch:s title:@"屏蔽 LC 原生悬浮坞" key:@"fmHideNativeDock" defaultValue:YES tag:47];
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
@@ -5092,7 +5113,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
-    SetPref(@"fmHideNativeDock",@YES);
     SetPref(@"iconFrame",@NO);
     SetPref(@"roundedTop",@YES);SetPref(@"previewFollowsMode",@YES);
     SetPref(@"glassTint",@(0));SetPref(@"clearGlass",@NO);
@@ -5526,7 +5546,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
-        case 47:key=@"fmHideNativeDock";break;
         default:return;
     }
     SetPref(key,@(sw.isOn));
@@ -5552,14 +5571,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     if(sw.tag==3||sw.tag==7||sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
-    if(sw.tag==47) {
-        if(FMHostUI()) {
-            NSError *hooksError=nil;
-            [LCOrbitMultitask installHooksWithError:&hooksError];
-            [LCOrbitMultitask refreshPresentation];
-        }
-        FMLog(@"hide-native-dock",sw.isOn?@"on":@"off");
-    }
 }
 // The per-app bead opacity slider.
 - (void)sliderChanged:(UISlider*)slider {

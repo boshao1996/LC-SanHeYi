@@ -332,11 +332,16 @@ static NSString *LCATSafeString(id val) {
         }
     }
 
-    // Disambiguate private vs shared collisions cleanly (native livecontainer-launch resolves private-first)
+    // Disambiguate private vs shared collisions cleanly (native livecontainer-launch resolves private-first).
+    // 只在私有份确实出现在列表里时才去掉共享份：私有份被隐藏（未解锁时不在
+    // 列表里）而共享份可见时，以前无条件去掉共享份，应用在桌面凭空消失、
+    // 坞里却显示，状态对不上。
     if (ambiguousFolders.count > 0) {
+        NSMutableSet<NSString *> *privateFolders = [NSMutableSet set];
+        for (LCATAppEntry *e in entries) if (!e.isShared) [privateFolders addObject:e.folderName];
         NSUInteger before = entries.count;
         [entries filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(LCATAppEntry *e, NSDictionary *b) {
-            if ([ambiguousFolders containsObject:e.folderName] && e.isShared) return NO;
+            if (e.isShared && [privateFolders containsObject:e.folderName]) return NO;
             return YES;
         }]];
         stats.ambiguousCount = before - entries.count;
@@ -531,6 +536,30 @@ static NSString *LCATSafeString(id val) {
             if (completion) completion(success, success ? nil : @"无法启动内置 SideStore");
         });
     }];
+}
+
++ (BOOL)currentHiddenForEntry:(LCATAppEntry *)entry {
+    if (!entry.bundleURL) return entry.isHidden;
+    NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:entry.bundleURL.path];
+    if (entry.folderName.length) {
+        [candidates addObject:[[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
+                               stringByAppendingPathComponent:entry.folderName]];
+        NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+        if ([groupURL isKindOfClass:NSURL.class]) {
+            [candidates addObject:[[[groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"] path]
+                                   stringByAppendingPathComponent:entry.folderName]];
+        }
+    }
+    NSMutableSet<NSString *> *seen = [NSMutableSet set];
+    for (NSString *candidate in candidates) {
+        NSString *canon = LCATCanonicalPath(candidate);
+        if ([seen containsObject:canon]) continue;
+        [seen addObject:canon];
+        NSDictionary *meta = LCATReadPlist([NSURL fileURLWithPath:
+            [candidate stringByAppendingPathComponent:@"LCAppInfo.plist"]]);
+        if ([meta[@"isHidden"] boolValue]) return YES;
+    }
+    return NO;
 }
 
 + (BOOL)setAppFolderPath:(NSString *)folderPath hidden:(BOOL)hidden {
