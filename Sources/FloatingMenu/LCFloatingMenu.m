@@ -1988,6 +1988,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchPending;
 @property(nonatomic,assign) BOOL launchMultitaskMode;
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
+@property(nonatomic,assign) NSTimeInterval dockHoldUntil;
 @property(nonatomic,strong) UIView *settingsScreen;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
@@ -5994,10 +5995,22 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSDictionary *target=[app copy];
     // Persist before launch: classic switching may destroy this Guest process.
     [self persistAppsScroll];
-    // 点开效果按视频：不播图标放大；多任务切换由窗口层做目标窗
-    // 目标窗以带圆角的缩小卡片弹簧展开全屏（LCOrbitMultitaskUI Activate）。
-    // 先收坞再启动，坞面不进切换画面；启动不延迟。
-    [self closeDockImmediately];[self draw];
+    // 点开效果按 LC 原生坞视频：不播图标放大；多任务时目标窗从坞侧
+    // 带圆角滑入展开（LCOrbitMultitaskUI Activate），坞全程保留在
+    // 上层、到位后再收；单任务经典直达仍先收坞，不做快照过渡
+    // （经典切换会换 guest 进程，快照层跨不过去、易黑屏残留）。
+    if(multitask && self.isOpen && !self.settingsWindow) {
+        self.dockHoldUntil=CACurrentMediaTime()+.55;
+        __weak typeof(self) holdSelf=self;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.55*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),^{
+            typeof(self) manager=holdSelf;
+            if(manager && manager.isOpen && !manager.settingsWindow &&
+               CACurrentMediaTime()>=manager.dockHoldUntil) {
+                [manager closeDockImmediately];[manager draw];
+            }
+        });
+    } else { [self closeDockImmediately];[self draw]; }
     FMLog(@"switch-request",FMAppKey(target));
     [context.events publish:@"orbit.guest.switchRequested"
         payload:@{@"target":FMAppKey(target),@"guestID":guestID}];
@@ -6039,6 +6052,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(!expanded) {
         // 窗口激活/隐藏发来的收起通知必须真收坞：旧版只刷新内容，
         // 关 app 回列表后坞的列表还展开着。设置页打开时不打扰。
+        // 坞点应用切换动画进行中（dockHoldUntil 内）先不收坞，
+        // 到位后由 launchApp 的定时收起；回列表/关当前走
+        // closeDockImmediately 直达，不受此保留影响。
+        if(CACurrentMediaTime()<self.dockHoldUntil) return;
         if(!self.settingsWindow) { [self closeDockImmediately];[self draw]; }
         return;
     }
@@ -6166,6 +6183,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 // 回列表/启动/关闭当前应用时立即收坞：不走展开动画、不等 draw，
 /// 避免动画状态把面板留在新页面上。
 - (void)closeDockImmediately {
+    self.dockHoldUntil=0;
     self.isOpen=NO;
     _dockSawActiveGuest=NO;
     [self removePanel];

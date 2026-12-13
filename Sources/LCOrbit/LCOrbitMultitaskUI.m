@@ -77,6 +77,7 @@ static char SnapshotKey, ConstraintsKey, HostingPlacementKey, GeometryLogKey, Vi
 static char BarArrangedIndexKey, BarRecomputePendingKey;
 static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
 static char DockSwitchKey;
+static char DockSwitchDimKey;
 static NSUInteger DockSwitchGeneration;
 static BOOL DockSwitchBringingToFront;
 static NSString *DockSwitchSuppressedBundle,*DockSwitchSuppressedContainer;
@@ -896,8 +897,9 @@ static void NotifyReactivatedGuest(UIViewController *window) {
         @"trigger":@"host-task-activation"} kind:@"runtime"];
 }
 // 坞里点应用的切换效果（按 LC 原生坞视频逐帧）：旧窗口直接让位、
-// 后面露出 LC 列表，目标应用自己的窗口先以带圆角的缩小卡片出现
-// （约 86%、向坞侧略偏），再弹簧展开到全屏、圆角收平。
+// 后面露出 LC 列表并压暗，目标应用自己的窗口带圆角（约 94%）
+// 从坞侧滑入、弹簧展开到全屏、圆角收平，变暗随到位褪掉；
+// 坞面由 FloatingMenu 保留到到位后再收。
 // 不是图标放大，也不盖过渡层。
 // 只在多任务已有可见窗口之间切换时播：从列表冷开（无可见旧窗口）、
 // 点当前应用、减弱动态效果时都直接打开，不播；切换器卡片已展开
@@ -915,6 +917,9 @@ static void Activate(UIViewController *window,SEL selector) {
         if(objc_getAssociatedObject(other,&DockSwitchKey)) {
             objc_setAssociatedObject(other,&DockSwitchKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             [other.view.layer removeAllAnimations];
+            UIView *staleDim=objc_getAssociatedObject(other,&DockSwitchDimKey);
+            if(staleDim) { [staleDim removeFromSuperview];
+                objc_setAssociatedObject(other,&DockSwitchDimKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC); }
             other.view.transform=CGAffineTransformIdentity;
             other.view.clipsToBounds=NO;
             other.view.layer.cornerRadius=0;
@@ -964,15 +969,22 @@ static void Activate(UIViewController *window,SEL selector) {
     }
     // 视频里旧窗口直接让位、后面露出 LC 列表，目标窗以缩小卡片展开；
     // 先摆好卡片姿态再显示，避免先闪一帧全屏。
-    CGFloat height=CGRectGetHeight(window.view.bounds);
     CGFloat sign=DockOnLeft()?-1:1;
     for(UIViewController *other in [LCOrbitMultitask windows])
         if(other!=window) SetVisible(other,selector,NO);
     objc_setAssociatedObject(window,&DockSwitchKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    // 原生坞视频：目标窗带圆角从坞侧滑入、同时展开到全屏，身后
+    // 一层变暗（旧窗已让位、露出列表压暗），到位变暗褪掉。
+    UIView *dim=[[UIView alloc] initWithFrame:window.view.superview.bounds];
+    dim.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];
+    dim.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    dim.userInteractionEnabled=NO;
+    [window.view.superview insertSubview:dim belowSubview:window.view];
+    objc_setAssociatedObject(window,&DockSwitchDimKey,dim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.view.clipsToBounds=YES;
-    window.view.layer.cornerRadius=34;
+    window.view.layer.cornerRadius=36;
     window.view.layer.cornerCurve=kCACornerCurveContinuous;
-    window.view.transform=CGAffineTransformMake(.86,0,0,.86,sign*width*.055,height*.012);
+    window.view.transform=CGAffineTransformMake(.94,0,0,.94,sign*width*.20,0);
     window.view.hidden=NO;window.view.alpha=1;
     DockSwitchBringingToFront=YES;
     [window.view.superview bringSubviewToFront:window.view];
@@ -983,16 +995,19 @@ static void Activate(UIViewController *window,SEL selector) {
     if(generation!=DockSwitchGeneration) return;
     __weak UIViewController *weakWindow=window;
     CABasicAnimation *corner=[CABasicAnimation animationWithKeyPath:@"cornerRadius"];
-    corner.fromValue=@34;corner.toValue=@0;corner.duration=.34;
+    corner.fromValue=@36;corner.toValue=@0;corner.duration=.42;
     corner.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [window.view.layer addAnimation:corner forKey:@"dockSwitchCorner"];
-    [UIView animateWithDuration:.34 delay:0
-        usingSpringWithDamping:.90 initialSpringVelocity:0
+    [UIView animateWithDuration:.42 delay:0
+        usingSpringWithDamping:.92 initialSpringVelocity:0
         options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             window.view.transform=CGAffineTransformIdentity;
             window.view.layer.cornerRadius=0;
+            dim.alpha=0;
         } completion:^(BOOL finished){
+            [dim removeFromSuperview];
+            if(weakWindow) objc_setAssociatedObject(weakWindow,&DockSwitchDimKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
             if(generation!=DockSwitchGeneration) return;
             UIViewController *target=weakWindow;
             if(target) {
