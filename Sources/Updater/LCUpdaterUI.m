@@ -3413,7 +3413,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         ? [NSString stringWithFormat:@"%@ · %@", sourceApp.name, sourceApp.sourceName]
         : sourceApp.name;
     LCATGlassAlertController *confirm = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源？")
-                                                                     message:[NSString stringWithFormat:@"%@\n%@", app.displayName, detail]
+                                                                     message:[NSString stringWithFormat:@"%@\n\n%@", app.displayName, detail]
                                                               preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
     [confirm addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
@@ -4205,7 +4205,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
             [controller showInlineError:error.localizedDescription];
             return;
         }
-        NSString *message = detail.length ? [NSString stringWithFormat:@"%@\n%@", title, detail]
+        NSString *message = detail.length ? [NSString stringWithFormat:@"%@\n\n%@", title, detail]
                                           : title;
         LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"添加这个源？")
                                                                        message:message
@@ -4832,11 +4832,12 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             }
             [self styleSettingsCell:cell];
             [self setSettingsRowIcon:cell symbol:@"c.circle.fill" tint:[UIColor secondaryLabelColor]];
-            cell.textLabel.text = @"反馈Bug联系VX:BoShao_Btc";
+            NSMutableAttributedString *copyrightText = [[NSMutableAttributedString alloc] initWithString:@"反馈Bug联系VX:BoShao_Btc" attributes:@{NSForegroundColorAttributeName:[UIColor labelColor]}];
+            [copyrightText addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0] range:NSMakeRange(@"反馈Bug联系VX:".length, @"BoShao_Btc".length)];
+            cell.textLabel.attributedText = copyrightText;
             cell.textLabel.numberOfLines = 1;
             cell.textLabel.adjustsFontSizeToFitWidth = YES;
             cell.textLabel.minimumScaleFactor = 0.7;
-            cell.textLabel.textColor = [UIColor labelColor];
             cell.detailTextLabel.text = nil;
             cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
@@ -4928,8 +4929,8 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         dispatch_async(dispatch_get_main_queue(), ^{
             if (!weakSelf) return;
             if (info && info.isNewer) { [weakSelf installPluginUpdate]; return; }
-            NSString *msg = error ? [NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"]
-                                  : [NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCStrengthenCurrentVersion() ?: @"?"];
+            NSString *msg = error ? [NSString stringWithFormat:@"检查更新失败：\n%@", error.localizedDescription ?: @"网络错误"]
+                                  : [NSString stringWithFormat:@"当前版本 %@\n仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCStrengthenCurrentVersion() ?: @"?"];
             LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:error ? @"检查更新失败" : @"已是最新版本"
                                                                            message:msg
                                                                     preferredStyle:LCATGlassAlertStyleAlert];

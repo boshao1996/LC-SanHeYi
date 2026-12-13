@@ -512,7 +512,7 @@
 
 - (void)pickJITScript {
     LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
-                                                                   message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
+                                                                   message:@"内置 StikJIT 会直接生效；\n外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
                                                             preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {

@@ -2417,7 +2417,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)quickRenameEntry:(LCATAppEntry *)entry {
     LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"更换显示名称"
-                                                                message:@"仅修改启动器显示名称，不会修改原 IPA 或 Bundle ID；留空可恢复原名。"
+                                                                message:@"仅修改启动器显示名称，不会修改原 IPA 或 Bundle ID；\n留空可恢复原名。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     [al addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.text = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
@@ -2588,7 +2588,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)confirmUninstallEntry:(LCATAppEntry *)entry {
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
-                                                                message:@"将删除该应用包。「仅卸载」保留存档与钥匙串；「卸载并删除数据容器」会同时删除数据容器并清理其钥匙串项。"
+                                                                message:@"将删除该应用包。\n\n「仅卸载」保留存档与钥匙串；\n「卸载并删除数据容器」会同时删除数据容器并清理其钥匙串项。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;

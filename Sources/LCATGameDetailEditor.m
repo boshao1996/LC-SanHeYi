@@ -209,7 +209,7 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 
 - (void)pickContainerToLaunch {
     if (self.entry.containers.count == 0) {
-        LCATGlassAlertController *a = [LCATGlassAlertController alertControllerWithTitle:@"无额外数据容器" message:@"该应用尚未在 LiveContainer 中创建多容器，直接点击「立即启动」即可。" preferredStyle:LCATGlassAlertStyleAlert];
+        LCATGlassAlertController *a = [LCATGlassAlertController alertControllerWithTitle:@"无额外数据容器" message:@"该应用尚未在 LiveContainer 中创建多容器，\n直接点击「立即启动」即可。" preferredStyle:LCATGlassAlertStyleAlert];
         [a addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:a animated:YES completion:nil];
         return;

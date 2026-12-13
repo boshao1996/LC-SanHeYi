@@ -227,7 +227,7 @@
     if(self.busy || ![LCOrbitHost isHostUI]) return;
     NSArray<NSString *> *names=[self selectedForShare:share];
     if(!names.count) return;
-    NSString *message=[NSString stringWithFormat:@"共 %lu 个插件 · %@",
+    NSString *message=[NSString stringWithFormat:@"共 %lu 个插件\n%@",
         (unsigned long)names.count,share?@"共享选中的本地插件":@"保留私有插件"];
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:
         share?@"确认批量共享？":@"确认取消共享？"

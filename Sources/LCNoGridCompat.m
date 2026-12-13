@@ -16,7 +16,7 @@
 #import <mach-o/dyld.h>
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.5"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 
 static NSString *LCNoGridSelfPath(void) {
@@ -76,7 +76,7 @@ void LCStrengthenCheckForUpdate(void) {
 
         LCATGlassAlertController *alert =
             [LCATGlassAlertController alertControllerWithTitle:@"无网格版"
-                                                message:@"更新源：boshao1996/LC-SanHeYi。有新版时在设置里点「检查 LC三合一 更新」即可下载。"
+                                                message:@"更新源：\nboshao1996/LC-SanHeYi\n\n有新版时在设置里点「检查 LC三合一 更新」即可下载。"
                                          preferredStyle:LCATGlassAlertStyleAlert];
         [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好"
                                                   style:LCATGlassAlertActionStyleDefault

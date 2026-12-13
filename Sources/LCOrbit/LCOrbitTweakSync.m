@@ -231,7 +231,7 @@ static BOOL SyncError(NSError **error,NSString *message) {
         }
     }
     NSString *report=[NSString stringWithFormat:
-        @"%@：成功 %lu，跳过 %lu，失败 %lu\n%@\n\n仅管理共享全局目录中的副本；私有插件和应用专属插件不会改动。已运行的 Guest 需要重新启动才能反映更改。",
+        @"%@：成功 %lu，跳过 %lu，失败 %lu\n\n%@\n\n仅管理共享全局目录中的副本；\n私有插件和应用专属插件不会改动。\n\n已运行的 Guest 需要重新启动才能反映更改。",
         share?@"批量共享":@"取消共享",
         (unsigned long)done,(unsigned long)skipped,(unsigned long)failed,
         [results componentsJoinedByString:@"\n"]];

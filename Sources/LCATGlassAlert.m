@@ -100,14 +100,108 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text) {
     }
     NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
     paragraph.lineSpacing = 4.0;
+    paragraph.paragraphSpacing = 5.0;
     [result addAttribute:NSParagraphStyleAttributeName value:paragraph range:full];
     return result;
+}
+// 统一正文排版：长正文自动分段，短提示不动。按句（。！？与英文
+// ". "）空行分段，分号后换行，短冒号引出长说明时冒号后换行，
+// " · " 列表逐行（版本行含 → 的不拆），路径/链接单独一行。
+// 已有换行的逐段处理，不破坏调用方排好的列表/版本行。
+static NSString *LCATGlassReflowParagraph(NSString *para, BOOL wholeMessage) {
+    if (para.length < 36) { return para; }
+    NSMutableString *out = [NSMutableString stringWithCapacity:para.length + 16];
+    NSUInteger len = para.length;
+    BOOL colonBroken = NO;
+    for (NSUInteger i = 0; i < len; i++) {
+        unichar c = [para characterAtIndex:i];
+        // 路径/链接单独一行：前面已有说明文字时在它前面换行。
+        if ((c == '/' || c == 'h') && out.length >= 4 &&
+            ![out hasSuffix:@"\n"]) {
+            NSString *rest = [para substringFromIndex:i];
+            BOOL isPath = [rest hasPrefix:@"/var/"] || [rest hasPrefix:@"/private/"] ||
+                          [rest hasPrefix:@"/Applications/"];
+            BOOL isURL = [rest hasPrefix:@"https://"] || [rest hasPrefix:@"http://"];
+            unichar prev = [para characterAtIndex:i - 1];
+            if ((isPath || isURL) && (prev == ' ' || prev == ':' || prev == 0xFF1A)) {
+                if (prev == ' ') { [out deleteCharactersInRange:NSMakeRange(out.length - 1, 1)]; }
+                [out appendString:@"\n"];
+            }
+        }
+        [out appendFormat:@"%C", c];
+        NSUInteger rest = len - i - 1;
+        if (c == 0x3002 || c == 0xFF01 || c == 0xFF1F) { // 。！？
+            // 句号分段：两侧都够长才空行，避免短句被拆碎。
+            if (len >= 40 && i >= 8 && rest >= 10) {
+                unichar next = [para characterAtIndex:i + 1];
+                if (next != '\n' && next != 0x300D && next != 0xFF09 && next != 0x3002) {
+                    [out appendString:@"\n\n"];
+                    if (next == ' ') { i++; }
+                }
+            }
+        } else if (c == 0xFF1B || c == ';') { // ；;
+            if (i >= 8 && rest >= 8) {
+                [out appendString:@"\n"];
+                if (i + 1 < len && [para characterAtIndex:i + 1] == ' ') { i++; }
+            }
+        } else if (c == '.' && len >= 48 && i >= 12 && rest >= 14 &&
+                   i + 2 < len && [para characterAtIndex:i + 1] == ' ') {
+            // 英文句号：后接大写字母才分段，避开小数/缩写/文件名。
+            unichar next = [para characterAtIndex:i + 2];
+            unichar prev = [para characterAtIndex:i - 1];
+            if (next >= 'A' && next <= 'Z' && prev >= 'a' && prev <= 'z') {
+                [out appendString:@"\n\n"];
+                i++; // 跳过句后空格
+            }
+        } else if ((c == 0xFF1A || c == ':') && !colonBroken &&
+                   len >= 48 && i >= 2 && i <= 12 && rest >= 24 &&
+                   ![para containsString:@" · "]) {
+            // 短冒号引出长说明：冒号后换行。时间/路径/链接不拆
+            // （路径链接由上面的单独一行规则处理）。
+            unichar next = [para characterAtIndex:i + 1];
+            BOOL digitTime = (c == ':' && next >= '0' && next <= '9');
+            if (!digitTime && next != '/' && next != '\n') {
+                [out appendString:@"\n"];
+                colonBroken = YES;
+                if (next == ' ') { i++; }
+            }
+        }
+    }
+    NSString *result = out;
+    // " · " 列表逐行：仅整条消息单行且非版本行时拆。
+    if (wholeMessage && ![result containsString:@"\n"] &&
+        ![result containsString:@"→"] &&
+        [result componentsSeparatedByString:@" · "].count >= 3) {
+        result = [result stringByReplacingOccurrencesOfString:@"  ·  " withString:@"\n"];
+        result = [result stringByReplacingOccurrencesOfString:@" · " withString:@"\n"];
+    }
+    return result;
+}
+static NSString *LCATGlassReflowedMessage(NSString *text) {
+    if (!text.length) { return text; }
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (trimmed.length < 36) { return trimmed; }
+    BOOL whole = ![trimmed containsString:@"\n"];
+    NSMutableArray<NSString *> *paras = [NSMutableArray array];
+    for (NSString *para in [trimmed componentsSeparatedByString:@"\n"]) {
+        NSString *p = [para stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceCharacterSet]];
+        [paras addObject:LCATGlassReflowParagraph(p, whole)];
+    }
+    NSString *joined = [paras componentsJoinedByString:@"\n"];
+    // 连续空行最多保留一个。
+    while ([joined containsString:@"\n\n\n"]) {
+        joined = [joined stringByReplacingOccurrencesOfString:@"\n\n\n" withString:@"\n\n"];
+    }
+    return joined;
 }
 static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
                                                UIColor *color, CGFloat kern) {
     if (!text.length) { return nil; }
     NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
     paragraph.lineSpacing = 4.0;
+    paragraph.paragraphSpacing = 5.0;
     return [[NSAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName: font,
         NSForegroundColorAttributeName: color,
@@ -230,7 +324,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 - (void)setMessage:(NSString *)message {
     _message = [message copy];
     if (self.messageLabel && !self.attributedMessage) {
-        self.messageLabel.attributedText = LCATGlassStyledText(message,
+        self.messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(message),
             LCATGlassRoundedFont(15.0, UIFontWeightRegular),
             [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
     }
@@ -329,7 +423,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         if (self.attributedMessage.length) {
             messageLabel.attributedText = LCATGlassNormalizedText(self.attributedMessage);
         } else {
-            messageLabel.attributedText = LCATGlassStyledText(self.message,
+            messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(self.message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
                 [UIColor colorWithWhite:0.12 alpha:0.72], 0.2);
         }
@@ -466,10 +560,10 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (isPreferred) {
         titleColor = UIColor.whiteColor;
         button.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.35].CGColor;
-        button.layer.shadowColor = UIColor.systemBlueColor.CGColor;
-        button.layer.shadowOpacity = 0.35;
-        button.layer.shadowRadius = 10.0;
-        button.layer.shadowOffset = CGSizeMake(0, 4);
+        // 按钮层无背景时阴影按矩形 bounds 投影，胶囊外会露出方形浅底；
+        // 实心蓝胶囊不用投影，并裁圆角兜底。
+        button.layer.shadowOpacity = 0.0;
+        button.clipsToBounds = YES;
     } else if (action.style == LCATGlassAlertActionStyleDestructive) {
         tint = [UIColor.systemRedColor colorWithAlphaComponent:0.07];
         titleColor = UIColor.systemRedColor;
@@ -485,6 +579,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         solid.layer.cornerRadius = 26.0;
         solid.layer.cornerCurve = kCACornerCurveContinuous;
         solid.layer.masksToBounds = YES;
+        solid.clipsToBounds = YES;
         LCATGlassAddSpecular(solid, 26.0);
         [button insertSubview:solid atIndex:0];
         LCATGlassPin(solid, button);

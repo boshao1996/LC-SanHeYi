@@ -862,7 +862,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)confirmResetAllDefaults {
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"恢复默认设置？"
-                                                                message:@"将重置所有主题与布局设置回默认要乐奈·抹茶风格（不会影响任何游戏存档或应用）。"
+                                                                message:@"将重置所有主题与布局设置回默认要乐奈·抹茶风格\n（不会影响任何游戏存档或应用）。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"确认重置" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         [[LCATSettingsStore shared] resetToDefaults];

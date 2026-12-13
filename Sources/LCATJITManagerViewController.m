@@ -312,7 +312,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 - (void)confirmDisableAllJIT {
     NSUInteger count = [self toggleableEnabledJITCount];
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"关闭全部默认 JIT？"
-                                                                message:[NSString stringWithFormat:@"将关闭 %lu 个非 32 位应用的默认 JIT 开关（不影响 32 位应用）。", (unsigned long)count]
+                                                                message:[NSString stringWithFormat:@"将关闭 %lu 个非 32 位应用的默认 JIT 开关\n（不影响 32 位应用）。", (unsigned long)count]
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"全部关闭" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
@@ -334,7 +334,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 
 - (void)showActionSheetForEntry:(LCATAppEntry *)entry sourceView:(nullable UIView *)sourceView {
     NSString *name = [self displayNameForEntry:entry];
-    NSString *msg = [NSString stringWithFormat:@"默认 JIT：%@  ·  脚本：%@  ·  模块：%@",
+    NSString *msg = [NSString stringWithFormat:@"默认 JIT：%@\n脚本：%@\n模块：%@",
                      entry.isJITNeeded ? @"已开启" : @"已关闭",
                      [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs],
                      entry.tweakFolder.length ? entry.tweakFolder : @"None"];
@@ -380,7 +380,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 - (void)showJITScriptPickerForEntry:(LCATAppEntry *)entry sourceView:(nullable UIView *)sourceView {
     NSString *name = [self displayNameForEntry:entry];
     LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · JIT 启动脚本", name]
-                                                                   message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
+                                                                   message:@"内置 StikJIT 会直接生效；\n外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
                                                             preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {

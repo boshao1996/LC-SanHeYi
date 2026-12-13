@@ -237,7 +237,7 @@ static NSString *TCResult(NSString *action,NSString *message) {
     if(!TCRegular(source) || TCExists(target)) return @"找不到待切换插件，或目标文件已存在。";
     if(rename(source.fileSystemRepresentation,target.fileSystemRepresentation)!=0)
         return @"无法切换插件状态。";
-    return TCResult(@"toggle",[NSString stringWithFormat:@"%@ 已%@。请重启 Guest；全局目录与专属目录彼此独立。",
+    return TCResult(@"toggle",[NSString stringWithFormat:@"%@ 已%@。\n\n请重启 Guest；\n全局目录与专属目录彼此独立。",
         name,enabled?@"启用":@"停用"]);
 }
 @end

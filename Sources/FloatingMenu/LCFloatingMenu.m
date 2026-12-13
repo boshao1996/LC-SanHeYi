@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.5"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -1818,6 +1818,7 @@ static UIControl *FMSettingsNavigationRow(NSString *name,NSString *subtitle,NSSt
     title.numberOfLines=1;
     title.adjustsFontSizeToFitWidth=YES;
     title.minimumScaleFactor=0.7;
+    title.tag=9236;
     [textStack addArrangedSubview:title];
 
     if(subtitle.length) {
@@ -2504,7 +2505,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     presenting=YES;
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：单击打开坞列表，双击或者长按进入设置页面。\n开启多任务后：单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n配合应用栏开启使用更佳。"
+        message:@"默认单任务：\n单击打开坞列表，双击或者长按进入设置页面。\n\n开启多任务后：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n\n配合应用栏开启使用更佳。"
         preferredStyle:LCATGlassAlertStyleAlert];
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
@@ -5966,7 +5967,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"触控球、多任务与应用栏、手势、保活及悬浮管理等现存设置都会恢复为初始默认值。"
+        message:@"触控球、多任务与应用栏、手势、保活及悬浮管理等现存设置\n都会恢复为初始默认值。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -6725,9 +6726,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
                     });
                 }
             } else if (error) {
-                [weakSelf presentUpdateResult:@"检查更新失败" message:[NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"] showRepository:NO];
+                [weakSelf presentUpdateResult:@"检查更新失败" message:[NSString stringWithFormat:@"检查更新失败：\n%@", error.localizedDescription ?: @"网络错误"] showRepository:NO];
             } else {
-                [weakSelf presentUpdateResult:@"已是最新版本" message:[NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", FM_MENU_VERSION] showRepository:NO];
+                [weakSelf presentUpdateResult:@"已是最新版本" message:[NSString stringWithFormat:@"当前版本 %@\n仓库 boshao1996/LC-SanHeYi 没有更新的版本。", FM_MENU_VERSION] showRepository:NO];
             }
         });
     };
@@ -6873,6 +6874,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         badgeColor:[UIColor colorWithRed:142/255.0 green:142/255.0 blue:147/255.0 alpha:1.0]
         action:@selector(openWeChatContact)];
     [copyright.heightAnchor constraintEqualToConstant:60].active=YES;
+    UILabel *copyrightTitle=(UILabel *)[copyright viewWithTag:9236];
+    if([copyrightTitle isKindOfClass:UILabel.class]) {
+        NSMutableAttributedString *copyrightText=[[NSMutableAttributedString alloc] initWithString:@"反馈Bug联系VX:BoShao_Btc" attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:15 weight:UIFontWeightMedium],NSForegroundColorAttributeName:FMThemeColor(FMColorText)}];
+        [copyrightText addAttribute:NSForegroundColorAttributeName value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0] range:NSMakeRange(@"反馈Bug联系VX:".length,@"BoShao_Btc".length)];
+        copyrightTitle.attributedText=copyrightText;
+    }
     NSMutableArray<UIView *> *configRows=[NSMutableArray array];
     if(versionRow) [configRows addObject:versionRow];
     if(autoUpdateRow) [configRows addObject:autoUpdateRow];
