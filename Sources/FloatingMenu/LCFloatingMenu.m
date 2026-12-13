@@ -2081,6 +2081,13 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }];
 }
 
+// How long after the first tap lifts a second press still counts as a
+// double tap. Counted by hand (see orbTouchDown:) instead of with a
+// UITapGestureRecognizer: the recognizer lost the second tap to the
+// 0.3s long-press (settings) and to the drag pan whenever the finger
+// rested or drifted a little, which made double tap feel broken.
+static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
+
 @implementation FMManager {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
@@ -2102,6 +2109,16 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CADisplayLink *_morphLink;
     BOOL _morphCompact,_morphActive,_morphDragging,_morphOpening,_morphFromBead;
     BOOL _drawDeferred,_panelDragLive;
+    BOOL _dockSawActiveGuest;
+    // Hand-counted orb taps: when the first tap lifted, a generation so a
+    // stale single-tap timer cannot fire after a double tap / drag / hold,
+    // and whether the press currently down is the second tap (long-press
+    // and pan are disabled for its duration so they cannot steal it).
+    CFTimeInterval _orbFirstTapAt;
+    NSUInteger _orbTapGeneration;
+    BOOL _orbSecondTapInFlight;
+    __weak UIGestureRecognizer *_orbHoldGesture;
+    __weak UIGestureRecognizer *_orbPanGesture;
     BOOL _popRevealed,_popStarted;
     CFTimeInterval _hideToggledAt;
     BOOL _hiddenAppsExpanded;
@@ -2592,6 +2609,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CGRect f=[self orbFrame];
     FMHitButton *button=[FMHitButton buttonWithType:UIButtonTypeCustom];
     button.tag=9200;
+    button.exclusiveTouch=YES; // hand-counted taps assume one finger
     button.docksLeft=self.left;
     button.frame=f;
     button.layer.shadowColor=UIColor.blackColor.CGColor;
@@ -2623,25 +2641,26 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
          @"轻触打开悬浮坞，双击进入菜单设置，拖动移动，长按进入菜单设置");
     button.accessibilityTraits=UIAccessibilityTraitButton;
     [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
-    SEL doubleTapAction=antiMistouch?@selector(orbTapIPhoneLayout:):@selector(orbDoubleTap:);
-    UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
-        initWithTarget:self action:doubleTapAction];
-    doubleTap.numberOfTapsRequired=2;
-    [button addGestureRecognizer:doubleTap];
-    if(!antiMistouch) {
-        UITapGestureRecognizer *singleTap=[[UITapGestureRecognizer alloc]
-            initWithTarget:self action:@selector(orbTapIPhoneLayout:)];
-        [singleTap requireGestureRecognizerToFail:doubleTap];
-        [button addGestureRecognizer:singleTap];
-    }
+    // Taps are counted by hand from the button's own touch events (see
+    // orbTouchDown:): a UITapGestureRecognizer pair lost the second tap
+    // to the long-press/pan below and demanded both taps land in nearly
+    // the same spot, so double tap kept misfiring as settings or a drag.
+    [button addTarget:self action:@selector(orbTouchDown:)
+        forControlEvents:UIControlEventTouchDown];
+    [button addTarget:self action:@selector(orbTouchUpInside:)
+        forControlEvents:UIControlEventTouchUpInside];
+    [button addTarget:self action:@selector(orbTouchCancelled:)
+        forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
     [button addGestureRecognizer:hold];
+    _orbHoldGesture=hold;
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
     [button addGestureRecognizer:pan];
+    _orbPanGesture=pan;
     [self.overlayView addSubview:button];
     self.orb=button;
 }
@@ -2658,13 +2677,73 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     else
         FMLog(@"multitask-presentation-failed",error.localizedDescription?:@"unknown");
 }
-- (void)orbTapIPhoneLayout:(UITapGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateRecognized) return;
+- (BOOL)orbAntiMistouchEnabled {
+    return BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
+           BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
+}
+// Drop any tap still waiting to be resolved (a drag or long-press took
+// over, or the double tap already fired). Bumping the generation makes
+// the pending single-tap timer a no-op when it eventually runs.
+- (void)cancelPendingOrbTap {
+    _orbFirstTapAt=0;
+    _orbTapGeneration++;
+    if(_orbSecondTapInFlight) {
+        _orbSecondTapInFlight=NO;
+        _orbHoldGesture.enabled=YES;
+        _orbPanGesture.enabled=YES;
+    }
+}
+- (void)orbTouchDown:(UIButton *)button {
+    if(_orbFirstTapAt>0 &&
+       CACurrentMediaTime()-_orbFirstTapAt<=FMOrbDoubleTapWindow) {
+        // Second press of a double tap: keep the long-press (settings)
+        // and the drag pan from stealing it while the finger rests or
+        // drifts. They come back on lift/cancel.
+        _orbSecondTapInFlight=YES;
+        _orbHoldGesture.enabled=NO;
+        _orbPanGesture.enabled=NO;
+    } else if(_orbFirstTapAt>0) {
+        [self cancelPendingOrbTap]; // stale first tap, start over
+    }
+}
+- (void)orbTouchUpInside:(UIButton *)button {
+    if(_orbSecondTapInFlight) {
+        [self cancelPendingOrbTap];
+        [self orbDoubleTapAction];
+        return;
+    }
+    _orbFirstTapAt=CACurrentMediaTime();
+    NSUInteger generation=++_orbTapGeneration;
+    BOOL antiMistouch=[self orbAntiMistouchEnabled];
+    __weak typeof(self) weakSelf=self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(FMOrbDoubleTapWindow*NSEC_PER_SEC)),
+        dispatch_get_main_queue(), ^{
+        __strong typeof(weakSelf) self=weakSelf;
+        if(!self || generation!=self->_orbTapGeneration) return;
+        // Second press is already down but not yet lifted: it resolves
+        // as the double tap on lift (or is consumed on cancel), so the
+        // single tap must not fire underneath it.
+        if(self->_orbSecondTapInFlight) return;
+        self->_orbFirstTapAt=0;
+        // Anti-mistouch apps open on double tap only; a lone tap expires.
+        if(!antiMistouch) [self orbSingleTapAction];
+    });
+}
+- (void)orbTouchCancelled:(UIButton *)button {
+    // The press became a drag/long-press or slid off the ball. If it was
+    // the second tap, the first is consumed with it; never fire single.
+    if(_orbSecondTapInFlight) [self cancelPendingOrbTap];
+}
+- (void)orbSingleTapAction {
     [self applyTaskSwitcherPresentation:0];
     [self toggle];
 }
-- (void)orbDoubleTap:(UITapGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateRecognized) return;
+- (void)orbDoubleTapAction {
+    if([self orbAntiMistouchEnabled]) {
+        [self orbSingleTapAction];
+        return;
+    }
     if(![LCOrbitMultitask isEnabled]) {
         FMHaptic(UIImpactFeedbackStyleMedium,.55);
         FMLog(@"settings-gesture",@"orb-double-tap");
@@ -2676,6 +2755,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateBegan) return;
+    [self cancelPendingOrbTap];
     FMHaptic(UIImpactFeedbackStyleMedium,.55);
     FMLog(@"settings-gesture",@"orb-long-press");
     [self openSettings];
@@ -2730,10 +2810,19 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self.orb removeFromSuperview];self.orb=nil;
         return;
     }
-    // 回到 LC 列表后坞不能还开着盖在列表上（视频里列表页残留坞）：
-    // 宿主界面且没有活动 Guest 窗口时强制收坞，只留悬浮球。
-    if(FMHostUI() && self.isOpen && ![LCOrbitMultitask activeWindow] &&
-       ![LCOrbitMultitask usesNativeTaskWindows]) self.isOpen=NO;
+    // 回到 LC 列表后坞不能还开着盖在列表上（视频里列表页残留坞），但
+    // 不能无条件收：未开多任务时在列表里单击悬浮球就是主动开坞，宿主
+    // 界面本来就没有活动 Guest 窗口，无条件收会把单击开坞直接吞掉。
+    // 只收残留坞——开坞时见过活动 Guest、回到宿主后活动 Guest 已消失
+    // 的那一次；主动在列表里打开的坞（开坞时无活动 Guest）保留。
+    BOOL hasActiveGuest=[LCOrbitMultitask activeWindow]!=nil ||
+                        [LCOrbitMultitask usesNativeTaskWindows];
+    if(FMHostUI() && self.isOpen && !hasActiveGuest && _dockSawActiveGuest) {
+        self.isOpen=NO;
+        _dockSawActiveGuest=NO;
+    } else if(hasActiveGuest && self.isOpen) {
+        _dockSawActiveGuest=YES;
+    }
     if(self.isOpen && [self.page isEqualToString:@"apps"] && [self usesAdaptiveDrawer]) {
         [self presentAdaptiveDrawer];
         return;
@@ -2755,7 +2844,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 // AssistiveTouch-style drag: the ball follows the finger freely and snaps to
 // the nearest side edge on release. A tap opens the app switcher.
 - (void)pan:(UIPanGestureRecognizer *)g {
-    if(g.state==UIGestureRecognizerStateBegan) _panPreferences=nil;
+    if(g.state==UIGestureRecognizerStateBegan) {
+        _panPreferences=nil;
+        [self cancelPendingOrbTap]; // a drag right after a tap wins
+    }
     FMBeginPreferenceSnapshotUsingValues(_panPreferences);
     @try {
     CGPoint p=[g locationInView:self.overlayView];
@@ -2860,6 +2952,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self persistAppsScroll];
     }
     self.isOpen=opening; self.page=@"apps";
+    // 主动开坞时记下当下有没有活动 Guest：列表里单击开坞为 NO，draw
+    // 不会误收；应用里开坞为 YES，回列表后残留坞会被收掉。
+    _dockSawActiveGuest=opening && ([LCOrbitMultitask activeWindow]!=nil ||
+                                     [LCOrbitMultitask usesNativeTaskWindows]);
     if(self.isOpen) {
         self.apps=InstalledAppsCached();
         [self rememberCurrentApp];
@@ -6003,6 +6099,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(expanded && !self.isOpen) {
         [self loadAppsScroll];
         self.isOpen=YES;
+        _dockSawActiveGuest=[LCOrbitMultitask activeWindow]!=nil ||
+                            [LCOrbitMultitask usesNativeTaskWindows];
     }
     if(self.isOpen && self.appsScroll && self.panel) [self requestAppsRefresh];
     else [self draw];

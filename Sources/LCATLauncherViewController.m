@@ -44,6 +44,28 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
     return @"square.grid.3x3.fill";
 }
 
+// 立即同步布局按钮图标：菜单点选后按钮还处在高亮/选中态、菜单关闭
+// 动画未结束，只写 Normal 状态会先露出空蓝圆、动画结束才出图标。
+// 所有状态写同一张白色模板图并清掉 imageView 残留动画，点选当帧
+// 就显示新图标，不等菜单收完。
+static void LCATUpdateLayoutButtonIcon(UIButton *button, LCATLayoutMode mode) {
+    if (!button) return;
+    UIImage *icon = [[UIImage systemImageNamed:LCATLayoutIconName(mode)]
+        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+    [button setImage:icon forState:UIControlStateNormal];
+    [button setImage:icon forState:UIControlStateHighlighted];
+    [button setImage:icon forState:UIControlStateSelected];
+    [button setImage:icon forState:UIControlStateHighlighted | UIControlStateSelected];
+    button.tintColor = UIColor.whiteColor;
+    button.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
+        [LCATSettingsStore nameForLayoutMode:mode]];
+    [button.imageView.layer removeAllAnimations];
+    button.imageView.alpha = 1.0;
+    button.imageView.hidden = NO;
+    [button setNeedsLayout];
+    [button layoutIfNeeded];
+}
+
 // APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
 // 阴影，底色固定系统蓝；布局按钮图标随当前选中布局。
 static void LCATStyleCornerButton(UIButton *button) {
@@ -212,10 +234,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 布局按钮移右下角：蓝色圆按钮样式，图标随当前选中布局（白色），
     // 点按仍弹出布局菜单（菜单与图标在 applyThemeAndSettings 里同步）。
     self.layoutButton = [UIButton buttonWithType:UIButtonTypeSystem];
-    [self.layoutButton setImage:[[UIImage systemImageNamed:LCATLayoutIconName([LCATSettingsStore shared].layoutMode)]
-        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
-    self.layoutButton.tintColor = UIColor.whiteColor;
-    self.layoutButton.accessibilityLabel = @"布局";
+    LCATUpdateLayoutButtonIcon(self.layoutButton, [LCATSettingsStore shared].layoutMode);
     self.layoutButton.showsMenuAsPrimaryAction = YES;
 
     // 主题按钮移左下角（原隐藏按钮的位置）：蓝色圆按钮样式，
@@ -940,12 +959,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色模板图。
-    [self.layoutButton setImage:[[UIImage systemImageNamed:LCATLayoutIconName(s.layoutMode)]
-        imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate] forState:UIControlStateNormal];
-    self.layoutButton.tintColor = UIColor.whiteColor;
-    self.layoutButton.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
-        [LCATSettingsStore nameForLayoutMode:s.layoutMode]];
+    // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色模板图，
+    // 所有状态同步写，避免菜单关闭动画期间先空圆后出图标。
+    LCATUpdateLayoutButtonIcon(self.layoutButton, s.layoutMode);
     self.layoutButton.menu = [self buildLayoutMenu];
     [self updateEditingButtonsVisibility];
 
@@ -1449,6 +1465,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)returnFromNativeMode {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     s.layoutMode = LCATLayoutModeAnimeCard;
+    LCATUpdateLayoutButtonIcon(self.layoutButton, LCATLayoutModeAnimeCard);
     [s saveAndNotify];
     [self resumeForForeground];
     [self refreshApps];
@@ -1468,6 +1485,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
                                           handler:^(UIAction *a) {
             LCATSettingsStore *st = [LCATSettingsStore shared];
             st.layoutMode = (LCATLayoutMode)i;
+            // 先当帧换图标再广播刷新：广播会整页重排，等它跑完才换
+            // 图标就会先空圆后出图标。
+            LCATUpdateLayoutButtonIcon(weakSelf.layoutButton, (LCATLayoutMode)i);
             [st saveAndNotify];
             if (i != LCATLayoutModeNativeList) {
                 [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
@@ -1703,6 +1723,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         NSInteger next = s.layoutMode + 1;
         if (next > LCATLayoutModeMinimalIcon) next = LCATLayoutModeDesktopGrid;
         s.layoutMode = (LCATLayoutMode)next;
+        LCATUpdateLayoutButtonIcon(self.layoutButton, (LCATLayoutMode)next);
         [s saveAndNotify];
         return;
     }
