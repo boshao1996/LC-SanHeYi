@@ -6,7 +6,7 @@
 #import <CommonCrypto/CommonDigest.h>
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.5"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 NSString * const LCUpdaterVersion = @LCSTRENGTHEN_VERSION;
 NSString * const LCUpdaterJSONSourceDefaultsKey = @"LCAltStoreSourceURLs";
