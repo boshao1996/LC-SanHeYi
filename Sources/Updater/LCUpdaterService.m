@@ -292,6 +292,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                 // Keychain items are labelled with the container folder
                 // name in the alias attribute (LiveContainer's own
                 // labelling); clear all five classes for this container.
+                // kSecAttrAlias is macOS-only, so use the raw "alis" key
+                // exactly like LCUtils.removeAppKeychain does.
                 NSString *label = path.lastPathComponent;
                 if (label.length > 0) {
                     NSArray *classes = @[
@@ -304,7 +306,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                     for (id secClass in classes) {
                         NSDictionary *query = @{
                             (__bridge id)kSecClass: secClass,
-                            (__bridge id)kSecAttrAlias: label,
+                            @"alis": label,
                         };
                         (void)SecItemDelete((__bridge CFDictionaryRef)query);
                     }

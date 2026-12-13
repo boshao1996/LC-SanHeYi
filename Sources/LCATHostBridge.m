@@ -873,7 +873,8 @@ static NSString *LCATSafeString(id val) {
 // LiveContainer labels a guest app's keychain items with the data
 // container folder name in the alias attribute ("alis"); deleting by that
 // label across all five item classes mirrors LCUtils.removeAppKeychain
-// without needing the Swift-only host API.
+// without needing the Swift-only host API. kSecAttrAlias is macOS-only,
+// so the raw "alis" key is used, same as LC's own implementation.
 + (void)removeKeychainItemsForContainerFolder:(NSString *)folder {
     if (folder.length == 0) return;
     NSArray *classes = @[
@@ -886,7 +887,7 @@ static NSString *LCATSafeString(id val) {
     for (id secClass in classes) {
         NSDictionary *query = @{
             (__bridge id)kSecClass: secClass,
-            (__bridge id)kSecAttrAlias: folder,
+            @"alis": folder,
         };
         OSStatus status = SecItemDelete((__bridge CFDictionaryRef)query);
         if (status != errSecSuccess && status != errSecItemNotFound) {
