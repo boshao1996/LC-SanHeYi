@@ -102,15 +102,17 @@ bash scripts/build.sh
 # 产物 dist/LC-SanHeYi_v<版本>.dylib，完整日志 logs/build.log
 ```
 
-脚本要求完整 Xcode 及其 iPhoneOS SDK，并且只在编译、签名校验、Mach-O 平台/架构/依赖检查全部通过后才复制产物；任一步失败即退出。CI 用 `.github/workflows/build.yml`（`macos-26-intel`）自动构建，推送到 `main` 产出 artifact，手动运行可选择同时创建 Release。
+脚本要求完整 Xcode 及其 iPhoneOS SDK，并且只在编译、签名校验、Mach-O 平台/架构/依赖检查全部通过后才复制产物；任一步失败即退出。CI 用 `.github/workflows/build.yml`（`macos-26-intel`）自动构建，推送到 `main`（改动 `Sources/`、`scripts/`、`VERSION` 或工作流时）产出 artifact，手动运行可选择同时创建 Release。
 
 源码结构：
 
 ```
-Sources/LCNoGridCompat.m   冲突检测 / 版本号 / 手动更新提示
-Sources/FloatingMenu/*.m  悬浮微珠模块（LCFloatingMenu，作者 dompling）
-Sources/LCOrbit/*.m       LCOrbit 核心（作者 dompling）
-Sources/Updater/*.m       更新模块（LCUpdater* / LCS*，23 个文件）
+Sources/LCAT*.m/.h        主题美化模块（LCAnimeTheme，作者 123huaiyy）
+Sources/FloatingMenu/     悬浮微珠模块（LCFloatingMenu，作者 dompling）
+Sources/LCOrbit/          LCOrbit 核心（作者 dompling）
+Sources/SDK/              LCOrbit 模块接口头文件
+Sources/Updater/          更新模块（LCUpdater* / LCS*，共 23 个文件）
+Sources/LCNoGridCompat.m  冲突检测 / 版本号 / 手动更新提示
 scripts/build.sh          编译成一个 dylib
 scripts/verify_macho.py   Mach-O 平台/架构/依赖/签名校验
 VERSION                   版本号（决定产物文件名）
