@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.5"
+#define LCSTRENGTHEN_VERSION "2.4"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -5066,7 +5066,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             CGContextAddLineToPoint(ctx, endX, endY);
             
             // 外分支
-            CGFloat d1 = 12.5;
+            CGFloat d1 = 12.4;
             CGFloat bx1 = center.x + d1 * cosA, by1 = center.y + d1 * sinA;
             CGFloat a1_1 = angle + M_PI / 3.6, a1_2 = angle - M_PI / 3.6;
             CGFloat l1 = 5.5;
@@ -5246,7 +5246,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             cell.velocity = 38 + i * 5;
             cell.velocityRange = 16;
             cell.yAcceleration = 13;
-            cell.xAcceleration = ((i % 2 == 0) ? 1 : -1) * 2.5;
+            cell.xAcceleration = ((i % 2 == 0) ? 1 : -1) * 2.4;
             cell.emissionLongitude = (CGFloat)M_PI_2;
             cell.emissionRange = (CGFloat)(M_PI / 9.0);
             cell.spin = 0.5 + i * 0.2;
@@ -5288,7 +5288,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             cell.velocity = 40 + i * 6;
             cell.velocityRange = 20;
             cell.yAcceleration = 14;
-            cell.xAcceleration = ((i % 2 == 0) ? 1 : -1) * 2.5;
+            cell.xAcceleration = ((i % 2 == 0) ? 1 : -1) * 2.4;
             cell.emissionLongitude = (CGFloat)M_PI_2;
             cell.emissionRange = (CGFloat)(M_PI / 7.0);
             cell.spin = 1.0;
