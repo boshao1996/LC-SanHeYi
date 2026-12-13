@@ -1,6 +1,7 @@
 #import "LCOrbitGuestService.h"
 #import "LCOrbitHost.h"
 #import "LCOrbitMultitask.h"
+#import "LCOrbitStorage.h"
 #import <objc/message.h>
 #import <stdlib.h>
 
@@ -174,19 +175,24 @@ static NSDictionary *LegacyTarget(NSString *path,NSString *uuid) {
 static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
     if(!Flag(target[@"launchable"]))
         return Fail(error,LCOrbitGuestErrorIneligible,@"请先从 LC 启动此 App。");
-    // 启动分流只认用户开关，宿主/guest 同一口径：
-    // 开多任务：宿主走窗口启动，guest 交原生链接回宿主切窗口；
-    // 没开多任务：严格经典单开直达，绝不走原生链接——链接把模式
-    // 交给 LC 原生设置决定，会绕过开关创建/激活多任务窗口，
-    // 这正是单任务下坞点应用却能多任务切换的根源。
+    // 坞点应用一律走宿主窗口启动（原生坞滑入效果），不再按插件
+    // 多任务开关分流到经典重启：经典直达会换进程，iOS 先退回桌面
+    // 放大 LC 图标再进应用，像重启 LC（真机视频）。单任务严格性
+    // 由宿主保证：目标激活后关闭其他任务，只留一个在跑；开多
+    // 任务则保留其他任务。宿主直接窗口启动，guest 交原生链接回
+    // 宿主切窗口并盖时间戳，宿主据此进入单任务窗口模式。
     BOOL userMultitask=[LCOrbitMultitask isUserMultitaskEnabled];
-    if(userMultitask) {
-        if(Flag(target[@"classicOnly"]))
-            return Fail(error,LCOrbitGuestErrorIneligible,@"此 App 使用经典兼容模式，请从 LC 原入口启动。");
-        if([LCOrbitMultitask isEnabled])
-            return [LCOrbitMultitask launchGuest:target error:error];
+    if(!Flag(target[@"classicOnly"])) {
+        if([LCOrbitHost isHostUI]) {
+            NSError *windowError=nil;
+            if([LCOrbitMultitask launchGuestFromDock:target error:&windowError]) return YES;
+            // 窗口接口不可用才兜底经典直达，不让应用打不开。
+            if(error) *error=nil;
+        }
+    } else if(userMultitask) {
+        return Fail(error,LCOrbitGuestErrorIneligible,@"此 App 使用经典兼容模式，请从 LC 原入口启动。");
     }
-    if(userMultitask) {
+    if(!Flag(target[@"classicOnly"])) {
     NSURLComponents *url=[NSURLComponents new];
     url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
     if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));
@@ -207,14 +213,16 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
             [host setBool:NO forKey:@"LCOpenSideStore"];
             [host removeObjectForKey:@"launchAppUrlScheme"];
             [host synchronize];
+            if(!userMultitask)
+                [[LCOrbitStorage preferences] setObject:@(NSDate.date.timeIntervalSince1970)
+                    forKey:@"LCFloatingMenu.fmDockSingleLaunchAt"];
             [UIApplication.sharedApplication openURL:url.URL options:@{} completionHandler:nil];
             return YES;
         }
     }
     }
-    // 没开多任务走这里：经典单开直达（selected + 经典模式启动），
-    // 不创建/激活多任务窗口、不播多任务滑入；开多任务但拿不到
-    // Scheme 的老版本也以此兜底。
+    // 经典兼容应用、或窗口接口/Scheme 都不可用时才走这里：
+    // 经典单开直达（selected + 经典模式启动）兜底。
     Class utils=NSClassFromString(@"LCSharedUtils");
     SEL direct=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
     if([utils respondsToSelector:direct]) {
@@ -307,9 +315,8 @@ NSString *const LCOrbitGuestErrorDomain=@"LCOrbitGuestErrorDomain";
 }
 + (BOOL)launchBuiltInSideStoreWithError:(NSError **)error {
     if(![self isBuiltInSideStoreAvailable]) return Fail(error,LCOrbitGuestErrorSideStoreMissing,@"当前 LC+SS 没有可用的内置 SideStore。");
-    // 与坞点应用同口径：开多任务才走原生链接，没开严格经典直达，
-    // 不让链接绕过开关把 SideStore 开成多任务窗口。
-    if([LCOrbitMultitask isUserMultitaskEnabled]) {
+    // 与坞点应用同口径：走原生链接回宿主窗口打开，不经典重启。
+    {
     NSURLComponents *url=[NSURLComponents new];
     url.scheme=String(HostCall(NSClassFromString(@"LCUtils"),@"appUrlScheme"));
     if(!url.scheme.length) url.scheme=String(HostCall(NSUserDefaults.class,@"lcAppUrlScheme"));

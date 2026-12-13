@@ -27,6 +27,7 @@ static NSMutableArray<LCOrbitTaskWindow *> *TaskWindows;
 static __weak id ActiveWindow;
 static NSUUID *PendingLaunch;
 static NSDictionary *PendingGuest;
+static BOOL DockSingleWindowMode;
 
 static id Call(id object,NSString *name) {
     SEL selector=NSSelectorFromString(name);
@@ -129,6 +130,27 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 + (BOOL)isEnabled {
     return [LCOrbitHost isHostUI] && [self isUserMultitaskEnabled];
 }
++ (BOOL)isDockWindowMode {
+    if(![LCOrbitHost isHostUI]) return NO;
+    if([self isUserMultitaskEnabled] || DockSingleWindowMode) return YES;
+    // Guest dock tap stamps the shared config before handing off via
+    // native link; pick it up here so the activation that follows
+    // slides in even though no new window is created.
+    static NSTimeInterval lastStampCheck=0;
+    NSTimeInterval now=NSDate.date.timeIntervalSince1970;
+    if(now-lastStampCheck<1) return NO;
+    lastStampCheck=now;
+    id stamp=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmDockSingleLaunchAt"];
+    if([stamp isKindOfClass:NSNumber.class] && now-[stamp doubleValue]<15) {
+        DockSingleWindowMode=YES;
+        [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.fmDockSingleLaunchAt"];
+        return YES;
+    }
+    return NO;
+}
++ (void)noteSingleWindowLaunch {
+    if([LCOrbitHost isHostUI] && ![self isUserMultitaskEnabled]) DockSingleWindowMode=YES;
+}
 + (BOOL)hasVisibleTaskWindow {
     // 任务窗口只存在于宿主进程；guest 里直接返回，避免每次重绘都
     // 全量扫描窗口与类表。
@@ -164,7 +186,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return NO;
 }
 + (BOOL)isManagingWindows {
-    return [self isEnabled] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
+    return [self isDockWindowMode] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
         ![self usesNativeTaskWindows];
 }
 + (BOOL)usesAdaptiveSwitcher { return ![self usesSystemMenu]; }
@@ -413,11 +435,55 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     }
 }
 + (void)didActivateWindow:(id)window {
-    // 活动窗口登记不带开关（当前应用判定跨模式一致）；隐藏其他
-    // 窗口与通知收坞只在多任务开启时做，没开不播窗口切换。
+    // 活动窗口登记不带开关；隐藏其他窗口、通知收坞、单任务关
+    // 其他任务在多任务或单任务窗口模式下做。
     ActiveWindow=window;
-    if(![self isEnabled]) return;
+    // Guest dock tap hands off via native link: it stamps the shared
+    // config so the host knows this activation is a single-task dock
+    // launch (slide in, close the previous task) even with switch off.
+    if(!DockSingleWindowMode && ![self isUserMultitaskEnabled]) {
+        id stamp=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmDockSingleLaunchAt"];
+        if([stamp isKindOfClass:NSNumber.class] &&
+           NSDate.date.timeIntervalSince1970-[stamp doubleValue]<15) {
+            DockSingleWindowMode=YES;
+            [[LCOrbitStorage preferences] removeObjectForKey:@"LCFloatingMenu.fmDockSingleLaunchAt"];
+        }
+    }
+    if(![self isDockWindowMode]) return;
     if([self isManagingWindows]) for(id other in [self windows]) if(other!=window) SetVisible(other,NO);
+    if(DockSingleWindowMode && ![self isUserMultitaskEnabled]) {
+        // Strict single-task: once the target is in, close every other
+        // running task window. Delayed past the slide so the previous
+        // window does not vanish mid-animation.
+        __weak id weakTarget=window;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.6*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),^{
+            if(!DockSingleWindowMode || [self isUserMultitaskEnabled]) return;
+            id target=weakTarget;
+            for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
+                id other=entry.window;
+                if(!other || other==target || entry.closing) continue;
+                id scene=Call(other,@"appSceneVC");
+                SEL running=NSSelectorFromString(@"isAppRunning");
+                if([scene respondsToSelector:running] &&
+                   ((BOOL(*)(id,SEL))objc_msgSend)(scene,running) &&
+                   [other respondsToSelector:NSSelectorFromString(@"closeWindow")]) {
+                    entry.closing=YES;
+                    ((void(*)(id,SEL))objc_msgSend)(other,NSSelectorFromString(@"closeWindow"));
+                }
+            }
+            id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+            if([nativeTasks isKindOfClass:NSArray.class])
+                for(id task in nativeTasks) {
+                    if(![task isKindOfClass:NSDictionary.class] ||
+                       ![task[@"running"] boolValue] || [task[@"active"] boolValue]) continue;
+                    Class manager=NativeManager();
+                    SEL close=NSSelectorFromString(@"orbitCloseTaskWithBundleId:dataUUID:");
+                    if([manager respondsToSelector:close] && TaskPathComponent(task[@"container"]))
+                        ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,task[@"bundle"],task[@"container"]);
+                }
+        });
+    }
     RefreshAutomaticPiP();
     [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
@@ -426,7 +492,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(ActiveWindow!=window) return;
     ActiveWindow=nil;
     RefreshAutomaticPiP();
-    if([self isEnabled]) [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
+    if([self isDockWindowMode]) [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
 }
 + (void)requestMenu {
@@ -518,6 +584,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     }
     for(id window in [self windows]) SetVisible(window,NO);
     ActiveWindow=nil;
+    DockSingleWindowMode=NO;
     RefreshAutomaticPiP();
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
@@ -627,7 +694,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return Fail(error,@"该应用在其他 LiveContainer/任务中运行，请回 LC 主界面关闭。");
 }
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError **)error {
-    if(!NSThread.isMainThread || ![self isEnabled]) return Fail(error,@"全屏多任务仅在已启用的 LC 宿主中可用。");
+    if(!NSThread.isMainThread || ![self isDockWindowMode]) return Fail(error,@"全屏多任务仅在已启用的 LC 宿主中可用。");
     if(![guest isKindOfClass:NSDictionary.class] || !TaskPathComponent(guest[@"path"]) ||
        !TaskPathComponent(guest[@"uuid"]) || !CanonicalFolder(guest[@"folder"]) ||
        ![guest[@"launchable"] boolValue] || [guest[@"builtin"] boolValue])
@@ -707,5 +774,22 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         }
     });
     return YES;
+}
++ (BOOL)launchGuestFromDock:(NSDictionary *)guest error:(NSError **)error {
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI])
+        return Fail(error,@"坞启动仅在 LC 宿主中可用。");
+    BOOL wasDockMode=DockSingleWindowMode;
+    [self noteSingleWindowLaunch];
+    if([self respondsToSelector:@selector(installHooksWithError:)]) {
+        NSError *hookError=nil;
+        if(![self installHooksWithError:&hookError]) {
+            DockSingleWindowMode=wasDockMode;
+            if(error) *error=hookError;
+            return NO;
+        }
+    }
+    BOOL ok=[self launchGuest:guest error:error];
+    if(!ok) DockSingleWindowMode=wasDockMode;
+    return ok;
 }
 @end

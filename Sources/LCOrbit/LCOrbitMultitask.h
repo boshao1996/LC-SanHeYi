@@ -38,6 +38,12 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 + (BOOL)closeTaskFromOverview:(NSDictionary *)task error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)shouldShowFloatingMenu;
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
+// Dock/list launch: window slide-in even when the multitask switch is off.
+// Single-task stays strict: after the target activates, other task
+// windows are closed so only one guest keeps running.
++ (BOOL)launchGuestFromDock:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
++ (BOOL)isDockWindowMode;
++ (void)noteSingleWindowLaunch;
 + (BOOL)isCurrentGuest:(NSDictionary *)guest;
 // Close the actual AVKit PiP session, not the running Guest process.
 + (BOOL)isPiPActive;

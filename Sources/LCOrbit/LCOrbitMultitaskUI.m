@@ -901,15 +901,15 @@ static void NotifyReactivatedGuest(UIViewController *window) {
 // 从坞侧滑入、弹簧展开到全屏、圆角收平，变暗随到位褪掉；
 // 坞面由 FloatingMenu 保留到到位后再收。
 // 不是图标放大，也不盖过渡层。
-// 只在多任务已有可见窗口之间切换时播：从列表冷开（无可见旧窗口）、
-// 点当前应用、减弱动态效果时都直接打开，不播；切换器卡片已展开
+// 坞/列表窗口启动都播（冷开无旧窗口也滑入，背后列表压暗）；
+// 点当前应用、减弱动态效果时直接打开；切换器卡片已展开
 // 全屏的那次激活由 suppressDockSwitchAnimation 挡掉，不叠两层。
 static BOOL DockOnLeft(void) {
     id value=[LCOrbitStorage objectForKey:@"onLeft" module:@"LCFloatingMenu"];
     return value?[value boolValue]:NO;
 }
 static void Activate(UIViewController *window,SEL selector) {
-    if(![LCOrbitMultitask isEnabled] || OrbitPiPProtectedWindow(window)) return;
+    if(![LCOrbitMultitask isDockWindowMode] || OrbitPiPProtectedWindow(window)) return;
     // 新一次激活作废上一次未播完的展开，先把所有窗口视觉复位，
     // 避免连点坞时旧动画把窗口留在半透明/偏移状态。
     NSUInteger generation=++DockSwitchGeneration;
@@ -951,7 +951,11 @@ static void Activate(UIViewController *window,SEL selector) {
         }
     }
     CGFloat width=CGRectGetWidth(window.view.bounds);
-    BOOL slide=previous && width>0 && window.view.superview;
+    // 冷开（列表/坞点未运行应用）没有旧窗口也要滑入：旧版只在
+    // 窗口间切换播，冷开直接整屏白 hosting 露出来（视频白屏）。
+    BOOL slide=!suppressed && Fullscreen() && NSThread.isMainThread &&
+        !UIAccessibilityIsReduceMotionEnabled() &&
+        [LCOrbitMultitask activeWindow]!=window && width>0 && window.view.superview;
     if(!slide) {
         if(Fullscreen()) for(UIViewController *other in [LCOrbitMultitask windows])
             SetVisible(other,selector,other==window);
@@ -985,7 +989,13 @@ static void Activate(UIViewController *window,SEL selector) {
     window.view.layer.cornerRadius=36;
     window.view.layer.cornerCurve=kCACornerCurveContinuous;
     window.view.transform=CGAffineTransformMake(.94,0,0,.94,sign*width*.20,0);
-    window.view.hidden=NO;window.view.alpha=1;
+    // 冷开 guest 场景还没出画面时窗口是整屏白：先藏窗口、只留
+    // 变暗层，等 isAppRunning 再滑入；超时兜底显示不卡死。
+    id scene=SceneController(window);
+    SEL runningSel=NSSelectorFromString(@"isAppRunning");
+    BOOL sceneReady=[scene respondsToSelector:runningSel] &&
+        ((BOOL(*)(id,SEL))objc_msgSend)(scene,runningSel);
+    window.view.hidden=NO;window.view.alpha=sceneReady?1:0;
     DockSwitchBringingToFront=YES;
     [window.view.superview bringSubviewToFront:window.view];
     DockSwitchBringingToFront=NO;
@@ -994,6 +1004,7 @@ static void Activate(UIViewController *window,SEL selector) {
     NotifyReactivatedGuest(window);
     if(generation!=DockSwitchGeneration) return;
     __weak UIViewController *weakWindow=window;
+    __block void (^playSlide)(void)=^{
     CABasicAnimation *corner=[CABasicAnimation animationWithKeyPath:@"cornerRadius"];
     corner.fromValue=@36;corner.toValue=@0;corner.duration=.42;
     corner.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
@@ -1021,6 +1032,27 @@ static void Activate(UIViewController *window,SEL selector) {
             for(UIViewController *other in [LCOrbitMultitask windows])
                 if(other!=target) SetVisible(other,selector,NO);
         }];
+    };
+    if(sceneReady) { playSlide(); return; }
+    __block NSTimeInterval waited=0;
+    __block void (^poll)(void)=^{
+        if(generation!=DockSwitchGeneration) return;
+        UIViewController *target=weakWindow;
+        if(!target) { [dim removeFromSuperview]; return; }
+        id targetScene=SceneController(target);
+        BOOL ready=[targetScene respondsToSelector:runningSel] &&
+            ((BOOL(*)(id,SEL))objc_msgSend)(targetScene,runningSel);
+        waited+=.05;
+        if(ready || waited>=4) {
+            target.view.alpha=1;
+            playSlide();
+            return;
+        }
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.05*NSEC_PER_SEC)),
+                       dispatch_get_main_queue(),poll);
+    };
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.05*NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),poll);
 }
 static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString *name,NSString *bundle,NSString *container,UIViewController *root) __attribute__((ns_returns_retained));
 static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString *name,NSString *bundle,NSString *container,UIViewController *root) {
@@ -1032,6 +1064,9 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
     if(window) {
         InstallFinalSceneHook();
         [LCOrbitMultitask recordWindow:window bundle:bundle container:container];
+        // 列表/原生坞冷开的窗口同样进单任务窗口模式：滑入、白屏
+        // 门控、激活后关其他任务，与坞点应用同一效果。
+        if(!OrbitPiPProtectedWindow(window)) [LCOrbitMultitask noteSingleWindowLaunch];
         if(Fullscreen()) {
             Activate(window,NSSelectorFromString(@"orbit_activate"));
             __weak UIViewController *weakWindow=window;

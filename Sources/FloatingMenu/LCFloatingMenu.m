@@ -2767,7 +2767,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     // 以真实可见窗口为准：activeWindow 旧版带开关门控、原生窗口
     // 判定旧版不带开关，两种口径都让残留坞收不掉。
     BOOL hasActiveGuest=[LCOrbitMultitask hasVisibleTaskWindow];
-    if(FMHostUI() && self.isOpen && !hasActiveGuest && _dockSawActiveGuest) {
+    if(FMHostUI() && self.isOpen && !hasActiveGuest &&
+       (_dockSawActiveGuest || BoolPref(@"fmReturnAppTab",NO))) {
         self.isOpen=NO;
         _dockSawActiveGuest=NO;
     } else if(hasActiveGuest && self.isOpen) {
@@ -4496,7 +4497,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)s {
     if([category isEqualToString:@"behavior"]) {
         {
-            [self section:@"多任务" sub:@"默认关闭，没开就是严格单任务：坞里点应用经典单开直达，不创建多任务窗口。开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
+            [self section:@"多任务" sub:@"默认关闭，没开就是严格单任务：坞里点应用窗口滑入打开、只保留当前一个任务，其他任务自动关闭，不退桌面。开启后切换 App 会保留其他任务；子任务不需要单独启用微珠。开启时单击悬浮球以 iPhone 布局打开切换，双击切换 iPad 布局（再双击切回）；未开启时单击打开悬浮坞，双击或长按悬浮球都进设置，长按时长跟随下方「微珠：切换手势」里的长按时长设置。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示 Dock 栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIStackView *mtRow=[UIStackView new];
@@ -5995,11 +5996,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSDictionary *target=[app copy];
     // Persist before launch: classic switching may destroy this Guest process.
     [self persistAppsScroll];
-    // 点开效果按 LC 原生坞视频：不播图标放大；多任务时目标窗从坞侧
-    // 带圆角滑入展开（LCOrbitMultitaskUI Activate），坞全程保留在
-    // 上层、到位后再收；单任务经典直达仍先收坞，不做快照过渡
-    // （经典切换会换 guest 进程，快照层跨不过去、易黑屏残留）。
-    if(multitask && self.isOpen && !self.settingsWindow) {
+    // 点开效果按 LC 原生坞视频：不播图标放大；坞点应用一律窗口
+    // 启动（单任务也走窗口、激活后关其他任务），目标窗从坞侧带
+    // 圆角滑入展开，坞全程保留在上层、到位后再收。经典兼容
+    // 应用仍经典直达，先收坞。
+    if(![target[@"classicOnly"] boolValue] && self.isOpen && !self.settingsWindow) {
         self.dockHoldUntil=CACurrentMediaTime()+.55;
         __weak typeof(self) holdSelf=self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.55*NSEC_PER_SEC)),
@@ -6055,7 +6056,22 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 坞点应用切换动画进行中（dockHoldUntil 内）先不收坞，
         // 到位后由 launchApp 的定时收起；回列表/关当前走
         // closeDockImmediately 直达，不受此保留影响。
-        if(CACurrentMediaTime()<self.dockHoldUntil) return;
+        // 房子回家意图在时立即收坞，保留期不能拦（回列表坞还展开）。
+        if(CACurrentMediaTime()<self.dockHoldUntil && !BoolPref(@"fmReturnAppTab",NO)) {
+            // 目标窗已开始激活：坞保留到滑入到位（约 .5 秒）再收，
+            // 冷开等 guest 出画面期间坞不提前消失。
+            self.dockHoldUntil=CACurrentMediaTime()+.5;
+            __weak typeof(self) holdSelf=self;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.55*NSEC_PER_SEC)),
+                           dispatch_get_main_queue(),^{
+                typeof(self) manager=holdSelf;
+                if(manager && manager.isOpen && !manager.settingsWindow &&
+                   CACurrentMediaTime()>=manager.dockHoldUntil) {
+                    [manager closeDockImmediately];[manager draw];
+                }
+            });
+            return;
+        }
         if(!self.settingsWindow) { [self closeDockImmediately];[self draw]; }
         return;
     }
@@ -6266,8 +6282,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 宿主里回家不看开关：没开多任务时列表打开的窗口同样要隐藏。
         // 旧版没开多任务只切页签，窗口还盖着，房子点了没反应；开
         // 多任务的滑出效果旧版还被 !FMHostUI 死条件挡住从没播过。
-        if([LCOrbitMultitask isUserMultitaskEnabled] &&
-           [LCOrbitMultitask hasVisibleTaskWindow])
+        if([LCOrbitMultitask hasVisibleTaskWindow])
             [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
         [self landOnAppList];
         return;
