@@ -119,8 +119,8 @@ static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *di
             NSString *privateFolder=[privateRoot stringByAppendingPathComponent:entry];
             if(shared && [fm fileExistsAtPath:privateFolder] && ![Canonical(privateFolder) isEqualToString:canonical])
                 reason=@"private-name-conflict";
-            if(locked) reason=@"locked";
-            else if(hidden) reason=@"hidden";
+            if(hidden) reason=@"hidden";
+            else if(locked) reason=@"locked";
             NSString *bundle=Flag(lc[@"doUseLCBundleId"])?String(lc[@"LCOrignalBundleIdentifier"]):nil;
             if(!bundle.length) bundle=String(info[@"CFBundleIdentifier"]);
             NSString *title=String(info[@"CFBundleDisplayName"]);
@@ -176,6 +176,24 @@ static BOOL LaunchTarget(NSDictionary *target,NSError **error) {
         return [LCOrbitMultitask launchGuest:target error:error];
     }
     Class utils=NSClassFromString(@"LCSharedUtils");
+    // 经典单开直达启动（与 LC 桌面点应用、回首页、内置 SideStore 同一入口）：
+    // 先写 selected/selectedContainer 再调 classicMode，进程内直接切换。
+    // 旧逻辑走 launchToGuestAppWithURL: 的 URL 跳转，等于把 LC 重新打开一遍，
+    // 点坞里应用先闪一下/像重开 LC。URL 入口只留作老版本兜底。
+    SEL direct=NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
+    if([utils respondsToSelector:direct]) {
+        NSUserDefaults *host=[LCOrbitHost hostDefaults];
+        [host setBool:NO forKey:@"LCOpenSideStore"];
+        [host removeObjectForKey:@"launchAppUrlScheme"];
+        [host setObject:target[@"path"] forKey:@"selected"];
+        [host setObject:target[@"uuid"] forKey:@"selectedContainer"];
+        BOOL accepted=((BOOL(*)(id,SEL,NSUInteger))objc_msgSend)(utils,direct,0);
+        if(!accepted) {
+            [host removeObjectForKey:@"selected"];[host removeObjectForKey:@"selectedContainer"];
+            return Fail(error,LCOrbitGuestErrorRejected,@"LC 未能接受启动请求。");
+        }
+        return YES;
+    }
     SEL launch=NSSelectorFromString(@"launchToGuestAppWithURL:");
     if(![utils respondsToSelector:launch])
         return Fail(error,LCOrbitGuestErrorMissingAPI,@"当前 LC 版本不提供启动接口。");

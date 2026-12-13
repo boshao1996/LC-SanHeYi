@@ -530,15 +530,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [super traitCollectionDidChange:previousTraitCollection];
     if (previousTraitCollection &&
         previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
-        // 自动日夜：生效预设变了会广播，onSettingsChanged 负责整页刷新。
+        // 自动识别日夜：生效预设变了会广播，onSettingsChanged 负责整页刷新。
         [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
     }
 }
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
-    // 在 guest/其他页期间系统深浅可能已切换（本页 trait 未必回调），
-    // 回 APP 页补一次自动日夜判定，夜间主题才能真正执行。
+    // 在 guest/其他页期间可能已跨过日夜时段，
+    // 回 APP 页补一次自动识别判定，夜间主题才能真正执行。
     [[LCATSettingsStore shared] refreshAutoDayNightThemeIfNeeded];
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
@@ -2801,9 +2801,12 @@ static NSArray<UIColor *> *LCATBeadColors(void) {
                                           identifier:nil
                                              handler:^(UIAction *a) {
         NSError *err = nil;
-        if ([LCATHostBridge setEntry:entry hidden:!entry.isHidden error:&err]) {
+        BOOL targetHidden = !entry.isHidden;
+        if ([LCATHostBridge setEntry:entry hidden:targetHidden error:&err]) {
             [weakSelf refreshApps];
-            [LCATToastBannerView showInView:weakSelf.view symbolName:entry.isHidden ? @"eye" : @"eye.slash" message:entry.isHidden ? @"已取消隐藏" : @"已隐藏应用"];
+            // setEntry 已把 entry.isHidden 改成新值，提示必须按目标状态写，
+            // 以前按改后的值判断，隐藏提示“已取消隐藏”、恢复提示“已隐藏”。
+            [LCATToastBannerView showInView:weakSelf.view symbolName:targetHidden ? @"eye.slash" : @"eye" message:targetHidden ? @"已隐藏应用" : @"已取消隐藏"];
         } else {
             [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }

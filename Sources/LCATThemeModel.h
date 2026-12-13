@@ -136,8 +136,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 
 // Active Theme
 @property (nonatomic, copy) NSString *activePresetId;
-// 自动切换日夜间模式：开启后跟随系统深浅外观，
-// 日间用 lightPresetId（浅色 5 套）、夜间用 darkPresetId（深色 4 套）。
+// 自动识别日夜：开启后按本机时间判断，06:00–18:00 为日间、
+// 18:00–06:00 为夜间；日间用 lightPresetId（浅色 5 套）、
+// 夜间用 darkPresetId（深色 4 套），不依赖系统深浅外观。
 @property (nonatomic) BOOL autoDayNightThemeEnabled;
 @property (nonatomic, copy) NSString *lightPresetId;
 @property (nonatomic, copy) NSString *darkPresetId;
@@ -210,11 +211,11 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (LCATThemePreset *)activePreset;
 - (LCATThemePreset *)lightPreset;
 - (LCATThemePreset *)darkPreset;
-- (BOOL)isSystemDarkAppearance;
-// 开/关自动日夜：开启时把当前主题记入当前时段（日间/夜间）槽位，避免跳变；
+- (BOOL)isNightPeriod;
+// 开/关自动识别日夜：开启时把当前主题记入当前时段（日间/夜间）槽位，避免跳变；
 // 关闭时停留在当前生效的主题。内部保存并广播。
 - (void)applyAutoDayNightThemeEnabled:(BOOL)enabled;
-// 系统深浅变化后调用：生效预设变了才广播刷新。
+// 日夜时段变化后调用：生效预设变了才广播刷新。
 - (void)refreshAutoDayNightThemeIfNeeded;
 - (UIColor *)resolvedPrimaryColor;
 - (UIColor *)resolvedTextColor;
@@ -227,10 +228,8 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback;
 - (UIColor *)resolvedCardBorderColor;
 
-// Apply preset (keeps media unless overridden)
-- (void)applyPresetWithId:(NSString *)presetId;
 // 只改日间（darkSlot=NO，浅色 5 套）或夜间（darkSlot=YES，深色 4 套）槽位；
-// 自动模式且正处该时段时立即生效，否则保存待系统深浅切换时生效，不动当前画面。
+// 自动模式且正处该时段时立即生效，否则保存待进入该时段时生效，不动当前画面。
 - (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot;
 - (void)saveAndNotify;
 - (void)resetToDefaults;

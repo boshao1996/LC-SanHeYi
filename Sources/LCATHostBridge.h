@@ -72,6 +72,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 // App visibility / tweak folder / JIT / uninstall / sort mirroring (safe wrappers with live LCAppInfo RAM sync)
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError * _Nullable * _Nullable)error;
+// 微珠坞入口：按 .app 文件夹路径写隐藏状态（同步 LC 内存对象 + LCAppInfo.plist，不动锁定状态）
++ (BOOL)setAppFolderPath:(NSString *)folderPath hidden:(BOOL)hidden;
 + (BOOL)setEntry:(LCATAppEntry *)entry tweakFolder:(nullable NSString *)tweakFolder error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry jitNeeded:(BOOL)jitNeeded error:(NSError * _Nullable * _Nullable)error;
 + (BOOL)setEntry:(LCATAppEntry *)entry jitLaunchScriptJs:(nullable NSString *)scriptJs error:(NSError * _Nullable * _Nullable)error;

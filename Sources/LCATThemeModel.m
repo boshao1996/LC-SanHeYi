@@ -286,6 +286,8 @@
 @property (nonatomic, strong) NSMutableDictionary<NSString *, LCATGameCustomConfig *> *gameConfigCache;
 @property (nonatomic, strong) NSMutableDictionary<NSNumber *, LCATLayoutConfig *> *layoutConfigs;
 @property (nonatomic, copy, nullable) NSString *lastEffectivePresetId;
+@property (nonatomic, strong, nullable) NSTimer *dayNightBoundaryTimer;
+- (void)scheduleDayNightBoundaryTimer;
 @end
 
 @implementation LCATSettingsStore
@@ -342,6 +344,16 @@
         [self loadDefaultsInMemory];
         [self loadFromDisk];
         _lastEffectivePresetId = [self activePreset].presetId;
+        [self scheduleDayNightBoundaryTimer];
+        // 本机时间/时区被手动调整时立即重判，并重排下一次 06:00 / 18:00。
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(refreshAutoDayNightThemeIfNeeded)
+                                                   name:NSSystemClockDidChangeNotification
+                                                 object:nil];
+        [NSNotificationCenter.defaultCenter addObserver:self
+                                               selector:@selector(refreshAutoDayNightThemeIfNeeded)
+                                                   name:UIApplicationSignificantTimeChangeNotification
+                                                 object:nil];
     }
     return self;
 }
@@ -490,7 +502,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.selectedCategoryKey = LCATOptStr(d, @"selectedCategoryKey", @"__all__");
     self.showCategoryBar = LCATOptBool(d, @"showCategoryBar", self.showCategoryBar);
     NSInteger cfgRev = LCATOptInt(d, @"configRevision", 1, 1, 100);
-    // 自动日夜改为默认开启：旧配置里存的关闭值（此前默认关时写入）
+    // 自动识别日夜改为默认开启：旧配置里存的关闭值（此前默认关时写入）
     // 只迁移一次强制开启，之后用户手动关闭会被 configRevision 4 记住。
     if (cfgRev < 4) self.autoDayNightThemeEnabled = YES;
     self.showStatusPill = (cfgRev >= 2) ? LCATOptBool(d, @"showStatusPill", NO) : NO;
@@ -624,18 +636,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     LCATLog(@"Settings reset to defaults");
 }
 
-- (void)applyPresetWithId:(NSString *)presetId {
-    LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
-    self.activePresetId = p.presetId;
-    // 手动选的主题按自身深浅记入对应槽位：浅色进日间、深色进夜间。
-    BOOL darkSlot = p.isDark;
-    if (darkSlot) self.darkPresetId = p.presetId;
-    else self.lightPresetId = p.presetId;
-    // 不再强制跟随主题色：手动设的全局主色/文字/边框颜色切主题后保留，
-    // 想跟随预设在颜色选择里选「跟随预设」手动清除。
-    [self saveAndNotify];
-}
-
 - (void)applyDayNightPresetWithId:(NSString *)presetId darkSlot:(BOOL)darkSlot {
     LCATThemePreset *p = [LCATThemePreset presetForId:presetId];
     // 日间只接受浅色、夜间只接受深色，不对应则忽略。
@@ -645,7 +645,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     // 正处该时段且自动模式开启时立即生效；否则只保存，
     // 不改当前主题，避免改夜间却把日间画面也动了。
     // 自定义全局颜色同样保留，不强制跟随主题色。
-    if (self.autoDayNightThemeEnabled && darkSlot == [self isSystemDarkAppearance]) {
+    if (self.autoDayNightThemeEnabled && darkSlot == [self isNightPeriod]) {
         self.activePresetId = p.presetId;
     }
     [self saveAndNotify];
@@ -661,38 +661,65 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return p.isDark ? p : [LCATThemePreset presetForId:@"star_sea"];
 }
 
-- (BOOL)isSystemDarkAppearance {
-    // UIScreen 的 userInterfaceStyle 经常是 Unspecified，只读它会永远判成日间，
-    // 与系统深色对不上（微珠 FMSystemAppearance 同样要回退场景）。
-    // 顺序：屏幕有效值 → 前台场景 → 其他已连接场景 → 保留上次判定。
-    static UIUserInterfaceStyle lastResolvedStyle = UIUserInterfaceStyleLight;
-    UIUserInterfaceStyle style = UIScreen.mainScreen.traitCollection.userInterfaceStyle;
-    if (style != UIUserInterfaceStyleLight && style != UIUserInterfaceStyleDark) {
-        style = UIUserInterfaceStyleUnspecified;
-        for (NSInteger pass = 0; pass < 3 && style == UIUserInterfaceStyleUnspecified; pass++) {
-            for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-                if (![scene isKindOfClass:UIWindowScene.class]) continue;
-                BOOL wanted = (pass == 0 && scene.activationState == UISceneActivationStateForegroundActive) ||
-                              (pass == 1 && scene.activationState == UISceneActivationStateForegroundInactive) ||
-                              (pass == 2 && scene.activationState != UISceneActivationStateUnattached);
-                if (!wanted) continue;
-                UIUserInterfaceStyle sceneStyle = ((UIWindowScene *)scene).traitCollection.userInterfaceStyle;
-                if (sceneStyle == UIUserInterfaceStyleLight || sceneStyle == UIUserInterfaceStyleDark) {
-                    style = sceneStyle;
-                    break;
-                }
-            }
-        }
+- (BOOL)isNightPeriod {
+    // 自动识别日夜按本机时间判断，不看系统深浅外观：
+    // 06:00–18:00 日间，18:00–06:00 夜间。晚上系统仍是浅色时，
+    // 也必须执行夜间槽位选好的主题（如绯夜）。
+    NSInteger hour = [NSCalendar.autoupdatingCurrentCalendar
+        component:NSCalendarUnitHour fromDate:NSDate.date];
+    return hour >= 18 || hour < 6;
+}
+
+- (NSDate *)nextDayNightBoundaryDate {
+    NSCalendar *calendar = NSCalendar.autoupdatingCurrentCalendar;
+    NSDate *now = NSDate.date;
+    NSDateComponents *parts = [calendar components:(NSCalendarUnitYear |
+                                                    NSCalendarUnitMonth |
+                                                    NSCalendarUnitDay |
+                                                    NSCalendarUnitHour)
+                                          fromDate:now];
+    NSDateComponents *target = [NSDateComponents new];
+    target.year = parts.year;
+    target.month = parts.month;
+    target.day = parts.day;
+    target.hour = (parts.hour >= 18 || parts.hour < 6) ? 6 : 18;
+    target.minute = 0;
+    target.second = 0;
+    NSDate *date = [calendar dateFromComponents:target];
+    if ([date compare:now] != NSOrderedDescending) {
+        date = [calendar dateByAddingUnit:NSCalendarUnitDay value:1 toDate:date options:0];
     }
-    if (style == UIUserInterfaceStyleLight || style == UIUserInterfaceStyleDark) {
-        lastResolvedStyle = style;
+    return date;
+}
+
+- (void)scheduleDayNightBoundaryTimer {
+    if (!NSThread.isMainThread) {
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [weakSelf scheduleDayNightBoundaryTimer];
+        });
+        return;
     }
-    return lastResolvedStyle == UIUserInterfaceStyleDark;
+    NSDate *fireDate = [self nextDayNightBoundaryDate];
+    if (self.dayNightBoundaryTimer.isValid &&
+        fabs([self.dayNightBoundaryTimer.fireDate timeIntervalSinceDate:fireDate]) < 1.0) {
+        return;
+    }
+    [self.dayNightBoundaryTimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    self.dayNightBoundaryTimer = [[NSTimer alloc] initWithFireDate:fireDate
+                                                            interval:0
+                                                             repeats:NO
+                                                               block:^(NSTimer *timer) {
+        [weakSelf refreshAutoDayNightThemeIfNeeded];
+    }];
+    [NSRunLoop.mainRunLoop addTimer:self.dayNightBoundaryTimer
+                            forMode:NSRunLoopCommonModes];
 }
 
 - (LCATThemePreset *)activePreset {
     if (self.autoDayNightThemeEnabled) {
-        return [self isSystemDarkAppearance] ? [self darkPreset] : [self lightPreset];
+        return [self isNightPeriod] ? [self darkPreset] : [self lightPreset];
     }
     return [LCATThemePreset presetForId:self.activePresetId];
 }
@@ -703,8 +730,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         // 当前主题与当前时段深浅对应时记入该槽位，开启瞬间画面不跳变；
         // 不对应则用该时段此前选好的那套。
         LCATThemePreset *current = [LCATThemePreset presetForId:self.activePresetId];
-        if ([self isSystemDarkAppearance] && current.isDark) self.darkPresetId = current.presetId;
-        else if (![self isSystemDarkAppearance] && !current.isDark) self.lightPresetId = current.presetId;
+        BOOL night = [self isNightPeriod];
+        if (night && current.isDark) self.darkPresetId = current.presetId;
+        else if (!night && !current.isDark) self.lightPresetId = current.presetId;
         self.autoDayNightThemeEnabled = YES;
     } else {
         // 关闭后停留在当前生效主题，不跳回开启前的那套。
@@ -715,6 +743,8 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 }
 
 - (void)refreshAutoDayNightThemeIfNeeded {
+    // 先排下一次 06:00 / 18:00；应用一直开着跨时段也能自动换主题。
+    [self scheduleDayNightBoundaryTimer];
     if (!self.autoDayNightThemeEnabled) return;
     NSString *effectiveId = [self activePreset].presetId;
     if ([effectiveId isEqualToString:self.lastEffectivePresetId]) return;

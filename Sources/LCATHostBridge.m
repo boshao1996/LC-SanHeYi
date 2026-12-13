@@ -287,7 +287,9 @@ static NSString *LCATSafeString(id val) {
             // Skip 32-bit emulator runtime helper entries
             if ([info[@"LC32BitTranslationLayer"] boolValue]) continue;
 
-            BOOL hidden = [info[@"isHidden"] boolValue] || [meta[@"isHidden"] boolValue];
+            // 隐藏状态只认 LCAppInfo.plist（与微珠坞/源模块一致）；
+            // Info.plist 里的同名字段不是 LC 的隐藏开关，读它会造成桌面隐藏、坞里不隐藏且取消不掉。
+            BOOL hidden = [meta[@"isHidden"] boolValue];
             if (hidden) {
                 stats.hiddenCount++;
                 if (!includeHidden) continue;
@@ -531,6 +533,14 @@ static NSString *LCATSafeString(id val) {
     }];
 }
 
++ (BOOL)setAppFolderPath:(NSString *)folderPath hidden:(BOOL)hidden {
+    if (!folderPath.length) return NO;
+    LCATAppEntry *entry = [LCATAppEntry new];
+    entry.bundleURL = [NSURL fileURLWithPath:folderPath];
+    entry.folderName = folderPath.lastPathComponent;
+    return [self setEntry:entry hidden:hidden error:nil];
+}
+
 + (BOOL)setEntry:(LCATAppEntry *)entry hidden:(BOOL)hidden error:(NSError **)error {
     if (!entry.bundleURL) return NO;
     BOOL syncedLive = NO;
@@ -552,6 +562,46 @@ static NSString *LCATSafeString(id val) {
         if (![data writeToURL:metaURL options:NSDataWritingAtomic error:error]) return NO;
     }
     entry.isHidden = hidden;
+    // 同名应用私有/共享各一份时两份一起同步，否则一份隐藏一份显示、状态来回打架。
+    // 只在宿主进程里找另一份（桌面入口）；微珠坞在 guest 里由它自己遍历两份调用本方法。
+    if ([self isLiveContainerHostUI] && entry.folderName.length) {
+        NSMutableArray<NSString *> *candidates = [NSMutableArray array];
+        [candidates addObject:[[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
+                               stringByAppendingPathComponent:entry.folderName]];
+        NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+        if ([groupURL isKindOfClass:NSURL.class]) {
+            [candidates addObject:[[[groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"] path]
+                                   stringByAppendingPathComponent:entry.folderName]];
+        }
+        NSString *selfCanon = LCATCanonicalPath(entry.bundleURL.path);
+        for (NSString *candidate in candidates) {
+            if ([LCATCanonicalPath(candidate) isEqualToString:selfCanon]) continue;
+            BOOL isDir = NO;
+            if (![[NSFileManager defaultManager] fileExistsAtPath:candidate isDirectory:&isDir] || !isDir) continue;
+            LCATAppEntry *sibling = [LCATAppEntry new];
+            sibling.bundleURL = [NSURL fileURLWithPath:candidate];
+            sibling.folderName = entry.folderName;
+            // 直接写另一份的内存对象与 plist，不再递归找兄弟，避免来回调用。
+            BOOL siblingSynced = NO;
+            for (id infoObj in [self liveAppInfosMatchingEntry:sibling]) {
+                if ([infoObj respondsToSelector:sel]) {
+                    @try {
+                        ((void (*)(id, SEL, BOOL))objc_msgSend)(infoObj, sel, hidden);
+                        siblingSynced = YES;
+                    } @catch (__unused NSException *ex) {}
+                }
+            }
+            NSURL *siblingMetaURL = [sibling.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"];
+            NSMutableDictionary *siblingMeta = [[NSDictionary dictionaryWithContentsOfURL:siblingMetaURL] mutableCopy]
+                ?: [NSMutableDictionary dictionary];
+            if (!siblingSynced || [siblingMeta[@"isHidden"] boolValue] != hidden) {
+                siblingMeta[@"isHidden"] = @(hidden);
+                NSData *siblingData = [NSPropertyListSerialization dataWithPropertyList:siblingMeta
+                    format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
+                if (siblingData) [siblingData writeToURL:siblingMetaURL options:NSDataWritingAtomic error:nil];
+            }
+        }
+    }
     return YES;
 }
 

@@ -21,11 +21,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     LCATColorTargetAppText = 3
 };
 
-#pragma mark - Preset Picker (9 套统一字号)
+#pragma mark - Preset Picker (主题列表统一字号)
 
 // 不用 UIAlertController 动作表选主题：第一套「乐奈·抹茶」文案最长，
 // 系统会把那一行字体自动缩小，与其余 8 套大小不一、排版不对称。
-// 自绘列表固定字号：标题 16、副标题 12.5，9 套完全一致。
+// 自绘列表固定字号：标题 16、副标题 12.5，各套完全一致。
 @interface LCATPresetPickerViewController : UITableViewController
 @property (nonatomic, copy) NSArray<LCATThemePreset *> *presets;
 @property (nonatomic, copy) NSString *selectedPresetId;
@@ -197,8 +197,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     self.titleLabel.textColor = [store resolvedTextColor];
 
     self.subLabel.text = store.autoDayNightThemeEnabled
-        ? [NSString stringWithFormat:@"实时预览 · 自动日夜（%@）· 玻璃 %@",
-           [store isSystemDarkAppearance] ? @"夜间" : @"日间",
+        ? [NSString stringWithFormat:@"实时预览 · 自动识别日夜（%@）· 玻璃 %@",
+           [store isNightPeriod] ? @"夜间" : @"日间",
            store.liquidGlassEnabled ? @"开" : @"关"]
         : [NSString stringWithFormat:@"实时预览 · 玻璃 %@", store.liquidGlassEnabled ? @"开" : @"关"];
     self.subLabel.font = [[LCATFontManager shared] fontOfSize:MAX(8.0, store.fontSize - 2.0) weight:UIFontWeightRegular];
@@ -295,7 +295,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
     switch (section) {
-        case 0: return @"内置二次元主题（一键切换，含要乐奈默认特调）";
+        case 0: return @"内置二次元主题";
         case 1: return @"自定义背景与视差（PNG/JPEG/HEIC/GIF/MP4）";
         case 2: return @"应用布局、图标与字体（以下配置按布局模式分别保存）";
         case 3: return @"液态玻璃与界面样式";
@@ -306,7 +306,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
     switch (section) {
-        case 0: return 8;  // Auto day/night / Light preset / Dark preset / Preset selector / Primary color / Text color / Card border color / Rana decor toggle
+        case 0: return 7;  // Auto day/night / Light preset / Dark preset / Primary color / Text color / Card border color / Rana decor toggle
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
         case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
         case 3: return 10; // LiquidGlass / Native iOS26 Glass / Intensity / NavStyle / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
@@ -398,13 +398,12 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     NSInteger sec = indexPath.section, row = indexPath.row;
 
     if (sec == 0) {
-        if (row == 0) return [self switchCellTitle:@"自动切换日夜间模式" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
+        if (row == 0) return [self switchCellTitle:@"自动识别日夜" value:s.autoDayNightThemeEnabled tag:135 action:@selector(switchChanged:)];
         if (row == 1) return [self valueCellTitle:@"日间主题" detail:s.lightPreset.displayName colorDot:nil];
         if (row == 2) return [self valueCellTitle:@"夜间主题" detail:s.darkPreset.displayName colorDot:nil];
-        if (row == 3) return [self valueCellTitle:@"切换内置二次元主题（9 套）" detail:s.activePreset.displayName colorDot:nil];
-        if (row == 4) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
-        if (row == 5) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
-        if (row == 6) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
+        if (row == 3) return [self valueCellTitle:@"全局主题主色" detail:s.customPrimaryColorHex ?: @"跟随预设" colorDot:[s resolvedPrimaryColor]];
+        if (row == 4) return [self valueCellTitle:@"全局文字颜色" detail:s.customTextColorHex ?: @"跟随预设" colorDot:[s resolvedTextColor]];
+        if (row == 5) return [self valueCellTitle:@"卡片边框颜色" detail:s.customCardBorderColorHex ?: @"跟随预设" colorDot:[s resolvedCardBorderColor]];
         return [self switchCellTitle:@"要乐奈（Kaname Rāna）元素装饰" value:s.ranaDecorationsEnabled tag:100 action:@selector(switchChanged:)];
     }
     if (sec == 1) {
@@ -561,10 +560,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     if (sec == 0) {
         if (row == 1) [self showPresetPickerDark:NO];
         else if (row == 2) [self showPresetPickerDark:YES];
-        else if (row == 3) [self showPresetPicker];
-        else if (row == 4) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
-        else if (row == 5) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
-        else if (row == 6) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
+        else if (row == 3) [self pickColorForTarget:LCATColorTargetPrimary title:@"全局主题主色"];
+        else if (row == 4) [self pickColorForTarget:LCATColorTargetText title:@"全局文字颜色"];
+        else if (row == 5) [self pickColorForTarget:LCATColorTargetCardBorder title:@"卡片边框颜色"];
     } else if (sec == 1) {
         if (row == 0) [self showMediaSourceSheetForTarget:LCATPickerTargetPortraitBg allowVideo:YES];
         else if (row == 1) [self showMediaSourceSheetForTarget:LCATPickerTargetLandscapeBg allowVideo:YES];
@@ -630,20 +628,6 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
-- (void)showPresetPicker {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    __weak typeof(self) weakSelf = self;
-    [self presentPresetPickerTitle:@"内置二次元主题（9 套）"
-                           presets:nil
-                  selectedPresetId:s.activePreset.presetId
-                        footerText:@"选择后立即生效，无需重启"
-                           handler:^(LCATThemePreset *p) {
-        [[LCATSettingsStore shared] applyPresetWithId:p.presetId];
-        [weakSelf.tableView reloadData];
-        [weakSelf.previewHeader refreshPreview];
-    }];
-}
-
 - (void)showPresetPickerDark:(BOOL)dark {
     // 日间只显示浅色 5 套，夜间只显示深色 4 套。
     LCATSettingsStore *s = [LCATSettingsStore shared];
@@ -655,8 +639,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     [self presentPresetPickerTitle:dark ? @"夜间主题（深色 4 套）" : @"日间主题（浅色 5 套）"
                            presets:filtered
                   selectedPresetId:dark ? s.darkPreset.presetId : s.lightPreset.presetId
-                        footerText:dark ? @"只显示深色主题，系统切换到深色时对应生效"
-                                        : @"只显示浅色主题，系统切换到浅色时对应生效"
+                        footerText:dark ? @"只显示深色主题，18:00–06:00 自动生效"
+                                        : @"只显示浅色主题，06:00–18:00 自动生效"
                            handler:^(LCATThemePreset *p) {
         [[LCATSettingsStore shared] applyDayNightPresetWithId:p.presetId darkSlot:dark];
         [weakSelf.tableView reloadData];

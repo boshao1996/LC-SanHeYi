@@ -8,14 +8,7 @@
 static id TaskObject(id object,SEL selector) {
     return [object respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(object,selector):nil;
 }
-// The drawer's 弹出动画 setting, read the same way the drawer itself reads it:
-// 0 = one after another, 1 = all at once, 2 = no animation at all.
-static NSInteger TaskPopMode(void) {
-    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.popAnimation"];
-    CGFloat value=stored?[stored doubleValue]:0;
-    if(!isfinite(value))return 0;
-    return value<.5?0:(value<1.5?1:2);
-}
+// 入场动画写死逐个弹出，与悬浮坞一致，无设置项。
 // One overview element fading in after the others, so the switcher mirrors the
 // drawer's staggered pop-in. The model alpha stays at its final value and the
 // backwards fill holds the first frame hidden while the delay runs.
@@ -1065,8 +1058,6 @@ static UIWindow *OverviewWindow;
 }
 - (void)animateEntrance {
     if(UIAccessibilityIsReduceMotionEnabled())return;
-    NSInteger popMode=TaskPopMode();
-    BOOL staged=popMode==0;
     LCOrbitTaskCard *card=self.cards.count?self.cards[self.selectedIndex]:nil;
     BOOL fromApp=card.placement&&!card.placement.hidden&&[self.tasks[self.selectedIndex][@"active"] boolValue];
     self.backdrop.effect=nil;
@@ -1085,9 +1076,7 @@ static UIWindow *OverviewWindow;
     if(fromApp)card.placement.view.layer.cornerRadius=card.placement.cornerRadius;
     __weak typeof(self) weakSelf=self;
     UISpringTimingParameters *timing=[[UISpringTimingParameters alloc] initWithDampingRatio:.91];
-    // The "off" setting still has to put the switcher on screen, it just does it
-    // without a visible transition.
-    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:popMode==2?.01:.38 timingParameters:timing];
+    self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.38 timingParameters:timing];
     [self.entranceAnimator addAnimations:^{
         LCOrbitTaskOverviewController *owner=weakSelf;
         owner.backdrop.effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
@@ -1095,7 +1084,7 @@ static UIWindow *OverviewWindow;
         [owner updateDeck];
         for(LCOrbitTaskPlacement *placement in owner.placements)placement.view.alpha=1;
         [owner updateLiveGeometry];
-        if(staged) {
+        { // 逐个弹出
             // Stagger the visible cards only; the rest of the live scenes
             // should not receive three offscreen CA animations each.
             NSUInteger step=0;

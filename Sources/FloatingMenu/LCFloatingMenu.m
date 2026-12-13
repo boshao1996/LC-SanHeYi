@@ -527,6 +527,56 @@ static void SetPref(NSString *key,id value) {
     if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
         object:nil userInfo:@{@"error":error}];
 }
+// 坞房子按钮回 LC 的 APP 界面（不是停在源/模块/设置页）：
+// 在宿主窗口里找标签栏，按标题/启动器定位 APP 页并选中；
+// 经典单开从应用内点房子会切回 LC 进程，先记 fmReturnAppTab，
+// 回宿主后由轮询/install 消费（见 consumeReturnAppTabIfNeeded）。
+static BOOL FMSelectAppTabInVC(UIViewController *vc, NSUInteger depth) {
+    if(!vc || depth>12) return NO;
+    if([vc isKindOfClass:UITabBarController.class]) {
+        UITabBarController *tabs=(UITabBarController *)vc;
+        for(NSUInteger i=0;i<tabs.viewControllers.count;i++) {
+            UIViewController *child=tabs.viewControllers[i];
+            NSString *title=(child.tabBarItem.title ?: @"").lowercaseString;
+            BOOL isApp=[title isEqualToString:@"app"] || [title isEqualToString:@"apps"] ||
+                       [title isEqualToString:@"我的应用"];
+            if(!isApp) {
+                NSArray *stack=[child isKindOfClass:UINavigationController.class]
+                    ? ((UINavigationController *)child).viewControllers : @[child];
+                for(UIViewController *item in stack)
+                    if([NSStringFromClass(item.class) isEqualToString:@"LCATLauncherViewController"])
+                        { isApp=YES; break; }
+            }
+            if(isApp) { tabs.selectedIndex=i; return YES; }
+        }
+        if(tabs.viewControllers.count>=4) { tabs.selectedIndex=0; return YES; }
+        return NO;
+    }
+    if([vc isKindOfClass:UINavigationController.class]) {
+        for(UIViewController *child in ((UINavigationController *)vc).viewControllers)
+            if(FMSelectAppTabInVC(child,depth+1)) return YES;
+    }
+    for(UIViewController *child in vc.childViewControllers)
+        if(FMSelectAppTabInVC(child,depth+1)) return YES;
+    if(vc.presentedViewController)
+        return FMSelectAppTabInVC(vc.presentedViewController,depth+1);
+    return NO;
+}
+static BOOL FMSelectAppTab(void) {
+    if(!FMHostUI()) return NO;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class] ||
+           scene.activationState!=UISceneActivationStateForegroundActive) continue;
+        for(UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if(window.hidden || window.alpha<0.01 ||
+               window.windowLevel>=UIWindowLevelAlert) continue;
+            NSString *rootCls=NSStringFromClass(window.rootViewController.class);
+            if([rootCls isEqualToString:@"LCOrbitOverlayViewController"]) continue;
+            if(FMSelectAppTabInVC(window.rootViewController,0)) return YES;
+        }
+    }
+    return NO;
+}
 static void FMStagePreference(NSString *key,id value) {
     if(!key.length) return;
     if(!FMStaged) FMStaged=[NSMutableDictionary dictionary];
@@ -621,22 +671,42 @@ static NSArray<NSDictionary*> *InstalledAppsCached(void) {
 static BOOL FMSetAppHidden(NSDictionary *app, BOOL hidden) {
     NSString *folder=app[@"folder"];
     if(![folder isKindOfClass:NSString.class] || !folder.length) return NO;
-    NSString *file=[folder stringByAppendingPathComponent:@"LCAppInfo.plist"];
-    NSMutableDictionary *info=[NSMutableDictionary dictionaryWithContentsOfFile:file] ?: [NSMutableDictionary dictionary];
-    info[@"isHidden"]=@(hidden);
-    if(!hidden) {
-        // 取消隐藏时连带解除锁定，恢复干净正常状态
-        info[@"isLocked"]=@NO;
-    } else {
-        info[@"isLocked"]=@YES;
+    // 统一走 LCATHostBridge：同步 LC 内存中的 LCAppInfo + 写 LCAppInfo.plist，
+    // 且只改 isHidden、不再连带改 isLocked（隐藏和锁定是两个独立开关，
+    // 以前隐藏自动上锁、取消隐藏自动解锁，状态越改越乱）。
+    // 同名应用私有/共享两份一起改，避免一份隐藏一份显示。
+    Class bridge=NSClassFromString(@"LCATHostBridge");
+    SEL sel=@selector(setAppFolderPath:hidden:);
+    NSMutableSet<NSString *> *folders=[NSMutableSet setWithObject:folder];
+    NSString *path=app[@"path"];
+    if([path isKindOfClass:NSString.class] && path.length) {
+        for(NSDictionary *item in InstalledAppsCached()) {
+            if([item[@"path"] isEqualToString:path] &&
+               [item[@"folder"] isKindOfClass:NSString.class] && [item[@"folder"] length])
+                [folders addObject:item[@"folder"]];
+        }
     }
-    NSError *error=nil;
-    NSData *data=[NSPropertyListSerialization dataWithPropertyList:info
-        format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
-    BOOL ok=data && [data writeToFile:file options:NSDataWritingAtomic error:&error];
+    BOOL ok=YES;
+    for(NSString *target in folders) {
+        BOOL one=NO;
+        if(bridge && [bridge respondsToSelector:sel]) {
+            one=((BOOL (*)(id,SEL,id,BOOL))objc_msgSend)(bridge,sel,target,hidden);
+        } else {
+            NSString *file=[target stringByAppendingPathComponent:@"LCAppInfo.plist"];
+            NSMutableDictionary *info=[NSMutableDictionary dictionaryWithContentsOfFile:file]
+                ?: [NSMutableDictionary dictionary];
+            info[@"isHidden"]=@(hidden);
+            NSError *error=nil;
+            NSData *data=[NSPropertyListSerialization dataWithPropertyList:info
+                format:NSPropertyListBinaryFormat_v1_0 options:0 error:&error];
+            one=data && [data writeToFile:file options:NSDataWritingAtomic error:&error];
+        }
+        ok=one && ok;
+    }
     if(ok) {
         FMInvalidateInstalledApps();
-        FMLog(@"app-hide-toggle",[NSString stringWithFormat:@"app=%@ hidden=%d",FMAppKey(app),hidden]);
+        FMLog(@"app-hide-toggle",[NSString stringWithFormat:@"app=%@ hidden=%d copies=%lu",
+              FMAppKey(app),hidden,(unsigned long)folders.count]);
     }
     return ok;
 }
@@ -768,29 +838,13 @@ static CGFloat FMOrbBlinkInterval(void) {
 // house tile at the foot returns home. The old list/compact choice is gone;
 // compactMode is kept only as a legacy stored key.
 static BOOL FMDockStyle(void) { return YES; }
-static CGFloat FMDockWidth(void) {
-    CGFloat value=FloatPref(@"fmDockWidth",80);
-    return Clamp(isfinite(value)?value:80,64,96);
-}
-static CGFloat FMDockIconSize(void) { return Clamp(FMDockWidth()-24,40,60); }
+// 悬浮坞无设置项：宽度固定 80、图标 56，运行呼吸灯固定雾霭蓝。
+static CGFloat FMDockWidth(void) { return 80; }
+static CGFloat FMDockIconSize(void) { return 56; }
 static CGFloat FMDockRowHeight(void) { return MAX(63,FMDockIconSize()+10); }
-// 侧滑速切: slide across the dock icons to pick, release to switch.
-static BOOL FMDockSideSwipe(void) { return BoolPref(@"fmDockSideSwipe",YES); }
-static NSArray<UIColor *> *FMDockBreathColors(void) {
-    return @[[UIColor colorWithRed:.04 green:.52 blue:1 alpha:1],   // 雾霭蓝
-             [UIColor colorWithRed:1 green:.23 blue:.19 alpha:1],   // 红
-             [UIColor colorWithRed:.19 green:.88 blue:.47 alpha:1], // 绿
-             [UIColor colorWithRed:1 green:.58 blue:0 alpha:1],     // 橙
-             [UIColor colorWithRed:.62 green:.36 blue:1 alpha:1],   // 紫
-             UIColor.whiteColor];                                   // 白
+static UIColor *FMDockBreathColor(void) {
+    return [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1]; // 雾霭蓝
 }
-static NSArray<NSString *> *FMDockBreathColorNames(void) {
-    return @[@"雾霭蓝",@"红",@"绿",@"橙",@"紫",@"白"];
-}
-static NSInteger FMDockBreathColorIndex(void) {
-    return (NSInteger)Clamp(FloatPref(@"fmDockBreathColor",0),0,5);
-}
-static UIColor *FMDockBreathColor(void) { return FMDockBreathColors()[FMDockBreathColorIndex()]; }
 // The shape a drawer morph is built with, caught up with the staged values. Each key is
 // asked for again only after one of them changes: the geometry reads several, and the store
 // behind them is a file.
@@ -1064,17 +1118,7 @@ static CGFloat FMPopDelay(NSUInteger index,NSUInteger count) {
     CGFloat step=MIN(.05,.3/MAX(1.,(CGFloat)count-1));
     return .02+(CGFloat)index*step;
 }
-// The pop-in setting: 0 one element after another (the dock's), 1 all together, 2 off.
-static int FMPopMode(void) {
-    CGFloat value=FloatPref(@"popAnimation",0);
-    return !(value>=.5)?0:(value<1.5?1:2);
-}
-// Seconds before the index-th of count elements starts popping in under that
-// setting, or a negative number when nothing should animate.
-static CGFloat FMPopStart(int mode,NSUInteger index,NSUInteger count) {
-    if(mode==2) return -1;
-    return mode==1?FMPopDelay(0,1):FMPopDelay(index,count);
-}
+// 坞图标动画写死逐个弹出，无设置项。
 // A SwiftUI-style spring (response in seconds, damping fraction) as the
 // mass-one stiffness and damping coefficient CASpringAnimation takes.
 static CGFloat FMSpringStiffness(CGFloat response) {
@@ -1084,39 +1128,6 @@ static CGFloat FMSpringStiffness(CGFloat response) {
 static CGFloat FMSpringDamping(CGFloat response,CGFloat fraction) {
     return 2*fraction*sqrt(FMSpringStiffness(response));
 }
-// Long-press scrub, after the wloc dock. The row under the finger, given every
-// row's top and bottom in order; between rows the current one stays.
-static NSInteger FMScrubIndexAtY(CGFloat y,const CGFloat *tops,const CGFloat *bottoms,NSUInteger count,NSInteger current) {
-    NSUInteger low=0,high=count;
-    while(low<high) {
-        NSUInteger mid=low+(high-low)/2;
-        if(bottoms[mid]<=y) low=mid+1;
-        else high=mid;
-    }
-    if(low<count && y>=tops[low]) return (NSInteger)low;
-    return current;
-}
-// The lens follows the finger but stays between the first and last row centers.
-static CGFloat FMScrubLensCenter(CGFloat y,CGFloat first,CGFloat last) {
-    return Clamp(y,first,MAX(first,last));
-}
-// Dragging this far past either side of the drawer turns letting go into a cancel.
-static BOOL FMScrubIsOutside(CGFloat x,CGFloat width) {
-    return x<-44 || x>width+44;
-}
-// Sliding toward the top or bottom edge of a long list scrolls it that way, so every app
-// can be reached without letting go: nothing until the finger is within 44 pt of the edge,
-// then faster the nearer it gets, 560 pt/s at the edge itself and up to one and a half
-// times that beyond it. Negative scrolls toward the top. It only counts when the finger
-// has gone 12 pt toward that edge from where it first pressed (startY), so resting on a
-// row that happens to sit near an edge never scrolls the list.
-static CGFloat FMScrubScrollSpeed(CGFloat y,CGFloat top,CGFloat bottom,CGFloat startY) {
-    const CGFloat zone=44,fastest=560,push=12;
-    CGFloat above=startY-y>=push?Clamp((zone-(y-top))/zone,0,1.5):0;
-    CGFloat below=y-startY>=push?Clamp((zone-(bottom-y))/zone,0,1.5):0;
-    return fastest*(below-above);
-}
-// FMDrawerMotion:end
 // The drawer and settings preview apply the same outline in a disabled-actions transaction.
 static void FMSetDrawerOutline(UIView *glass,CALayer *shadow,UIBezierPath *outline) {
     CAShapeLayer *clip=(CAShapeLayer *)glass.layer.mask;
@@ -1126,16 +1137,6 @@ static void FMSetDrawerOutline(UIView *glass,CALayer *shadow,UIBezierPath *outli
             ((CAShapeLayer *)layer).path=outline.CGPath;
     shadow.shadowPath=outline.CGPath;
 }
-
-@interface FMAppRowsStack : UIStackView
-@property(nonatomic,readonly) NSUInteger layoutGeneration;
-@end
-@implementation FMAppRowsStack
-- (void)layoutSubviews {
-    [super layoutSubviews];
-    _layoutGeneration++;
-}
-@end
 
 static BOOL FMClearGlassEnabled(void) {
     if(@available(iOS 26.0,*)) return BoolPref(@"clearGlass",NO);
@@ -1911,9 +1912,8 @@ static void FMPopOutLayer(CALayer *layer,CGFloat hidden,BOOL fadeOnly) {
     [layer addAnimation:group forKey:@"fm.pop.out"];
 }
 // Plays the drawer contents in or out. Each item is @{view,row,gap}: lowest row first and,
-// within a row, the one nearest the wall first, one after another or all at once as the
-// pop-in setting says. Dividers only fade, after the rest. With the setting off nothing
-// animates. The real drawer and the settings preview both go through here.
+// within a row, the one nearest the wall first, always one after another (逐个弹出).
+// Dividers only fade, after the rest. The real drawer and the settings preview both go through here.
 static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *dividers,BOOL left,BOOL reveal) {
     NSArray<NSDictionary *> *ordered=[items sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a,NSDictionary *b) {
         NSComparisonResult lowerFirst=[b[@"row"] compare:a[@"row"]];
@@ -1921,32 +1921,19 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
     }];
     CGFloat toWall=left?-1:1;
     NSUInteger count=ordered.count;
-    int mode=FMPopMode();
     for(NSUInteger index=0;index<count;index++) {
         UIView *view=ordered[index][@"view"];
         CGFloat hidden=toWall*(MIN(CGRectGetHeight(view.bounds),56)+16);
-        if(mode==2) {
-            [view.layer removeAnimationForKey:@"fm.pop.in"];
-            [view.layer removeAnimationForKey:@"fm.pop.out"];
-            continue;
-        }
         if(reveal) {
             [view.layer removeAnimationForKey:@"fm.pop.out"];
-            CGFloat start=FMPopStart(mode,index,count);
-            if(start>=0) FMPopInLayer(view.layer,hidden,start);
-        } else if(mode!=2) FMPopOutLayer(view.layer,hidden,NO);
+            FMPopInLayer(view.layer,hidden,FMPopDelay(index,count));
+        } else FMPopOutLayer(view.layer,hidden,NO);
     }
     for(UIView *divider in dividers) {
-        if(mode==2) {
-            [divider.layer removeAnimationForKey:@"fm.pop.in"];
-            [divider.layer removeAnimationForKey:@"fm.pop.out"];
-            continue;
-        }
         if(reveal) {
             [divider.layer removeAnimationForKey:@"fm.pop.out"];
-            CGFloat start=FMPopStart(mode,count,count+1);
-            if(start>=0) FMPopInDivider(divider.layer,start);
-        } else if(mode!=2) FMPopOutLayer(divider.layer,0,YES);
+            FMPopInDivider(divider.layer,FMPopDelay(count,count+1));
+        } else FMPopOutLayer(divider.layer,0,YES);
     }
 }
 
@@ -2042,10 +2029,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (UIView *)switchRowWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (UIView *)switchColumnWithTitle:(NSString *)title key:(NSString *)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (void)settingHapticSlider:(UIStackView *)s;
-- (void)settingDockSlider:(UIStackView *)s title:(NSString *)title tag:(NSInteger)tag
-                      min:(float)min max:(float)max value:(float)value text:(NSString *)text;
-- (void)settingDockCycleRow:(UIStackView *)s title:(NSString *)title value:(NSString *)value
-                        dot:(UIColor *)dot action:(SEL)action;
 - (void)hapticSliderReleased:(UISlider *)slider;
 - (void)updateEasterEggSnowEffect;
 - (void)stopEasterEggSnowEffect;
@@ -2093,21 +2076,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     BOOL _morphCompact,_morphActive,_morphDragging,_morphOpening,_morphFromBead;
     BOOL _drawDeferred,_panelDragLive;
     BOOL _popRevealed,_popStarted;
-    // Long-press scrub: a glass lens over the app list.
-    UIView *_scrubLens,*_scrubLabel;
-    NSArray<UIView *> *_scrubRows;
-    NSArray<UIControl *> *_scrubControls;
-    NSData *_scrubEdges; // Sorted row tops, followed by row bottoms, in stack coordinates.
-    __weak FMAppRowsStack *_scrubStack;
-    NSUInteger _scrubLayoutGeneration;
-    CGRect _scrubViewport;
-    CGFloat _scrubFirstMid,_scrubLastMid,_scrubHalf,_scrubStartY;
-    CGPoint _scrubPoint;
-    CADisplayLink *_scrubLink;
-    CFTimeInterval _scrubScrollTick;
-    NSInteger _scrubIndex;
-    BOOL _scrubActive,_scrubCancelling;
-    CFTimeInterval _scrubEndedAt;
+    CFTimeInterval _hideToggledAt;
     BOOL _hiddenAppsExpanded;
 }
 + (instancetype)shared {
@@ -2438,7 +2407,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     [self captureAppsScroll];
     // Whatever was animating this panel ends with it.
     [self endDrawerMorph];
-    [self endScrubAnimated:NO];
     _drawDeferred=NO;
     self.morphGeneration++;
     self.appsHeaderGlass=nil;
@@ -2681,6 +2649,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self=weakSelf;
         if(!self || self.settingsWindow) return;
+        // 经典单开从应用内点房子切回 LC 后，落到 APP 界面。
+        if(BoolPref(@"fmReturnAppTab",NO) && FMSelectAppTab())
+            SetPref(@"fmReturnAppTab",@NO);
         UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
         NSInteger allows=FMHostTabAllowsBead(scene) ? 1 : 0;
         if(allows!=self.lastHostTabAllowsBead) {
@@ -2827,7 +2798,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     @try {
     // A drag or settle already owns the drawer; its release decides the state.
     if(_morphActive) return;
-    [self endScrubAnimated:NO];
     BOOL opening=!self.isOpen;
     if(opening && [self usesAdaptiveDrawer]) {
         [self cancelOrbFade];
@@ -3001,18 +2971,16 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             if(CGRectIntersectsRect([row convertRect:row.bounds toView:glass],window)) add(row);
         break;
     }
-    // With the pop-in off the contents leave with the shell instead of waiting for it to shrink around them.
-    if(!reveal && FMPopMode()==2) _popStarted=NO;
     FMPopItems(items,dividers,self.left,reveal);
 }
 // Plays the open or close transition of a drawer that is already built.
 - (void)morphDrawerOpen:(BOOL)open {
-    if(FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled()) {
+    if(UIAccessibilityIsReduceMotionEnabled()) {
         if(!open) [self draw];
         return;
     }
     // A shell that is already on screen but cannot morph would otherwise open
-    // with no animation at all, making all three pop-in settings look alike.
+    // with no animation at all.
     if(![self prepareDrawerMorph]) {
         if(!open) { [self draw]; return; }
         // Land the drawer in its final state, then let the items pop in from it.
@@ -3036,7 +3004,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     _morphOpening=open;
     _morphTarget=open?1:0;
     _morphVelocity=Clamp(velocity,-24,24);
-    if(FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled()) {
+    if(UIAccessibilityIsReduceMotionEnabled()) {
         _morphVelocity=0;
         [self applyMorphProgress:_morphTarget];
         [self finishDrawerMorph];
@@ -3120,17 +3088,14 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 // bead under the finger, and a flick or a long enough drag closes it.
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]) {
-        // A long press over an app row belongs to the scrub lens (but not on a
-        // close badge); anywhere else it still opens settings.
+        // A long press over an app row belongs to the icon (hide/restore);
+        // anywhere else on the dock it opens settings.
         CGPoint point=[gestureRecognizer locationInView:self.appsScroll];
-        BOOL overRow=[self scrubRowIndexAtPoint:point]!=NSNotFound;
-        if(gestureRecognizer.view!=self.appsScroll) return !overRow;
-        UIView *hit=[self.appsScroll hitTest:point withEvent:nil];
-        BOOL isInteractiveButton=[hit isKindOfClass:UIButton.class] || [hit isKindOfClass:UIControl.class] || hit.tag==9233;
-        return self.isOpen && !_morphActive && overRow && !isInteractiveButton;
+        BOOL overRow=[self appRowIndexAtPoint:point]!=NSNotFound;
+        return !overRow;
     }
     if(![gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) return YES;
-    if(!self.isOpen || _morphActive || FMPopMode()==2 || UIAccessibilityIsReduceMotionEnabled()) return NO;
+    if(!self.isOpen || _morphActive || UIAccessibilityIsReduceMotionEnabled()) return NO;
     CGPoint move=[(UIPanGestureRecognizer *)gestureRecognizer translationInView:self.overlayView];
     // Only a deliberate horizontal drag toward the edge belongs to the drawer;
     // everything else stays with the list and its buttons.
@@ -3166,12 +3131,8 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self settleDrawerMorphOpen:YES velocity:0];
     }
 }
-// ---------------------------------------------------------------------------
-// Long-press scrub, after the wloc dock: hold an app for 0.28 s and a glass lens
-// appears under it; slide up and down and the lens follows, the app under it
-// grows and ticks, and letting go switches to it. Dragging far past either side
-// of the drawer turns letting go into a cancel.
-
+// Whether a point in the apps scroll view sits over an app row (used so the
+// dock's long-press-for-settings yields to the icon long-press).
 - (UIControl *)switchControlIn:(UIView *)view {
     if([view isKindOfClass:UIControl.class] &&
        [[(UIControl *)view actionsForTarget:self forControlEvent:UIControlEventTouchUpInside]
@@ -3182,316 +3143,21 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }
     return nil;
 }
-// The app rows of the open list, top to bottom, and the control that switches to each.
-- (NSArray<UIView *> *)scrubRowsWithControls:(NSArray<UIControl *> **)controls {
-    NSMutableArray<UIView *> *rows=[NSMutableArray array];
-    NSMutableArray<UIControl *> *found=[NSMutableArray array];
-    for(UIView *view in self.appsScroll.subviews) {
+- (NSUInteger)appRowIndexAtPoint:(CGPoint)point {
+    UIScrollView *scroll=self.appsScroll;
+    if(!scroll) return NSNotFound;
+    for(UIView *view in scroll.subviews) {
         if(![view isKindOfClass:UIStackView.class]) continue;
+        NSUInteger index=0;
         for(UIView *row in ((UIStackView *)view).arrangedSubviews) {
-            UIControl *control=[self switchControlIn:row];
-            if(!control) continue;
-            [rows addObject:row];
-            [found addObject:control];
+            if([self switchControlIn:row] &&
+               CGRectContainsPoint([row convertRect:row.bounds toView:scroll],point))
+                return index;
+            index++;
         }
         break;
     }
-    if(controls) *controls=found;
-    return rows;
-}
-// point is in the scroll view's own coordinates.
-- (NSUInteger)scrubRowIndexAtPoint:(CGPoint)point {
-    return [self scrubRowIndexAtPoint:point rows:[self scrubRowsWithControls:nil]];
-}
-- (NSUInteger)scrubRowIndexAtPoint:(CGPoint)point rows:(NSArray<UIView *> *)rows {
-    for(NSUInteger index=0;index<rows.count;index++)
-        if(CGRectContainsPoint([rows[index] convertRect:rows[index].bounds toView:self.appsScroll],point)) return index;
     return NSNotFound;
-}
-// The lens: a soft light pill with a bright edge fading downward, like the dock's.
-- (UIView *)scrubLensWithFrame:(CGRect)frame {
-    CGFloat radius=frame.size.height*.34;
-    UIView *lens=[[UIView alloc] initWithFrame:frame];
-    lens.userInteractionEnabled=NO;
-    lens.backgroundColor=[UIColor.whiteColor colorWithAlphaComponent:FMMenuDark()?.16:.26];
-    lens.layer.cornerRadius=radius;
-    lens.layer.cornerCurve=kCACornerCurveContinuous;
-    lens.layer.shadowColor=UIColor.blackColor.CGColor;
-    lens.layer.shadowOpacity=.18;
-    lens.layer.shadowRadius=8;
-    lens.layer.shadowOffset=CGSizeMake(0,2);
-    CAGradientLayer *edge=[CAGradientLayer layer];
-    edge.frame=lens.bounds;
-    edge.colors=@[(id)[UIColor.whiteColor colorWithAlphaComponent:.9].CGColor,
-                  (id)[UIColor.whiteColor colorWithAlphaComponent:.2].CGColor];
-    CAShapeLayer *ring=[CAShapeLayer layer];
-    ring.frame=lens.bounds;
-    ring.path=[UIBezierPath bezierPathWithRoundedRect:CGRectInset(lens.bounds,.45,.45) cornerRadius:radius].CGPath;
-    ring.fillColor=UIColor.clearColor.CGColor;
-    ring.strokeColor=UIColor.blackColor.CGColor;
-    ring.lineWidth=.9;
-    edge.mask=ring;
-    [lens.layer addSublayer:edge];
-    return lens;
-}
-// The app's name floats beside the lens, on the side away from the wall. The
-// standard list already shows names, so only the icon-only list needs it.
-- (void)updateScrubLabel {
-    [_scrubLabel removeFromSuperview];
-    _scrubLabel=nil;
-    if(!FMDockStyle() || !_scrubLens || _scrubCancelling ||
-       _scrubIndex<0 || _scrubIndex>=(NSInteger)_scrubControls.count) return;
-    NSDictionary *app=objc_getAssociatedObject(_scrubControls[_scrubIndex],@selector(switchFromRow:));
-    UILabel *text=[self label:FMAppRowTitle(app) size:13 weight:UIFontWeightSemibold];
-    text.numberOfLines=1;
-    CGFloat width=MIN(190,[text sizeThatFits:CGSizeMake(190,30)].width)+24;
-    UIView *holder=[[UIView alloc] initWithFrame:CGRectMake(0,0,width,30)];
-    holder.userInteractionEnabled=NO;
-    holder.layer.shadowColor=UIColor.blackColor.CGColor;
-    holder.layer.shadowOpacity=.15;
-    holder.layer.shadowRadius=6;
-    holder.layer.shadowOffset=CGSizeMake(0,2);
-    UIView *capsule=[self glass:holder.bounds radius:15 strong:NO];
-    [holder addSubview:capsule];
-    text.frame=CGRectMake(12,0,width-24,30);
-    [FMGlassContent(capsule) addSubview:text];
-    CGRect panel=self.panel.frame;
-    CGFloat x=self.left?CGRectGetMaxX(panel)+8:CGRectGetMinX(panel)-8-width;
-    CGPoint center=[_scrubLens.superview convertPoint:_scrubLens.center toView:self.overlayView];
-    holder.frame=CGRectMake(x,center.y-15,width,30);
-    [self.overlayView addSubview:holder];
-    _scrubLabel=holder;
-}
-// The app under the lens grows; the one it left settles back.
-- (void)scrubFocus:(NSInteger)index previous:(NSInteger)previous {
-    BOOL calm=UIAccessibilityIsReduceMotionEnabled();
-    NSInteger affected[]={previous,index};
-    for(NSUInteger i=0;i<2;i++) {
-        NSInteger row=affected[i];
-        if(row<0 || row>=(NSInteger)_scrubRows.count) continue;
-        UIView *icon=[_scrubRows[row] viewWithTag:9233];
-        CGAffineTransform want=(NSInteger)row==index?CGAffineTransformMakeScale(1.16,1.16):CGAffineTransformIdentity;
-        if(!icon || CGAffineTransformEqualToTransform(icon.transform,want)) continue;
-        if(calm) icon.transform=want;
-        else [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.7 initialSpringVelocity:0
-                options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-                animations:^{ icon.transform=want; } completion:nil];
-    }
-    [self updateScrubLabel];
-}
-- (void)beginScrub:(UILongPressGestureRecognizer *)g {
-    UIView *glass=[self.panel viewWithTag:9230],*content=FMGlassContent(glass);
-    NSArray<UIControl *> *controls=nil;
-    NSArray<UIView *> *rows=[self scrubRowsWithControls:&controls];
-    NSUInteger found=[self scrubRowIndexAtPoint:[g locationInView:self.appsScroll] rows:rows];
-    if(!glass || content==glass || found==NSNotFound || !self.isOpen || _morphActive) return;
-    [glass layoutIfNeeded];
-    _scrubRows=rows;_scrubControls=controls;
-    _scrubStack=(FMAppRowsStack *)rows[found].superview;
-    _scrubEdges=nil;
-    _scrubViewport=[self.appsScroll convertRect:self.appsScroll.bounds toView:glass];
-    _scrubIndex=(NSInteger)found;
-    _scrubCancelling=NO;_scrubActive=YES;
-    _scrubPoint=[g locationInView:glass];
-    _scrubStartY=_scrubPoint.y;
-    CGRect box=CGRectInset([rows[found] convertRect:rows[found].bounds toView:glass],-3,-3);
-    _scrubHalf=box.size.height*.5;
-    [self scrubMeasure];
-    UIView *lens=[self scrubLensWithFrame:box];
-    lens.center=CGPointMake(CGRectGetMidX(box),FMScrubLensCenter(_scrubPoint.y,_scrubFirstMid,_scrubLastMid));
-    // Icon-only rows are clear, so the lens goes under them like the dock's;
-    // the standard rows are cards, so there it goes over them.
-    if(FMDockStyle()) [content insertSubview:lens belowSubview:self.appsScroll];
-    else [content insertSubview:lens aboveSubview:self.appsScroll];
-    _scrubLens=lens;
-    lens.alpha=0;
-    if(UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:.15 animations:^{ lens.alpha=1; }];
-    } else {
-        lens.transform=CGAffineTransformMakeScale(.7,.7);
-        [UIView animateWithDuration:.5 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:0
-            options:UIViewAnimationOptionAllowUserInteraction
-            animations:^{ lens.alpha=1;lens.transform=CGAffineTransformIdentity; } completion:nil];
-    }
-    [self scrubFocus:_scrubIndex previous:-1];
-    FMHaptic(UIImpactFeedbackStyleSoft,.45);
-}
-// Scroll offsets change the viewport, while row edges stay in stack coordinates.
-- (void)scrubMeasure {
-    FMAppRowsStack *stack=_scrubStack;
-    UIView *glass=[self.panel viewWithTag:9230];
-    NSUInteger count=_scrubRows.count;
-    if(!stack || !glass || !count) return;
-    if(!_scrubEdges || stack.layoutGeneration!=_scrubLayoutGeneration) {
-        NSMutableData *edges=[NSMutableData dataWithLength:2*count*sizeof(CGFloat)];
-        CGFloat *values=edges.mutableBytes;
-        for(NSUInteger i=0;i<count;i++) {
-            CGRect frame=_scrubRows[i].frame;
-            values[i]=CGRectGetMinY(frame);
-            values[count+i]=CGRectGetMaxY(frame);
-        }
-        _scrubEdges=edges;
-        _scrubLayoutGeneration=stack.layoutGeneration;
-    }
-    UIScrollView *scroll=self.appsScroll;
-    _scrubViewport=[scroll convertRect:scroll.bounds toView:glass];
-    CGRect visible=[scroll convertRect:scroll.bounds toView:stack];
-    const CGFloat *tops=_scrubEdges.bytes,*bottoms=tops+count;
-    NSUInteger low=0,high=count;
-    while(low<high) {
-        NSUInteger mid=low+(high-low)/2;
-        if(bottoms[mid]<=CGRectGetMinY(visible)) low=mid+1; else high=mid;
-    }
-    NSUInteger first=low;
-    high=count;
-    while(low<high) {
-        NSUInteger mid=low+(high-low)/2;
-        if(tops[mid]<CGRectGetMaxY(visible)) low=mid+1; else high=mid;
-    }
-    _scrubFirstMid=CGRectGetMinY(_scrubViewport)+_scrubHalf;
-    _scrubLastMid=CGRectGetMaxY(_scrubViewport)-_scrubHalf;
-    if(first<low) {
-        NSUInteger last=low-1;
-        CGPoint a=[stack convertPoint:CGPointMake(0,(tops[first]+bottoms[first])*.5) toView:glass];
-        CGPoint b=[stack convertPoint:CGPointMake(0,(tops[last]+bottoms[last])*.5) toView:glass];
-        _scrubFirstMid=MAX(_scrubFirstMid,a.y);
-        _scrubLastMid=MIN(_scrubLastMid,b.y);
-    }
-}
-- (NSInteger)scrubIndexAtLensY:(CGFloat)y {
-    if(!_scrubEdges || !_scrubStack || y<CGRectGetMinY(_scrubViewport) || y>=CGRectGetMaxY(_scrubViewport)) return _scrubIndex;
-    UIView *glass=[self.panel viewWithTag:9230];
-    CGFloat local=[_scrubStack convertPoint:CGPointMake(0,y) fromView:glass].y;
-    const CGFloat *tops=_scrubEdges.bytes;
-    return FMScrubIndexAtY(local,tops,tops+_scrubRows.count,_scrubRows.count,_scrubIndex);
-}
-// Puts the focus and the lens where the finger is, and on whichever row is now under the
-// lens when the list has moved beneath a finger that stayed put.
-- (void)refreshScrub {
-    UIView *glass=[self.panel viewWithTag:9230];
-    if(!glass || !_scrubLens) return;
-    [self scrubMeasure];
-    CGPoint point=_scrubPoint;
-    CGFloat lensY=FMScrubLensCenter(point.y,_scrubFirstMid,_scrubLastMid);
-    NSInteger index=[self scrubIndexAtLensY:lensY];
-    BOOL outside=FMScrubIsOutside(point.x,CGRectGetWidth(glass.bounds));
-    NSInteger previous=_scrubIndex;
-    BOOL moved=index!=previous,flipped=outside!=_scrubCancelling;
-    _scrubIndex=index;
-    _scrubCancelling=outside;
-    if(moved) {
-        // A lighter tick than the open/close confirmation so a scrub reads as texture.
-        FMHaptic(UIImpactFeedbackStyleLight,.22);
-        [self scrubFocus:index previous:previous];
-    } else if(flipped) [self updateScrubLabel];
-    // The lens follows the finger on a short spring; leaving the drawer shrinks and dims it.
-    UIView *lens=_scrubLens;
-    if(fabs(lens.center.y-lensY)<.01 && !flipped) return;
-    CGPoint center=CGPointMake(lens.center.x,lensY);
-    CGAffineTransform shape=outside?CGAffineTransformMakeScale(.85,.85):CGAffineTransformIdentity;
-    CGFloat alpha=outside?.45:1;
-    void (^follow)(void)=^{
-        lens.center=center;lens.transform=shape;lens.alpha=alpha;
-        if(self->_scrubLabel) {
-            CGPoint inOverlay=[lens.superview convertPoint:center toView:self.overlayView];
-            self->_scrubLabel.center=CGPointMake(self->_scrubLabel.center.x,inOverlay.y);
-        }
-    };
-    if(UIAccessibilityIsReduceMotionEnabled()) follow();
-    else [UIView animateWithDuration:.25 delay:0 usingSpringWithDamping:.8 initialSpringVelocity:0
-            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
-            animations:follow completion:nil];
-}
-- (void)moveScrub:(UILongPressGestureRecognizer *)g {
-    UIView *glass=[self.panel viewWithTag:9230];
-    if(!glass || !_scrubLens) return;
-    _scrubPoint=[g locationInView:glass];
-    [self refreshScrub];
-    [self updateScrubAutoScroll];
-}
-// The list's scrollable range, as content offsets.
-- (void)scrubScrollRangeLow:(CGFloat *)low high:(CGFloat *)high {
-    UIScrollView *scroll=self.appsScroll;
-    *low=-scroll.adjustedContentInset.top;
-    *high=MAX(*low,scroll.contentSize.height-scroll.bounds.size.height+scroll.adjustedContentInset.bottom);
-}
-// How fast the finger is asking the list to scroll right now: zero unless it is pushing
-// toward an end that can still move.
-- (CGFloat)scrubAutoScrollSpeed {
-    UIScrollView *scroll=self.appsScroll;
-    if(!_scrubActive || !scroll) return 0;
-    CGFloat speed=FMScrubScrollSpeed(_scrubPoint.y,CGRectGetMinY(_scrubViewport),CGRectGetMaxY(_scrubViewport),_scrubStartY);
-    CGFloat low,high,offset=scroll.contentOffset.y;
-    [self scrubScrollRangeLow:&low high:&high];
-    return (speed<0 && offset>low+.01) || (speed>0 && offset<high-.01)?speed:0;
-}
-// A finger pushing toward the top or bottom of the list keeps scrolling it, one frame at
-// a time, for as long as it stays there (or until the end of the list).
-- (void)updateScrubAutoScroll {
-    if([self scrubAutoScrollSpeed]==0) {
-        [_scrubLink invalidate];
-        _scrubLink=nil;
-        return;
-    }
-    if(_scrubLink) return;
-    _scrubScrollTick=0;
-    _scrubLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(scrubScrollFrame:)];
-    [_scrubLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
-}
-- (void)scrubScrollFrame:(CADisplayLink *)link {
-    UIScrollView *scroll=self.appsScroll;
-    // The list went away under the finger (the scene detached): nothing left to scroll.
-    if(!scroll || !_scrubLens) { [self endScrubAnimated:NO]; return; }
-    CGFloat speed=[self scrubAutoScrollSpeed];
-    CFTimeInterval dt=_scrubScrollTick>0?MIN(link.timestamp-_scrubScrollTick,1/20.):1/60.;
-    _scrubScrollTick=link.timestamp;
-    if(speed==0) { [self updateScrubAutoScroll]; return; }
-    CGFloat low,high;
-    [self scrubScrollRangeLow:&low high:&high];
-    scroll.contentOffset=CGPointMake(scroll.contentOffset.x,Clamp(scroll.contentOffset.y+speed*dt,low,high));
-    [self refreshScrub];
-}
-
-- (void)endScrubAnimated:(BOOL)animated {
-    if(!_scrubActive && !_scrubLens && !_scrubLabel) return;
-    UIView *lens=_scrubLens,*label=_scrubLabel;
-    NSArray<UIView *> *rows=_scrubRows;
-    _scrubActive=NO;_scrubCancelling=NO;
-    _scrubLens=nil;_scrubLabel=nil;_scrubRows=nil;_scrubControls=nil;_scrubEdges=nil;_scrubStack=nil;
-    [_scrubLink invalidate];
-    _scrubLink=nil;
-    void (^settle)(void)=^{
-        for(UIView *row in rows) [row viewWithTag:9233].transform=CGAffineTransformIdentity;
-    };
-    if(animated && !UIAccessibilityIsReduceMotionEnabled()) {
-        [UIView animateWithDuration:.4 delay:0 usingSpringWithDamping:.7 initialSpringVelocity:0
-            options:UIViewAnimationOptionBeginFromCurrentState animations:settle completion:nil];
-        [UIView animateWithDuration:.16 delay:0
-            options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
-            animations:^{ lens.alpha=0;label.alpha=0; }
-            completion:^(BOOL finished) { [lens removeFromSuperview];[label removeFromSuperview]; }];
-    } else {
-        settle();
-        [lens removeFromSuperview];
-        [label removeFromSuperview];
-    }
-}
-// Letting go on an app switches to it, exactly as tapping it would; letting go
-// after dragging off the side, or on the app already running, does nothing.
-- (void)finishScrub:(BOOL)commit {
-    if(!_scrubActive) return;
-    UIControl *target=nil;
-    if(commit && !_scrubCancelling && _scrubIndex>=0 && _scrubIndex<(NSInteger)_scrubControls.count)
-        target=_scrubControls[_scrubIndex];
-    [self endScrubAnimated:YES];
-    if(target.enabled) [target sendActionsForControlEvents:UIControlEventTouchUpInside];
-}
-- (void)scrubPress:(UILongPressGestureRecognizer *)g {
-    if(g.state==UIGestureRecognizerStateBegan) [self beginScrub:g];
-    else if(!_scrubActive) return;
-    else if(g.state==UIGestureRecognizerStateChanged) [self moveScrub:g];
-    else if(g.state==UIGestureRecognizerStateEnded) { _scrubEndedAt=CACurrentMediaTime(); [self finishScrub:YES]; }
-    else if(g.state==UIGestureRecognizerStateCancelled || g.state==UIGestureRecognizerStateFailed) { _scrubEndedAt=CACurrentMediaTime(); [self finishScrub:NO]; }
 }
 - (UILabel *)label:(NSString *)text size:(CGFloat)size weight:(UIFontWeight)weight {
     UILabel *l=[UILabel new]; l.text=text; l.font=[UIFont systemFontOfSize:size weight:weight];
@@ -3652,7 +3318,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (UIView *)iconViewForApp:(NSDictionary*)app size:(CGFloat)size {
     UIButton *box=[UIButton buttonWithType:UIButtonTypeCustom];
     box.frame=CGRectMake(0,0,size,size);
-    box.tag=9233; // The long-press scrub enlarges the icon under its lens.
+    box.tag=9233;
     BOOL current=[LCOrbitGuestService isCurrentGuest:app];
     FMDrawAppIcon(box,app,size,current);
     objc_setAssociatedObject(box,@selector(switchFromRow:),app,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -3667,10 +3333,13 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     return box;
 }
 - (void)toggleAppHide:(NSDictionary *)app {
-    if(!app || [app[@"builtin"] boolValue] || [LCOrbitGuestService isCurrentGuest:app]) return;
+    if(!app || [app[@"builtin"] boolValue]) return;
     BOOL current=[app[@"hidden"] boolValue];
     BOOL target=!current;
+    // 当前应用不许隐藏，但已被隐藏的当前应用要能恢复。
+    if(target && [LCOrbitGuestService isCurrentGuest:app]) return;
     if(FMSetAppHidden(app, target)) {
+        _hideToggledAt=CACurrentMediaTime();
         if(HapticStrength()>0) {
             if(@available(iOS 13.0, *)) {
                 [[[UINotificationFeedbackGenerator alloc] init] notificationOccurred:UINotificationFeedbackTypeSuccess];
@@ -3681,8 +3350,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
 }
 - (void)appIconHold:(UILongPressGestureRecognizer *)g {
-    // 侧滑速切按住滑动时，图标长按不能误触隐藏。
-    if(_scrubActive || CACurrentMediaTime()-_scrubEndedAt<0.8) return;
+    // 长按图标隐藏/恢复（无侧滑速切，按住不会误触切换）。
     if(g.state==UIGestureRecognizerStateBegan) {
         NSDictionary *app=objc_getAssociatedObject(g, @selector(appIconHold:));
         [self toggleAppHide:app];
@@ -3756,9 +3424,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [container addSubview:close];
     return container;
 }
-- (UIStackView *)stack { return [self stackOfClass:UIStackView.class]; }
-- (UIStackView *)stackOfClass:(Class)stackClass {
-    UIStackView *s=[stackClass new]; s.axis=UILayoutConstraintAxisVertical;
+- (UIStackView *)stack {
+    UIStackView *s=[UIStackView new]; s.axis=UILayoutConstraintAxisVertical;
     s.spacing=9; s.alignment=UIStackViewAlignmentFill; s.distribution=UIStackViewDistributionFill;
     s.translatesAutoresizingMaskIntoConstraints=NO;
     return s;
@@ -3808,9 +3475,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     NSUInteger appCount=[self visibleApps].count;
     // Nothing pinned (or everything pinned): no strip, and no band reserved for one.
     BOOL showsFavorites=small && !compact && [self pinnedApps].count>0;
-    // Dock footer: house (home) first, then restart in a guest and PiP stop.
-    NSUInteger compactActions=1+((!FMHostUI() && BoolPref(@"showRestart",YES))?1:0)
-        +([LCOrbitMultitask isPiPActive]?1:0);
+    // Dock footer: house (回 APP 界面) first, then PiP stop while active.
+    NSUInteger compactActions=1+([LCOrbitMultitask isPiPActive]?1:0);
     CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
@@ -3871,7 +3537,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [[UILongPressGestureRecognizer alloc] initWithTarget:self
                                                           action:@selector(holdPanel:)];
         settingsHold.minimumPressDuration=.65;
-        settingsHold.delegate=self; // yields to the scrub lens over the app rows
+        settingsHold.delegate=self; // yields to the icon long-press over app rows
         [shadow addGestureRecognizer:settingsHold];
         shadow.accessibilityHint=@"长按打开微珠菜单设置";
         // Dragging the drawer toward its docking edge closes it with the finger.
@@ -3911,7 +3577,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         scroll.clipsToBounds=YES;
         [self buildAppFooter:glass];
     }
-    UIStackView *stack=small?[self stackOfClass:FMAppRowsStack.class]:[self stack];
+    UIStackView *stack=[self stack];
     stack.spacing=small?(compact?3:4):10;
     [scroll addSubview:stack];
     [NSLayoutConstraint activateConstraints:@[
@@ -3924,19 +3590,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(small) {
         self.appsScroll=scroll;
         scroll.delegate=self;
-        // Hold an app for a moment and a glass lens slides over the list (after
-        // the wloc dock): slide to pick, let go to switch. Moving before the
-        // delay is a scroll or a tap, as before.
-        if(FMDockSideSwipe()) {
-            // 侧滑速切 on: a short hold arms the lens, sliding picks the app
-            // and letting go switches. Off: icons are plain taps only.
-            UILongPressGestureRecognizer *scrubPress=[[UILongPressGestureRecognizer alloc]
-                initWithTarget:self action:@selector(scrubPress:)];
-            scrubPress.minimumPressDuration=.12;
-            scrubPress.allowableMovement=10;
-            scrubPress.delegate=self;
-            [scroll addGestureRecognizer:scrubPress];
-        }
         self.appsScrollRestorePending=YES;
         [self appPage:stack];
         CGFloat offset=self.appsScrollOffset;
@@ -4117,24 +3770,37 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     NSArray<NSDictionary*> *apps=[self orderedAppsForMenu];
     NSMutableArray<NSDictionary *> *normalApps=[NSMutableArray array];
     NSMutableArray<NSDictionary *> *hiddenApps=[NSMutableArray array];
-    // 同一应用私有/共享两份时，一份旧副本带 isHidden 不能把正常那份
-    // 误判成隐藏堆叠：有可见副本的隐藏副本直接不显示。
-    NSMutableSet<NSString *> *visibleKeys=[NSMutableSet set];
-    for(NSDictionary *app in apps) if(![app[@"hidden"] boolValue]) {
-        if([app[@"path"] length]) [visibleKeys addObject:app[@"path"]];
-        if([app[@"bundle"] length]) [visibleKeys addObject:app[@"bundle"]];
-    }
+    // 同名应用私有/共享两份状态不一致时（旧数据），以可见那份为准，
+    // 隐藏副本不进堆叠也不单独显示；两份都隐藏时堆叠里只留一份
+    // （优先私有份），点开恢复时两份一起取消隐藏。
+    // 只按同名（path）判副本，不按 bundle：同 bundle 的克隆应用是两个应用。
+    NSMutableSet<NSString *> *visiblePaths=[NSMutableSet set];
+    for(NSDictionary *app in apps) if(![app[@"hidden"] boolValue] && [app[@"path"] length])
+        [visiblePaths addObject:app[@"path"]];
+    NSMutableDictionary<NSString *,NSDictionary *> *hiddenByPath=[NSMutableDictionary dictionary];
     for(NSDictionary *app in apps) {
-        if([app[@"hidden"] boolValue]) {
-            if(([app[@"path"] length] && [visibleKeys containsObject:app[@"path"]]) ||
-               ([app[@"bundle"] length] && [visibleKeys containsObject:app[@"bundle"]])) continue;
-            [hiddenApps addObject:app];
-        } else [normalApps addObject:app];
+        if(![app[@"hidden"] boolValue]) { [normalApps addObject:app]; continue; }
+        NSString *path=app[@"path"];
+        if([path length] && [visiblePaths containsObject:path]) continue;
+        if([path length]) {
+            NSDictionary *kept=hiddenByPath[path];
+            if(kept) {
+                if([kept[@"shared"] boolValue] && ![app[@"shared"] boolValue]) {
+                    [hiddenApps replaceObjectAtIndex:[hiddenApps indexOfObject:kept] withObject:app];
+                    hiddenByPath[path]=app;
+                }
+                continue;
+            }
+            hiddenByPath[path]=app;
+        }
+        [hiddenApps addObject:app];
     }
-    NSArray<NSDictionary *> *displayApps = apps;
-    if(hiddenApps.count > 1 && !_hiddenAppsExpanded) {
-        displayApps = normalApps;
-    }
+    // 展示列表只能由上面过滤后的两组拼成；以前展开/单个隐藏时直接用
+    // 原始 apps，被过滤掉的隐藏副本又冒出来，计数和显示对不上。
+    NSArray<NSDictionary *> *displayApps =
+        (hiddenApps.count > 1 && !_hiddenAppsExpanded)
+            ? normalApps
+            : [normalApps arrayByAddingObjectsFromArray:hiddenApps];
 
     if(FMDockStyle()) {
         if(hiddenApps.count >= 2 && _hiddenAppsExpanded) {
@@ -4414,10 +4080,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     BOOL compact=FMDockStyle();
     NSMutableArray<NSArray*> *items=[NSMutableArray array];
     if(compact) {
-        // The house tile is the dock's way back to the LC desktop.
-        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回桌面"]];
-        if(!FMHostUI() && BoolPref(@"showRestart",YES))
-            [items addObject:@[@"arrow.clockwise",NSStringFromSelector(@selector(restart)),@"重新启动"]];
+        // The house tile returns to LC's APP interface. No restart tile:
+        // 从坞点进应用后多出的刷新按钮就是它，已去掉。
+        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
         // AVKit's PiP close affordance varies across iOS versions. Give the
         // dock an explicit stop control only while PiP is active.
         if([LCOrbitMultitask isPiPActive])
@@ -4430,9 +4095,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                 [items addObject:@[@"pip.exit",NSStringFromSelector(@selector(closePictureInPicture)),@"关闭画中画"]];
         }
         if(!FMHostUI()) {
-            if(BoolPref(@"showRestart",YES))
-                [items addObject:@[@"arrow.clockwise",NSStringFromSelector(@selector(restart)),@"重新启动"]];
-            [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 LiveContainer"]];
+            [items addObject:@[@"house.fill",NSStringFromSelector(@selector(goHome)),@"返回 APP 界面"]];
         }
         [items addObjectsFromArray:@[
             @[@"gearshape.fill",NSStringFromSelector(@selector(openSettings)),@"设置"],
@@ -4546,7 +4209,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     for(UIView *view in scroll.subviews)
         if([view isKindOfClass:UIStackView.class]) {stack=(UIStackView *)view;break;}
     if(!stack) { [self draw];return; }
-    [self endScrubAnimated:NO]; // its rows are about to be replaced
     [self captureAppsScroll];
     CGFloat saved=self.appsScrollOffset;
     self.appsScrollRestorePending=YES;
@@ -4735,21 +4397,11 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             ]];
             UIView *mtCard=FMCreateGroupedCard(@[mtRow],16);
             if(mtCard) [s addArrangedSubview:mtCard];
+            // 屏蔽开关只关 LC 自带悬浮坞，不影响微珠悬浮坞；默认开启。
+            [self settingSwitch:s title:@"屏蔽 LC 原生悬浮坞" key:@"fmHideNativeDock" defaultValue:YES tag:47];
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
-        [self section:@"悬浮坞" sub:@"单击悬浮球展开贴边竖排图标，点房子回桌面；长按悬浮坞进设置，运行中应用点红 × 关闭。屏蔽开关只关 LC 自带悬浮坞，不影响微珠悬浮坞。" in:s];
-        [self settingSwitch:s title:@"屏蔽 LC 原生悬浮坞" key:@"fmHideNativeDock" defaultValue:YES tag:47];
-        [self settingDockSlider:s title:@"悬浮坞宽度" tag:116 min:64 max:96
-                          value:FMDockWidth() text:[NSString stringWithFormat:@"%dpx",(int)lround(FMDockWidth())]];
-        [self settingDockCycleRow:s title:@"呼吸灯颜色"
-                            value:FMDockBreathColorNames()[FMDockBreathColorIndex()]
-                              dot:FMDockBreathColor() action:@selector(dockBreathColorTapped)];
-        [self settingDockCycleRow:s title:@"坞图标动画"
-                            value:@[@"逐个弹出",@"同时弹出",@"关闭"][FMPopMode()] dot:nil
-                           action:@selector(dockAnimationTapped)];
-        [self settingSwitch:s title:@"侧滑速切" key:@"fmDockSideSwipe" defaultValue:YES tag:46];
-        [self spacer:s size:14];
         [self section:@"屏幕与旋转" sub:@"开启后跟随设备自由进入横屏自适应，播放视频时可保持屏幕常亮防息屏。" in:s];
         UIView *sw1=[self switchColumnWithTitle:@"左横屏自适应" key:@"unlockOrientation" defaultValue:YES tag:22];
         UIView *sw2=[self switchColumnWithTitle:@"锁定禁右横屏" key:@"lockBanRightLandscape" defaultValue:NO tag:24];
@@ -4800,10 +4452,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *sw4=[self switchColumnWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
-        UIView *sw6=[self switchColumnWithTitle:@"显示重启按钮" key:@"showRestart" defaultValue:YES tag:3];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
+        UIView *swSpacer=[UIView new];
         NSMutableArray *appRows=[NSMutableArray array];
-        for(NSArray *pair in @[@[sw4,sw7],@[sw6,swShake]]) {
+        for(NSArray *pair in @[@[sw4,sw7],@[swShake,swSpacer]]) {
             UIStackView *row=[UIStackView new];
             row.translatesAutoresizingMaskIntoConstraints=NO;
             row.axis=UILayoutConstraintAxisHorizontal;
@@ -4999,110 +4651,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [sw.topAnchor constraintEqualToAnchor:l.bottomAnchor constant:10]
     ]];
     return col;
-}
-// Dock slider card, same layout as the haptic/long-press sliders: title
-// left, current value right, slider below. Tags 116/117 save in
-// sliderChanged:; the value label tag is 1000+ the slider tag.
-- (void)settingDockSlider:(UIStackView *)s title:(NSString *)title tag:(NSInteger)tag
-                      min:(float)min max:(float)max value:(float)value text:(NSString *)text {
-    UIView *row=[UIView new];
-    row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:74].active=YES;
-    UILabel *label=[self label:title size:15 weight:UIFontWeightMedium];
-    label.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:label];
-    UILabel *valueLabel=[self label:text size:12 weight:UIFontWeightMedium];
-    valueLabel.tag=1000+tag;
-    valueLabel.textAlignment=NSTextAlignmentRight;
-    valueLabel.textColor=FMThemeColor(FMColorSecondary);
-    valueLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:valueLabel];
-    UISlider *slider=[UISlider new];
-    slider.minimumValue=min;slider.maximumValue=max;slider.value=value;slider.tag=tag;
-    slider.continuous=YES;
-    slider.tintColor=FMAccent();
-    slider.accessibilityLabel=title;
-    slider.translatesAutoresizingMaskIntoConstraints=NO;
-    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-    // Dragging only updates the value label; the release writes the pref.
-    [slider addTarget:self action:@selector(dockSliderReleased:)
-     forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-    [row addSubview:slider];
-    [NSLayoutConstraint activateConstraints:@[
-        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [label.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-        [valueLabel.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [valueLabel.firstBaselineAnchor constraintEqualToAnchor:label.firstBaselineAnchor],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [slider.topAnchor constraintEqualToAnchor:label.bottomAnchor constant:8]
-    ]];
-    UIView *card=FMCreateGroupedCard(@[row],16);
-    if(card) [s addArrangedSubview:card];
-}
-// Tap-to-cycle row (breathing-light colour, icon animation): title left,
-// optional colour dot + current value + chevron right.
-- (void)settingDockCycleRow:(UIStackView *)s title:(NSString *)title value:(NSString *)value
-                        dot:(UIColor *)dot action:(SEL)action {
-    UIControl *row=[UIControl new];
-    row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:52].active=YES;
-    row.accessibilityLabel=title;
-    row.accessibilityValue=value;
-    row.accessibilityTraits=UIAccessibilityTraitButton;
-    [row addTarget:self action:action forControlEvents:UIControlEventTouchUpInside];
-    UILabel *label=[self label:title size:15 weight:UIFontWeightMedium];
-    label.translatesAutoresizingMaskIntoConstraints=NO;
-    label.userInteractionEnabled=NO;
-    [row addSubview:label];
-    UIImageView *chevron=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"chevron.right"]];
-    chevron.translatesAutoresizingMaskIntoConstraints=NO;
-    chevron.tintColor=FMThemeColor(FMColorSecondary);
-    chevron.contentMode=UIViewContentModeScaleAspectFit;
-    chevron.userInteractionEnabled=NO;
-    [row addSubview:chevron];
-    UILabel *valueLabel=[self label:value size:14 weight:UIFontWeightRegular];
-    valueLabel.translatesAutoresizingMaskIntoConstraints=NO;
-    valueLabel.textColor=FMThemeColor(FMColorSecondary);
-    valueLabel.userInteractionEnabled=NO;
-    [row addSubview:valueLabel];
-    NSMutableArray<NSLayoutConstraint *> *constraints=[NSMutableArray arrayWithArray:@[
-        [label.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [label.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [chevron.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [chevron.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-        [chevron.widthAnchor constraintEqualToConstant:14],
-        [chevron.heightAnchor constraintEqualToConstant:14],
-        [valueLabel.trailingAnchor constraintEqualToAnchor:chevron.leadingAnchor constant:-6],
-        [valueLabel.centerYAnchor constraintEqualToAnchor:row.centerYAnchor]
-    ]];
-    if(dot) {
-        UIView *dotView=[UIView new];
-        dotView.translatesAutoresizingMaskIntoConstraints=NO;
-        dotView.backgroundColor=dot;
-        dotView.layer.cornerRadius=6;
-        dotView.userInteractionEnabled=NO;
-        [row addSubview:dotView];
-        [constraints addObjectsFromArray:@[
-            [dotView.trailingAnchor constraintEqualToAnchor:valueLabel.leadingAnchor constant:-8],
-            [dotView.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-            [dotView.widthAnchor constraintEqualToConstant:12],
-            [dotView.heightAnchor constraintEqualToConstant:12]
-        ]];
-    }
-    [NSLayoutConstraint activateConstraints:constraints];
-    UIView *card=FMCreateGroupedCard(@[row],16);
-    if(card) [s addArrangedSubview:card];
-}
-- (void)dockBreathColorTapped {
-    SetPref(@"fmDockBreathColor",@((FMDockBreathColorIndex()+1)%6));
-    FMHaptic(UIImpactFeedbackStyleLight,.40);
-    [self refreshUI];
-}
-- (void)dockAnimationTapped {
-    SetPref(@"popAnimation",@((FMPopMode()+1)%3));
-    FMHaptic(UIImpactFeedbackStyleLight,.40);
-    [self refreshUI];
 }
 - (void)settingSwitch:(UIStackView*)s title:(NSString*)title key:(NSString*)key defaultValue:(BOOL)def tag:(NSInteger)tag {
     UIView *row=[self switchRowWithTitle:title key:key defaultValue:def tag:tag];
@@ -5544,10 +5092,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmOrbBlinkInterval",@0);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
-    SetPref(@"fmDockWidth",@80);
-    SetPref(@"fmDockBreathColor",@0);SetPref(@"fmDockSideSwipe",@YES);
     SetPref(@"fmHideNativeDock",@YES);
-    SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
+    SetPref(@"iconFrame",@NO);
     SetPref(@"roundedTop",@YES);SetPref(@"previewFollowsMode",@YES);
     SetPref(@"glassTint",@(0));SetPref(@"clearGlass",@NO);
 }
@@ -5967,7 +5513,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSString *key=nil;
     switch(sw.tag) {
         case 1:key=@"haptic";break;
-        case 3:key=@"showRestart";break;
         case 7:key=[@"override." stringByAppendingString:GuestID()];break;
         case 8:key=[@"doubleTap." stringByAppendingString:GuestID()];break;
         case 20:key=@"recentAppsFirst";break;
@@ -5981,7 +5526,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 43:key=@"fmKeepAlivePowerSave";break;
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
-        case 46:key=@"fmDockSideSwipe";break;
         case 47:key=@"fmHideNativeDock";break;
         default:return;
     }
@@ -6039,13 +5583,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self draw]; // 重建微珠使长按时长立即生效
         return;
     }
-    if(slider.tag==116) {
-        CGFloat width=round(Clamp(slider.value,64,96));
-        slider.value=width;
-        ((UILabel *)[slider.superview viewWithTag:1116]).text=
-            [NSString stringWithFormat:@"%dpx",(int)width];
-        return;
-    }
     if(slider.tag==117) {
         CGFloat percent=round(Clamp(slider.value,0,100));
         slider.value=percent;
@@ -6060,10 +5597,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
     self.orb.alpha=alpha;
-}
-// Dock width slider writes once, on release.
-- (void)dockSliderReleased:(UISlider *)slider {
-    if(slider.tag==116) SetPref(@"fmDockWidth",@(round(Clamp(slider.value,64,96))));
 }
 // Settle the haptic strength slider: snap to the 5% grid, store it, preview it.
 - (void)hapticSliderReleased:(UISlider*)slider {
@@ -6175,7 +5708,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmKeepAlivePowerSave",@YES);
     SetPref(@"recentAppsFirst",@NO);
     SetPref(@"autoLaunchLastApp",@NO);
-    SetPref(@"showRestart",@YES);
     SetPref(@"autoCheckUpdate",@YES);
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
@@ -6222,6 +5754,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSDictionary *target=[app copy];
     // Persist before launch: classic switching may destroy this Guest process.
     [self persistAppsScroll];
+    // 点应用先收坞再启动：旧逻辑等启动接受后才收，坞面/玻璃在新应用
+    // 或 LC 首页上闪一下。先收起，切换过程只剩应用本身。
+    self.isOpen=NO;[self draw];
     FMLog(@"switch-request",FMAppKey(target));
     [context.events publish:@"orbit.guest.switchRequested"
         payload:@{@"target":FMAppKey(target),@"guestID":guestID}];
@@ -6260,7 +5795,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         }
         FMRememberOpenedApp(target);
         FMLog(@"switch-accepted",multitask?@"host-multitask":@"classic");
-        manager.isOpen=NO;[manager draw];
     });
 }
 - (void)showMultitaskMenuExpanded:(BOOL)expanded {
@@ -6386,23 +5920,26 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     FMLog(@"sidestore-launch",@"one-shot builtinSideStore selected token");
 }
 - (void)compactReturnHome {
-    // Compact mode has one explicit Home action. Never treat it as a
-    // collapse-only control or ask for the standard-mode confirmation.
+    // 房子按钮回 LC 的 APP 界面：多任务/宿主直接切 APP 页签；
+    // 经典单开在应用内先记意图，切回 LC 后由轮询落到 APP 页。
     [self persistAppsScroll];
     FMLog(@"compact-home",FMHostUI()?@"host":@"guest");
     SetPref(@"lastActiveAppKey",@"ui");
+    SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
+    self.isOpen=NO;
     if([LCOrbitMultitask isEnabled]) {
         [LCOrbitMultitask showHome];
-        self.isOpen=NO;
+        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
         [self draw];
         return;
     }
     if(FMHostUI()) {
-        // The host already displays LC's home; dismiss the drawer.
-        if(self.isOpen) [self toggle];
+        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
+        [self draw];
         return;
     }
+    [self draw];
     [self launchPath:@"ui" uuid:nil];
 }
 - (BOOL)usesAdaptiveDrawer {
@@ -6460,15 +5997,21 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)goHome {
     SetPref(@"lastActiveAppKey",@"ui");
+    SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
+    self.isOpen=NO;
     if([LCOrbitMultitask isEnabled]) {
-        [LCOrbitMultitask showHome];self.isOpen=NO;[self draw];
+        [LCOrbitMultitask showHome];
+        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
+        [self draw];
         return;
     }
     if(FMHostUI()) {
-        [self toggle];
+        if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
+        [self draw];
         return;
     }
+    [self draw];
     [self launchPath:@"ui" uuid:nil];
 }
 - (void)closeApp:(NSDictionary *)app sender:(UIControl *)sender collapse:(BOOL)collapse {
@@ -6542,25 +6085,25 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         }
     [self showMessage:@"没有当前任务" details:@"先从微珠打开或切回一个 App。"];
 }
-- (void)restart {
-    if(FMHostUI()) return;
-    for(NSDictionary *app in self.apps) {
-        if([LCOrbitGuestService isCurrentGuest:app]) {
-            NSDictionary *target=app;
-            [self launchApp:target];
-            return;
-        }
-    }
-}
 - (void)switchFromRow:(UIControl *)sender {
     NSDictionary *app=objc_getAssociatedObject(sender,@selector(switchFromRow:));
     [self switchToApp:app];
 }
 - (void)switchToApp:(NSDictionary *)app {
     if(!app)return;
+    // 长按隐藏后界面重建，手指松开可能落在新行上误触切换，短暂忽略。
+    if(CACurrentMediaTime()-_hideToggledAt<0.8) return;
+    // 隐藏的应用点一下直接恢复显示（它本来也启动不了），
+    // 不再只弹“已隐藏”让人无处恢复；锁定状态不受影响。
+    if([app[@"hidden"] boolValue] && ![app[@"builtin"] boolValue]) {
+        [self toggleAppHide:app];
+        return;
+    }
     NSUUID *dockToken=[LCOrbitTaskSwitcher dockLaunchTokenForApp:app];
     if([LCOrbitGuestService isCurrentGuest:app]) {
+        // 已是当前应用：只收坞，不重新启动（避免闪一下像重开）。
         [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
+        self.isOpen=NO;[self draw];
         return;
     }
     if(![app[@"builtin"] boolValue] && ![app[@"launchable"] boolValue]) {
