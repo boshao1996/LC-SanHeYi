@@ -1,4 +1,5 @@
 #import "LCATGameDetailSheet.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
@@ -501,18 +502,18 @@
                                 message:nextJIT ? @"已开启默认 JIT（立即生效）" : @"已关闭默认 JIT（立即生效）"];
     } else {
         sw.on = !nextJIT;
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法切换 JIT"
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"无法切换 JIT"
                                                                     message:err.localizedDescription ?: @"写入失败"
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                                                             preferredStyle:LCATGlassAlertStyleAlert];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:al animated:YES completion:nil];
     }
 }
 
 - (void)pickJITScript {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择 JIT 启动脚本"
                                                                    message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {
         if ([LCATHostBridge setEntry:weakSelf.entry jitLaunchScriptJs:val error:nil]) {
@@ -522,33 +523,33 @@
         }
     };
     NSString *cur = self.entry.jitLaunchScriptJs ?: @"";
-    [sheet addAction:[UIAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"auto"] ? @"✓ 自动匹配 (StikDebug 规则)" : @"自动匹配 (StikDebug 规则)")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"auto", @"自动匹配 (StikDebug 规则)"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Geode.js"] ? @"✓ Geode.js" : @"Geode.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Geode.js", @"Geode.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/maciOS.js"] ? @"✓ maciOS.js" : @"maciOS.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/maciOS.js", @"maciOS.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入 .js 脚本…"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"auto"] ? @"✓ 自动匹配 (StikDebug 规则)" : @"自动匹配 (StikDebug 规则)")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"auto", @"自动匹配 (StikDebug 规则)"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Geode.js"] ? @"✓ Geode.js" : @"Geode.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Geode.js", @"Geode.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/maciOS.js"] ? @"✓ maciOS.js" : @"maciOS.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/maciOS.js", @"maciOS.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从「文件」导入 .js 脚本…"
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) {
         UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJavaScript] asCopy:YES];
         doc.allowsMultipleSelection = NO;
         doc.delegate = weakSelf;
         [weakSelf presentViewController:doc animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.jitScriptBtn;
     sheet.popoverPresentationController.sourceRect = self.jitScriptBtn.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
@@ -556,12 +557,12 @@
 
 - (void)pickTweakFolder {
     NSArray<NSString *> *folders = [LCATHostBridge availableTweakFolders];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
                                                                    message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     NSString *noneTitle = (self.entry.tweakFolder.length == 0) ? @"✓ None（不使用单游戏模块）" : @"None（不使用单游戏模块）";
-    [sheet addAction:[UIAlertAction actionWithTitle:noneTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:noneTitle style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         if ([LCATHostBridge setEntry:weakSelf.entry tweakFolder:nil error:nil]) {
             [weakSelf refreshRuntimeStatusUI];
             if (weakSelf.onStateChanged) weakSelf.onStateChanged();
@@ -570,7 +571,7 @@
     }]];
     for (NSString *tf in folders) {
         NSString *t = [tf isEqualToString:self.entry.tweakFolder] ? [@"✓ " stringByAppendingString:tf] : tf;
-        [sheet addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:t style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
             if ([LCATHostBridge setEntry:weakSelf.entry tweakFolder:tf error:nil]) {
                 [weakSelf refreshRuntimeStatusUI];
                 if (weakSelf.onStateChanged) weakSelf.onStateChanged();
@@ -578,7 +579,7 @@
             }
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.tweakFolderBtn;
     sheet.popoverPresentationController.sourceRect = self.tweakFolderBtn.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
@@ -662,13 +663,13 @@
 }
 
 - (void)showFolderFallbackTitle:(NSString *)title message:(nullable NSString *)msg path:(nullable NSString *)path {
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg ?: @"无法跳转" preferredStyle:UIAlertControllerStyleAlert];
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:title message:msg ?: @"无法跳转" preferredStyle:LCATGlassAlertStyleAlert];
     if (path.length) {
-        [al addAction:[UIAlertAction actionWithTitle:@"复制目录路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"复制目录路径" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
             UIPasteboard.generalPasteboard.string = path;
         }]];
     }
-    [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 

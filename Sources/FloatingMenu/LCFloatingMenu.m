@@ -2,6 +2,7 @@
 // UIKit UI is rendered in the current Guest or developer-enabled LC host UI.
 // The host can opt into LC's existing LiveProcess multitasking backend.
 #import <UIKit/UIKit.h>
+#import "LCATGlassAlert.h"
 #import "../LCOrbit/LCOrbitCore.h"
 #import "../LCOrbit/LCOrbitHost.h"
 #import "../LCOrbit/LCOrbitGitHub.h"
@@ -40,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.5"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -5930,12 +5931,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 - (void)resetStyle {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"恢复所有默认设置？"
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
         message:@"触控球、多任务与 Dock、手势、保活及悬浮管理等现存设置都会恢复为初始默认值。"
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"恢复默认" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"恢复默认" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *action) {
         [weakSelf performResetAllSettings];
     }]];
     if(top) {
@@ -6206,8 +6207,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     FMLog(@"ui-warning",title);
     UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
     if(!presenter.presentedViewController) {
-        UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:detail preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+        LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title message:detail preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"知道了" style:LCATGlassAlertActionStyleDefault handler:nil]];
         [presenter presentViewController:alert animated:YES completion:nil];
     }
 }
@@ -6500,9 +6501,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [UIPasteboard generalPasteboard].string=@"BoShao_Btc";
     NSURL *url=[NSURL URLWithString:@"weixin://"];
     BOOL canOpen=url && [UIApplication.sharedApplication canOpenURL:url];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"已复制微信号"
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"已复制微信号"
         message:canOpen?@"BoShao_Btc，正在打开微信，添加朋友粘贴搜索":@"BoShao_Btc"
-        preferredStyle:UIAlertControllerStyleAlert];
+        preferredStyle:LCATGlassAlertStyleAlert];
     [self presentViewController:alert animated:YES completion:nil];
     if(canOpen) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.8*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
@@ -6511,7 +6512,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             }];
         });
     } else {
-        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     }
 }
 - (void)dealloc {
@@ -6578,18 +6579,18 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)presentAlertTitle:(NSString *)title message:(NSString *)message {
     if(![self isSettingsRootVisible]) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:title
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title
+        message:message preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"确定" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)presentUpdateResult:(NSString *)title message:(NSString *)message showRepository:(BOOL)showRepository {
     if(![self isSettingsRootVisible] || self.presentedViewController) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:title
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"确定" style:UIAlertActionStyleCancel handler:nil]];
-    if(showRepository) [alert addAction:[UIAlertAction actionWithTitle:@"查看 GitHub"
-        style:UIAlertActionStyleDefault handler:^(UIAlertAction *action) {
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title
+        message:message preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"确定" style:LCATGlassAlertActionStyleCancel handler:nil]];
+    if(showRepository) [alert addAction:[LCATGlassAlertAction actionWithTitle:@"查看 GitHub"
+        style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *action) {
             [self openRepository];
         }]];
     [self presentViewController:alert animated:YES completion:nil];

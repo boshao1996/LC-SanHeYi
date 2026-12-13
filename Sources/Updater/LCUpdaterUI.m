@@ -2,6 +2,7 @@
 // Copyright (c) 2026 LCAppUpdater contributors. MIT License.
 
 #import "LCUpdaterUI.h"
+#import "LCATGlassAlert.h"
 #import "LCUpdaterEntry.h"
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
@@ -268,7 +269,7 @@ static NSUInteger LCUpdaterChainCompletedCount = 0;
 static BOOL LCUpdaterHostInstallUIBusy(void) {
     UIViewController *top = LCUpdaterHostTopViewController();
     if (!top) { return NO; }
-    if ([top isKindOfClass:[UIAlertController class]]) { return YES; }
+    if ([top isKindOfClass:[LCATGlassAlertController class]] || [top isKindOfClass:[UIAlertController class]]) { return YES; }
     // Our own manager UI reopened mid-chain is not the host installing.
     if ([NSStringFromClass([top class]) hasPrefix:@"LCUpdater"]) { return NO; }
     // Any presented controller while the plugin itself is dismissed is
@@ -430,20 +431,21 @@ static void LCUpdaterChainPresentAlert(NSString *title, NSString *message, BOOL 
     // Present on the topmost controller (plugin UI included) instead
     // of silently dropping the alert when something is presented.
     while (top.presentedViewController &&
+           ![top.presentedViewController isKindOfClass:[LCATGlassAlertController class]] &&
            ![top.presentedViewController isKindOfClass:[UIAlertController class]]) {
         top = top.presentedViewController;
     }
-    if (!top || [top isKindOfClass:[UIAlertController class]] || top.presentedViewController) {
+    if (!top || [top isKindOfClass:[LCATGlassAlertController class]] || [top isKindOfClass:[UIAlertController class]] || top.presentedViewController) {
         LCUpdaterChainLog(@"alert dropped (no presenter): %@", title);
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleCancel handler:nil]];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleCancel handler:nil]];
     if (offerResume) {
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"继续更新") style:UIAlertActionStyleDefault
-                                                handler:^(__unused UIAlertAction *action) {
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"继续更新") style:LCATGlassAlertActionStyleDefault
+                                                handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterSetAutoInstallChainActive(YES);
             LCUpdaterResumeAutoInstallChainIfNeeded();
         }]];
@@ -1158,21 +1160,21 @@ static void LCDismissAndInstall(UIViewController *from, NSURL *url) {
     }];
 }
 
-// 1.5.7: a UIAlertController message is one plain string — the handoff
+// 1.5.7: a LCATGlassAlertController message is one plain string — the handoff
 // note ("this closes the plugin…") used to render at the same size as
 // the version/size/notes, so it read like part of the release notes.
 // attributedMessage (KVC) lets the note sit in smaller grey text below
 // the main lines. The alert is still created with the plain message
 // (main lines + blank line + note), so if the key ever disappears the
 // plain text stays and nothing is lost — the @try is belt and braces.
-static void LCUpdaterSetAlertFootnote(UIAlertController *alert, NSArray<NSString *> *mainLines, NSString *footnote) {
+static void LCUpdaterSetAlertFootnote(LCATGlassAlertController *alert, NSArray<NSString *> *mainLines, NSString *footnote) {
     if (!alert || !footnote.length) { return; }
     NSMutableAttributedString *message = [[NSMutableAttributedString alloc] initWithString:[mainLines componentsJoinedByString:@"\n"]
                                                                                  attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleFootnote],
-                                                                                              NSForegroundColorAttributeName: [UIColor labelColor]}];
+                                                                                              NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.85]}];
     NSAttributedString *note = [[NSAttributedString alloc] initWithString:[@"\n\n" stringByAppendingString:footnote]
                                                                  attributes:@{NSFontAttributeName: [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1],
-                                                                              NSForegroundColorAttributeName: [UIColor secondaryLabelColor]}];
+                                                                              NSForegroundColorAttributeName: [UIColor colorWithWhite:1.0 alpha:0.55]}];
     [message appendAttributedString:note];
     @try {
         [alert setValue:message forKey:@"attributedMessage"];
@@ -1232,15 +1234,15 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
     [plainLines addObject:@""];
     [plainLines addObject:handoff];
     NSString *title = appName.length ? appName : LCLocalized(@"安装应用");
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:[plainLines componentsJoinedByString:@"\n"]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     // 1.5.7: the handoff note in smaller grey text (see helper above).
     LCUpdaterSetAlertFootnote(alert, mainLines, handoff);
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    UIAlertAction *confirm = [UIAlertAction actionWithTitle:confirmTitle.length ? confirmTitle : LCLocalized(@"更新")
-                                                      style:UIAlertActionStyleDefault
-                                                    handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertAction *confirm = [LCATGlassAlertAction actionWithTitle:confirmTitle.length ? confirmTitle : LCLocalized(@"更新")
+                                                      style:LCATGlassAlertActionStyleDefault
+                                                    handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterLightHaptic();
         if (onConfirm) { onConfirm(); }
     }];
@@ -1257,41 +1259,15 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
 static void LCUpdaterPresentFullNotes(UIViewController *host, NSString *title, NSString *notes, BOOL markdown) {
     UIViewController *presenter = host ?: LCUpdaterHostTopViewController();
     if (!presenter) { return; }
-    UIViewController *page = [[UIViewController alloc] init];
-    page.title = title.length ? title : LCLocalized(@"更新说明");
-    UITextView *textView = [[UITextView alloc] initWithFrame:CGRectZero];
-    textView.translatesAutoresizingMaskIntoConstraints = NO;
-    textView.editable = NO;
-    textView.selectable = YES;
-    textView.font = LCScaledFont(15, UIFontWeightRegular);
-    textView.textColor = [UIColor labelColor];
-    textView.backgroundColor = [UIColor systemGroupedBackgroundColor];
-    textView.textContainerInset = UIEdgeInsetsMake(16, 16, 16, 16);
     NSString *plain = notes.length ? notes : LCLocalized(@"该版本没有提供更新说明。");
-    if (markdown) {
-        NSAttributedString *parsed = LCMarkdownAttributedString(plain, 0, [UIColor labelColor]);
-        if (parsed) {
-            textView.attributedText = parsed;
-        } else {
-            textView.text = plain;
-        }
-    } else {
-        textView.text = plain;
-    }
-    [page.view addSubview:textView];
-    [NSLayoutConstraint activateConstraints:@[
-        [textView.leadingAnchor constraintEqualToAnchor:page.view.leadingAnchor],
-        [textView.trailingAnchor constraintEqualToAnchor:page.view.trailingAnchor],
-        [textView.topAnchor constraintEqualToAnchor:page.view.topAnchor],
-        [textView.bottomAnchor constraintEqualToAnchor:page.view.bottomAnchor]
-    ]];
-    __weak UIViewController *weakPage = page;
-    page.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone
-                                                                                     primaryAction:[UIAction actionWithHandler:^(__unused UIAction *action) {
-        [weakPage dismissViewControllerAnimated:YES completion:nil];
-    }]];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
-    [presenter presentViewController:nav animated:YES completion:nil];
+    NSAttributedString *parsed = markdown ? LCMarkdownAttributedString(plain, 0, [UIColor colorWithWhite:1.0 alpha:0.88]) : nil;
+    // 统一图三样式：居中深色玻璃卡片，正文可滚动，不再全屏白页。
+    LCATGlassAlertController *page = [LCATGlassAlertController
+        notesControllerWithTitle:title.length ? title : LCLocalized(@"更新说明")
+                  attributedText:parsed
+                       plainText:parsed ? nil : plain
+                       doneTitle:LCLocalized(@"完成")];
+    [presenter presentViewController:page animated:YES completion:nil];
 }
 
 static void LCSizeTableHeader(UITableView *tableView, UIView *header) {
@@ -2227,10 +2203,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         return;
     }
     [UIPasteboard generalPasteboard].string = _bundleIdentifier;
-    UIAlertController *done = [UIAlertController alertControllerWithTitle:LCLocalized(@"已复制")
+    LCATGlassAlertController *done = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制")
                                                                   message:_bundleIdentifier
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    [done addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
+    [done addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:done animated:YES completion:nil];
 }
 @end
@@ -2357,14 +2333,14 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     NSMutableArray<NSString *> *plainLines = [lines mutableCopy];
     [plainLines addObject:@""];
     [plainLines addObject:handoff];
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"全部更新（%lu）", (unsigned long)items.count)
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"全部更新（%lu）", (unsigned long)items.count)
                                                                    message:[plainLines componentsJoinedByString:@"\n"]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     // 1.5.7: the handoff note in smaller grey text, like the single-install alert.
     LCUpdaterSetAlertFootnote(alert, lines, handoff);
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    UIAlertAction *updateAll = [UIAlertAction actionWithTitle:LCLocalized(@"全部更新") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    LCATGlassAlertAction *updateAll = [LCATGlassAlertAction actionWithTitle:LCLocalized(@"全部更新") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterUpdatesViewController *controller = weakSelf;
         if (!controller) { return; }
         NSMutableArray *queue = [NSMutableArray array];
@@ -3321,13 +3297,13 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 - (void)showManageAlertWithTitle:(NSString *)title
                          message:(NSString *)message
                         popOnOK:(BOOL)popOnOK {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好")
-                                             style:UIAlertActionStyleDefault
-                                           handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
+                                             style:LCATGlassAlertActionStyleDefault
+                                           handler:^(__unused LCATGlassAlertAction *action) {
         if (!popOnOK) {
             return;
         }
@@ -3376,9 +3352,9 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         [self confirmBindApp:app toSourceApp:candidates.firstObject];
         return;
     }
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源")
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源")
                                                                    message:app.displayName
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     if (indexPath) {
         sheet.popoverPresentationController.sourceView = self.tableView;
         sheet.popoverPresentationController.sourceRect = [self.tableView rectForRowAtIndexPath:indexPath];
@@ -3388,25 +3364,25 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         NSString *title = candidate.sourceName.length
             ? [NSString stringWithFormat:@"%@ · %@", candidate.name, candidate.sourceName]
             : candidate.name;
-        [sheet addAction:[UIAlertAction actionWithTitle:title
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(__unused UIAlertAction *action) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:title
+                                                  style:LCATGlassAlertActionStyleDefault
+                                                handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterInstalledManageViewController *controller = weakSelf;
             if (controller) {
                 [controller confirmBindApp:app toSourceApp:candidate];
             }
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:LCLocalized(@"手动输入…")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(__unused UIAlertAction *action) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"手动输入…")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterInstalledManageViewController *controller = weakSelf;
         if (controller) {
             [controller showManualBindEntryForApp:app];
         }
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消")
-                                              style:UIAlertActionStyleCancel
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                                              style:LCATGlassAlertActionStyleCancel
                                             handler:nil]];
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -3415,12 +3391,12 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     NSString *detail = sourceApp.sourceName.length
         ? [NSString stringWithFormat:@"%@ · %@", sourceApp.name, sourceApp.sourceName]
         : sourceApp.name;
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源？")
+    LCATGlassAlertController *confirm = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源？")
                                                                      message:[NSString stringWithFormat:@"%@\n%@", app.displayName, detail]
-                                                              preferredStyle:UIAlertControllerStyleAlert];
+                                                              preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [confirm addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:LCLocalized(@"绑定") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [confirm addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"绑定") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterInstalledManageViewController *controller = weakSelf;
         if (controller) {
             [controller bindApp:app toSourceApp:sourceApp];
@@ -3446,9 +3422,9 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 }
 
 - (void)showManualBindEntryForApp:(LCInstalledApp *)app {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"绑定更新源")
                                                                    message:LCLocalized(@"输入 GitHub 仓库（owner/repo）或 JSON 源地址。会先添加为软件源，再绑定到这个应用。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = LCLocalized(@"owner/repo 或 https://example.com/apps.json");
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
@@ -3457,8 +3433,8 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         textField.keyboardType = UIKeyboardTypeURL;
     }];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"绑定") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"绑定") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterInstalledManageViewController *controller = weakSelf;
         NSString *input = alert.textFields.firstObject.text;
         if (!controller || !input.length) {
@@ -3510,12 +3486,12 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 
 - (void)confirmUninstallApp:(LCInstalledApp *)app {
     NSArray<NSString *> *containers = [[LCUpdaterService sharedService] dataContainerPathsForApp:app];
-    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"卸载 %@？", app.displayName)
+    LCATGlassAlertController *confirm = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"卸载 %@？", app.displayName)
                                                                      message:LCLocalized(@"这会删除应用本身。LiveContainer 的应用列表在下次打开时刷新。")
-                                                              preferredStyle:UIAlertControllerStyleAlert];
+                                                              preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [confirm addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    [confirm addAction:[UIAlertAction actionWithTitle:LCLocalized(@"卸载") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+    [confirm addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"卸载") style:LCATGlassAlertActionStyleDestructive handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterInstalledManageViewController *controller = weakSelf;
         if (!controller) {
             return;
@@ -3524,16 +3500,16 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             [controller runUninstallApp:app deleteData:NO];
             return;
         }
-        UIAlertController *data = [UIAlertController alertControllerWithTitle:LCLocalized(@"同时删除应用数据？")
+        LCATGlassAlertController *data = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"同时删除应用数据？")
                                                                       message:LCLocalizedFormat(@"找到 %lu 个数据目录（存档、设置等）。删除后无法恢复，并会清理对应容器的钥匙串项。", (unsigned long)containers.count)
-                                                               preferredStyle:UIAlertControllerStyleAlert];
-        [data addAction:[UIAlertAction actionWithTitle:LCLocalized(@"保留数据") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                               preferredStyle:LCATGlassAlertStyleAlert];
+        [data addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"保留数据") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterInstalledManageViewController *controller = weakSelf;
             if (controller) {
                 [controller runUninstallApp:app deleteData:NO];
             }
         }]];
-        [data addAction:[UIAlertAction actionWithTitle:LCLocalized(@"删除数据") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+        [data addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除数据") style:LCATGlassAlertActionStyleDestructive handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterInstalledManageViewController *controller = weakSelf;
             if (controller) {
                 [controller runUninstallApp:app deleteData:YES];
@@ -4138,11 +4114,11 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         }
         NSString *message = detail.length ? [NSString stringWithFormat:@"%@\n%@", title, detail]
                                           : title;
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"添加这个源？")
+        LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"添加这个源？")
                                                                        message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"添加") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                                preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"添加") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterAddSourceViewController *inner = weakSelf;
             if (!inner) { return; }
             NSError *addError = [[LCUpdaterService sharedService] addSourceFromInput:text];
@@ -4201,18 +4177,18 @@ static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message
     if (!presenter || presenter.presentedViewController) {
         return NO;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"需要重启")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"需要重启")
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"稍后") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"立即重启") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即重启") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSError *error = nil;
         if (![[LCUpdaterSelfUpdate sharedUpdater] restartLiveContainer:&error]) {
             UIViewController *top = LCUpdaterPreferredPresenter(presenter);
-            UIAlertController *fail = [UIAlertController alertControllerWithTitle:LCLocalized(@"未能自动重启")
+            LCATGlassAlertController *fail = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"未能自动重启")
                                                                          message:error.localizedDescription ?: LCLocalized(@"请从多任务中划掉 LiveContainer 后再打开。")
-                                                                  preferredStyle:UIAlertControllerStyleAlert];
-            [fail addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                  preferredStyle:LCATGlassAlertStyleAlert];
+            [fail addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
             [top presentViewController:fail animated:YES completion:nil];
         }
     }]];
@@ -4225,10 +4201,10 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
     if (!presenter) {
         return;
     }
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    __weak UIAlertController *weakWait = wait;
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
+    __weak LCATGlassAlertController *weakWait = wait;
     [presenter presentViewController:wait animated:YES completion:^{
         // 1.5.7: the progress block used to be nil, so this alert sat on
         // one static line while the download ran. Now it shows the live
@@ -4237,7 +4213,7 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
         // task; the 100% call marks the end of the download, after which
         // validation and ZSign run with no finer progress to report).
         [[LCUpdaterSelfUpdate sharedUpdater] installLatestWithProgress:^(int64_t received, int64_t expected) {
-            UIAlertController *alert = weakWait;
+            LCATGlassAlertController *alert = weakWait;
             if (!alert) { return; }
             if (expected > 0 && received < expected) {
                 double pct = (double)received / (double)expected * 100.0;
@@ -4255,10 +4231,10 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
                     LCUpdaterShowRestartPrompt(top, message);
                     return;
                 }
-                UIAlertController *result = [UIAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
                                                                                 message:message
-                                                                         preferredStyle:UIAlertControllerStyleAlert];
-                [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                         preferredStyle:LCATGlassAlertStyleAlert];
+                [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [top presentViewController:result animated:YES completion:nil];
             }];
         }];
@@ -4286,13 +4262,13 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
     NSString *excerpt = LCUpdaterFirstLinesOfNotes(notes, 3);
     NSMutableArray<NSString *> *plainLines = [NSMutableArray arrayWithObject:versionLine];
     if (excerpt.length) { [plainLines addObject:@""]; [plainLines addObject:excerpt]; }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"发现插件更新")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"发现插件更新")
                                                                    message:[plainLines componentsJoinedByString:@"\n"]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     if (excerpt.length) { LCUpdaterSetAlertFootnote(alert, @[versionLine], excerpt); }
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"稍后") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后") style:LCATGlassAlertActionStyleCancel handler:nil]];
     NSString *skipVersion = info.version;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"跳过此版本") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"跳过此版本") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         if (skipVersion.length) {
             [[NSUserDefaults standardUserDefaults] setObject:skipVersion forKey:@"LC-SanHeYi.skippedUpdateVersion"];
         }
@@ -4301,11 +4277,11 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
     if (info.notes.length) {
         NSString *fullNotes = info.notes;
         NSString *notesTitle = LCLocalizedFormat(@"更新说明 · %@", info.version ?: @"");
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"查看完整说明") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"查看完整说明") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterPresentFullNotes(presenter, notesTitle, fullNotes, YES);
         }]];
     }
-    UIAlertAction *updateAction = [UIAlertAction actionWithTitle:LCLocalized(@"立即更新") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    LCATGlassAlertAction *updateAction = [LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即更新") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         LCUpdaterStartPluginInstall(presenter);
     }];
     [alert addAction:updateAction];
@@ -4344,13 +4320,13 @@ void LCUpdaterRefreshPreviousVersion(void (^completion)(void)) {
 static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpdateInfo *info) {
     UIViewController *presenter = LCUpdaterPreferredPresenter(host);
     if (!presenter) return;
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"正在恢复上一版本(v%@)", info.version ?: @"")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"正在恢复上一版本(v%@)", info.version ?: @"")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名 LC-SanHeYi 插件…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
-    __weak UIAlertController *weakWait = wait;
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
+    __weak LCATGlassAlertController *weakWait = wait;
     [presenter presentViewController:wait animated:YES completion:^{
         [[LCUpdaterSelfUpdate sharedUpdater] restorePreviousVersion:info progress:^(int64_t received, int64_t expected) {
-            UIAlertController *alert = weakWait;
+            LCATGlassAlertController *alert = weakWait;
             if (!alert) return;
             if (expected > 0 && received < expected) {
                 alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %.0f%%", (double)received / (double)expected * 100.0);
@@ -4366,10 +4342,10 @@ static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpd
                     LCUpdaterShowRestartPrompt(top, message);
                     return;
                 }
-                UIAlertController *result = [UIAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复完成") : LCLocalized(@"恢复失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复完成") : LCLocalized(@"恢复失败")
                                                                                 message:message
-                                                                         preferredStyle:UIAlertControllerStyleAlert];
-                [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                         preferredStyle:LCATGlassAlertStyleAlert];
+                [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [top presentViewController:result animated:YES completion:nil];
             }];
         }];
@@ -4383,21 +4359,21 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController *host) {
         UIViewController *top = LCUpdaterPreferredPresenter(presenter);
         if (!top || top.presentedViewController) return;
         if (!info) {
-            UIAlertController *fail = [UIAlertController alertControllerWithTitle:LCLocalized(@"恢复失败")
+            LCATGlassAlertController *fail = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"恢复失败")
                                                                           message:error.localizedDescription ?: LCLocalized(@"没有可恢复的上一版本。")
-                                                                   preferredStyle:UIAlertControllerStyleAlert];
-            [fail addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                   preferredStyle:LCATGlassAlertStyleAlert];
+            [fail addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
             [top presentViewController:fail animated:YES completion:nil];
             return;
         }
         NSString *message = LCLocalizedFormat(@"当前版本 v%@ 将恢复为 v%@。当前版本会自动备份到 Documents，恢复后需重启 LiveContainer 生效。",
                                               LCUpdaterVersion, info.version ?: @"");
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
+        LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
                                                                        message:message
-                                                                preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-        UIAlertAction *restore = [UIAlertAction actionWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
-                                                          style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                                preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+        LCATGlassAlertAction *restore = [LCATGlassAlertAction actionWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
+                                                          style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
             LCUpdaterStartPluginRestore(top, info);
         }];
         [alert addAction:restore];
@@ -4811,9 +4787,9 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
         [UIPasteboard generalPasteboard].string = @"BoShao_Btc";
         NSURL *url = [NSURL URLWithString:@"weixin://"];
         BOOL canOpen = url && [UIApplication.sharedApplication canOpenURL:url];
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"已复制微信号")
+        LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制微信号")
                                                                        message:canOpen ? @"BoShao_Btc，正在打开微信，添加朋友粘贴搜索" : @"BoShao_Btc"
-                                                                preferredStyle:UIAlertControllerStyleAlert];
+                                                                preferredStyle:LCATGlassAlertStyleAlert];
         [self presentViewController:alert animated:YES completion:nil];
         if (canOpen) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -4822,7 +4798,7 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
                 }];
             });
         } else {
-            [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
         }
         return;
     }
@@ -4843,10 +4819,10 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
             if (info && info.isNewer) { [weakSelf installPluginUpdate]; return; }
             NSString *msg = error ? [NSString stringWithFormat:@"检查更新失败：%@", error.localizedDescription ?: @"网络错误"]
                                   : [NSString stringWithFormat:@"当前版本 %@，仓库 boshao1996/LC-SanHeYi 没有更新的版本。", LCStrengthenCurrentVersion() ?: @"?"];
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:error ? @"检查更新失败" : @"已是最新版本"
+            LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:error ? @"检查更新失败" : @"已是最新版本"
                                                                            message:msg
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+                                                                    preferredStyle:LCATGlassAlertStyleAlert];
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
             [weakSelf presentViewController:alert animated:YES completion:nil];
         });
     }];
@@ -4886,11 +4862,11 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     NSString *message = status.isGitHub
         ? LCLocalized(@"只会从本插件删除这个仓库；删除后不再参与更新检查。")
         : LCLocalized(@"这个地址会同时从 LiveContainer 的源列表中移除。");
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"删除") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除") style:LCATGlassAlertActionStyleDestructive handler:^(__unused LCATGlassAlertAction *action) {
         if (status.isGitHub) {
             LCGitHubRepo *target = repo ?: LCUpdaterRepoForStatus(status);
             if (target) {
@@ -5459,10 +5435,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                 LCUpdaterBindViewController *page = [[LCUpdaterBindViewController alloc] initWithRepo:_repo installed:[self installedApps]];
                 [self.navigationController pushViewController:page animated:YES];
             } else {
-                UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"仓库源不存在")
+                LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"仓库源不存在")
                                                                                message:LCLocalized(@"这个 GitHub 仓库已不在源列表中，请返回后刷新。")
-                                                                        preferredStyle:UIAlertControllerStyleAlert];
-                [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                        preferredStyle:LCATGlassAlertStyleAlert];
+                [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [self presentViewController:alert animated:YES completion:nil];
             }
             return;
@@ -6014,10 +5990,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     [self.navigationController pushViewController:page animated:YES];
 }
 - (void)showErrorMessage:(NSString *)message completion:(nullable void (^)(void))completion {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         if (!completion) {
             return;
         }
@@ -6061,17 +6037,17 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 /// 1.5.1: create a top-level folder (root only). The manager validates the
 /// name and reports the error.
 - (void)createFolderTapped {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"新建文件夹")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"新建文件夹")
                                                                    message:LCLocalized(@"文件夹名称不能包含 /，也不能以 . 开头。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = LCLocalized(@"文件夹名称");
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
         textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"创建") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"创建") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSString *name = alert.textFields.firstObject.text;
         NSError *error = nil;
         LCUpdaterTweakItem *created = [[LCUpdaterTweakManager sharedManager] createFolderWithName:name error:&error];
@@ -6199,26 +6175,26 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     if (info.unknownInstalled) {
         [lines addObject:LCLocalized(@"当前版本未知，将直接安装最新版。")];
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
                                                                    message:[lines componentsJoinedByString:@"\n"]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     // #7: pin the result while the confirm dialog is up. A bulk recheck
     // finishing in the meantime may replace the cache entry, but it must
     // not delete this result's .deb extraction dir before the user decides.
     [[LCUpdaterTweakManager sharedManager] pinUpdateResult:info];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:^(__unused LCATGlassAlertAction *action) {
         [[LCUpdaterTweakManager sharedManager] unpinUpdateResult:info];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"更新") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"更新") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         [weakSelf startInstallForItem:item info:info];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)startInstallForItem:(LCUpdaterTweakItem *)item info:(LCUpdaterTweakUpdateInfo *)info {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{
         [[LCUpdaterTweakManager sharedManager] installUpdateForItem:item updateInfo:info completion:^(BOOL success, NSString *message, BOOL needsRestart) {
@@ -6236,10 +6212,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                     LCUpdaterShowRestartPrompt(controller, message);
                     return;
                 }
-                UIAlertController *result = [UIAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
                                                                                 message:message
-                                                                         preferredStyle:UIAlertControllerStyleAlert];
-                [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                         preferredStyle:LCATGlassAlertStyleAlert];
+                [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [controller presentViewController:result animated:YES completion:nil];
             }];
         }];
@@ -6310,10 +6286,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     _didShowNextLaunchNote = YES;
-    UIAlertController *result = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:title
                                                                     message:LCUpdaterJoinSentences(line, LCLocalized(@"下次启动对应 App 时生效。"))
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-    [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:result animated:YES completion:nil];
 }
 - (void)importLocalFile:(NSURL *)url {
@@ -6338,9 +6314,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     }];
 }
 - (void)importFromURLTapped {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"从链接导入")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"从链接导入")
                                                                    message:LCLocalized(@"粘贴 .dylib 或 .deb 的下载链接。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = @"https://…/Tweak.dylib";
         textField.keyboardType = UIKeyboardTypeURL;
@@ -6348,9 +6324,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         textField.autocorrectionType = UITextAutocorrectionTypeNo;
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"导入") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"导入") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSURL *url = LCSafeURL(text, nil);
         // 1.5.14: a GitHub repo link is not a file link — a direct
@@ -6375,9 +6351,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)importFromGitHubTapped {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"从 GitHub 仓库导入")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"从 GitHub 仓库导入")
                                                                    message:LCLocalized(@"输入仓库名（owner/repo）或 GitHub 仓库链接。")
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.placeholder = @"owner/repo";
         textField.keyboardType = UIKeyboardTypeDefault;
@@ -6385,9 +6361,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         textField.autocorrectionType = UITextAutocorrectionTypeNo;
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"下一步") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"下一步") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         NSString *owner = nil, *repo = nil;
         if (![LCGitHubRepo parseInput:text owner:&owner repo:&repo]) {
@@ -6399,9 +6375,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)importFromGitHubRepo:(NSString *)repo {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在获取 Release…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{
         [[LCUpdaterSelfUpdate sharedUpdater] fetchDylibAssetNamesForRepo:repo completion:^(NSArray<NSString *> *names, NSError *error) {
@@ -6428,24 +6404,24 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     }];
 }
 - (void)pickGitHubAsset:(NSArray<NSString *> *)names repo:(NSString *)repo {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:LCLocalized(@"选择资源")
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"选择资源")
                                                                    message:LCLocalized(@"这个仓库的 Release 历史里有多个插件，请选择要导入的 .dylib。")
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     for (NSString *name in names) {
-        [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:name style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
             [weakSelf importGitHubAsset:name repo:repo];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.tableView;
     sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(self.tableView.bounds), CGRectGetMidY(self.tableView.bounds), 1, 1);
     [self presentViewController:sheet animated:YES completion:nil];
 }
 - (void)importGitHubAsset:(NSString *)assetName repo:(NSString *)repo {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在下载…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     // Same as importFromURL: capture the folder before the block; do not
     // read _folder through weakSelf inside it.
     NSString *folder = _folder;
@@ -6542,24 +6518,24 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         }
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"保存更新源？")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"保存更新源？")
                                                                    message:LCLocalizedFormat(@"是否为 %@ 保存更新源？以后可以直接检查更新。", item.displayName)
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"不用") style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"不用") style:LCATGlassAlertActionStyleCancel handler:^(__unused LCATGlassAlertAction *action) {
         if (completion) {
             completion();
         }
     }]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"保存") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"保存") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         [weakSelf openSourceEditorForItem:item presetKind:@"github" presetURL:nil presetRepo:repo presetVersion:version afterEditorDismissed:completion];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)importFromURL:(NSURL *)url {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在导入")
                                                                   message:LCLocalized(@"正在下载…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     // Capture the folder now: _folder must not be read through weakSelf
     // inside the completion block (the compiler forbids dereferencing a
     // __weak pointer's ivar).
@@ -6611,16 +6587,16 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         }
         return;
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"保存更新源？")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"保存更新源？")
                                                                    message:LCLocalizedFormat(@"是否为 %@ 保存更新源？以后可以直接检查更新。", item.displayName)
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"不用") style:UIAlertActionStyleCancel handler:^(__unused UIAlertAction *action) {
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"不用") style:LCATGlassAlertActionStyleCancel handler:^(__unused LCATGlassAlertAction *action) {
         if (completion) {
             completion();
         }
     }]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"保存") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"保存") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         [weakSelf openSourceEditorForItem:item presetKind:kind presetURL:urlString presetRepo:nil presetVersion:nil afterEditorDismissed:completion];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -6646,9 +6622,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     [self presentViewController:nav animated:YES completion:nil];
 }
 - (void)signAllTapped {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在签名")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在签名")
                                                                   message:LCLocalized(@"正在为当前文件夹的插件签名…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     // Same as importFromURL: capture the folder before the block; do not
     // read _folder through weakSelf inside it.
     NSString *folder = _folder;
@@ -6660,10 +6636,10 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                 if (!controller) {
                     return;
                 }
-                UIAlertController *result = [UIAlertController alertControllerWithTitle:success ? LCLocalized(@"签名完成") : LCLocalized(@"签名失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"签名完成") : LCLocalized(@"签名失败")
                                                                                 message:message
-                                                                         preferredStyle:UIAlertControllerStyleAlert];
-                [result addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                                         preferredStyle:LCATGlassAlertStyleAlert];
+                [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [controller presentViewController:result animated:YES completion:nil];
             }];
         }];
@@ -7284,11 +7260,11 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
 }
 
 - (void)showAlertWithTitle:(NSString *)title message:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好")
-                                             style:UIAlertActionStyleDefault
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
+                                             style:LCATGlassAlertActionStyleDefault
                                            handler:nil]];
     UIViewController *host = self.presentedViewController ?: self;
     [host presentViewController:alert animated:YES completion:nil];
@@ -7352,13 +7328,13 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     NSString *currentFingerprint = [LCUpdaterTweakManager fingerprintForSource:source];
     if (info.sourceFingerprint.length && ![info.sourceFingerprint isEqualToString:currentFingerprint]) {
         [[LCUpdaterTweakManager sharedManager] discardCachedUpdateResultsForRelativePath:item.relativePath];
-        UIAlertController *changed = [UIAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
+        LCATGlassAlertController *changed = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
                                                                         message:LCLocalized(@"这个插件的更新源已更改，请重新检查更新。")
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
+                                                                 preferredStyle:LCATGlassAlertStyleAlert];
         __weak typeof(self) weakSelf = self;
-        [changed addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好")
-                                                   style:UIAlertActionStyleDefault
-                                                 handler:^(__unused UIAlertAction *action) {
+        [changed addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
+                                                   style:LCATGlassAlertActionStyleDefault
+                                                 handler:^(__unused LCATGlassAlertAction *action) {
             [weakSelf checkForUpdates];
         }]];
         [self presentViewController:changed animated:YES completion:nil];
@@ -7377,28 +7353,28 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     if (info.unknownInstalled) {
         [lines addObject:LCLocalized(@"当前版本未知，将直接安装最新版。")];
     }
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
                                                                    message:[lines componentsJoinedByString:@"\n"]
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [[LCUpdaterTweakManager sharedManager] pinUpdateResult:info];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消")
-                                             style:UIAlertActionStyleCancel
-                                           handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                                             style:LCATGlassAlertActionStyleCancel
+                                           handler:^(__unused LCATGlassAlertAction *action) {
         [[LCUpdaterTweakManager sharedManager] unpinUpdateResult:info];
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"更新")
-                                             style:UIAlertActionStyleDefault
-                                           handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"更新")
+                                             style:LCATGlassAlertActionStyleDefault
+                                           handler:^(__unused LCATGlassAlertAction *action) {
         [weakSelf startInstallForItem:item info:info];
     }]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)startInstallForItem:(LCUpdaterTweakItem *)item info:(LCUpdaterTweakUpdateInfo *)info {
-    UIAlertController *wait = [UIAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
+    LCATGlassAlertController *wait = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"正在更新 LC三合一")
                                                                   message:LCLocalized(@"正在下载、校验并重新签名…")
-                                                           preferredStyle:UIAlertControllerStyleAlert];
+                                                           preferredStyle:LCATGlassAlertStyleAlert];
     void (^onChange)(void) = _onChange;
     __weak typeof(self) weakSelf = self;
     [self presentViewController:wait animated:YES completion:^{
@@ -7449,17 +7425,17 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
 
 - (void)renameCurrentItem {
     LCUpdaterTweakItem *item = _item;
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"重命名")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"重命名")
                                                                    message:item.isFolder ? LCLocalized(@"重命名文件夹后，使用它的 App 需要重新选择文件夹。") : nil
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *textField) {
         textField.text = item.displayName;
         textField.clearButtonMode = UITextFieldViewModeWhileEditing;
         textField.autocapitalizationType = UITextAutocapitalizationTypeNone;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"重命名") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"重命名") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSError *error = nil;
         LCUpdaterTweakItem *renamed = [[LCUpdaterTweakManager sharedManager] renameItem:item
                                                                                toName:alert.textFields.firstObject.text
@@ -7484,12 +7460,12 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     NSString *message = item.isFolder
         ? LCLocalized(@"会删除整个文件夹及里面的插件。")
         : LCLocalized(@"会从 Tweaks 文件夹删除这个插件。");
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalizedFormat(@"删除 %@？", item.displayName)
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"删除 %@？", item.displayName)
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf = self;
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"删除") style:UIAlertActionStyleDestructive handler:^(__unused UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除") style:LCATGlassAlertActionStyleDestructive handler:^(__unused LCATGlassAlertAction *action) {
         NSError *error = nil;
         if (![[LCUpdaterTweakManager sharedManager] deleteItem:item error:&error]) {
             [weakSelf showError:error];
@@ -7726,10 +7702,10 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     [self.tableView reloadData];
 }
 - (void)showErrorMessage:(NSString *)message {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"保存失败")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"保存失败")
                                                                    message:message
-                                                            preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)saveTapped {
@@ -7853,11 +7829,11 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
             [strongSelf showErrorMessage:LCLocalized(@"这个仓库的 Release 历史里没有 .dylib 产物。")];
             return;
         }
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:LCLocalized(@"选择资源")
+        LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"选择资源")
                                                                        message:LCLocalized(@"这个仓库的 Release 历史里有多个插件，请选择这一个要用的 .dylib。")
-                                                                preferredStyle:UIAlertControllerStyleActionSheet];
+                                                                preferredStyle:LCATGlassAlertStyleActionSheet];
         for (NSString *name in names) {
-            [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+            [sheet addAction:[LCATGlassAlertAction actionWithTitle:name style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
                 LCUpdaterTweakSourceViewController *strongSelf = weakSelf;
                 if (!strongSelf) {
                     return;
@@ -7870,7 +7846,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
                 [strongSelf finishSavingSource:source];
             }]];
         }
-        [sheet addAction:[UIAlertAction actionWithTitle:LCLocalized(@"取消") style:UIAlertActionStyleCancel handler:nil]];
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消") style:LCATGlassAlertActionStyleCancel handler:nil]];
         sheet.popoverPresentationController.sourceView = strongSelf.tableView;
         sheet.popoverPresentationController.sourceRect = CGRectMake(CGRectGetMidX(strongSelf.tableView.bounds), CGRectGetMidY(strongSelf.tableView.bounds), 1, 1);
         [strongSelf presentViewController:sheet animated:YES completion:nil];
@@ -7901,10 +7877,10 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
             // The source is saved; only the SHA match failed. Tell the
             // user, then dismiss — the re-check may still report an
             // update until the file is reinstalled once.
-            UIAlertController *alert = [UIAlertController alertControllerWithTitle:LCLocalized(@"匹配 SHA 失败")
+            LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"匹配 SHA 失败")
                                                                            message:message
-                                                                    preferredStyle:UIAlertControllerStyleAlert];
-            [alert addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:^(__unused UIAlertAction *action) {
+                                                                    preferredStyle:LCATGlassAlertStyleAlert];
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
                 [weakSelf dismissAndNotifySaved];
             }]];
             [strongSelf presentViewController:alert animated:YES completion:nil];

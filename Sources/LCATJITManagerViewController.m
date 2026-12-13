@@ -1,4 +1,5 @@
 #import "LCATJITManagerViewController.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATSpringBoardUI.h"
@@ -118,7 +119,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     if (self.onJITStateChanged) self.onJITStateChanged();
 }
 
-- (void)configurePopoverForAlert:(UIAlertController *)sheet sourceView:(nullable UIView *)sourceView {
+- (void)configurePopoverForAlert:(LCATGlassAlertController *)sheet sourceView:(nullable UIView *)sourceView {
     UIPopoverPresentationController *pop = sheet.popoverPresentationController;
     if (!pop) return;
     UIView *anchor = sourceView ?: self.view;
@@ -286,10 +287,10 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                                                 : [NSString stringWithFormat:@"已关闭「%@」默认 JIT", name]];
     } else {
         sw.on = !nextJIT;
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法切换 JIT"
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"无法切换 JIT"
                                                                     message:err.localizedDescription ?: @"写入 LCAppInfo.plist 失败"
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                                                             preferredStyle:LCATGlassAlertStyleAlert];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:al animated:YES completion:nil];
     }
 }
@@ -310,11 +311,11 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
 
 - (void)confirmDisableAllJIT {
     NSUInteger count = [self toggleableEnabledJITCount];
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"关闭全部默认 JIT？"
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"关闭全部默认 JIT？"
                                                                 message:[NSString stringWithFormat:@"将关闭 %lu 个非 32 位应用的默认 JIT 开关（不影响 32 位应用）。", (unsigned long)count]
-                                                         preferredStyle:UIAlertControllerStyleAlert];
+                                                         preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [al addAction:[UIAlertAction actionWithTitle:@"全部关闭" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"全部关闭" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSUInteger changed = 0;
         for (LCATAppEntry *e in weakSelf.allEntries) {
             if (e.isJITNeeded && !e.is32Bit) {
@@ -327,7 +328,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                              symbolName:@"bolt.slash"
                                 message:[NSString stringWithFormat:@"已关闭 %lu 个应用的默认 JIT", (unsigned long)changed]];
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
@@ -337,50 +338,50 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
                      entry.isJITNeeded ? @"已开启" : @"已关闭",
                      [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs],
                      entry.tweakFolder.length ? entry.tweakFolder : @"None"];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:name message:msg preferredStyle:UIAlertControllerStyleActionSheet];
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:name message:msg preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
 
     if (!entry.is32Bit) {
         BOOL nextJIT = !entry.isJITNeeded;
-        [sheet addAction:[UIAlertAction actionWithTitle:nextJIT ? @"开启默认 JIT" : @"关闭默认 JIT"
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:nextJIT ? @"开启默认 JIT" : @"关闭默认 JIT"
+                                                  style:LCATGlassAlertActionStyleDefault
+                                                handler:^(LCATGlassAlertAction *a) {
             if ([LCATHostBridge setEntry:entry jitNeeded:nextJIT error:nil]) {
                 [weakSelf notifyChanged];
                 [weakSelf applyFilter];
             }
         }]];
-        [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"选择 JIT 脚本（%@）", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]]
-                                                  style:UIAlertActionStyleDefault
-                                                handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"选择 JIT 脚本（%@）", [LCATHostBridge displayLabelForJITScript:entry.jitLaunchScriptJs]]
+                                                  style:LCATGlassAlertActionStyleDefault
+                                                handler:^(LCATGlassAlertAction *a) {
             [weakSelf showJITScriptPickerForEntry:entry sourceView:sourceView];
         }]];
     }
 
-    [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"选择模块文件夹（%@）", entry.tweakFolder.length ? entry.tweakFolder : @"None"]
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"选择模块文件夹（%@）", entry.tweakFolder.length ? entry.tweakFolder : @"None"]
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) {
         [weakSelf showTweakFolderPickerForEntry:entry sourceView:sourceView];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"立即以 JIT 模式启动"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"立即以 JIT 模式启动"
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) {
         [weakSelf dismissViewControllerAnimated:YES completion:^{
             if (weakSelf.onLaunchApp) weakSelf.onLaunchApp(entry, @YES);
         }];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self configurePopoverForAlert:sheet sourceView:sourceView];
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)showJITScriptPickerForEntry:(LCATAppEntry *)entry sourceView:(nullable UIView *)sourceView {
     NSString *name = [self displayNameForEntry:entry];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · JIT 启动脚本", name]
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"%@ · JIT 启动脚本", name]
                                                                    message:@"内置 StikJIT 会直接生效；外置 StikDebug 更改自定义脚本后若未刷新可重开一次 LiveContainer。"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     void (^applyScript)(NSString * _Nullable, NSString *) = ^(NSString * _Nullable val, NSString *label) {
         NSError *err = nil;
@@ -394,46 +395,46 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     };
 
     NSString *cur = entry.jitLaunchScriptJs ?: @"";
-    [sheet addAction:[UIAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"auto"] ? @"✓ 自动匹配 (StikDebug 规则)" : @"自动匹配 (StikDebug 规则)")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"auto", @"自动匹配 (StikDebug 规则)"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/Geode.js"] ? @"✓ Geode.js" : @"Geode.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/Geode.js", @"Geode.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:([cur isEqualToString:@"/maciOS.js"] ? @"✓ maciOS.js" : @"maciOS.js")
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) { applyScript(@"/maciOS.js", @"maciOS.js"); }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入自定义 .js 脚本…"
-                                              style:UIAlertActionStyleDefault
-                                            handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:(cur.length == 0 ? @"✓ 默认 (universal.js)" : @"默认 (universal.js)")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(nil, @"默认 (universal.js)"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"auto"] ? @"✓ 自动匹配 (StikDebug 规则)" : @"自动匹配 (StikDebug 规则)")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"auto", @"自动匹配 (StikDebug 规则)"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/universal.js"] ? @"✓ universal.js" : @"universal.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/universal.js", @"universal.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Frameworks/StikJIT.framework/legacy.js"] ? @"✓ legacy.js" : @"legacy.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Frameworks/StikJIT.framework/legacy.js", @"legacy.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/Geode.js"] ? @"✓ Geode.js" : @"Geode.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/Geode.js", @"Geode.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:([cur isEqualToString:@"/maciOS.js"] ? @"✓ maciOS.js" : @"maciOS.js")
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) { applyScript(@"/maciOS.js", @"maciOS.js"); }]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从「文件」导入自定义 .js 脚本…"
+                                              style:LCATGlassAlertActionStyleDefault
+                                            handler:^(LCATGlassAlertAction *a) {
         weakSelf.pendingScriptEntry = entry;
         UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeJavaScript] asCopy:YES];
         doc.allowsMultipleSelection = NO;
         doc.delegate = weakSelf;
         [weakSelf presentViewController:doc animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self configurePopoverForAlert:sheet sourceView:sourceView];
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)showTweakFolderPickerForEntry:(LCATAppEntry *)entry sourceView:(nullable UIView *)sourceView {
     NSArray<NSString *> *folders = [LCATHostBridge availableTweakFolders];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择单游戏模块文件夹"
                                                                    message:nil
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
     NSString *noneTitle = (entry.tweakFolder.length == 0) ? @"✓ None（不使用单游戏模块）" : @"None（不使用单游戏模块）";
-    [sheet addAction:[UIAlertAction actionWithTitle:noneTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:noneTitle style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         if ([LCATHostBridge setEntry:entry tweakFolder:nil error:nil]) {
             [weakSelf notifyChanged];
             [weakSelf.tableView reloadData];
@@ -442,7 +443,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     }]];
     for (NSString *tf in folders) {
         NSString *t = [tf isEqualToString:entry.tweakFolder] ? [@"✓ " stringByAppendingString:tf] : tf;
-        [sheet addAction:[UIAlertAction actionWithTitle:t style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:t style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
             if ([LCATHostBridge setEntry:entry tweakFolder:tf error:nil]) {
                 [weakSelf notifyChanged];
                 [weakSelf.tableView reloadData];
@@ -450,7 +451,7 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
             }
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self configurePopoverForAlert:sheet sourceView:sourceView];
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -465,8 +466,8 @@ typedef NS_ENUM(NSInteger, LCATJITFilterScope) {
     NSError *err = nil;
     NSData *data = [NSData dataWithContentsOfURL:url options:0 error:&err];
     if (!data || data.length == 0) {
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法读取脚本" message:err.localizedDescription ?: @"文件内容为空" preferredStyle:UIAlertControllerStyleAlert];
-        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"无法读取脚本" message:err.localizedDescription ?: @"文件内容为空" preferredStyle:LCATGlassAlertStyleAlert];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:al animated:YES completion:nil];
         return;
     }

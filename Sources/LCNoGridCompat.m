@@ -10,12 +10,13 @@
 // upstream update channel would reinstall the grid build.
 
 #import <Foundation/Foundation.h>
+#import "LCATGlassAlert.h"
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <mach-o/dyld.h>
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.4"
+#define LCSTRENGTHEN_VERSION "2.5"
 #endif
 
 static NSString *LCNoGridSelfPath(void) {
@@ -73,12 +74,12 @@ void LCStrengthenCheckForUpdate(void) {
         }
         if (!presenter) return;
 
-        UIAlertController *alert =
-            [UIAlertController alertControllerWithTitle:@"无网格版"
+        LCATGlassAlertController *alert =
+            [LCATGlassAlertController alertControllerWithTitle:@"无网格版"
                                                 message:@"更新源：boshao1996/LC-SanHeYi。有新版时在设置里点「检查 LC三合一 更新」即可下载。"
-                                         preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"好"
-                                                  style:UIAlertActionStyleDefault
+                                         preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好"
+                                                  style:LCATGlassAlertActionStyleDefault
                                                 handler:nil]];
         [presenter presentViewController:alert animated:YES completion:nil];
     });

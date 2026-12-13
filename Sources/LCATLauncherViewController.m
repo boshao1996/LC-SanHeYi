@@ -1,4 +1,5 @@
 #import "LCATLauncherViewController.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATHostBridge.h"
 #import "LCATThemeModel.h"
@@ -1572,10 +1573,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)promptNewCategoryForEntry:(nullable LCATAppEntry *)assignEntry {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"新增游戏分类" message:nil preferredStyle:UIAlertControllerStyleAlert];
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"新增游戏分类" message:nil preferredStyle:LCATGlassAlertStyleAlert];
     [al addTextFieldWithConfigurationHandler:^(UITextField *tf) { tf.placeholder = @"例如：Switch / 音游 / Galgame"; }];
     __weak typeof(self) weakSelf = self;
-    [al addAction:[UIAlertAction actionWithTitle:@"添加" style:UIAlertActionStyleDefault handler:^(UIAlertAction *ok) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"添加" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *ok) {
         NSString *name = [al.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         if (name.length == 0) return;
         if (![s.customCategories containsObject:name]) {
@@ -1592,7 +1593,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         }
         [LCATToastBannerView showInView:weakSelf.view symbolName:@"tag.fill" message:[NSString stringWithFormat:@"已添加分类「%@」", name]];
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
@@ -1886,11 +1887,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)confirmRemoveOrHideEntryInJiggle:(LCATAppEntry *)entry {
     LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
     NSString *name = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"移除「%@」？", name]
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"移除「%@」？", name]
                                                                 message:@"可选择仅从主屏幕隐藏，或彻底卸载应用。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
+                                                         preferredStyle:LCATGlassAlertStyleAlert];
     __weak typeof(self) weakSelf = self;
-    [al addAction:[UIAlertAction actionWithTitle:@"从主屏幕隐藏" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"从主屏幕隐藏" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;
         if ([LCATHostBridge setEntry:entry hidden:YES error:&err]) {
             [NSNotificationCenter.defaultCenter postNotificationName:@"LCAppHiddenStateChanged" object:@"launcher"];
@@ -1901,11 +1902,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         }
     }]];
     if (!entry.isShared) {
-        [al addAction:[UIAlertAction actionWithTitle:@"卸载应用…" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"卸载应用…" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
             [weakSelf confirmUninstallEntry:entry];
         }]];
     }
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
@@ -2239,14 +2240,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     UIAction *openBundle = [UIAction actionWithTitle:@"打开应用包目录 (.app)" image:[UIImage systemImageNamed:@"doc.zipper"] identifier:nil handler:^(UIAction *a) {
         [LCATHostBridge openAppBundleFolderForEntry:entry completion:^(BOOL opened, NSString * _Nullable msg, NSString * _Nullable path) {
             if (opened) return;
-            UIAlertController *al = [UIAlertController alertControllerWithTitle:@"应用包目录" message:msg ?: @"无法跳转" preferredStyle:UIAlertControllerStyleAlert];
+            LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"应用包目录" message:msg ?: @"无法跳转" preferredStyle:LCATGlassAlertStyleAlert];
             if (path.length) {
-                [al addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *c) {
+                [al addAction:[LCATGlassAlertAction actionWithTitle:@"复制路径" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *c) {
                     UIPasteboard.generalPasteboard.string = path;
                     [LCATToastBannerView showInView:weakSelf.view symbolName:@"doc.on.doc" message:@"已复制目录路径"];
                 }]];
             }
-            [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+            [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
             [weakSelf presentViewController:al animated:YES completion:nil];
         }];
     }];
@@ -2413,23 +2414,23 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)assignCategoryForEntry:(LCATAppEntry *)entry {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATGameCustomConfig *cfg = [s gameConfigForStorageKey:entry.storageKey];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"分配游戏分类" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"分配游戏分类" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
     for (NSString *cat in s.customCategories) {
         NSString *label = [cat isEqualToString:cfg.categoryTag] ? [@"✓ " stringByAppendingString:cat] : cat;
-        [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:label style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
             cfg.categoryTag = cat;
             [s saveGameConfig:cfg];
             [self filterApps];
         }]];
     }
     if (cfg.categoryTag.length) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"移出分类" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"移出分类" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
             cfg.categoryTag = nil;
             [s saveGameConfig:cfg];
             [self filterApps];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -2439,35 +2440,35 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)quickRenameEntry:(LCATAppEntry *)entry {
     LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"更换显示名称"
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"更换显示名称"
                                                                 message:@"仅修改启动器显示名称，不会修改原 IPA 或 Bundle ID；留空可恢复原名。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
+                                                         preferredStyle:LCATGlassAlertStyleAlert];
     [al addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.text = cfg.customDisplayName.length ? cfg.customDisplayName : entry.originalName;
         tf.placeholder = entry.originalName;
         tf.clearButtonMode = UITextFieldViewModeWhileEditing;
     }];
-    [al addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"保存" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         NSString *val = [al.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
         cfg.customDisplayName = (val.length > 0 && ![val isEqualToString:entry.originalName]) ? val : nil;
         [[LCATSettingsStore shared] saveGameConfig:cfg];
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"恢复原名" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"恢复原名" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         cfg.customDisplayName = nil;
         [[LCATSettingsStore shared] saveGameConfig:cfg];
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
 - (void)quickChangeIconForEntry:(LCATAppEntry *)entry {
     self.pendingQuickIconEntry = entry;
     LCATGameCustomConfig *cfg = [[LCATSettingsStore shared] gameConfigForStorageKey:entry.storageKey];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"更换应用图标"
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"更换应用图标"
                                                                    message:@"仅修改启动器图标显示，不改动原 IPA 签名。"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf = self;
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从相册选择图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从相册选择图片" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         PHPickerConfiguration *pc = [[PHPickerConfiguration alloc] init];
         pc.filter = [PHPickerFilter imagesFilter];
         pc.selectionLimit = 1;
@@ -2475,19 +2476,19 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         picker.delegate = weakSelf;
         [weakSelf presentViewController:picker animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从「文件」导入图片" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
         doc.delegate = weakSelf;
         [weakSelf presentViewController:doc animated:YES completion:nil];
     }]];
     if (cfg.customIconFile.length > 0) {
-        [sheet addAction:[UIAlertAction actionWithTitle:@"恢复原版图标" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"恢复原版图标" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
             cfg.customIconFile = nil;
             [[LCATSettingsStore shared] saveGameConfig:cfg];
             weakSelf.pendingQuickIconEntry = nil;
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:^(LCATGlassAlertAction *a) {
         weakSelf.pendingQuickIconEntry = nil;
     }]];
     sheet.popoverPresentationController.sourceView = self.view;
@@ -2559,7 +2560,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)openDataFolderForEntry:(LCATAppEntry *)entry {
     if (!entry.isShared && entry.containers.count > 1) {
-        UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择要打开的数据容器" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+        LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择要打开的数据容器" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
         __weak typeof(self) weakSelf = self;
         for (NSDictionary *c in entry.containers) {
             if (![c isKindOfClass:NSDictionary.class]) continue;
@@ -2567,11 +2568,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
             if (folder.length == 0) continue;
             NSString *label = [folder isEqualToString:entry.dataUUID] ? [name stringByAppendingString:@"（当前默认）"] : name;
-            [sheet addAction:[UIAlertAction actionWithTitle:label style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [sheet addAction:[LCATGlassAlertAction actionWithTitle:label style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
                 [weakSelf performOpenDataFolderForEntry:entry containerUUID:folder];
             }]];
         }
-        [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
         sheet.popoverPresentationController.sourceView = self.view;
         [self presentViewController:sheet animated:YES completion:nil];
         return;
@@ -2583,15 +2584,15 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     __weak typeof(self) weakSelf = self;
     [LCATHostBridge openDataFolderForEntry:entry containerUUID:containerUUID completion:^(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath) {
         if (opened) return;
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"数据文件夹"
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"数据文件夹"
                                                                     message:message ?: @"无法打开数据文件夹"
-                                                             preferredStyle:UIAlertControllerStyleAlert];
+                                                             preferredStyle:LCATGlassAlertStyleAlert];
         if (folderPath.length > 0) {
-            [al addAction:[UIAlertAction actionWithTitle:@"复制目录路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            [al addAction:[LCATGlassAlertAction actionWithTitle:@"复制目录路径" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
                 UIPasteboard.generalPasteboard.string = folderPath;
             }]];
         }
-        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [weakSelf presentViewController:al animated:YES completion:nil];
     }];
 }
@@ -2610,10 +2611,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 - (void)confirmUninstallEntry:(LCATAppEntry *)entry {
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
                                                                 message:@"将删除该应用包。「仅卸载」保留存档与钥匙串；「卸载并删除数据容器」会同时删除数据容器并清理其钥匙串项。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [al addAction:[UIAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                                                         preferredStyle:LCATGlassAlertStyleAlert];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
             [self refreshApps];
@@ -2621,7 +2622,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"卸载并删除数据容器" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"卸载并删除数据容器" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
             [self refreshApps];
@@ -2629,7 +2630,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
@@ -2698,8 +2699,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)showAlertTitle:(NSString *)title message:(NSString *)msg {
     if (self.presentedViewController) return;
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
-    [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:title message:msg preferredStyle:LCATGlassAlertStyleAlert];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 

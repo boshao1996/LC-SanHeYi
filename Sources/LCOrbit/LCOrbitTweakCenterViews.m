@@ -1,4 +1,5 @@
 #import "LCOrbitTweakCenterViews.h"
+#import "LCATGlassAlert.h"
 #import "LCOrbitTweakCenter.h"
 #import "LCOrbitTweakSync.h"
 #import "LCOrbitHost.h"
@@ -36,9 +37,9 @@ static UITableViewCell *Cell(UITableView *table,NSString *identifier,NSString *t
 }
 static void PresentResult(UIViewController *owner,NSString *title,NSString *message) {
     if(!owner.view.window) return;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:message
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"知道了" style:UIAlertActionStyleDefault handler:nil]];
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title message:message
+        preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"知道了" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [owner presentViewController:alert animated:YES completion:nil];
 }
 static NSString *HumanSize(NSNumber *size) {
@@ -104,12 +105,12 @@ static NSString *HumanSize(NSNumber *size) {
 - (void)saveSelection {
     if(self.busy || [self.guest[@"conflict"] boolValue]) return;
     NSArray *names=[[self.selected allObjects] sortedArrayUsingSelector:@selector(localizedStandardCompare:)];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"保存插件配置？"
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"保存插件配置？"
         message:[NSString stringWithFormat:@"已选 %lu 个 · 重启 App 生效",
-            (unsigned long)names.count] preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+            (unsigned long)names.count] preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存配置" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"保存配置" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         TCAppSelectionController *target=weakSelf;if(!target || target.busy) return;
         target.busy=YES;target.navigationItem.rightBarButtonItems=nil;
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0),^{
@@ -296,12 +297,12 @@ static NSString *HumanSize(NSNumber *size) {
 }
 - (void)confirmTitle:(NSString *)title message:(NSString *)message destructive:(BOOL)destructive
               action:(NSString *(^)(void))work {
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:title message:message
-        preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title message:message
+        preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:@"确认" style:destructive?UIAlertActionStyleDestructive:UIAlertActionStyleDefault
-        handler:^(UIAlertAction *a) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"确认" style:destructive?LCATGlassAlertActionStyleDestructive:LCATGlassAlertActionStyleDefault
+        handler:^(LCATGlassAlertAction *a) {
             NSString *result=work();[weakSelf refresh];PresentResult(weakSelf,@"操作结果",result);
         }]];
     [self presentViewController:alert animated:YES completion:nil];
@@ -323,20 +324,20 @@ static NSString *HumanSize(NSNumber *size) {
     }
     if(indexPath.section!=2) return;
     BOOL shared=indexPath.row==1;
-    UIAlertController *sheet=[UIAlertController alertControllerWithTitle:@"插件状态" message:nil
-        preferredStyle:UIAlertControllerStyleActionSheet];
+    LCATGlassAlertController *sheet=[LCATGlassAlertController alertControllerWithTitle:@"插件状态" message:nil
+        preferredStyle:LCATGlassAlertStyleActionSheet];
     __weak typeof(self) weakSelf=self;
     for(NSNumber *enabled in @[@YES,@NO]) {
         BOOL on=enabled.boolValue;
-        [sheet addAction:[UIAlertAction actionWithTitle:on?@"启用":@"停用"
-            style:on?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:on?@"启用":@"停用"
+            style:on?LCATGlassAlertActionStyleDefault:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
             [weakSelf confirmTitle:on?@"启用插件":@"停用插件" message:@"重启 App 后生效。"
                 destructive:!on action:^NSString *{
                     return [LCOrbitTweakCenter setPlugin:weakSelf.name enabled:on shared:shared];
                 }];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     if(sheet.popoverPresentationController) {
         sheet.popoverPresentationController.sourceView=tableView;
         sheet.popoverPresentationController.sourceRect=[tableView rectForRowAtIndexPath:indexPath];

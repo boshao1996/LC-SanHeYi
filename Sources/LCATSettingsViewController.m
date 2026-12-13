@@ -1,4 +1,5 @@
 #import "LCATSettingsViewController.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATThemeModel.h"
 #import "LCATGlassAndDecor.h"
@@ -23,7 +24,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 #pragma mark - Preset Picker (主题列表统一字号)
 
-// 不用 UIAlertController 动作表选主题：第一套「乐奈·抹茶」文案最长，
+// 不用 LCATGlassAlertController 动作表选主题：第一套「乐奈·抹茶」文案最长，
 // 系统会把那一行字体自动缩小，与其余 8 套大小不一、排版不对称。
 // 自绘列表固定字号：标题 16、副标题 12.5，各套完全一致。
 @interface LCATPresetPickerViewController : UITableViewController
@@ -612,11 +613,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 #pragma mark - Pickers & Action Sheets
 
 - (void)showOptionsTitle:(NSString *)title items:(NSArray<NSString *> *)items handler:(void (^)(NSInteger idx))handler {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:title message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
     for (NSUInteger i = 0; i < items.count; i++) {
-        [sheet addAction:[UIAlertAction actionWithTitle:items[i] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { handler((NSInteger)i); }]];
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:items[i] style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) { handler((NSInteger)i); }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -667,8 +668,8 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 - (void)pickColorForTarget:(LCATColorTarget)target title:(NSString *)title {
     self.pendingColorTarget = target;
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"打开系统调色板" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:title message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"打开系统调色板" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         UIColorPickerViewController *cp = [UIColorPickerViewController new];
         cp.delegate = self;
         cp.supportsAlpha = NO;
@@ -678,7 +679,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         else cp.selectedColor = [s resolvedCardBorderColor];
         [self presentViewController:cp animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"恢复跟随当前主题预设" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"恢复跟随当前主题预设" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         if (target == LCATColorTargetPrimary) s.customPrimaryColorHex = nil;
         else if (target == LCATColorTargetText) s.customTextColorHex = nil;
         else if (target == LCATColorTargetAppText) s.appTextColorHex = nil;
@@ -686,7 +687,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         [s saveAndNotify];
         [self.tableView reloadData];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -704,28 +705,28 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)showFontPicker {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"全局字体设置" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"系统默认字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"全局字体设置" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"系统默认字体" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         s.fontStyleKey = @"system"; [s saveAndNotify]; [self.tableView reloadData];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"柔和圆体 (Rounded)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"柔和圆体 (Rounded)" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         s.fontStyleKey = @"rounded"; [s saveAndNotify]; [self.tableView reloadData];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"日系衬线 (Serif)" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"日系衬线 (Serif)" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         s.fontStyleKey = @"serif"; [s saveAndNotify]; [self.tableView reloadData];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从文件导入 .ttf / .otf 字体" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从文件导入 .ttf / .otf 字体" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         [self openFilePickerForTarget:LCATPickerTargetCustomFont types:@[UTTypeFont, UTTypeData]];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)showMediaSourceSheetForTarget:(LCATPickerTarget)target allowVideo:(BOOL)allowVideo {
     self.pendingPickerTarget = target;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择素材来源" message:allowVideo ? @"支持 PNG / JPEG / HEIC / GIF / MP4" : @"推荐使用透明背景 PNG 立绘" preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从相册选择" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择素材来源" message:allowVideo ? @"支持 PNG / JPEG / HEIC / GIF / MP4" : @"推荐使用透明背景 PNG 立绘" preferredStyle:LCATGlassAlertStyleActionSheet];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从相册选择" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
         cfg.selectionLimit = 1;
         cfg.filter = allowVideo
@@ -735,11 +736,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         p.delegate = self;
         [self presentViewController:p animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从「文件」导入" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从「文件」导入" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         NSArray<UTType *> *types = allowVideo ? @[UTTypeImage, UTTypeGIF, UTTypeMovie, UTTypeMPEG4Movie] : @[UTTypePNG, UTTypeImage];
         [self openFilePickerForTarget:target types:types];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -860,21 +861,21 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 
 - (void)confirmResetAllDefaults {
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:@"恢复默认设置？"
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"恢复默认设置？"
                                                                 message:@"将重置所有主题与布局设置回默认要乐奈·抹茶风格（不会影响任何游戏存档或应用）。"
-                                                         preferredStyle:UIAlertControllerStyleAlert];
-    [al addAction:[UIAlertAction actionWithTitle:@"确认重置" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+                                                         preferredStyle:LCATGlassAlertStyleAlert];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"确认重置" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         [[LCATSettingsStore shared] resetToDefaults];
         [self.tableView reloadData];
         [self.previewHeader refreshPreview];
     }]];
-    [al addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 
 - (void)showAlertTitle:(NSString *)title message:(NSString *)msg {
-    UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
-    [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:title message:msg preferredStyle:LCATGlassAlertStyleAlert];
+    [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:al animated:YES completion:nil];
 }
 

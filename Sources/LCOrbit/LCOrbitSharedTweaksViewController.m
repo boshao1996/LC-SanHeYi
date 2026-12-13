@@ -1,4 +1,5 @@
 #import "LCOrbitSharedTweaksViewController.h"
+#import "LCATGlassAlert.h"
 #import "LCOrbitTweakSync.h"
 #import "LCOrbitTweakCenterViews.h"
 #import "LCOrbitHost.h"
@@ -228,13 +229,13 @@
     if(!names.count) return;
     NSString *message=[NSString stringWithFormat:@"共 %lu 个插件 · %@",
         (unsigned long)names.count,share?@"共享选中的本地插件":@"保留私有插件"];
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:
         share?@"确认批量共享？":@"确认取消共享？"
-        message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+        message:message preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
-    [alert addAction:[UIAlertAction actionWithTitle:share?@"确认共享":@"取消共享"
-        style:share?UIAlertActionStyleDefault:UIAlertActionStyleDestructive handler:^(UIAlertAction *action) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:share?@"确认共享":@"取消共享"
+        style:share?LCATGlassAlertActionStyleDefault:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *action) {
             LCOrbitSharedTweaksViewController *strongSelf=weakSelf;
             if(!strongSelf || strongSelf.busy) return;
             strongSelf.busy=YES;
@@ -247,10 +248,10 @@
                     target.busy=NO;
                     [target reloadInventory];
                     if(!target.view.window) return;
-                    UIAlertController *done=[UIAlertController alertControllerWithTitle:@"操作结果"
-                        message:report preferredStyle:UIAlertControllerStyleAlert];
-                    [done addAction:[UIAlertAction actionWithTitle:@"知道了"
-                        style:UIAlertActionStyleDefault handler:nil]];
+                    LCATGlassAlertController *done=[LCATGlassAlertController alertControllerWithTitle:@"操作结果"
+                        message:report preferredStyle:LCATGlassAlertStyleAlert];
+                    [done addAction:[LCATGlassAlertAction actionWithTitle:@"知道了"
+                        style:LCATGlassAlertActionStyleDefault handler:nil]];
                     [target presentViewController:done animated:YES completion:nil];
                 });
             });

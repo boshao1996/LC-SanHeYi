@@ -1,4 +1,5 @@
 #import "LCOrbitTaskSwitcher.h"
+#import "LCATGlassAlert.h"
 #import "LCOrbitMultitask.h"
 #import "LCOrbitStorage.h"
 #import <objc/message.h>
@@ -856,8 +857,8 @@ static UIWindow *WindowSwitchWindow;
         NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
         UIViewController *presenter=CurrentOverview?:scene.keyWindow.rootViewController;
-        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
         [presenter presentViewController:alert animated:NO completion:nil];
         return;
     } else {
@@ -866,14 +867,14 @@ static UIWindow *WindowSwitchWindow;
         [LCOrbitTaskSwitcher dismiss];
         NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
         UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
-        UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:UIAlertControllerStyleAlert];
-        [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+        LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:LCATGlassAlertStyleAlert];
+        [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     }
     NSString *message=error.localizedDescription?:@"此任务已结束或发生变化。";
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification,message);
     UIViewController *presenter=CurrentOverview?:scene.keyWindow.rootViewController;
-    UIAlertController *alert=[UIAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:UIAlertControllerStyleAlert];
-    [alert addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"无法操作此 App" message:message preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [presenter presentViewController:alert animated:NO completion:nil];
 }
 

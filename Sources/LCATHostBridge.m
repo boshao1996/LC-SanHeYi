@@ -1,4 +1,5 @@
 #import "LCATHostBridge.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCOrbit/LCOrbitStorage.h"
 #import <Security/Security.h>
@@ -974,11 +975,11 @@ static NSString *LCATSafeString(id val) {
         NSString *darkTitle = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.dark" fallback:@"深色"];
         NSString *origTitle = [self localizedHostStringForKey:@"lc.appList.generatedIconStyleSelector.original" fallback:@"原始"];
         NSString *cancelTitle = [self localizedHostStringForKey:@"lc.common.cancel" fallback:@"取消"];
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:title message:nil preferredStyle:UIAlertControllerStyleAlert];
-        [al addAction:[UIAlertAction actionWithTitle:lightTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(0); }]];
-        [al addAction:[UIAlertAction actionWithTitle:darkTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(1); }]];
-        [al addAction:[UIAlertAction actionWithTitle:origTitle style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { completion(-1); }]];
-        [al addAction:[UIAlertAction actionWithTitle:cancelTitle style:UIAlertActionStyleCancel handler:nil]];
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:title message:nil preferredStyle:LCATGlassAlertStyleAlert];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:lightTitle style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) { completion(0); }]];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:darkTitle style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) { completion(1); }]];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:origTitle style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) { completion(-1); }]];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:cancelTitle style:LCATGlassAlertActionStyleCancel handler:nil]];
         [presenter presentViewController:al animated:YES completion:nil];
     } else {
         completion(0);

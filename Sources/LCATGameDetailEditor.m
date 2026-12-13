@@ -1,4 +1,5 @@
 #import "LCATGameDetailEditor.h"
+#import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
 #import <PhotosUI/PhotosUI.h>
@@ -159,13 +160,13 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
         } else {
             [LCATHostBridge openDataFolderForEntry:self.entry containerUUID:nil completion:^(BOOL opened, NSString * _Nullable message, NSString * _Nullable folderPath) {
                 if (opened) return;
-                UIAlertController *al = [UIAlertController alertControllerWithTitle:@"数据文件夹" message:message ?: @"无法打开" preferredStyle:UIAlertControllerStyleAlert];
+                LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"数据文件夹" message:message ?: @"无法打开" preferredStyle:LCATGlassAlertStyleAlert];
                 if (folderPath.length) {
-                    [al addAction:[UIAlertAction actionWithTitle:@"复制路径" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+                    [al addAction:[LCATGlassAlertAction actionWithTitle:@"复制路径" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
                         UIPasteboard.generalPasteboard.string = folderPath;
                     }]];
                 }
-                [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
                 [self presentViewController:al animated:YES completion:nil];
             }];
         }
@@ -198,68 +199,68 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
         [self.tableView reloadData];
     } else {
         sw.on = !nextJIT;
-        UIAlertController *al = [UIAlertController alertControllerWithTitle:@"无法切换 JIT"
+        LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"无法切换 JIT"
                                                                     message:err.localizedDescription ?: @"写入失败"
-                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [al addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+                                                             preferredStyle:LCATGlassAlertStyleAlert];
+        [al addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:al animated:YES completion:nil];
     }
 }
 
 - (void)pickContainerToLaunch {
     if (self.entry.containers.count == 0) {
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:@"无额外数据容器" message:@"该应用尚未在 LiveContainer 中创建多容器，直接点击「立即启动」即可。" preferredStyle:UIAlertControllerStyleAlert];
-        [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
+        LCATGlassAlertController *a = [LCATGlassAlertController alertControllerWithTitle:@"无额外数据容器" message:@"该应用尚未在 LiveContainer 中创建多容器，直接点击「立即启动」即可。" preferredStyle:LCATGlassAlertStyleAlert];
+        [a addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:a animated:YES completion:nil];
         return;
     }
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择数据容器" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择数据容器" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
     for (NSDictionary *c in self.entry.containers) {
         if (![c isKindOfClass:NSDictionary.class]) continue;
         NSString *name = [c[@"name"] isKindOfClass:NSString.class] ? c[@"name"] : @"容器";
         NSString *folder = [c[@"folderName"] isKindOfClass:NSString.class] ? c[@"folderName"] : nil;
         if (folder.length == 0) continue;
-        [sheet addAction:[UIAlertAction actionWithTitle:name style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+        [sheet addAction:[LCATGlassAlertAction actionWithTitle:name style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *act) {
             [self dismissViewControllerAnimated:YES completion:^{
                 if (self.launchAction) self.launchAction(folder, nil);
             }];
         }]];
     }
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)promptTextForTitle:(NSString *)title current:(nullable NSString *)current placeholder:(NSString *)ph handler:(void (^)(NSString *))handler {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:title message:@"留空可恢复默认" preferredStyle:UIAlertControllerStyleAlert];
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title message:@"留空可恢复默认" preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.text = current;
         tf.placeholder = ph;
         tf.clearButtonMode = UITextFieldViewModeWhileEditing;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"保存" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"保存" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *act) {
         NSString *text = [alert.textFields.firstObject.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
         handler(text);
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
 - (void)pickGameThemeColor {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"游戏主题色" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从调色板选取" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"游戏主题色" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从调色板选取" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *act) {
         UIColorPickerViewController *picker = [UIColorPickerViewController new];
         picker.delegate = self;
         picker.supportsAlpha = NO;
         picker.selectedColor = [LCATSettingsStore colorFromHex:self.config.themeColorHex fallback:[LCATSettingsStore.shared resolvedPrimaryColor]];
         [self presentViewController:picker animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"恢复跟随全局主题" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *act) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"恢复跟随全局主题" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *act) {
         self.config.themeColorHex = nil;
         [[LCATSettingsStore shared] saveGameConfig:self.config];
         [self.tableView reloadData];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }
@@ -272,8 +273,8 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 
 - (void)chooseAssetSourceForSlot:(LCATGameAssetSlot)slot {
     self.pendingSlot = slot;
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"选择素材来源" message:nil preferredStyle:UIAlertControllerStyleActionSheet];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从相册选择图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"选择素材来源" message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从相册选择图片" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *act) {
         PHPickerConfiguration *cfg = [[PHPickerConfiguration alloc] init];
         cfg.filter = [PHPickerFilter imagesFilter];
         cfg.selectionLimit = 1;
@@ -281,15 +282,15 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
         p.delegate = self;
         [self presentViewController:p animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"从文件导入图片" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"从文件导入图片" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *act) {
         UIDocumentPickerViewController *doc = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:@[UTTypeImage] asCopy:YES];
         doc.delegate = self;
         [self presentViewController:doc animated:YES completion:nil];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"清除此素材" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *act) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"清除此素材" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *act) {
         [self saveRelativeFilename:nil forSlot:slot];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = self.view;
     [self presentViewController:sheet animated:YES completion:nil];
 }

@@ -13,6 +13,7 @@
 //
 
 #import <Foundation/Foundation.h>
+#import "LCATGlassAlert.h"
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
 #import "LCUpdaterCore.h"
@@ -1281,8 +1282,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 - (void)tapCopyURL {
     [UIPasteboard generalPasteboard].string = self.app.downloadURL ?: @"";
-    UIAlertController *ok = [UIAlertController alertControllerWithTitle:@"已复制" message:self.app.downloadURL preferredStyle:UIAlertControllerStyleAlert];
-    [ok addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    LCATGlassAlertController *ok = [LCATGlassAlertController alertControllerWithTitle:@"已复制" message:self.app.downloadURL preferredStyle:LCATGlassAlertStyleAlert];
+    [ok addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:ok animated:YES completion:nil];
 }
 
@@ -1644,20 +1645,20 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)tapSettings {
-    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:@"源视图设置 (LCSourceGrid)"
+    LCATGlassAlertController *sheet = [LCATGlassAlertController alertControllerWithTitle:@"源视图设置 (LCSourceGrid)"
                                                                    message:@"支持一级平铺与两级进入自由切换，全量展示无截断"
-                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+                                                            preferredStyle:LCATGlassAlertStyleActionSheet];
 
     NSString *navA = (self.navMode == LCSGNavModeFlat) ? @"✓ 方案 A：顶部胶囊平铺（全部源 + 单源）" : @"方案 A：顶部胶囊平铺（全部源 + 单源）";
     NSString *navB = (self.navMode == LCSGNavModeTwoLevel) ? @"✓ 方案 B：两级进入（源卡片 -> 全部 IPA）" : @"方案 B：两级进入（源卡片 -> 全部 IPA）";
 
-    [sheet addAction:[UIAlertAction actionWithTitle:navA style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:navA style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         self.navMode = LCSGNavModeFlat;
         self.activeRepo = nil;
         [[NSUserDefaults standardUserDefaults] setInteger:self.navMode forKey:kLCSGNavModeKey];
         [self rebuildDisplayedApps];
     }]];
-    [sheet addAction:[UIAlertAction actionWithTitle:navB style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:navB style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         self.navMode = LCSGNavModeTwoLevel;
         self.activeRepo = nil;
         [[NSUserDefaults standardUserDefaults] setInteger:self.navMode forKey:kLCSGNavModeKey];
@@ -1667,51 +1668,51 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     NSString *sortTitle = @"排序：默认顺序";
     if (self.sortMode == LCSGSortModeDateDesc) sortTitle = @"排序：最近更新优先";
     else if (self.sortMode == LCSGSortModeNameAsc) sortTitle = @"排序：按名称 A-Z";
-    [sheet addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:@"切换%@", sortTitle] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:[NSString stringWithFormat:@"切换%@", sortTitle] style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         self.sortMode = (self.sortMode + 1) % 3;
         [[NSUserDefaults standardUserDefaults] setInteger:self.sortMode forKey:kLCSGSortModeKey];
         [self rebuildDisplayedApps];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"手动添加 / 导入源链接" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"手动添加 / 导入源链接" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         [self presentAddSourceAlert];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"查看源发现诊断信息" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"查看源发现诊断信息" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         NSString *diag = [[LCSGSourceManager shared].diagnosticNotes componentsJoinedByString:@"\n"];
         if (diag.length == 0) diag = @"未发现匹配的 UserDefaults 键或本地 JSON 文件。";
-        UIAlertController *dAlert = [UIAlertController alertControllerWithTitle:@"诊断信息" message:diag preferredStyle:UIAlertControllerStyleAlert];
-        [dAlert addAction:[UIAlertAction actionWithTitle:@"复制" style:UIAlertActionStyleDefault handler:^(UIAlertAction *x) {
+        LCATGlassAlertController *dAlert = [LCATGlassAlertController alertControllerWithTitle:@"诊断信息" message:diag preferredStyle:LCATGlassAlertStyleAlert];
+        [dAlert addAction:[LCATGlassAlertAction actionWithTitle:@"复制" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *x) {
             [UIPasteboard generalPasteboard].string = diag;
         }]];
-        [dAlert addAction:[UIAlertAction actionWithTitle:@"关闭" style:UIAlertActionStyleCancel handler:nil]];
+        [dAlert addAction:[LCATGlassAlertAction actionWithTitle:@"关闭" style:LCATGlassAlertActionStyleCancel handler:nil]];
         [self presentViewController:dAlert animated:YES completion:nil];
     }]];
 
-    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [sheet addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     sheet.popoverPresentationController.sourceView = _settingsButton;
     sheet.popoverPresentationController.sourceRect = _settingsButton.bounds;
     [self presentViewController:sheet animated:YES completion:nil];
 }
 
 - (void)presentAddSourceAlert {
-    UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"添加订阅源 URL"
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:@"添加订阅源 URL"
                                                                    message:@"输入 AltStore / SideStore 源 JSON 链接（支持粘贴）"
-                                                            preferredStyle:UIAlertControllerStyleAlert];
+                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"https://example.com/apps.json";
         tf.keyboardType = UIKeyboardTypeURL;
         NSString *clip = [UIPasteboard generalPasteboard].string;
         if (LCSGNormalizeURL(clip)) tf.text = clip;
     }];
-    [alert addAction:[UIAlertAction actionWithTitle:@"添加并刷新" style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"添加并刷新" style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *a) {
         NSString *url = alert.textFields.firstObject.text;
         if (LCSGNormalizeURL(url)) {
             [[LCSGSourceManager shared] addCustomSourceURL:url];
             [self reloadSourcesForce:YES];
         }
     }]];
-    [alert addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }
 
