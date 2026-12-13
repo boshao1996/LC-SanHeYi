@@ -1888,7 +1888,7 @@ static id FMScreenAwakeResignObserver=nil;
 // backwards fill keeps the first frame in place while the delay runs.
 static void FMPopInLayer(CALayer *layer,CGFloat hidden,CFTimeInterval delay) {
     CGFloat stiffness=FMSpringStiffness(.42),damping=FMSpringDamping(.42,.62);
-    NSArray<NSArray *> *specs=@[@[@"opacity",@0,@1],@[@"transform.scale",@.82,@1],
+    NSArray<NSArray *> *specs=@[@[@"opacity",@0,@1],@[@"transform.scale",@.6,@1],
                                 @[@"transform.translation.x",@(hidden),@0]];
     NSMutableArray<CAAnimation *> *parts=[NSMutableArray array];
     CFTimeInterval length=0;
@@ -1951,7 +1951,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
     NSUInteger count=ordered.count;
     for(NSUInteger index=0;index<count;index++) {
         UIView *view=ordered[index][@"view"];
-        CGFloat hidden=toWall*18;
+        CGFloat hidden=toWall*(MIN(56.,56.)+16); // vaeann popHiddenOffsetX
         if(reveal) {
             [view.layer removeAnimationForKey:@"fm.pop.out"];
             FMPopInLayer(view.layer,hidden,FMPopDelay(index,count));
@@ -3105,10 +3105,9 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
         [self finishDrawerMorph];
         return;
     }
-    // Opening is the dock's springy one (response .46 s, damping .68); closing is
-    // firmer (.40 s, .82) so it does not hang around after the bead is back.
-    _morphOmega=2*M_PI/(open?.46:.40);
-    _morphZeta=open?.68:.82;
+    // vaeann slide spring both ways: duration .36, damping .86.
+    _morphOmega=2*M_PI/.36;
+    _morphZeta=.86;
     _morphTick=0;
     _morphElapsed=0;
     _panelDragLive=NO;

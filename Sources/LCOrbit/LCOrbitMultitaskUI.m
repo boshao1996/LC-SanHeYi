@@ -977,20 +977,19 @@ static void Activate(UIViewController *window,SEL selector) {
     for(UIViewController *other in [LCOrbitMultitask windows])
         if(other!=window) SetVisible(other,selector,NO);
     objc_setAssociatedObject(window,&DockSwitchKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    // 原生坞视频：目标窗带圆角从坞侧滑入、同时展开到全屏，身后
-    // 一层变暗（旧窗已让位、露出列表压暗），到位变暗褪掉。
+    // vaeann 效果：窗口从坞图标方框长出来（0.45s 弹簧阻尼 .85，
+    // 起点圆角图标高*0.22），无变暗层。无图标坐标时以坞侧中部
+    // 56pt 方框为起点（dockHomeRect 兜底同理）。
     UIView *dim=[[UIView alloc] initWithFrame:window.view.superview.bounds];
-    dim.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];
-    dim.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    dim.backgroundColor=UIColor.clearColor;
     dim.userInteractionEnabled=NO;
     [window.view.superview insertSubview:dim belowSubview:window.view];
     objc_setAssociatedObject(window,&DockSwitchDimKey,dim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.view.clipsToBounds=YES;
-    window.view.layer.cornerRadius=36;
+    window.view.layer.cornerRadius=56*.22;
     window.view.layer.cornerCurve=kCACornerCurveContinuous;
-    window.view.transform=CGAffineTransformMake(.94,0,0,.94,sign*width*.20,0);
-    // 冷开 guest 场景还没出画面时窗口是整屏白：先藏窗口、只留
-    // 变暗层，等 isAppRunning 再滑入；超时兜底显示不卡死。
+    CGFloat zoom=56./MAX(width,1);
+    window.view.transform=CGAffineTransformMake(zoom,0,0,zoom,sign*(width/2-40),0);
     id scene=SceneController(window);
     SEL runningSel=NSSelectorFromString(@"isAppRunning");
     BOOL sceneReady=[scene respondsToSelector:runningSel] &&
@@ -1006,11 +1005,11 @@ static void Activate(UIViewController *window,SEL selector) {
     __weak UIViewController *weakWindow=window;
     __block void (^playSlide)(void)=^{
     CABasicAnimation *corner=[CABasicAnimation animationWithKeyPath:@"cornerRadius"];
-    corner.fromValue=@36;corner.toValue=@0;corner.duration=.42;
+    corner.fromValue=@(56*.22);corner.toValue=@0;corner.duration=.45;
     corner.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
     [window.view.layer addAnimation:corner forKey:@"dockSwitchCorner"];
-    [UIView animateWithDuration:.42 delay:0
-        usingSpringWithDamping:.92 initialSpringVelocity:0
+    [UIView animateWithDuration:.45 delay:0
+        usingSpringWithDamping:.85 initialSpringVelocity:0
         options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction
         animations:^{
             window.view.transform=CGAffineTransformIdentity;
