@@ -491,12 +491,15 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     return [self closeGuest:guest dismissOverview:YES error:error];
 }
 + (BOOL)closeGuest:(NSDictionary *)guest dismissOverview:(BOOL)dismissOverview error:(NSError **)error {
+    // 列表原生启动的窗口可能没登记，先扫再判运行，避免红叉误报。
+    if([self respondsToSelector:@selector(recordExistingWindows)])
+        [self recordExistingWindows];
     if(![self isRunningGuest:guest]) return Fail(error,@"目标任务未运行或身份已变化，未关闭其他任务。");
     if(dismissOverview) DismissTaskOverview();
     if(MatchingNativeTask(guest,NativeTask(guest))) {
         Class manager=NativeManager();SEL close=NSSelectorFromString(@"orbitCloseTaskWithBundleId:dataUUID:");
         if([manager respondsToSelector:close] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,guest[@"path"],guest[@"uuid"])) return YES;
-        return Fail(error,@"系统窗口已经退出或暂不可关闭。");
+        // 原生接口关不掉时继续走窗口路径，不直接报失败。
     }
     {   // 原生任务容器对不上时，同名唯一任务按它自己的容器关。
         id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
@@ -517,24 +520,30 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     // 避免身份对不上时报“在其他任务中运行”关不掉（视频红叉问题）。
     if([self respondsToSelector:@selector(recordExistingWindows)])
         [self recordExistingWindows];
-    NSUInteger sameBundle=0;
-    for(LCOrbitTaskWindow *entry in TaskWindows)
-        if(entry.window && [entry.bundle isEqual:guest[@"path"]]) sameBundle++;
+    // 只数真正在运行的同名窗口：失效登记会让 sameBundle>1，
+    // 身份兜底被挡住，当前应用红叉关不掉（视频）。
+    NSMutableArray<LCOrbitTaskWindow *> *runningSame=[NSMutableArray array];
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window;
-        if(!window || ![entry.bundle isEqual:guest[@"path"]]) continue;
+        if(!window) { [TaskWindows removeObject:entry]; continue; }
+        if(![entry.bundle isEqual:guest[@"path"]]) continue;
+        id scene=Call(window,@"appSceneVC");
+        SEL isRunning=NSSelectorFromString(@"isAppRunning");
+        if([scene respondsToSelector:isRunning] &&
+           ((BOOL(*)(id,SEL))objc_msgSend)(scene,isRunning) &&
+           [window respondsToSelector:NSSelectorFromString(@"closeWindow")])
+            [runningSame addObject:entry];
+    }
+    for(LCOrbitTaskWindow *entry in runningSame) {
+        id window=entry.window;
         BOOL exact=[entry.container isEqual:guest[@"uuid"]] &&
             (!entry.folder || [entry.folder isEqual:folder]);
-        if(!exact && sameBundle!=1) continue;
-        // Never substitute the active task if this target has already exited.
-        id scene=Call(window,@"appSceneVC");
-        SEL isRunning=NSSelectorFromString(@"isAppRunning"), close=NSSelectorFromString(@"closeWindow");
+        // 精确匹配、或同名唯一运行窗口、或就是当前活动窗口，都关它；
+        // 多个同名且都不是活动窗口时不乱关。
+        if(!exact && runningSame.count!=1 && window!=ActiveWindow) continue;
         if(entry.closing) return Fail(error,@"应用正在关闭，请稍后重试。");
-        if(![scene respondsToSelector:isRunning] ||
-           !((BOOL(*)(id,SEL))objc_msgSend)(scene,isRunning) ||
-           ![window respondsToSelector:close]) break;
         entry.closing=YES;
-        ((void(*)(id,SEL))objc_msgSend)(window,close);
+        ((void(*)(id,SEL))objc_msgSend)(window,NSSelectorFromString(@"closeWindow"));
         return YES;
     }
     // No window in this process: closing the classic single-task current

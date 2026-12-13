@@ -76,6 +76,11 @@ BOOL OrbitMethodMatches(Class cls, NSString *name, const char *result, NSArray<N
 static char SnapshotKey, ConstraintsKey, HostingPlacementKey, GeometryLogKey, ViewportReadyKey;
 static char BarArrangedIndexKey, BarRecomputePendingKey;
 static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
+static char DockSwitchKey;
+static NSUInteger DockSwitchGeneration;
+static BOOL DockSwitchBringingToFront;
+static NSString *DockSwitchSuppressedBundle,*DockSwitchSuppressedContainer;
+static NSTimeInterval DockSwitchSuppressedUntil;
 static Class WindowClass, DockClass;
 static IMP OriginalInit, OriginalSetup, OriginalVertical, OriginalFrame;
 static IMP OriginalSafeArea, OriginalSettings, OriginalExit, OriginalInitialized;
@@ -582,6 +587,9 @@ static BOOL NativeMaximizedWindow(UIViewController *window) {
 
 static void LayoutFullscreen(UIViewController *window) {
     if(!NSThread.isMainThread || OrbitPiPProtectedWindow(window)) return;
+    // 坞展开动画期间不重排：transform 非恒等时写 frame/圆角会跳变，
+    // 动画结束清标记后再排版恢复全屏。
+    if(objc_getAssociatedObject(window,&DockSwitchKey)) return;
     UIViewController *scene=SceneController(window);
     if(!window.isViewLoaded || !scene || ![(id)window navigationBar]) return;
     CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
@@ -865,8 +873,11 @@ static void RestoreAppearance(UIViewController *window) {
 
 static void SetVisible(UIViewController *window,SEL selector,BOOL visible) {
     if(OrbitPiPProtectedWindow(window)) return;
+    BOOL wasDockSwitching=objc_getAssociatedObject(window,&DockSwitchKey)!=nil;
+    objc_setAssociatedObject(window,&DockSwitchKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [window.view.layer removeAllAnimations];
     window.view.transform=CGAffineTransformIdentity;
+    if(wasDockSwitching) window.view.clipsToBounds=NO;
     window.view.alpha=visible?1:0;
     window.view.hidden=!visible;
 }
@@ -884,17 +895,117 @@ static void NotifyReactivatedGuest(UIViewController *window) {
         @"guestBundle":bundle,@"guestContainer":container,
         @"trigger":@"host-task-activation"} kind:@"runtime"];
 }
+// 坞里点应用的切换效果（按 LC 原生坞视频逐帧）：旧窗口直接让位、
+// 后面露出 LC 列表，目标应用自己的窗口先以带圆角的缩小卡片出现
+// （约 86%、向坞侧略偏），再弹簧展开到全屏、圆角收平。
+// 不是图标放大，也不盖过渡层。
+// 只在多任务已有可见窗口之间切换时播：从列表冷开（无可见旧窗口）、
+// 点当前应用、减弱动态效果时都直接打开，不播；切换器卡片已展开
+// 全屏的那次激活由 suppressDockSwitchAnimation 挡掉，不叠两层。
+static BOOL DockOnLeft(void) {
+    id value=[LCOrbitStorage objectForKey:@"onLeft" module:@"LCFloatingMenu"];
+    return value?[value boolValue]:NO;
+}
 static void Activate(UIViewController *window,SEL selector) {
     if(![LCOrbitMultitask isEnabled] || OrbitPiPProtectedWindow(window)) return;
-    if(Fullscreen()) for(UIViewController *other in [LCOrbitMultitask windows])
-        SetVisible(other,selector,other==window);
-    SetVisible(window,selector,YES);
-    [window.view.superview bringSubviewToFront:window.view];
-    [LCOrbitMultitask didActivateWindow:window];
-    if(Fullscreen()) {
-        UpdateScene(window,nil);
-        NotifyReactivatedGuest(window);
+    // 新一次激活作废上一次未播完的展开，先把所有窗口视觉复位，
+    // 避免连点坞时旧动画把窗口留在半透明/偏移状态。
+    NSUInteger generation=++DockSwitchGeneration;
+    for(UIViewController *other in [LCOrbitMultitask windows]) {
+        if(objc_getAssociatedObject(other,&DockSwitchKey)) {
+            objc_setAssociatedObject(other,&DockSwitchKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+            [other.view.layer removeAllAnimations];
+            other.view.transform=CGAffineTransformIdentity;
+            other.view.clipsToBounds=NO;
+            other.view.layer.cornerRadius=0;
+            if(other!=window && !other.view.hidden) other.view.alpha=1;
+        }
     }
+    // 先排版再显示：旧顺序先可见、后 UpdateScene，画面先右偏/裁切，
+    // 过一会儿才跳回全屏（视频点开错位）。
+    if(Fullscreen()) { LayoutFullscreen(window); [window.view layoutIfNeeded]; }
+    UIViewController *previous=nil;
+    BOOL suppressed=NO;
+    if(DockSwitchSuppressedUntil>CACurrentMediaTime()) {
+        id scene=SceneController(window);
+        suppressed=[[(id)scene bundleId] isEqual:DockSwitchSuppressedBundle] &&
+            (!DockSwitchSuppressedContainer.length ||
+             [[(id)scene dataUUID] isEqual:DockSwitchSuppressedContainer]);
+    }
+    if(suppressed) {
+        DockSwitchSuppressedBundle=nil;DockSwitchSuppressedContainer=nil;
+        DockSwitchSuppressedUntil=0;
+    }
+    if(!suppressed && Fullscreen() && NSThread.isMainThread &&
+       !UIAccessibilityIsReduceMotionEnabled() &&
+       [LCOrbitMultitask activeWindow]!=window) {
+        for(UIViewController *other in [LCOrbitMultitask windows]) {
+            if(other==window || OrbitPiPProtectedWindow(other)) continue;
+            if(!other.view.hidden && other.view.alpha>.01 &&
+               other.view.superview==window.view.superview) previous=other;
+        }
+    }
+    CGFloat width=CGRectGetWidth(window.view.bounds);
+    BOOL slide=previous && width>0 && window.view.superview;
+    if(!slide) {
+        if(Fullscreen()) for(UIViewController *other in [LCOrbitMultitask windows])
+            SetVisible(other,selector,other==window);
+        SetVisible(window,selector,YES);
+        if(Fullscreen()) { LayoutFullscreen(window); [window.view layoutIfNeeded]; }
+        DockSwitchBringingToFront=YES;
+        [window.view.superview bringSubviewToFront:window.view];
+        DockSwitchBringingToFront=NO;
+        [LCOrbitMultitask didActivateWindow:window];
+        if(Fullscreen()) {
+            UpdateScene(window,nil);
+            NotifyReactivatedGuest(window);
+        }
+        return;
+    }
+    // 视频里旧窗口直接让位、后面露出 LC 列表，目标窗以缩小卡片展开；
+    // 先摆好卡片姿态再显示，避免先闪一帧全屏。
+    CGFloat height=CGRectGetHeight(window.view.bounds);
+    CGFloat sign=DockOnLeft()?-1:1;
+    for(UIViewController *other in [LCOrbitMultitask windows])
+        if(other!=window) SetVisible(other,selector,NO);
+    objc_setAssociatedObject(window,&DockSwitchKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    window.view.clipsToBounds=YES;
+    window.view.layer.cornerRadius=34;
+    window.view.layer.cornerCurve=kCACornerCurveContinuous;
+    window.view.transform=CGAffineTransformMake(.86,0,0,.86,sign*width*.055,height*.012);
+    window.view.hidden=NO;window.view.alpha=1;
+    DockSwitchBringingToFront=YES;
+    [window.view.superview bringSubviewToFront:window.view];
+    DockSwitchBringingToFront=NO;
+    [LCOrbitMultitask didActivateWindow:window];
+    UpdateScene(window,nil);
+    NotifyReactivatedGuest(window);
+    if(generation!=DockSwitchGeneration) return;
+    __weak UIViewController *weakWindow=window;
+    CABasicAnimation *corner=[CABasicAnimation animationWithKeyPath:@"cornerRadius"];
+    corner.fromValue=@34;corner.toValue=@0;corner.duration=.34;
+    corner.timingFunction=[CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseOut];
+    [window.view.layer addAnimation:corner forKey:@"dockSwitchCorner"];
+    [UIView animateWithDuration:.34 delay:0
+        usingSpringWithDamping:.90 initialSpringVelocity:0
+        options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionAllowUserInteraction
+        animations:^{
+            window.view.transform=CGAffineTransformIdentity;
+            window.view.layer.cornerRadius=0;
+        } completion:^(BOOL finished){
+            if(generation!=DockSwitchGeneration) return;
+            UIViewController *target=weakWindow;
+            if(target) {
+                objc_setAssociatedObject(target,&DockSwitchKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+                target.view.transform=CGAffineTransformIdentity;
+                target.view.clipsToBounds=NO;
+                target.view.layer.cornerRadius=0;
+                target.view.alpha=1;target.view.hidden=NO;
+                if(Fullscreen()) { LayoutFullscreen(target); [target.view layoutIfNeeded]; }
+            }
+            for(UIViewController *other in [LCOrbitMultitask windows])
+                if(other!=target) SetVisible(other,selector,NO);
+        }];
 }
 static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString *name,NSString *bundle,NSString *container,UIViewController *root) __attribute__((ns_returns_retained));
 static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString *name,NSString *bundle,NSString *container,UIViewController *root) {
@@ -906,7 +1017,22 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
     if(window) {
         InstallFinalSceneHook();
         [LCOrbitMultitask recordWindow:window bundle:bundle container:container];
-        if(Fullscreen()) Activate(window,NSSelectorFromString(@"orbit_activate"));
+        if(Fullscreen()) {
+            Activate(window,NSSelectorFromString(@"orbit_activate"));
+            __weak UIViewController *weakWindow=window;
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIViewController *strongWindow=weakWindow;
+                if(!strongWindow || !Fullscreen() || OrbitPiPProtectedWindow(strongWindow)) return;
+                if([LCOrbitMultitask activeWindow]!=strongWindow) return;
+                // 坞展开进行中不要清动画/变换，播完完成回调会恢复全屏。
+                if(objc_getAssociatedObject(strongWindow,&DockSwitchKey)) return;
+                [strongWindow.view.layer removeAllAnimations];
+                strongWindow.view.transform=CGAffineTransformIdentity;
+                LayoutFullscreen(strongWindow);
+                [strongWindow.view layoutIfNeeded];
+                UpdateScene(strongWindow,nil);
+            });
+        }
         else if([LCOrbitMultitask isEnabled]) [LCOrbitMultitask didActivateWindow:window];
     }
     return window;
@@ -1049,18 +1175,16 @@ static void Initialized(UIViewController *window,SEL selector,id scene,NSError *
 }
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
     ((void(*)(id,SEL,id))OriginalBringToFront)(hosting,selector,view);
+    if(DockSwitchBringingToFront) return;
     if(![LCOrbitMultitask isEnabled]) return;
     // LC's Swift Dock reorders the task view directly, bypassing orbit_activate.
     for(UIViewController *window in [LCOrbitMultitask windows]) {
         if(window.view!=view) continue;
         if(OrbitPiPProtectedWindow(window)) break;
-        if(Fullscreen()) for(UIViewController *other in [LCOrbitMultitask windows])
-            SetVisible(other,selector,other==window);
+        // LC 原生坞点应用走这里重排窗口：与微珠坞同一套卡片展开效果，
+        // 不再瞬间把旧窗口藏掉硬切。
+        if(Fullscreen()) { Activate(window,selector);break; }
         [LCOrbitMultitask didActivateWindow:window];
-        if(Fullscreen()) {
-            UpdateScene(window,nil);
-            NotifyReactivatedGuest(window);
-        }
         break;
     }
 }
@@ -1122,6 +1246,12 @@ static void PiPStarting(id manager,SEL selector,id controller) {
 }
 
 @implementation LCOrbitMultitask (Presentation)
++ (void)suppressDockSwitchAnimationForBundle:(NSString *)bundle container:(NSString *)container {
+    if(!NSThread.isMainThread || !bundle.length) return;
+    DockSwitchSuppressedBundle=[bundle copy];
+    DockSwitchSuppressedContainer=[container copy];
+    DockSwitchSuppressedUntil=CACurrentMediaTime()+2;
+}
 + (NSInteger)topInsetModeForBundle:(NSString *)bundle {
     if(PhysicalTopAvoidanceEnabled(bundle)) return 2;
     return UIKitTopInsetEnhanced(bundle)?1:0;

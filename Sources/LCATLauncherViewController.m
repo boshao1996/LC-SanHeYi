@@ -15,7 +15,6 @@
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import <QuartzCore/QuartzCore.h>
-#import "LCOrbitTaskSwitcher.h"
 
 @interface LCATPassThroughView : UIView
 @end
@@ -44,26 +43,45 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
     return @"square.grid.3x3.fill";
 }
 
-// 立即同步布局按钮图标：菜单点选后按钮还处在高亮/选中态、菜单关闭
-// 动画未结束，只写 Normal 状态会先露出空蓝圆、动画结束才出图标。
-// 所有状态写同一张白色模板图并清掉 imageView 残留动画，点选当帧
-// 就显示新图标，不等菜单收完。
+// 立即同步布局按钮图标：真机确认菜单按钮自带 imageView 会被系统菜单
+// 呈现/关闭动画吞掉——点开菜单那刻图标就消失，切完约一秒才冒出来，
+// 所有状态写同一张图也救不回来。所以图标不走按钮自带 imageView，
+// 改挂独立 UIImageView 子层居中显示：系统只动画按钮自己的图层，
+// 独立层不受高亮/菜单动画影响，点开、点选、关闭全程都在。
 static void LCATUpdateLayoutButtonIcon(UIButton *button, LCATLayoutMode mode) {
     if (!button) return;
     UIImage *icon = [[UIImage systemImageNamed:LCATLayoutIconName(mode)]
         imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
-    [button setImage:icon forState:UIControlStateNormal];
-    [button setImage:icon forState:UIControlStateHighlighted];
-    [button setImage:icon forState:UIControlStateSelected];
-    [button setImage:icon forState:UIControlStateHighlighted | UIControlStateSelected];
+    // 按钮自带图全清，避免与独立层叠双影。
+    [button setImage:nil forState:UIControlStateNormal];
+    [button setImage:nil forState:UIControlStateHighlighted];
+    [button setImage:nil forState:UIControlStateSelected];
+    [button setImage:nil forState:UIControlStateHighlighted | UIControlStateSelected];
     button.tintColor = UIColor.whiteColor;
     button.accessibilityLabel = [NSString stringWithFormat:@"布局，当前%@",
         [LCATSettingsStore nameForLayoutMode:mode]];
-    [button.imageView.layer removeAllAnimations];
-    button.imageView.alpha = 1.0;
-    button.imageView.hidden = NO;
-    [button setNeedsLayout];
-    [button layoutIfNeeded];
+    static const NSInteger kLayoutIconTag = 0x4C4159; // "LAY"
+    UIImageView *iconView = [button viewWithTag:kLayoutIconTag];
+    if (![iconView isKindOfClass:UIImageView.class]) {
+        iconView = [UIImageView new];
+        iconView.tag = kLayoutIconTag;
+        iconView.userInteractionEnabled = NO;
+        iconView.contentMode = UIViewContentModeScaleAspectFit;
+        iconView.translatesAutoresizingMaskIntoConstraints = NO;
+        [button addSubview:iconView];
+        [NSLayoutConstraint activateConstraints:@[
+            [iconView.centerXAnchor constraintEqualToAnchor:button.centerXAnchor],
+            [iconView.centerYAnchor constraintEqualToAnchor:button.centerYAnchor],
+            [iconView.widthAnchor constraintEqualToConstant:24.0],
+            [iconView.heightAnchor constraintEqualToConstant:24.0],
+        ]];
+    }
+    iconView.image = icon;
+    iconView.tintColor = UIColor.whiteColor;
+    iconView.alpha = 1.0;
+    iconView.hidden = NO;
+    [iconView.layer removeAllAnimations];
+    [button bringSubviewToFront:iconView];
 }
 
 // APP 页左右下角蓝色圆按钮（主题在左、布局在右）：48 圆、白图标、
@@ -960,7 +978,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.doneEditingButton.backgroundColor = [primary colorWithAlphaComponent:0.92];
     [self.doneEditingButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
     // 右下角布局按钮图标随选中布局：与菜单选中项同一图标，白色模板图，
-    // 所有状态同步写，避免菜单关闭动画期间先空圆后出图标。
+    // 独立图标层显示，避免菜单动画期间先空圆后出图标。
     LCATUpdateLayoutButtonIcon(self.layoutButton, s.layoutMode);
     self.layoutButton.menu = [self buildLayoutMenu];
     [self updateEditingButtonsVisibility];
@@ -1430,34 +1448,14 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self.view endEditing:YES];
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
 
-    // 点开动画：图标从列表位置弹簧展开全屏承接启动，不再闪一下突兀进。
-    // 启动并行发起（只等展开起步的 0.14 秒），guest 挂载/经典淡出后揭示。
-    CGRect sourceFrame = CGRectZero;
-    for (UICollectionViewCell *cell in self.collectionView.visibleCells) {
-        if ([cell isKindOfClass:LCATBaseAppCell.class] &&
-            [((LCATBaseAppCell *)cell).representedKey isEqualToString:entry.storageKey]) {
-            UIView *target = [(LCATBaseAppCell *)cell contextMenuPreviewTargetView] ?: cell;
-            sourceFrame = [target convertRect:target.bounds toView:nil];
-            break;
-        }
-    }
-    UIWindowScene *scene = self.view.window.windowScene;
-    if (scene) {
-        [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
-            sourceFrame:sourceFrame icon:[self resolvedIconForEntry:entry]];
-    }
+    // 点开直接启动：不播图标放大/展开动画，也不为动画延迟启动。
     __weak typeof(self) weakSelf = self;
-    NSTimeInterval delay = UIAccessibilityIsReduceMotionEnabled() ? 0 : 0.14;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
-                   dispatch_get_main_queue(), ^{
-        [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
-            if (!accepted && errorMessage.length) {
-                [LCOrbitTaskSwitcher endLaunchTransition];
-                [weakSelf resumeForForeground];
-                [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
-            }
-        }];
-    });
+    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+        if (!accepted && errorMessage.length) {
+            [weakSelf resumeForForeground];
+            [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
+        }
+    }];
 }
 
 #pragma mark - Layout & Console Actions

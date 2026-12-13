@@ -52,6 +52,9 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 @interface LCOrbitMultitask (Presentation)
 + (BOOL)installHooksWithError:(NSError * _Nullable * _Nullable)error;
 + (void)refreshPresentation;
+// Switcher card already expanded to fullscreen: the activation that
+// follows must not replay the dock window-expand effect on top of it.
++ (void)suppressDockSwitchAnimationForBundle:(nullable NSString *)bundle container:(nullable NSString *)container;
 // Record LC windows opened before hooks existed, without changing presentation.
 + (void)recordExistingWindows;
 // Per-App UI mode: 0=default full-window, 1=UIKit-safe-area experiment

@@ -606,7 +606,7 @@ static void FMCommitStagedPreferences(void) {
 }
 // Cold-start auto-launch state, declared early: rememberCurrentApp must
 // not overwrite the saved last app with "ui" before the one-shot
-// auto-launch decision has run (that overwrite was why 启动上次选择的页面
+// auto-launch decision has run (that overwrite was why 启动上次的页面
 // never launched anything: installIfPossible remembered home first).
 static BOOL sHasAttemptedAutoLaunch=NO;
 static BOOL sAutoLaunchScheduled=NO;
@@ -1885,7 +1885,7 @@ static id FMScreenAwakeResignObserver=nil;
 // backwards fill keeps the first frame in place while the delay runs.
 static void FMPopInLayer(CALayer *layer,CGFloat hidden,CFTimeInterval delay) {
     CGFloat stiffness=FMSpringStiffness(.42),damping=FMSpringDamping(.42,.62);
-    NSArray<NSArray *> *specs=@[@[@"opacity",@0,@1],@[@"transform.scale",@.6,@1],
+    NSArray<NSArray *> *specs=@[@[@"opacity",@0,@1],@[@"transform.scale",@.82,@1],
                                 @[@"transform.translation.x",@(hidden),@0]];
     NSMutableArray<CAAnimation *> *parts=[NSMutableArray array];
     CFTimeInterval length=0;
@@ -1948,7 +1948,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
     NSUInteger count=ordered.count;
     for(NSUInteger index=0;index<count;index++) {
         UIView *view=ordered[index][@"view"];
-        CGFloat hidden=toWall*(MIN(CGRectGetHeight(view.bounds),56)+16);
+        CGFloat hidden=toWall*18;
         if(reveal) {
             [view.layer removeAnimationForKey:@"fm.pop.out"];
             FMPopInLayer(view.layer,hidden,FMPopDelay(index,count));
@@ -1985,8 +1985,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL launchPending;
 @property(nonatomic,assign) BOOL launchMultitaskMode;
 @property(nonatomic,assign) BOOL launchSystemMenuMode;
-@property(nonatomic,assign) CGRect pendingLaunchSourceFrame;
-@property(nonatomic,strong) UIImage *pendingLaunchIcon;
 @property(nonatomic,strong) UIView *settingsScreen;
 @property(nonatomic,strong) UIWindow *settingsWindow;
 @property(nonatomic,strong) UIView *orbPreviewHost;
@@ -2046,6 +2044,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)updateSettingsContent;
 - (void)appendResetStyleRow:(UIStackView *)stack;
 - (void)launchApp:(NSDictionary *)app;
+- (void)closeDockImmediately;
 - (void)switchToApp:(NSDictionary *)app;
 - (void)invalidatePendingLaunch;
 - (void)showMessage:(NSString *)title details:(NSString *)detail;
@@ -2081,13 +2080,6 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }];
 }
 
-// How long after the first tap lifts a second press still counts as a
-// double tap. Counted by hand (see orbTouchDown:) instead of with a
-// UITapGestureRecognizer: the recognizer lost the second tap to the
-// 0.3s long-press (settings) and to the drag pan whenever the finger
-// rested or drifted a little, which made double tap feel broken.
-static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
-
 @implementation FMManager {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
@@ -2110,15 +2102,6 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
     BOOL _morphCompact,_morphActive,_morphDragging,_morphOpening,_morphFromBead;
     BOOL _drawDeferred,_panelDragLive;
     BOOL _dockSawActiveGuest;
-    // Hand-counted orb taps: when the first tap lifted, a generation so a
-    // stale single-tap timer cannot fire after a double tap / drag / hold,
-    // and whether the press currently down is the second tap (long-press
-    // and pan are disabled for its duration so they cannot steal it).
-    CFTimeInterval _orbFirstTapAt;
-    NSUInteger _orbTapGeneration;
-    BOOL _orbSecondTapInFlight;
-    __weak UIGestureRecognizer *_orbHoldGesture;
-    __weak UIGestureRecognizer *_orbPanGesture;
     BOOL _popRevealed,_popStarted;
     CFTimeInterval _hideToggledAt;
     BOOL _hiddenAppsExpanded;
@@ -2609,7 +2592,6 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
     CGRect f=[self orbFrame];
     FMHitButton *button=[FMHitButton buttonWithType:UIButtonTypeCustom];
     button.tag=9200;
-    button.exclusiveTouch=YES; // hand-counted taps assume one finger
     button.docksLeft=self.left;
     button.frame=f;
     button.layer.shadowColor=UIColor.blackColor.CGColor;
@@ -2641,26 +2623,28 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
          @"轻触打开悬浮坞，双击进入菜单设置，拖动移动，长按进入菜单设置");
     button.accessibilityTraits=UIAccessibilityTraitButton;
     [button addTarget:self action:@selector(wakeOrb) forControlEvents:UIControlEventTouchDown];
-    // Taps are counted by hand from the button's own touch events (see
-    // orbTouchDown:): a UITapGestureRecognizer pair lost the second tap
-    // to the long-press/pan below and demanded both taps land in nearly
-    // the same spot, so double tap kept misfiring as settings or a drag.
-    [button addTarget:self action:@selector(orbTouchDown:)
-        forControlEvents:UIControlEventTouchDown];
-    [button addTarget:self action:@selector(orbTouchUpInside:)
-        forControlEvents:UIControlEventTouchUpInside];
-    [button addTarget:self action:@selector(orbTouchCancelled:)
-        forControlEvents:UIControlEventTouchCancel|UIControlEventTouchUpOutside];
+    // Original tap handling: system tap recognizers. Anti-mistouch apps
+    // open on double tap only; otherwise single tap waits for the double
+    // tap recognizer to fail, exactly as the original floating menu did.
+    UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(orbDoubleTap:)];
+    doubleTap.numberOfTapsRequired=2;
+    [button addGestureRecognizer:doubleTap];
+    if(!antiMistouch) {
+        UITapGestureRecognizer *singleTap=[[UITapGestureRecognizer alloc]
+            initWithTarget:self action:@selector(orbSingleTap:)];
+        singleTap.numberOfTapsRequired=1;
+        [singleTap requireGestureRecognizerToFail:doubleTap];
+        [button addGestureRecognizer:singleTap];
+    }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
     [button addGestureRecognizer:hold];
-    _orbHoldGesture=hold;
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
     [button addGestureRecognizer:pan];
-    _orbPanGesture=pan;
     [self.overlayView addSubview:button];
     self.orb=button;
 }
@@ -2681,59 +2665,13 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
     return BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
            BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
 }
-// Drop any tap still waiting to be resolved (a drag or long-press took
-// over, or the double tap already fired). Bumping the generation makes
-// the pending single-tap timer a no-op when it eventually runs.
-- (void)cancelPendingOrbTap {
-    _orbFirstTapAt=0;
-    _orbTapGeneration++;
-    if(_orbSecondTapInFlight) {
-        _orbSecondTapInFlight=NO;
-        _orbHoldGesture.enabled=YES;
-        _orbPanGesture.enabled=YES;
-    }
+- (void)orbSingleTap:(UITapGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateEnded)return;
+    [self orbSingleTapAction];
 }
-- (void)orbTouchDown:(UIButton *)button {
-    if(_orbFirstTapAt>0 &&
-       CACurrentMediaTime()-_orbFirstTapAt<=FMOrbDoubleTapWindow) {
-        // Second press of a double tap: keep the long-press (settings)
-        // and the drag pan from stealing it while the finger rests or
-        // drifts. They come back on lift/cancel.
-        _orbSecondTapInFlight=YES;
-        _orbHoldGesture.enabled=NO;
-        _orbPanGesture.enabled=NO;
-    } else if(_orbFirstTapAt>0) {
-        [self cancelPendingOrbTap]; // stale first tap, start over
-    }
-}
-- (void)orbTouchUpInside:(UIButton *)button {
-    if(_orbSecondTapInFlight) {
-        [self cancelPendingOrbTap];
-        [self orbDoubleTapAction];
-        return;
-    }
-    _orbFirstTapAt=CACurrentMediaTime();
-    NSUInteger generation=++_orbTapGeneration;
-    BOOL antiMistouch=[self orbAntiMistouchEnabled];
-    __weak typeof(self) weakSelf=self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)(FMOrbDoubleTapWindow*NSEC_PER_SEC)),
-        dispatch_get_main_queue(), ^{
-        __strong typeof(weakSelf) self=weakSelf;
-        if(!self || generation!=self->_orbTapGeneration) return;
-        // Second press is already down but not yet lifted: it resolves
-        // as the double tap on lift (or is consumed on cancel), so the
-        // single tap must not fire underneath it.
-        if(self->_orbSecondTapInFlight) return;
-        self->_orbFirstTapAt=0;
-        // Anti-mistouch apps open on double tap only; a lone tap expires.
-        if(!antiMistouch) [self orbSingleTapAction];
-    });
-}
-- (void)orbTouchCancelled:(UIButton *)button {
-    // The press became a drag/long-press or slid off the ball. If it was
-    // the second tap, the first is consumed with it; never fire single.
-    if(_orbSecondTapInFlight) [self cancelPendingOrbTap];
+- (void)orbDoubleTap:(UITapGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateEnded)return;
+    [self orbDoubleTapAction];
 }
 - (void)orbSingleTapAction {
     [self applyTaskSwitcherPresentation:0];
@@ -2755,7 +2693,6 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateBegan) return;
-    [self cancelPendingOrbTap];
     FMHaptic(UIImpactFeedbackStyleMedium,.55);
     FMLog(@"settings-gesture",@"orb-long-press");
     [self openSettings];
@@ -2791,6 +2728,9 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
     if(!self.window) return;
     // A scene detached mid-flight leaves a morph with no drawer to animate.
     if(_morphActive && !self.panel) [self endDrawerMorph];
+    // 已关坞时不能被展开动画挡住重绘：点房子回列表后 draw 若只记
+    // deferred，动画链一断坞就一直盖在列表上（视频残留坞）。
+    if(_morphActive && !self.isOpen) [self removePanel];
     // A drag or settle owns the bead and the drawer; redraw when it is done.
     if(_morphActive) { _drawDeferred=YES; return; }
     if(_isPanning) return;
@@ -2846,7 +2786,6 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
 - (void)pan:(UIPanGestureRecognizer *)g {
     if(g.state==UIGestureRecognizerStateBegan) {
         _panPreferences=nil;
-        [self cancelPendingOrbTap]; // a drag right after a tap wins
     }
     FMBeginPreferenceSnapshotUsingValues(_panPreferences);
     @try {
@@ -3066,14 +3005,17 @@ static const NSTimeInterval FMOrbDoubleTapWindow=0.38;
     // too, so the center slides back by half the added width.
     panel.transform=CGAffineTransformMakeScale(_morphScale*(along+owed),_morphScale);
     CGFloat slide=(self.left?1:-1)*owed*CGRectGetWidth(glass.bounds)*_morphScale*.5;
-    panel.center=CGPointMake(_morphRestCenter.x+_morphShift.x*(1-t)+slide,_morphRestCenter.y+_morphShift.y*(1-t));
+    // 跳帧补缩放以中心为轴会把贴边那侧也拉离墙边，图标被右边裁掉、
+    // 玻璃壳先空着。按贴边侧补偿中心，墙边始终不动。
+    CGFloat wallSlide=(self.left?-1:1)*(1-along)*CGRectGetWidth(glass.bounds)*_morphScale*.5;
+    panel.center=CGPointMake(_morphRestCenter.x+_morphShift.x*(1-t)+slide+wallSlide,_morphRestCenter.y+_morphShift.y*(1-t));
     [CATransaction commit];
     // The bead fades out above the glass that replaces it; the panel itself
     // stays opaque, since alpha below one on an ancestor of a visual effect
     // view can flatten the material. The contents stay hidden until the shell
     // is half open, then pop in one after another; they go out together once
     // it falls back below the lower line.
-    BOOL reveal=_popRevealed?t>=.42:t>=.5,flipped=reveal!=_popRevealed;
+    BOOL reveal=_popRevealed?t>=.16:t>=.24,flipped=reveal!=_popRevealed;
     _popRevealed=reveal;
     if(reveal) _popStarted=YES;
     if(flipped) {
@@ -4617,35 +4559,39 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:YES tag:43];
         [self spacer:s size:14];
         [self section:@"应用切换" sub:nil in:s];
-        // Two rows of two equal-width columns; FillEqually adapts to width.
-        UIView *sw4=[self switchColumnWithTitle:@"最近打开的 App 置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
+        // One row of three equal-width columns; FillEqually adapts to width.
+        UIView *sw4=[self switchColumnWithTitle:@"最近app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
-        UIView *sw7=[self switchColumnWithTitle:@"启动上次选择的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
-        UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示微珠" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIView *swSpacer=[UIView new];
-        NSMutableArray *appRows=[NSMutableArray array];
-        for(NSArray *pair in @[@[sw4,sw7],@[swShake,swSpacer]]) {
-            UIStackView *row=[UIStackView new];
-            row.translatesAutoresizingMaskIntoConstraints=NO;
-            row.axis=UILayoutConstraintAxisHorizontal;
-            row.alignment=UIStackViewAlignmentFill;
-            row.distribution=UIStackViewDistributionFillEqually;
-            row.spacing=0;
-            [row addArrangedSubview:pair[0]];
-            [row addArrangedSubview:pair[1]];
+        UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
+        UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
+        UIStackView *appRow=[UIStackView new];
+        appRow.translatesAutoresizingMaskIntoConstraints=NO;
+        appRow.axis=UILayoutConstraintAxisHorizontal;
+        appRow.alignment=UIStackViewAlignmentFill;
+        appRow.distribution=UIStackViewDistributionFillEqually;
+        appRow.spacing=0;
+        [appRow addArrangedSubview:sw4];
+        [appRow addArrangedSubview:sw7];
+        [appRow addArrangedSubview:swShake];
+        // Vertical hairlines between the three columns.
+        BOOL appDark=FMMenuDark();
+        for(int i=1;i<3;i++) {
             UIView *sep=[UIView new];
             sep.translatesAutoresizingMaskIntoConstraints=NO;
-            sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
-            [row addSubview:sep];
+            sep.backgroundColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+            [appRow addSubview:sep];
             [NSLayoutConstraint activateConstraints:@[
                 [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
-                [sep.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
-                [sep.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-                [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-12]
+                [sep.topAnchor constraintEqualToAnchor:appRow.topAnchor constant:12],
+                [sep.bottomAnchor constraintEqualToAnchor:appRow.bottomAnchor constant:-12]
             ]];
-            [appRows addObject:row];
+            // Proportional position: centerX at 1/3 and 2/3 of the row width.
+            [NSLayoutConstraint constraintWithItem:sep
+                attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
+                toItem:appRow attribute:NSLayoutAttributeTrailing
+                multiplier:(CGFloat)i/3.0 constant:0].active=YES;
         }
-        UIView *appCard=FMCreateGroupedCard(appRows,16);
+        UIView *appCard=FMCreateGroupedCard(@[appRow],16);
         if(appCard) [s addArrangedSubview:appCard];
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -5038,7 +4984,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)settingsPage:(UIStackView*)s {
     [self section:@"微珠：切换手势" sub:nil in:s];
-    [self settingSwitch:s title:@"最近打开的 App 置顶"
+    [self settingSwitch:s title:@"最近app置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
     [self settingHapticSlider:s];
     [self spacer:s size:10];
@@ -6012,14 +5958,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     self.launchPending=NO;
 }
 - (void)launchApp:(NSDictionary *)app {
-    NSUUID *dockToken=[LCOrbitTaskSwitcher dockLaunchTokenForApp:app];
     UIWindowScene *scene=self.settingsWindow.windowScene?:self.window.windowScene;
     LCOrbitContext *context=self.orbitContext;
     if(self.launchPending || !context || !scene ||
        ![[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"] ||
        scene.activationState!=UISceneActivationStateForegroundActive ||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) {
-        [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
         return;
     }
     // Reserve before sharing (and before publishing events that may reenter).
@@ -6034,17 +5978,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSDictionary *target=[app copy];
     // Persist before launch: classic switching may destroy this Guest process.
     [self persistAppsScroll];
-    // 点开动画：图标从坞里位置展开全屏承接启动，不再闪一下进。
-    // 切换器坞已有挂载等待型遮罩（dockToken）时不重复建。
-    if(!dockToken && ![LCOrbitTaskSwitcher isOverviewPresenting]) {
-        [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
-            sourceFrame:self.pendingLaunchSourceFrame
-            icon:self.pendingLaunchIcon?:FMGuestIconSized(target,180)];
-    }
-    self.pendingLaunchSourceFrame=CGRectZero;self.pendingLaunchIcon=nil;
-    // 点应用先收坞再启动：旧逻辑等启动接受后才收，坞面/玻璃在新应用
-    // 或 LC 首页上闪一下。先收起，切换过程只剩应用本身。
-    self.isOpen=NO;[self draw];
+    // 点开效果按视频：不播图标放大；多任务切换由窗口层做目标窗
+    // 目标窗以带圆角的缩小卡片弹簧展开全屏（LCOrbitMultitaskUI Activate）。
+    // 先收坞再启动，坞面不进切换画面；启动不延迟。
+    [self closeDockImmediately];[self draw];
     FMLog(@"switch-request",FMAppKey(target));
     [context.events publish:@"orbit.guest.switchRequested"
         payload:@{@"target":FMAppKey(target),@"guestID":guestID}];
@@ -6052,7 +5989,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     FMSyncSharedTweaks(^{
         typeof(self) manager=weakSelf;
         if(!manager || manager.launchGeneration!=generation || !manager.launchPending) {
-            [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
             return;
         }
         UIWindowScene *currentScene=manager.settingsWindow.windowScene?:manager.window.windowScene;
@@ -6063,21 +5999,16 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
            [LCOrbitMultitask isEnabled]!=multitask || [LCOrbitMultitask usesSystemMenu]!=systemMenu ||
            FMHostUI()!=hostUI || ![(GuestID()?:@"") isEqualToString:guestID]) {
             [manager invalidatePendingLaunch];
-            [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
             FMLog(@"switch-cancelled",@"launch-context-changed");
             return;
         }
         NSError *error=nil;
-        [LCOrbitTaskSwitcher beginDockLaunch:dockToken];
         BOOL accepted=[LCOrbitGuestService launchGuest:target error:&error];
         if(manager.launchGeneration!=generation) {
-            [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
             return;
         }
         manager.launchPending=NO;
         if(!accepted) {
-            [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
-            [LCOrbitTaskSwitcher endLaunchTransition];
             FMLog(@"switch-rejected",error.localizedDescription);
             [manager showMessage:@"暂不可切换" details:error.localizedDescription];
             return;
@@ -6201,20 +6132,22 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)openBuiltinSideStore {
     [self persistAppsScroll];
-    UIWindowScene *scene=self.settingsWindow.windowScene?:self.window.windowScene;
-    if(scene && ![LCOrbitTaskSwitcher isOverviewPresenting]) [LCOrbitTaskSwitcher beginLaunchTransitionInScene:scene
-        sourceFrame:self.pendingLaunchSourceFrame icon:self.pendingLaunchIcon];
-    self.pendingLaunchSourceFrame=CGRectZero;self.pendingLaunchIcon=nil;
-    self.isOpen=NO;[self draw];
+    [self closeDockImmediately];[self draw];
     NSError *error=nil;
     if(![LCOrbitGuestService launchBuiltInSideStoreWithError:&error]) {
-        [LCOrbitTaskSwitcher endLaunchTransition];
         FMLog(@"sidestore-failed",error.domain?:@"unknown");
         NSString *title=error.code==LCOrbitGuestErrorSideStoreMissing?@"SideStore 不可用":@"切换失败";
         [self showMessage:title details:error.localizedDescription?:@"SideStore 启动失败"];
         return;
     }
     FMLog(@"sidestore-launch",@"one-shot builtinSideStore selected token");
+}
+// 回列表/启动/关闭当前应用时立即收坞：不走展开动画、不等 draw，
+/// 避免动画状态把面板留在新页面上。
+- (void)closeDockImmediately {
+    self.isOpen=NO;
+    _dockSawActiveGuest=NO;
+    [self removePanel];
 }
 - (void)compactReturnHome {
     // 房子按钮回 LC 的 APP 界面：多任务/宿主直接切 APP 页签；
@@ -6224,8 +6157,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"lastActiveAppKey",@"ui");
     SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
-    self.isOpen=NO;
+    [self closeDockImmediately];
     if([LCOrbitMultitask isEnabled]) {
+        // 视频回列表效果：旧窗缩小并向右滑出，列表在底下露出。
+        if(!FMHostUI())
+            [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
         [LCOrbitMultitask showHome];
         if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
         [self draw];
@@ -6296,8 +6232,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"lastActiveAppKey",@"ui");
     SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
-    self.isOpen=NO;
+    [self closeDockImmediately];
     if([LCOrbitMultitask isEnabled]) {
+        // 视频回列表效果：旧窗缩小并向右滑出，列表在底下露出。
+        if(!FMHostUI())
+            [LCOrbitTaskSwitcher playWindowSwitchTransitionInScene:self.window.windowScene homeward:YES];
         [LCOrbitMultitask showHome];
         if(FMSelectAppTab()) SetPref(@"fmReturnAppTab",@NO);
         [self draw];
@@ -6319,7 +6258,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         return;
     }
     [self persistAppsScroll];
-    BOOL current=[LCOrbitGuestService isCurrentGuest:target];
+    BOOL current=[LCOrbitGuestService isCurrentGuest:target] || [LCOrbitMultitask isCurrentGuest:target];
     if(current && !FMHostUI()) {
         // Classic single-task: closing the current guest is returning to
         // LC home, exactly like the drawer's Home action. Use that proven
@@ -6330,7 +6269,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FMLog(@"task-close-requested",FMAppKey(target));
         SetPref(@"lastActiveAppKey",@"ui");
         sHasAttemptedAutoLaunch=YES;
-        self.isOpen=NO;[self draw];
+        [self closeDockImmediately];[self draw];
         [self launchPath:@"ui" uuid:nil];
         return;
     }
@@ -6339,7 +6278,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 关的是当前/最后活跃应用却因身份对不上失败时，直接回 LC 列表，
         // 不再弹“关闭任务失败”让人卡在应用里（视频红叉问题）。
         NSString *last=StringPref(@"lastActiveAppKey",nil);
+        NSString *lastFolder=last.lastPathComponent;
+        NSString *targetFolder=FMAppKey(target).lastPathComponent;
         if(current || [last isEqualToString:FMAppKey(target)] ||
+           (lastFolder.length && [lastFolder isEqualToString:targetFolder]) ||
            (last.length && [target[@"path"] length] &&
             [last hasSuffix:[@"/" stringByAppendingString:target[@"path"]]])) {
             FMLog(@"task-close-home-fallback",FMAppKey(target));
@@ -6355,9 +6297,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(current) {
         // Multitask host: after closing the active task, land on LC home
         // the same way tapping blank space in the switcher does.
+        [self closeDockImmediately];
         [LCOrbitMultitask showHome];
-        self.isOpen=NO;[self draw];
-    } else if(collapse) { self.isOpen=NO;[self draw]; }
+        [self draw];
+    } else if(collapse) { [self closeDockImmediately];[self draw]; }
 }
 - (void)closeTaskFromButton:(UIControl *)sender {
     NSDictionary *app=objc_getAssociatedObject(sender,@selector(closeTaskFromButton:));
@@ -6394,16 +6337,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 - (void)switchFromRow:(UIControl *)sender {
     NSDictionary *app=objc_getAssociatedObject(sender,@selector(switchFromRow:));
-    // 点开动画起点：记下被点图标在窗口中的位置，坞收起后从这里展开。
-    UIView *iconView=sender;
-    NSMutableArray<UIView *> *stack=[NSMutableArray arrayWithObject:sender];
-    while(stack.count) {
-        UIView *view=stack.lastObject;[stack removeLastObject];
-        if(view.tag==9233){iconView=view;break;}
-        [stack addObjectsFromArray:view.subviews];
-    }
-    self.pendingLaunchSourceFrame=[iconView convertRect:iconView.bounds toView:nil];
-    self.pendingLaunchIcon=FMGuestIconSized(app,180);
     [self switchToApp:app];
 }
 - (void)switchToApp:(NSDictionary *)app {
@@ -6416,15 +6349,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self toggleAppHide:app];
         return;
     }
-    NSUUID *dockToken=[LCOrbitTaskSwitcher dockLaunchTokenForApp:app];
     if([LCOrbitGuestService isCurrentGuest:app]) {
         // 已是当前应用：只收坞，不重新启动（避免闪一下像重开）。
-        [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
         self.isOpen=NO;[self draw];
         return;
     }
     if(![app[@"builtin"] boolValue] && ![app[@"launchable"] boolValue]) {
-        [LCOrbitTaskSwitcher cancelDockLaunch:dockToken];
         NSString *detail=app[@"status"] ?: @"请从 LC 启动。";
         if([app[@"hidden"] boolValue]) {
             detail=@"App 已隐藏无法开启，请解除隐藏状态或去 LiveContainer 验证启用";

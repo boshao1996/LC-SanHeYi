@@ -19,20 +19,13 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
          launchHandler:(void (^ _Nullable)(NSDictionary *app))handler
                  error:(NSError * _Nullable * _Nullable)error;
 + (void)dismiss;
+// Video-matched home effect: snapshot of the outgoing window shrinks
+// with rounded corners and slides right while the app list reveals
+// underneath. No icon zoom. App-to-app switching animates the real
+// windows in LCOrbitMultitaskUI instead; this only covers going home.
++ (void)playWindowSwitchTransitionInScene:(UIWindowScene *)scene homeward:(BOOL)homeward;
 + (void)dismissAnimated;
 + (void)dismissAnimatedWithHome;
-// 点开动画：图标从点按位置弹簧展开全屏承接启动，guest 挂载后淡出揭示，
-// 不再闪一下突兀进应用。列表/经典坞共用；启动由调用方并行发起。
-+ (void)beginLaunchTransitionInScene:(UIWindowScene *)scene
-                         sourceFrame:(CGRect)sourceFrame
-                                icon:(nullable UIImage *)icon;
-// 启动失败时淡出收回过渡层（多任务挂载等待型遮罩不受影响）。
-+ (void)endLaunchTransition;
-// 切换器是否正在展示（其内点开已自带展开动画，通用动画不要叠加）。
-+ (BOOL)isOverviewPresenting;
-+ (nullable NSUUID *)dockLaunchTokenForApp:(NSDictionary *)app;
-+ (void)beginDockLaunch:(nullable NSUUID *)token;
-+ (void)cancelDockLaunch:(nullable NSUUID *)token;
 // Remains YES until saved visibility/input has been restored. Runtime hooks
 // must leave these controllers alone while their live previews are presented.
 + (BOOL)isPresentingWindow:(UIViewController *)window;
