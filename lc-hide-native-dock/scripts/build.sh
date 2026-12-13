@@ -12,7 +12,12 @@ main() {
   export DEVELOPER_DIR="${DEVELOPER_DIR:-$(xcode-select -p)}"
   xcodebuild -version
   SDK_PATH="$(xcrun --sdk iphoneos --show-sdk-path)"
-  NAME="LC-HideNativeDock"
+  VARIANT="${VARIANT:-A}"
+  case "$VARIANT" in
+    A) VNUM=1 ;; B) VNUM=2 ;; C) VNUM=3 ;;
+    *) echo "VARIANT must be A/B/C" >&2; exit 1 ;;
+  esac
+  NAME="LC-HideNativeDock_${VARIANT}"
   OUTPUT="$PROJECT_DIR/build/${NAME}.dylib"
   set -x
   # -needed_framework Security: keep the Security load command even though
@@ -21,7 +26,7 @@ main() {
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -g0 \
     -ffunction-sections -fdata-sections -Wl,-needed_framework,Security \
-    -Wall -Wextra -Wno-unused-parameter \
+    -DLCHND_VARIANT=$VNUM -Wall -Wextra -Wno-unused-parameter \
     -framework Foundation -framework UIKit -framework QuartzCore \
     -install_name "@rpath/${NAME}.dylib" \
     -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains \
@@ -29,7 +34,7 @@ main() {
     Sources/LCHideNativeDock.m -o "$OUTPUT"
   strip -S -x "$OUTPUT" || true
   codesign --force --sign - --timestamp=none \
-    --identifier com.boshao1996.lchidenativedock "$OUTPUT"
+    --identifier com.boshao1996.lchidenativedock.$(echo $VARIANT | tr A-Z a-z) "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
   file "$OUTPUT"
   xcrun lipo -archs "$OUTPUT"

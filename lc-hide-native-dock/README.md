@@ -11,6 +11,12 @@
 
 ## 构建
 
-GitHub Actions 工作流 `Build LC-HideNativeDock`（手动触发，或推送 `lc-hide-native-dock/**` 时触发），产物 artifact 内含 `LC-HideNativeDock.dylib`。本地构建：`bash scripts/build.sh`（需 Xcode）。
+GitHub Actions 工作流 `Build LC-HideNativeDock`（手动触发，或推送 `lc-hide-native-dock/**` 时触发），矩阵同批编译三变体隔离包，本地构建：`VARIANT=A bash scripts/build.sh`（需 Xcode）。
+
+## 三变体（run7 真机无用后同批隔离，一次只装一个）
+
+- `LC-HideNativeDock_A.dylib`：把手类 hook 加强版。不再因类未注册 early-return（guest 经典进程 TweakLoader 先于 LiveContainerSwiftUI.framework 加载，上一版构造器在此退出、单任务把手压不到），dyld 新镜像回调 + 0.3 秒×40 重试扫描，类出现即装 hook；开关换新键避免旧版关开关的持久化 NO 永久禁用。
+- `LC-HideNativeDock_B.dylib`：A 的基础上写 App Group 标志 `LCShakeHandleHidden=YES`（suite 名进程内经 `LCSharedUtils.appGroupID` 取，不写死）。管理器与 keeper 都 obey 该标志。注意标志持久化：删插件后把手仍隐藏，先在设置页关本插件开关写回 NO 再删。
+- `LC-HideNativeDock_C.dylib`：A 的基础上方法级拦截，keeper 入口 `bootstrapSingleTaskHandle` 开关开启时 no-op，单任务把手永不 attach；不掐多任务会话。
 
 Developed By Boshao VX:BoShao_Btc

@@ -46,8 +46,16 @@
 #import <objc/runtime.h>
 #import <objc/message.h>
 #import <stdlib.h>
+#import <mach-o/dyld.h>
 
-static NSString *const LCHNDEnabledKey = @"LCHNDHideNativeDockEnabled";
+// 变体（build.sh VARIANT=A/B/C 注入，默认 A）：
+// A 把手类 hook 加强版；B 写 LCShakeHandleHidden 标志位；
+// C keeper/manager 方法级拦截。三变体同批真机隔离。
+#ifndef LCHND_VARIANT
+#define LCHND_VARIANT 1
+#endif
+
+static NSString *const LCHNDEnabledKey = @"LCHNDHideNativeDockEnabledV2";
 
 static BOOL LCHNDEnabled(void) {
     return [NSUserDefaults.standardUserDefaults boolForKey:LCHNDEnabledKey];
@@ -57,6 +65,57 @@ static Class LCHNDDockManagerClass(void) {
     return NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager")
         ?: NSClassFromString(@"MultitaskDockManager");
 }
+
+static void LCHNDScanWindows(void);
+static void LCHNDInstallHandleHooks(void);
+
+// App Group suite 名不写死：进程内调 LCSharedUtils.appGroupID
+// （vaeann LCSharedUtils.m 按 teamIdentifier 拼 group.com.SideStore
+// .SideStore.<team> / AltStore 同理，兜底读 entitlement）。
+// 类未加载（guest 早期）返回 nil，调用方重试。
+static NSUserDefaults *LCHNDAppGroupDefaults(void) {
+    Class cls = NSClassFromString(@"LCSharedUtils");
+    if (!cls || ![cls respondsToSelector:@selector(appGroupID)]) return nil;
+    NSString *suite = [cls performSelector:@selector(appGroupID)];
+    if (!suite.length || [suite isEqualToString:@"Unknown"]) return nil;
+    return [[NSUserDefaults alloc] initWithSuiteName:suite];
+}
+
+#if LCHND_VARIANT == 2
+// 变体 B：写 vaeann 摇一摇隐藏标志。管理器 syncHiddenHandle 的
+// guard 含 !shakeHandleHidden（与摇一摇开关无关，关着也 obey），
+// keeper tryAttach/resume 同样读它。注意：已 attach 的 keeper
+// 窗口不会因写标志自动消失，靠宿主进程先写、guest 启动时读到；
+// 标志持久化，删插件后把手仍隐藏，关本插件开关会写回 NO。
+static void LCHNDApplyShakeFlag(void) {
+    NSUserDefaults *d = LCHNDAppGroupDefaults();
+    if (!d) return;
+    [d setBool:LCHNDEnabled() forKey:@"LCShakeHandleHidden"];
+}
+#endif
+
+#if LCHND_VARIANT == 3
+// 变体 C：方法级。keeper 的 @objc 入口 bootstrapSingleTaskHandle
+// 开关开启时直接 no-op，单任务把手永不 attach（不掐多任务会话）；
+// 管理器 @objc 入口原样执行后扫描摘除把手视图。
+typedef void (*LCHNDClassVoidIMP)(id, SEL);
+static LCHNDClassVoidIMP LCHNDOrigBootstrap;
+static void LCHNDBootstrap(id self, SEL _cmd) {
+    if (LCHNDEnabled()) return;
+    if (LCHNDOrigBootstrap) LCHNDOrigBootstrap(self, _cmd);
+}
+static BOOL LCHNDKeeperHooked;
+static void LCHNDInstallKeeperHook(void) {
+    if (LCHNDKeeperHooked) return;
+    Class keeper = NSClassFromString(@"LCSingleTaskHandleKeeper");
+    if (!keeper) return;
+    Method m = class_getClassMethod(keeper, @selector(bootstrapSingleTaskHandle));
+    if (!m) return;
+    LCHNDOrigBootstrap = (LCHNDClassVoidIMP)method_getImplementation(m);
+    method_setImplementation(m, (IMP)LCHNDBootstrap);
+    LCHNDKeeperHooked = YES;
+}
+#endif
 
 #pragma mark - 把手视图判定
 
@@ -153,6 +212,9 @@ static void LCHNDScanWindows(void) {
 }
 
 static void LCHNDApplyState(void) {
+#if LCHND_VARIANT == 2
+    LCHNDApplyShakeFlag();
+#endif
     if (LCHNDEnabled()) LCHNDScanWindows();
     else { LCHNDRestoreHandles(); LCHNDRestoreSurface(); }
 }
@@ -217,11 +279,16 @@ static BOOL LCHNDHookHandleClass(Class cls) {
     return YES;
 }
 
+static BOOL LCHNDHandleHooked;
 static void LCHNDInstallHandleHooks(void) {
+#if LCHND_VARIANT == 3
+    LCHNDInstallKeeperHook();
+#endif
+    if (LCHNDHandleHooked) return;
     // 精确类名优先；fork 变体带模块前缀时枚举已加载类找把手类。
     Class exact = NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView")
         ?: NSClassFromString(@"LCHiddenDockHandleView");
-    if (exact && LCHNDHookHandleClass(exact)) return;
+    if (exact && LCHNDHookHandleClass(exact)) { LCHNDHandleHooked = YES; return; }
     int count = objc_getClassList(NULL, 0);
     if (count <= 0) return;
     // ARC 禁止 void * 隐式转 Class *，必须显式转换（Build #5 编译错误）。
@@ -233,7 +300,7 @@ static void LCHNDInstallHandleHooks(void) {
         if ([name containsString:@"HiddenDockHandle"] &&
             ([name hasPrefix:@"LiveContainer"] || [name hasPrefix:@"LC"]) &&
             [classes[i] isSubclassOfClass:UIView.class]) {
-            LCHNDHookHandleClass(classes[i]);
+            if (LCHNDHookHandleClass(classes[i])) LCHNDHandleHooked = YES;
             break;
         }
     }
@@ -348,27 +415,48 @@ static void LCHNDViewWillAppear(id self, SEL _cmd, BOOL animated) {
 
 #pragma mark - 安装
 
+// guest 经典进程里 TweakLoader 先于 LiveContainerSwiftUI.framework
+// 加载（LCBootstrap 后段才 dlopen 它给 keeper 用），构造器跑时
+// 管理器/keeper/把手类全不存在——上一版在此 early-return，
+// 单任务把手永远压不到（run7 真机无用头号根源）。现在不 return：
+// dyld 新镜像回调 + 定时重试，类一出现就装 hook 并扫描。
+static void LCHNDRetryInstall(void) {
+    LCHNDInstallHandleHooks();
+#if LCHND_VARIANT == 2
+    LCHNDApplyShakeFlag();
+#endif
+    LCHNDApplyState();
+}
+static void LCHNDImageAdded(const struct mach_header *mh, intptr_t slide) {
+    (void)mh; (void)slide;
+    dispatch_async(dispatch_get_main_queue(), ^{ LCHNDRetryInstall(); });
+}
+
 __attribute__((constructor))
 static void LCHNDInstall(void) {
-    // 装了这个插件就是为了屏蔽把手，默认开启；设置页开关可恢复。
-    // 注意：只屏蔽把手，悬浮坞本身永远放行。
+    // 新键 V2：旧键可能被 run4 时关开关持久化成 NO，
+    // registerDefaults 覆盖不了已存值，沿用旧键会永久禁用。
     [NSUserDefaults.standardUserDefaults registerDefaults:@{LCHNDEnabledKey: @YES}];
 
-    // 宿主有管理器；经典单开 guest 只有把手 keeper/把手类，
-    // 三者任一存在就安装，纯 guest 应用进程三者皆无自动跳过。
-    if (!LCHNDDockManagerClass() &&
-        !NSClassFromString(@"LCSingleTaskHandleKeeper") &&
-        !NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView")) return;
-
     LCHNDInstallHandleHooks();
+    _dyld_register_func_for_add_image(LCHNDImageAdded);
 
     Method appear = class_getInstanceMethod(UIViewController.class, @selector(viewWillAppear:));
     if (appear) {
         LCHNDOrigViewWillAppear = (LCHNDViewWillAppearIMP)method_getImplementation(appear);
         method_setImplementation(appear, (IMP)LCHNDViewWillAppear);
     }
+    [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeKeyNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(__unused NSNotification *note) { LCHNDRetryInstall(); }];
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        LCHNDApplyState();
+        LCHNDRetryInstall();
+        // keeper tryAttach 自带 0.3s×40 重试，扫描节奏与它对齐，
+        // 覆盖把手晚 attach 的窗口。
+        for (int i = 1; i <= 40; i++) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.3 * i * NSEC_PER_SEC)),
+                           dispatch_get_main_queue(), ^{ LCHNDRetryInstall(); });
+        }
     });
 }
