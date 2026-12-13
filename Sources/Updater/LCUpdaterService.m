@@ -2080,6 +2080,7 @@ static const NSInteger kLCDownloadBarIconTag = 0x4C434449; // 'LCDI'
 static NSSet<NSString *> *LCDownloadBarExpectedNames = nil;
 static NSString *LCDownloadBarResolvedName = nil;
 static NSUInteger LCDownloadBarGeneration = 0;
+static NSString *LCDownloadBarLastTitle = nil;
 
 static NSString *LCDownloadBarNormalizedName(NSString *name) {
     NSString *text = [name stringByTrimmingCharactersInSet:
@@ -2117,15 +2118,37 @@ static NSString *LCDownloadBarText(UIView *view) {
     return view.accessibilityLabel ?: @"";
 }
 
+static BOOL LCDownloadBarHasPlaceholder(UIView *bar) {
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
+    while (stack.count) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        if ([v isKindOfClass:[UIImageView class]] &&
+            v.tag != kLCDownloadBarIconTag) {
+            CGRect r = [v convertRect:v.bounds toView:bar];
+            if (r.origin.x < 80 && r.size.width >= 16 && r.size.width <= 64 &&
+                r.size.height >= 16 && r.size.height <= 64) {
+                return YES;
+            }
+        }
+        [stack addObjectsFromArray:v.subviews];
+    }
+    return NO;
+}
+
 static UIView *LCDownloadBarAncestor(UIView *label, UIWindow *window) {
     UIView *best = nil;
     for (UIView *v = label.superview; v && v != window; v = v.superview) {
         CGRect r = [v convertRect:v.bounds toView:window];
-        // The native capsule is not full-width on every device/layout;
-        // the old 80% floor missed it and the arrow stayed.
+        // The native capsule is bottom-anchored and contains the
+        // arrow placeholder. Requiring both stops a same-sized
+        // source-grid card (or a wrapper spanning cards) from being
+        // mistaken for the bar, which stamped the previous task's
+        // icon onto a card when the next queued download started.
         if (r.size.width >= window.bounds.size.width * 0.55 &&
-            r.size.height >= 40 && r.size.height <= 140) {
-            best = v; // keep walking: outermost matching container is the bar
+            r.size.height >= 40 && r.size.height <= 140 &&
+            CGRectGetMinY(r) > window.bounds.size.height * 0.5 &&
+            LCDownloadBarHasPlaceholder(v)) {
+            best = v; // outermost real capsule, never a card above it
         }
     }
     return best;
@@ -2152,8 +2175,7 @@ static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
         }
     }
     if (CGRectIsNull(best)) {
-        CGFloat side = 40;
-        return CGRectMake(12, (bar.bounds.size.height - side) / 2, side, side);
+        return CGRectNull; // never guess a spot: a guess lands on cards
     }
     // The arrow glyph sits in a rounded box a bit larger than itself.
     CGFloat side = MAX(best.size.width, best.size.height);
@@ -2298,7 +2320,14 @@ static BOOL LCApplyDownloadBarIcon(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:[UIWindowScene class]]) { continue; }
         for (UIWindow *window in ((UIWindowScene *)scene).windows) {
-            if (window.hidden) { continue; }
+            if (window.hidden || !window.isKeyWindow) {
+                for (UIView *sub in [window.subviews copy]) {
+                    if (sub.tag == kLCDownloadBarIconTag) {
+                        [sub removeFromSuperview];
+                    }
+                }
+                continue;
+            }
             NSMutableArray<UIView *> *labels = [NSMutableArray array];
             LCCollectLabels(window, labels);
             UIView *foundBar = nil;
@@ -2327,6 +2356,7 @@ static BOOL LCApplyDownloadBarIcon(void) {
             }
             if (!foundBar) {
                 [iconView removeFromSuperview];
+                LCDownloadBarLastTitle = nil;
                 continue;
             }
             seen = YES;
@@ -2337,6 +2367,14 @@ static BOOL LCApplyDownloadBarIcon(void) {
             // wrong app, then try to resolve the new task's own.
             NSString *title = LCDownloadBarTitle(foundBar, window);
             NSString *normalizedTitle = LCDownloadBarNormalizedName(title);
+            if (![LCDownloadBarLastTitle isEqualToString:normalizedTitle]) {
+                // Task switched (next queued job / share import):
+                // drop the old overlay this instant, before any
+                // re-stamp, so it cannot sit on the page behind.
+                [iconView removeFromSuperview];
+                iconView = nil;
+                LCDownloadBarLastTitle = [normalizedTitle copy];
+            }
             if (!normalizedTitle.length) {
                 [iconView removeFromSuperview];
                 continue;
@@ -2370,6 +2408,10 @@ static BOOL LCApplyDownloadBarIcon(void) {
                 [window addSubview:iconView];
             }
             CGRect frame = LCDownloadBarPlaceholderFrame(foundBar);
+            if (CGRectIsNull(frame)) {
+                [iconView removeFromSuperview];
+                continue;
+            }
             iconView.frame = [foundBar convertRect:frame toView:window];
             iconView.layer.cornerRadius = MIN(iconView.frame.size.width,
                                               iconView.frame.size.height) * 0.28;
@@ -2390,6 +2432,7 @@ static void LCStopDownloadBarWatch(void) {
     LCDownloadBarLastSeen = nil;
     LCDownloadBarExpectedNames = nil;
     LCDownloadBarResolvedName = nil;
+    LCDownloadBarLastTitle = nil;
     LCDownloadBarGeneration++;
 }
 
@@ -2401,11 +2444,12 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     LCDownloadBarIcon = icon;
     LCDownloadBarExpectedNames = LCDownloadBarNormalizedNames(names);
     LCDownloadBarResolvedName = nil;
+    LCDownloadBarLastTitle = nil;
     LCDownloadBarDeadline = [NSDate dateWithTimeIntervalSinceNow:15 * 60];
     LCDownloadBarLastSeen = nil;
     LCRemoveDownloadBarIcons();
     if (LCDownloadBarTimer) { LCApplyDownloadBarIcon(); return; }
-    LCDownloadBarTimer = [NSTimer scheduledTimerWithTimeInterval:0.4 repeats:YES
+    LCDownloadBarTimer = [NSTimer scheduledTimerWithTimeInterval:0.2 repeats:YES
         block:^(__unused NSTimer *timer) {
             if ([NSDate date].timeIntervalSince1970 >
                 LCDownloadBarDeadline.timeIntervalSince1970) {
