@@ -6,7 +6,7 @@
 //  - Removes LiveContainer's "too many apps in repo" truncation limit via UIKit UICollectionView
 //  - Mode A (Flat): Top source pills ("All" + each repo) -> full IPA grid/cards
 //  - Mode B (Two-Level): Styled Source cards/grid -> tap into repo -> full IPA grid/cards
-//  - Switchable IPA layout: 3-col Grid / 4-col Grid / App Store-style List Cards
+//  - Switchable IPA layout: 2-col Cards / 4-col Grid / App Store-style List Cards
 //  - Search, Sort (Default / Latest / A-Z), App Detail + Version Picker Sheet
 //  - Native LiveContainer installation via livecontainer://install?url=...
 //  - Floating toggle button on Sources tab (coexists cleanly with LCGridLayout on Apps tab)
@@ -26,7 +26,7 @@
 // 默认仍是关闭（源页用 LC 原生列表，走它自己的缓存）。
 static NSString *const kLCSGEnabledKey       = @"LCStrengthen.sourceGrid.enabled";
 static NSString *const kLCSGNavModeKey       = @"LCSourceGrid.navMode";      // 0 = Mode A (Flat), 1 = Mode B (Two-Level)
-static NSString *const kLCSGLayoutModeKey    = @"LCSourceGrid.layoutMode";   // 0 = 3-col Grid, 1 = 4-col Grid, 2 = Card List
+static NSString *const kLCSGLayoutModeKey    = @"LCSourceGrid.layoutMode";   // 0 = 2-col Cards, 1 = 4-col Grid, 2 = Card List
 static NSString *const kLCSGSortModeKey      = @"LCSourceGrid.sortMode";     // 0 = Default, 1 = Date Desc, 2 = Name A-Z
 static NSString *const kLCSGLogFileName      = @"LCSourceGrid.log";
 
@@ -36,7 +36,7 @@ typedef NS_ENUM(NSInteger, LCSGNavMode) {
 };
 
 typedef NS_ENUM(NSInteger, LCSGLayoutMode) {
-    LCSGLayoutModeGrid3 = 0,  // 3 列网格
+    LCSGLayoutModeGrid3 = 0,  // 2 列卡片（旧 3 列网格位置）
     LCSGLayoutModeGrid4 = 1,  // 4 列网格
     LCSGLayoutModeCards = 2   // 精致横排卡片
 };
@@ -770,24 +770,24 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 - (instancetype)initWithFrame:(CGRect)frame {
     self = [super initWithFrame:frame];
     if (self) {
-        self.contentView.layer.cornerRadius = 28;
+        self.contentView.layer.cornerRadius = 24;
         self.contentView.layer.masksToBounds = YES;
 
         _iconView = [[UIImageView alloc] init];
         _iconView.contentMode = UIViewContentModeScaleAspectFill;
-        _iconView.layer.cornerRadius = 16;
+        _iconView.layer.cornerRadius = 14;
         _iconView.layer.masksToBounds = YES;
         _iconView.backgroundColor = [UIColor colorWithWhite:1 alpha:0.5];
         _iconView.translatesAutoresizingMaskIntoConstraints = NO;
 
         _nameLabel = [[UILabel alloc] init];
-        _nameLabel.font = [UIFont systemFontOfSize:19 weight:UIFontWeightBold];
+        _nameLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
         _nameLabel.textColor = [UIColor colorWithWhite:0.08 alpha:0.95];
         _nameLabel.numberOfLines = 1;
         _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _sourcePillLabel = [[UILabel alloc] init];
-        _sourcePillLabel.font = [UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        _sourcePillLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
         _sourcePillLabel.textColor = [UIColor colorWithWhite:0.1 alpha:0.9];
         _sourcePillLabel.backgroundColor = LCSGRGB(139,195,74);
         _sourcePillLabel.layer.cornerRadius = 9;
@@ -796,13 +796,13 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _sourcePillLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _metaLabel = [[UILabel alloc] init];
-        _metaLabel.font = [UIFont systemFontOfSize:14];
+        _metaLabel.font = [UIFont systemFontOfSize:12];
         _metaLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.72];
         _metaLabel.numberOfLines = 1;
         _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
         _descLabel = [[UILabel alloc] init];
-        _descLabel.font = [UIFont systemFontOfSize:14];
+        _descLabel.font = [UIFont systemFontOfSize:12];
         _descLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.72];
         _descLabel.numberOfLines = 1;
         _descLabel.translatesAutoresizingMaskIntoConstraints = NO;
@@ -815,14 +815,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
         _installButton = [UIButton buttonWithType:UIButtonTypeSystem];
         [_installButton setTitle:@"获取" forState:UIControlStateNormal];
-        _installButton.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+        _installButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
         [_installButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
-        _installButton.layer.cornerRadius = 19;
+        _installButton.layer.cornerRadius = 16;
         _installButton.translatesAutoresizingMaskIntoConstraints = NO;
         [_installButton addTarget:self action:@selector(handleInstallTap) forControlEvents:UIControlEventTouchUpInside];
 
         _versionLabel = [[UILabel alloc] init];
-        _versionLabel.font = [UIFont systemFontOfSize:12];
+        _versionLabel.font = [UIFont systemFontOfSize:11];
         _versionLabel.textColor = [UIColor colorWithWhite:0.15 alpha:0.65];
         _versionLabel.textAlignment = NSTextAlignmentCenter;
         _versionLabel.numberOfLines = 1;
@@ -834,37 +834,37 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         }
 
         [NSLayoutConstraint activateConstraints:@[
-            [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:14],
+            [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
             [_iconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_iconView.widthAnchor constraintEqualToConstant:68],
-            [_iconView.heightAnchor constraintEqualToConstant:68],
+            [_iconView.widthAnchor constraintEqualToConstant:56],
+            [_iconView.heightAnchor constraintEqualToConstant:56],
 
-            [_installButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
-            [_installButton.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:26],
-            [_installButton.widthAnchor constraintEqualToConstant:78],
-            [_installButton.heightAnchor constraintEqualToConstant:38],
+            [_installButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-14],
+            [_installButton.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:20],
+            [_installButton.widthAnchor constraintEqualToConstant:68],
+            [_installButton.heightAnchor constraintEqualToConstant:32],
 
-            [_versionLabel.topAnchor constraintEqualToAnchor:_installButton.bottomAnchor constant:4],
+            [_versionLabel.topAnchor constraintEqualToAnchor:_installButton.bottomAnchor constant:3],
             [_versionLabel.leadingAnchor constraintEqualToAnchor:_installButton.leadingAnchor],
             [_versionLabel.trailingAnchor constraintEqualToAnchor:_installButton.trailingAnchor],
 
-            [_duplicateButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-12],
+            [_duplicateButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-10],
             [_duplicateButton.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
-            [_duplicateButton.widthAnchor constraintEqualToConstant:30],
-            [_duplicateButton.heightAnchor constraintEqualToConstant:30],
+            [_duplicateButton.widthAnchor constraintEqualToConstant:26],
+            [_duplicateButton.heightAnchor constraintEqualToConstant:26],
 
-            [_nameLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:14],
+            [_nameLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12],
             [_nameLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
-            [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
+            [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:10],
 
             [_sourcePillLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
             [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
-            [_sourcePillLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:5],
-            [_sourcePillLabel.heightAnchor constraintEqualToConstant:18],
+            [_sourcePillLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:4],
+            [_sourcePillLabel.heightAnchor constraintEqualToConstant:16],
 
             [_metaLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
             [_metaLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
-            [_metaLabel.topAnchor constraintEqualToAnchor:_sourcePillLabel.bottomAnchor constant:6],
+            [_metaLabel.topAnchor constraintEqualToAnchor:_sourcePillLabel.bottomAnchor constant:5],
 
             [_descLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
             [_descLabel.trailingAnchor constraintEqualToAnchor:_duplicateButton.leadingAnchor constant:-8],
@@ -927,6 +927,161 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     self.contentView.backgroundColor = bg;
     _installButton.backgroundColor = btn;
     _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.75];
+    _iconView.tintColor = btn;
+
+    self.currentIconURL = app.iconURL;
+    _iconView.image = [UIImage systemImageNamed:@"app.fill"];
+    if (app.iconURL.length > 0) {
+        NSString *targetURL = app.iconURL;
+        __weak typeof(self) weakSelf = self;
+        [[LCSGImageLoader shared] loadImageURL:targetURL completion:^(UIImage *image, NSString *u) {
+            if (image && [weakSelf.currentIconURL isEqualToString:u]) {
+                weakSelf.iconView.image = image;
+            }
+        }];
+    }
+}
+@end
+
+
+// 4b. App Two-Column Card Cell（两列卡片，参照用户第四张图）
+@interface LCSGAppTwoColCardCell : UICollectionViewCell
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *nameLabel;
+@property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *sourcePillLabel;
+@property (nonatomic, strong) UILabel *versionLabel;
+@property (nonatomic, strong) UIButton *installButton;
+@property (nonatomic, copy) NSString *currentIconURL;
+@property (nonatomic, strong) LCSGAppItem *lastApp;
+@property (nonatomic, copy) NSString *lastInstalledVersion;
+@property (nonatomic, copy) void (^onInstallTap)(void);
+- (void)configureWithApp:(LCSGAppItem *)app installedVersion:(NSString *)installedVersion;
+@end
+
+@implementation LCSGAppTwoColCardCell
+- (instancetype)initWithFrame:(CGRect)frame {
+    self = [super initWithFrame:frame];
+    if (self) {
+        self.contentView.layer.cornerRadius = 20;
+        self.contentView.layer.masksToBounds = YES;
+
+        _iconView = [[UIImageView alloc] init];
+        _iconView.contentMode = UIViewContentModeScaleAspectFill;
+        _iconView.layer.cornerRadius = 14;
+        _iconView.layer.masksToBounds = YES;
+        _iconView.backgroundColor = [UIColor tertiarySystemFillColor];
+        _iconView.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _nameLabel = [[UILabel alloc] init];
+        _nameLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightBold];
+        _nameLabel.textColor = [UIColor labelColor];
+        _nameLabel.numberOfLines = 1;
+        _nameLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _metaLabel = [[UILabel alloc] init];
+        _metaLabel.font = [UIFont systemFontOfSize:11];
+        _metaLabel.textColor = [UIColor secondaryLabelColor];
+        _metaLabel.numberOfLines = 1;
+        _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _sourcePillLabel = [[UILabel alloc] init];
+        _sourcePillLabel.font = [UIFont systemFontOfSize:10 weight:UIFontWeightSemibold];
+        _sourcePillLabel.textColor = [UIColor whiteColor];
+        _sourcePillLabel.layer.cornerRadius = 8;
+        _sourcePillLabel.layer.masksToBounds = YES;
+        _sourcePillLabel.numberOfLines = 1;
+        _sourcePillLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _versionLabel = [[UILabel alloc] init];
+        _versionLabel.font = [UIFont systemFontOfSize:11];
+        _versionLabel.textColor = [UIColor secondaryLabelColor];
+        _versionLabel.textAlignment = NSTextAlignmentCenter;
+        _versionLabel.numberOfLines = 1;
+        _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _installButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_installButton setTitle:@"获取" forState:UIControlStateNormal];
+        _installButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightBold];
+        [_installButton setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+        _installButton.layer.cornerRadius = 16;
+        _installButton.translatesAutoresizingMaskIntoConstraints = NO;
+        [_installButton addTarget:self action:@selector(handleInstallTap) forControlEvents:UIControlEventTouchUpInside];
+
+        for (UIView *v in @[_iconView, _nameLabel, _metaLabel, _sourcePillLabel, _versionLabel, _installButton]) {
+            [self.contentView addSubview:v];
+        }
+        [NSLayoutConstraint activateConstraints:@[
+            [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
+            [_iconView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:14],
+            [_iconView.widthAnchor constraintEqualToConstant:52],
+            [_iconView.heightAnchor constraintEqualToConstant:52],
+
+            [_versionLabel.topAnchor constraintEqualToAnchor:_iconView.bottomAnchor constant:5],
+            [_versionLabel.leadingAnchor constraintEqualToAnchor:_iconView.leadingAnchor],
+            [_versionLabel.trailingAnchor constraintEqualToAnchor:_iconView.trailingAnchor],
+
+            [_nameLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:10],
+            [_nameLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10],
+            [_nameLabel.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:12],
+
+            [_metaLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
+            [_metaLabel.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-10],
+            [_metaLabel.topAnchor constraintEqualToAnchor:_nameLabel.bottomAnchor constant:4],
+
+            [_sourcePillLabel.leadingAnchor constraintEqualToAnchor:_nameLabel.leadingAnchor],
+            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:self.contentView.trailingAnchor constant:-10],
+            [_sourcePillLabel.topAnchor constraintEqualToAnchor:_metaLabel.bottomAnchor constant:6],
+            [_sourcePillLabel.heightAnchor constraintEqualToConstant:17],
+
+            [_installButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_installButton.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-12],
+            [_installButton.widthAnchor constraintEqualToConstant:72],
+            [_installButton.heightAnchor constraintEqualToConstant:32]
+        ]];
+    }
+    return self;
+}
+
+- (void)handleInstallTap {
+    if (self.onInstallTap) self.onInstallTap();
+}
+
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (self.lastApp && previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self configureWithApp:self.lastApp installedVersion:self.lastInstalledVersion];
+    }
+}
+
+- (void)configureWithApp:(LCSGAppItem *)app installedVersion:(NSString *)installedVersion {
+    self.lastApp = app;
+    self.lastInstalledVersion = installedVersion;
+    _nameLabel.text = app.name;
+    NSMutableArray *parts = [NSMutableArray array];
+    if (app.versionDate.length >= 10) [parts addObject:[app.versionDate substringWithRange:NSMakeRange(5, 5)]];
+    if (app.size > 0) [parts addObject:LCSGFormatByteSize(app.size)];
+    _metaLabel.text = [parts componentsJoinedByString:@" · "];
+    _sourcePillLabel.text = app.sourceName.length ? [NSString stringWithFormat:@"  %@  ", app.sourceName] : nil;
+    _sourcePillLabel.hidden = app.sourceName.length == 0;
+    _versionLabel.text = app.version;
+
+    BOOL hasUpdate = installedVersion.length && app.version.length &&
+        LCVersionIsOlder(installedVersion, nil, app.version, nil);
+    [_installButton setTitle:hasUpdate ? @"更新" : @"获取" forState:UIControlStateNormal];
+
+    UIColor *bg = nil, *btn = nil;
+    LCSGCardPalette(app, &bg, &btn);
+    BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    if (dark) {
+        CGFloat h, sat, bri, a;
+        if ([bg getHue:&h saturation:&sat brightness:&bri alpha:&a]) {
+            bg = [UIColor colorWithHue:h saturation:MIN(sat + 0.15, 0.65) brightness:0.22 alpha:1.0];
+        }
+    }
+    self.contentView.backgroundColor = bg;
+    _installButton.backgroundColor = btn;
+    _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.85];
     _iconView.tintColor = btn;
 
     self.currentIconURL = app.iconURL;
@@ -1288,6 +1443,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     [_mainCollectionView registerClass:[LCSGSourceCardCell class] forCellWithReuseIdentifier:@"SourceCardCell"];
     [_mainCollectionView registerClass:[LCSGAppGridCell class] forCellWithReuseIdentifier:@"AppGridCell"];
     [_mainCollectionView registerClass:[LCSGAppCardCell class] forCellWithReuseIdentifier:@"AppCardCell"];
+    [_mainCollectionView registerClass:[LCSGAppTwoColCardCell class] forCellWithReuseIdentifier:@"AppTwoColCardCell"];
     _mainCollectionView.translatesAutoresizingMaskIntoConstraints = NO;
 
     _refreshControl = [[UIRefreshControl alloc] init];
@@ -1613,6 +1769,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             [[LCSGSourceManager shared] installAppWithDownloadURL:app.downloadURL fromVC:weakSelf];
         };
         return cell;
+    } else if (self.layoutMode == LCSGLayoutModeGrid3) {
+        LCSGAppTwoColCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppTwoColCardCell" forIndexPath:indexPath];
+        [cell configureWithApp:app installedVersion:[LCSGSourceManager shared].installedVersionByBundleID[app.bundleIdentifier ?: @""]];
+        __weak typeof(self) weakSelf = self;
+        cell.onInstallTap = ^{
+            [[LCSGSourceManager shared] installAppWithDownloadURL:app.downloadURL fromVC:weakSelf];
+        };
+        return cell;
     } else {
         LCSGAppGridCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppGridCell" forIndexPath:indexPath];
         [cell configureWithApp:app];
@@ -1642,9 +1806,13 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         return CGSizeMake(width, 76);
     }
     if (self.layoutMode == LCSGLayoutModeCards) {
-        return CGSizeMake(width, 118);
+        return CGSizeMake(width, 96);
     }
-    NSInteger cols = (self.layoutMode == LCSGLayoutModeGrid4) ? 4 : 3;
+    if (self.layoutMode == LCSGLayoutModeGrid3) {
+        CGFloat itemW = floor((width - 10.0) / 2.0);
+        return CGSizeMake(itemW, 124);
+    }
+    NSInteger cols = 4;
     CGFloat spacing = 10.0 * (cols - 1);
     CGFloat itemW = floor((width - spacing) / cols);
     CGFloat itemH = itemW * 0.78 + 42.0;

@@ -4741,7 +4741,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
         }
-        [self section:@"悬浮坞" sub:@"单击悬浮球展开贴边竖排图标，点房子回桌面；长按悬浮坞进设置，运行中应用点红 × 关闭。" in:s];
+        [self section:@"悬浮坞" sub:@"单击悬浮球展开贴边竖排图标，点房子回桌面；长按悬浮坞进设置，运行中应用点红 × 关闭。屏蔽开关只关 LC 自带悬浮坞，不影响微珠悬浮坞。" in:s];
+        [self settingSwitch:s title:@"屏蔽 LC 原生悬浮坞" key:@"fmHideNativeDock" defaultValue:YES tag:47];
         [self settingDockSlider:s title:@"悬浮坞宽度" tag:116 min:64 max:96
                           value:FMDockWidth() text:[NSString stringWithFormat:@"%dpx",(int)lround(FMDockWidth())]];
         [self settingDockCycleRow:s title:@"呼吸灯颜色"
@@ -5550,6 +5551,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"compactMode",@YES);SetPref(@"panelScale",@(1.0));
     SetPref(@"fmDockWidth",@80);SetPref(@"fmDockBlur",@1);
     SetPref(@"fmDockBreathColor",@0);SetPref(@"fmDockSideSwipe",@YES);
+    SetPref(@"fmHideNativeDock",@YES);
     SetPref(@"popAnimation",@0);SetPref(@"iconFrame",@NO);
     SetPref(@"roundedTop",@YES);SetPref(@"previewFollowsMode",@YES);
     SetPref(@"glassTint",@(0));SetPref(@"clearGlass",@NO);
@@ -5985,6 +5987,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         case 44:key=@"fmShakeToggle";break;
         case 45:key=@"fmShowDock";break;
         case 46:key=@"fmDockSideSwipe";break;
+        case 47:key=@"fmHideNativeDock";break;
         default:return;
     }
     SetPref(key,@(sw.isOn));
@@ -6010,6 +6013,14 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     if(sw.tag==3||sw.tag==7||sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
+    if(sw.tag==47) {
+        if(FMHostUI()) {
+            NSError *hooksError=nil;
+            [LCOrbitMultitask installHooksWithError:&hooksError];
+            [LCOrbitMultitask refreshPresentation];
+        }
+        FMLog(@"hide-native-dock",sw.isOn?@"on":@"off");
+    }
 }
 // The per-app bead opacity slider.
 - (void)sliderChanged:(UISlider*)slider {
@@ -6185,6 +6196,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         UIUserInterfaceStyle skin=FMMenuOverride();
         self.overlayView.overrideUserInterfaceStyle=skin;
         if(self.settingsWindow) self.settingsWindow.overrideUserInterfaceStyle=skin;
+        if(FMHostUI()) [LCOrbitMultitask refreshPresentation];
         [self refreshUI];
         [self draw];
     });

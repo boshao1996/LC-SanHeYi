@@ -86,6 +86,7 @@ static IMP OriginalPiPStopped;
 static IMP OriginalPiPStarting;
 static IMP OriginalWindowDidAddSubview;
 static __weak UIView *NativeDockSurface;
+static BOOL NativeDockSuppressionActive;
 static char DockVisibilityKey;
 static IMP OriginalSceneSettings, OriginalPresenter;
 static IMP OriginalFinalSettings;
@@ -1056,8 +1057,19 @@ static void Initialized(UIViewController *window,SEL selector,id scene,NSError *
 static BOOL AdaptiveMenu(void) {
     return Fullscreen() && [LCOrbitMultitask usesAdaptiveSwitcher];
 }
-static BOOL OrbitDockShouldSuppress(BOOL adaptive,NSString *name,BOOL rootView) {
-    if(!adaptive || rootView || ![name isKindOfClass:NSString.class]) return NO;
+// The screenshot's edge dock is LC's own MultitaskDockManager SwiftUI surface,
+// not the plugin's bead dock. Keep the two independent: this preference only
+// suppresses LC's native surface and never touches the plugin overlay.
+static BOOL HideNativeDockEnabled(void) {
+    if(![LCOrbitMultitask shouldShowFloatingMenu]) return NO;
+    id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmHideNativeDock"];
+    return stored?[stored boolValue]:YES;
+}
+static BOOL NativeDockSuppressed(void) {
+    return AdaptiveMenu() || HideNativeDockEnabled();
+}
+static BOOL OrbitDockShouldSuppress(BOOL suppress,NSString *name,BOOL rootView) {
+    if(!suppress || rootView || ![name isKindOfClass:NSString.class]) return NO;
     return [name rangeOfString:@"HostingView"].location!=NSNotFound &&
            [name rangeOfString:@"AnyView"].location!=NSNotFound;
 }
@@ -1094,28 +1106,48 @@ static void SyncNativeDockSurface(void) {
             if(NativeDockSurface) break;
         }
     }
-    ApplyDockSurfaceVisibility(NativeDockSurface,AdaptiveMenu());
+    BOOL suppress=NativeDockSuppressed();
+    ApplyDockSurfaceVisibility(NativeDockSurface,suppress);
+    if(suppress) {
+        NativeDockSuppressionActive=YES;
+    } else if(NativeDockSuppressionActive) {
+        NativeDockSuppressionActive=NO;
+        // If showDock was suppressed before LC attached its surface, merely
+        // restoring saved visibility cannot bring the native dock back.
+        if(OriginalShowDock && Dock() && [LCOrbitMultitask windows].count) {
+            dispatch_async(dispatch_get_main_queue(),^{
+                if(!NativeDockSuppressed() && OriginalShowDock && Dock())
+                    ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
+            });
+        }
+    }
 }
 static void WindowDidAddSubview(UIWindow *window,SEL selector,UIView *subview) {
     ((void(*)(id,SEL,id))OriginalWindowDidAddSubview)(window,selector,subview);
     if([LCOrbitHost isHostUI] && IsNativeDockSurface(subview,window)) {
         NativeDockSurface=subview;
         SyncNativeDockSurface();
-        [LCOrbitLog appendEvent:@"native-dock-attached" details:@{@"adaptive":@(AdaptiveMenu())} kind:@"runtime"];
+        [LCOrbitLog appendEvent:@"native-dock-attached"
+                        details:@{@"adaptive":@(AdaptiveMenu()),
+                                  @"hideNativeDock":@(HideNativeDockEnabled()),
+                                  @"suppressed":@(NativeDockSuppressed())}
+                           kind:@"runtime"];
     }
 }
 static void ShowDock(id dock,SEL selector) {
-    if(AdaptiveMenu()) {
+    if(NativeDockSuppressed()) {
         // Task registration should not open another menu or show LC's Dock.
         SyncNativeDockSurface();
     } else ((void(*)(id,SEL))OriginalShowDock)(dock,selector);
 }
 static void ShowHidden(id dock,SEL selector) {
     if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
+    else if(HideNativeDockEnabled()) SyncNativeDockSurface();
     else ((void(*)(id,SEL))OriginalShowHidden)(dock,selector);
 }
 static void ToggleDock(id dock,SEL selector) {
     if(AdaptiveMenu()) [LCOrbitMultitask requestMenu];
+    else if(HideNativeDockEnabled()) SyncNativeDockSurface();
     else ((void(*)(id,SEL))OriginalToggleDock)(dock,selector);
 }
 static void HostingBringToFront(UIView *hosting,SEL selector,UIView *view) {
@@ -1347,12 +1379,12 @@ static void PiPStarting(id manager,SEL selector,id controller) {
             restored|=objc_getAssociatedObject(window,&SnapshotKey)!=nil;
             RestoreAppearance(window);
         }
-        if(restored && OriginalShowDock) {
+        if(restored && OriginalShowDock && !NativeDockSuppressed()) {
             ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
             // LC's hide animation clears isVisible only in its completion.
             // A quick off/on/off must not leave the restored Dock invisible.
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                if(!Fullscreen() && [LCOrbitMultitask windows].count)
+                if(!Fullscreen() && !NativeDockSuppressed() && [LCOrbitMultitask windows].count)
                     ((void(*)(id,SEL))OriginalShowDock)(Dock(),NSSelectorFromString(@"showDock"));
             });
         }
