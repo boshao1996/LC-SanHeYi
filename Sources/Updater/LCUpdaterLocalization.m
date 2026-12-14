@@ -140,7 +140,7 @@ static NSDictionary<NSString *, NSString *> *LCUpdaterEnglishStrings(void) {
             @"找到 %lu 个数据目录（存档、设置等）。删除后无法恢复，并会清理对应容器的钥匙串项。": @"Found %lu data folders (saves, settings, etc.). Deleted data cannot be recovered, and keychain items for those containers will be removed.",
             @"搜索应用、包名或来源": @"Search apps, bundle IDs, or sources",
             @"搜索应用、包名或源名称": @"Search apps, bundle IDs, or source names",
-            @"支持 AltStore / SideStore 风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。": @"Supports AltStore/SideStore-style JSON source URLs and GitHub repository links (https://github.com/owner/repo or owner/repo). The type is detected automatically.",
+            @"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。": @"Supports AltStore/SideStore/LCSign-style JSON source URLs and GitHub repository links (https://github.com/owner/repo or owner/repo). The type is detected automatically.",
             @"新版本": @"new version",
             @"无可用版本": @"No Version Available",
             @"无法下载软件源。": @"Unable to download the source.",

@@ -4365,7 +4365,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     return LCLocalized(@"JSON 源或 GitHub 仓库");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return LCLocalized(@"支持 AltStore / SideStore 风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
+    return LCLocalized(@"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];

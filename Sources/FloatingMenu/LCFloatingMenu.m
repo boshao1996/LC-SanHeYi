@@ -2576,6 +2576,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n"
         @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n"
         @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n"
+        @"• 软件源新增全能签（LCSign）格式支持，源地址直接添加即可自动转换。\n"
+        @"• 悬浮球手势防冲突：轻点开坞，直接拖动或淡化后长按拖动松手不再误开坞。\n"
         @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n"
         @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n\n"
         @"悬浮按钮使用说明：\n"
@@ -2840,24 +2842,33 @@ static BOOL FMFirstUseGuideShownCached=NO;
     UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(orbDoubleTap:)];
     doubleTap.numberOfTapsRequired=2;
-    [button addGestureRecognizer:doubleTap];
+    UITapGestureRecognizer *singleTap=nil;
     if(!antiMistouch) {
-        UITapGestureRecognizer *singleTap=[[UITapGestureRecognizer alloc]
+        singleTap=[[UITapGestureRecognizer alloc]
             initWithTarget:self action:@selector(orbSingleTap:)];
         singleTap.numberOfTapsRequired=1;
         [singleTap requireGestureRecognizerToFail:doubleTap];
-        [button addGestureRecognizer:singleTap];
     }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=FMLongPressDuration();
     hold.allowableMovement=10; // 淡化后由 syncOrbHoldMovement 放宽，长按武装拖动
     hold.delegate=self;
-    [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delegate=self; // orb pan needs a real drag (see gestureRecognizerShouldBegin:)
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
+    // 手势防冲突：单击/双击必须等长按与拖动都失败才成立。轻点且
+    // 移动不超过拖动门槛（8pt，见 gestureRecognizerShouldBegin:）
+    // 时两者在松手时失败、单击照常开坞；按住到长按时长（未淡化
+    // 进设置、淡化后震一下武装拖动）或直接拖过门槛时，点按随之
+    // 失败，松手不再误触发单击/双击。
+    for(UITapGestureRecognizer *tap in singleTap?@[doubleTap,singleTap]:@[doubleTap]) {
+        [tap requireGestureRecognizerToFail:hold];
+        [tap requireGestureRecognizerToFail:pan];
+        [button addGestureRecognizer:tap];
+    }
+    [button addGestureRecognizer:hold];
     [button addGestureRecognizer:pan];
     [self.overlayView addSubview:button];
     self.orb=button;

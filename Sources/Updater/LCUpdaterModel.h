@@ -82,6 +82,9 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, copy, nullable) NSString *bundleIdentifier;
 @property (nonatomic, copy, nullable) NSString *developerName;
 @property (nonatomic, copy, nullable) NSString *subtitle;
+/// Source-provided category (全能签/LCSign sources carry it as `type`);
+/// nil for AltStore/GitHub sources. Searchable, not a filter bucket.
+@property (nonatomic, copy, nullable) NSString *category;
 @property (nonatomic, copy, nullable) NSString *tintColorHex;
 @property (nonatomic, strong, nullable) NSURL *iconURL;
 @property (nonatomic, copy) NSArray<LCSourceVersion *> *versions; // newest first

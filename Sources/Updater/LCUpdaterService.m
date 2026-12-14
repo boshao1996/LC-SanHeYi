@@ -820,7 +820,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             if (!app.searchIndexText) {
                 app.searchIndexText = [[@[app.name ?: @"", app.bundleIdentifier ?: @"",
                                           app.sourceName ?: @"", app.gitHubFullName ?: @"",
-                                          app.developerName ?: @"", app.subtitle ?: @""]
+                                          app.developerName ?: @"", app.subtitle ?: @"",
+                                          app.category ?: @""]
                                         componentsJoinedByString:@"\n"] lowercaseString];
             }
         }
@@ -908,6 +909,7 @@ static NSDictionary *LCParsedDictFromApp(LCSourceApp *app) {
     if (app.bundleIdentifier) d[@"bundleIdentifier"] = app.bundleIdentifier;
     if (app.developerName) d[@"developerName"] = app.developerName;
     if (app.subtitle) d[@"subtitle"] = app.subtitle;
+    if (app.category) d[@"category"] = app.category;
     if (app.tintColorHex) d[@"tintColorHex"] = app.tintColorHex;
     if (app.iconURL.absoluteString) d[@"iconURL"] = app.iconURL.absoluteString;
     if (app.sourceName) d[@"sourceName"] = app.sourceName;
@@ -928,6 +930,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     app.bundleIdentifier = LCSafeString(d[@"bundleIdentifier"]);
     app.developerName = LCSafeString(d[@"developerName"]);
     app.subtitle = LCSafeString(d[@"subtitle"]);
+    app.category = LCSafeString(d[@"category"]);
     app.tintColorHex = LCSafeString(d[@"tintColorHex"]);
     app.iconURL = LCSafeURL(d[@"iconURL"], nil);
     app.sourceName = LCSafeString(d[@"sourceName"]);
@@ -1117,13 +1120,14 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         if (version.length && download) {
             LCSourceVersion *entry = [[LCSourceVersion alloc] init];
             entry.version = version;
-            entry.releaseDate = LCSafeDate(response[@"versionDate"]);
+            entry.releaseDate = LCSafeDate(response[@"versionDate"]) ?: LCSafeDate(response[@"date"]);
             NSString *desc = LCSafeString(response[@"versionDescription"]);
             if (desc.length == 0) {
                 desc = LCSafeString(response[@"localizedDescription"]);
             }
             entry.localizedDescription = desc;
             entry.downloadURL = download;
+            entry.size = LCSafeNumber(response[@"size"]);
             entry.sourceName = sourceName;
             entry.sourceURL = sourceURL;
             [versions addObject:entry];
@@ -1147,17 +1151,37 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         name = baseURL.host.length ? baseURL.host : (baseURL.absoluteString ?: LCLocalized(@"未命名源"));
     }
     status.name = name;
-    NSMutableArray<LCSourceApp *> *apps = [NSMutableArray array];
     NSArray *rawApps = LCSafeArray(json[@"apps"]);
+    // Aggregated sources run to tens of thousands of entries; size once.
+    NSMutableArray<LCSourceApp *> *apps =
+        [NSMutableArray arrayWithCapacity:rawApps.count];
     for (id item in rawApps ?: @[]) {
         NSDictionary *dict = LCSafeDictionary(item);
         if (!dict) {
             continue;
         }
         NSString *appName = LCSafeString(dict[@"name"]);
-        NSString *bundle = LCSafeString(dict[@"bundleIdentifier"]);
-        if (appName.length == 0 || bundle.length == 0) {
+        if (appName.length == 0) {
             continue;
+        }
+        NSString *bundle = LCSafeString(dict[@"bundleIdentifier"]);
+        // 全能签/LCSign sources ship flat entries (version + downloadURL on
+        // the app itself) with no bundleIdentifier/developerName/versions.
+        // Synthesize a deterministic bundle ID so the entry flows through
+        // the existing model, cache and install paths unchanged. Entries
+        // that have neither a bundle ID nor a flat version stay skipped,
+        // exactly as before.
+        BOOL converted = NO;
+        if (bundle.length == 0) {
+            if (LCSafeString(dict[@"version"]).length == 0 ||
+                !LCSafeURL(dict[@"downloadURL"], baseURL)) {
+                continue;
+            }
+            NSString *seed = [NSString stringWithFormat:@"%@\n%@",
+                              appName, LCSafeString(dict[@"version"]) ?: @""];
+            bundle = [@"com.converted." stringByAppendingString:
+                      [LCSHA256Hex(seed) substringToIndex:12]];
+            converted = YES;
         }
         NSArray<LCSourceVersion *> *versions = [self versionsFromAppResponse:dict baseURL:baseURL sourceName:name sourceURL:baseURL];
         if (versions.count == 0) {
@@ -1166,8 +1190,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         LCSourceApp *app = [[LCSourceApp alloc] init];
         app.name = appName;
         app.bundleIdentifier = bundle;
-        app.developerName = LCSafeString(dict[@"developerName"]);
+        app.developerName = LCSafeString(dict[@"developerName"]) ?: (converted ? name : nil);
         app.subtitle = LCSafeString(dict[@"subtitle"]) ?: LCSafeString(dict[@"localizedDescription"]);
+        app.category = LCSafeString(dict[@"type"]);
         app.tintColorHex = LCSafeString(dict[@"tintColor"]);
         app.iconURL = LCSafeURL(dict[@"iconURL"], baseURL);
         app.versions = versions;
@@ -1768,6 +1793,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         display.name = primary.name;
         display.bundleIdentifier = app.bundleIdentifier;
         display.developerName = primary.developerName;
+        display.category = primary.category;
         display.iconURL = primary.iconURL;
         display.versions = allVersions;
         display.latestVersion = bestLatest;

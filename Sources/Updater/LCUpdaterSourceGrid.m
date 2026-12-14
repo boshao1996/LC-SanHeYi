@@ -2014,7 +2014,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 - (void)presentAddSourceAlert {
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:@"添加订阅源"
-                                                                   message:@"输入 AltStore / SideStore 源 JSON 链接，或 GitHub 仓库（owner/repo 或仓库链接）"
+                                                                   message:@"输入 AltStore / SideStore / 全能签源 JSON 链接，或 GitHub 仓库（owner/repo 或仓库链接）"
                                                             preferredStyle:LCATGlassAlertStyleAlert];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
         tf.placeholder = @"https://example.com/apps.json 或 owner/repo";
