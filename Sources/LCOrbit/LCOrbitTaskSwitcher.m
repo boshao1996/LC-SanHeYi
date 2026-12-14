@@ -187,6 +187,10 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic,strong) NSMutableArray<LCOrbitTaskCard *> *cards;
 @property(nonatomic,strong) UIScrollView *pages;
 @property(nonatomic,strong) CADisplayLink *displayLink;
+@property(nonatomic,strong) CADisplayLink *glideLink;
+@property(nonatomic) CGFloat glideTarget, glideVelocity, pendingGlideTarget, pendingGlideVelocity;
+@property(nonatomic) CFTimeInterval glideLastTime;
+@property(nonatomic) BOOL hasPendingGlide;
 @property(nonatomic,strong) UIViewPropertyAnimator *entranceAnimator, *transitionAnimator, *reboundAnimator;
 @property(nonatomic) CGRect sceneBounds;
 @property(nonatomic) BOOL restoring, transitioning, scrollingDeck;
@@ -203,6 +207,9 @@ static UIImage *TaskIcon(NSDictionary *task) {
 - (void)animateReflowFromFrames:(NSDictionary<NSString *,NSValue *> *)frames;
 - (void)finishEntrance;
 - (void)stopRebound;
+- (void)startDeckGlide;
+- (void)stopDeckGlide;
+- (void)deckGlideStep:(CADisplayLink *)link;
 - (void)activateCard:(LCOrbitTaskCard *)card;
 - (void)closeCard:(LCOrbitTaskCard *)card;
 - (void)restorePlacementsForClose;
@@ -285,7 +292,7 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
-    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateFast;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateNormal;self.pages.directionalLockEnabled=YES;self.pages.bounces=YES;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
@@ -409,7 +416,7 @@ static UIWindow *WindowSwitchWindow;
     self.backdrop=backdrop;
 }
 - (void)viewDidLayoutSubviews {
-    [super viewDidLayoutSubviews];if(self.restoring||self.transitioning||self.draggingCard||self.scrollingDeck||self.pages.dragging||self.pages.decelerating)return;
+    [super viewDidLayoutSubviews];if(self.restoring||self.transitioning||self.draggingCard||self.scrollingDeck||self.glideLink||self.pages.dragging||self.pages.decelerating)return;
     CGRect bounds=self.view.bounds;
     // UIKit can request layout while the scroll view follows a finger. Do not
     // reassign its frame/offset for unchanged geometry.
@@ -490,7 +497,7 @@ static UIWindow *WindowSwitchWindow;
     // neighboring stride on either side. Every task has already received its
     // initial offscreen placement before dragging begins. This avoids
     // reconfiguring every remote app layer at each scroll callback.
-    BOOL scrolling=self.scrollingDeck||self.pages.dragging||self.pages.decelerating;
+    BOOL scrolling=self.scrollingDeck||self.glideLink||self.pages.dragging||self.pages.decelerating;
     CGFloat preload=MAX(1,self.stride);
     CGRect nearby=CGRectMake(self.pages.contentOffset.x-preload,-1,
                              self.pages.bounds.size.width+preload*2,
@@ -540,7 +547,7 @@ static UIWindow *WindowSwitchWindow;
     CGFloat pagePosition=self.pages.contentOffset.x/self.stride;
     // During scrolling, skip visual updates for cards beyond the visible
     // page and its immediate neighbors. They catch up on entering the range.
-    BOOL scrolling=self.scrollingDeck||self.pages.dragging||self.pages.decelerating;
+    BOOL scrolling=self.scrollingDeck||self.glideLink||self.pages.dragging||self.pages.decelerating;
     CGFloat preload=MAX(1,self.stride);
     CGRect nearby=CGRectMake(self.pages.contentOffset.x-preload,-1,
                              self.pages.bounds.size.width+preload*2,
@@ -604,37 +611,106 @@ static UIWindow *WindowSwitchWindow;
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
     if(scrollView!=self.pages)return;
     [self finishEntrance];
+    // Grabbing the deck mid-glide keeps the current offset; the finger
+    // takes over from exactly where the cards are, like the native switcher.
+    [self stopDeckGlide];
+    self.hasPendingGlide=NO;
     self.dragStartPage=round(scrollView.contentOffset.x/MAX(1,self.stride));
     self.scrollingDeck=YES;
 }
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)offset {
     if(scrollView!=self.pages||!self.stride||!self.cards.count)return;
-    CGFloat current=scrollView.contentOffset.x/self.stride;
-    CGFloat page=round(current);
-    if(fabs(velocity.x)>.25) {
-        // The finger can cross multiple cards. Release momentum can only
-        // advance within one page of the drag start or settle the page reached.
-        CGFloat start=self.scrollingDeck?self.dragStartPage:page;
-        CGFloat directional=velocity.x>0?floor(current+.05)+1:ceil(current-.05)-1;
-        page=MIN(MAX(directional,MIN(page,start-1)),MAX(page,start+1));
-    }
-    page=MIN(MAX(0,page),(self.cards.count-1)/self.cardsPerPage);
-    offset->x=page*self.stride;offset->y=0;
+    // velocity is pt/ms. Project the release point with momentum instead
+    // of the old one-page clamp, so a hard flick can travel several cards
+    // and a slow drag settles on the nearest card.
+    CGFloat releaseVelocity=velocity.x*1000;
+    CGFloat projected=scrollView.contentOffset.x+releaseVelocity*.22;
+    CGFloat lastPage=(self.cards.count-1)/self.cardsPerPage;
+    CGFloat page=MIN(MAX(0,round(projected/self.stride)),lastPage);
+    self.pendingGlideTarget=page*self.stride;
+    self.pendingGlideVelocity=releaseVelocity;
+    self.hasPendingGlide=YES;
+    // Hold UIKit's own deceleration: deckGlideStep drives the offset with
+    // a spring that starts at the finger's exact release velocity, so
+    // there is no velocity discontinuity at lift-off.
+    offset->x=scrollView.contentOffset.x;offset->y=0;
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
-    if(scrollView!=self.pages||decelerate)return;
+    if(scrollView!=self.pages)return;
+    if(self.hasPendingGlide) {
+        self.hasPendingGlide=NO;
+        if(UIAccessibilityIsReduceMotionEnabled()) {
+            [scrollView setContentOffset:CGPointMake(self.pendingGlideTarget,0) animated:NO];
+            self.scrollingDeck=NO;
+            return;
+        }
+        self.glideTarget=self.pendingGlideTarget;
+        self.glideVelocity=self.pendingGlideVelocity;
+        [self startDeckGlide];
+        return;
+    }
+    if(decelerate)return;
     if(self.stride&&self.cards.count) {
         CGFloat target=(self.selectedIndex/self.cardsPerPage)*self.stride;
-        if(fabs(scrollView.contentOffset.x-target)>=.5) {
-            BOOL animated=!UIAccessibilityIsReduceMotionEnabled();
-            [scrollView setContentOffset:CGPointMake(target,0) animated:animated];
-            if(animated)return;
+        if(fabs(scrollView.contentOffset.x-target)>=.5&&!UIAccessibilityIsReduceMotionEnabled()) {
+            self.glideTarget=target;self.glideVelocity=0;
+            [self startDeckGlide];
+            return;
         }
     }
     self.scrollingDeck=NO;
 }
-- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView { if(scrollView==self.pages)self.scrollingDeck=NO; }
-- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView { if(scrollView==self.pages)self.scrollingDeck=NO; }
+- (void)startDeckGlide {
+    [self stopDeckGlide];
+    self.scrollingDeck=YES;
+    self.glideLastTime=0;
+    self.glideLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(deckGlideStep:)];
+    if(@available(iOS 15.0,*))
+        self.glideLink.preferredFrameRateRange=CAFrameRateRangeMake(80,120,120);
+    [self.glideLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)stopDeckGlide {
+    [self.glideLink invalidate];
+    self.glideLink=nil;
+}
+- (void)deckScrollSettled {
+    [self stopDeckGlide];
+    self.pages.contentOffset=CGPointMake(self.glideTarget,0);
+    self.scrollingDeck=NO;
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    [self updateDeck];
+    [self updateLiveGeometry];
+    [CATransaction commit];
+}
+- (void)deckGlideStep:(CADisplayLink *)link {
+    if(self.restoring||self.transitioning){[self stopDeckGlide];return;}
+    CFTimeInterval now=link.timestamp;
+    CFTimeInterval dt=self.glideLastTime?now-self.glideLastTime:1.0/120;
+    self.glideLastTime=now;
+    dt=MIN(MAX(dt,1.0/240),1.0/30);
+    CGFloat x=self.pages.contentOffset.x;
+    CGFloat v=self.glideVelocity;
+    // Slightly under-damped spring (zeta .92): settles in ~.45s with a
+    // barely-visible overshoot at the ends, matching native switcher feel
+    // instead of Fast-deceleration + hard page snap.
+    const CGFloat stiffness=180;
+    const CGFloat damping=2*sqrt(stiffness)*.92;
+    NSInteger substeps=2;
+    for(NSInteger i=0;i<substeps;i++) {
+        CFTimeInterval h=dt/substeps;
+        v+=(stiffness*(self.glideTarget-x)-damping*v)*h;
+        x+=v*h;
+    }
+    CGFloat maxOffset=MAX(0,(CGFloat)((self.cards.count-1)/MAX((NSUInteger)1,self.cardsPerPage))*self.stride);
+    CGFloat limit=self.stride*.35;
+    x=MIN(MAX(x,-limit),maxOffset+limit);
+    self.glideVelocity=v;
+    if(fabs(self.glideTarget-x)<.5&&fabs(v)<12){[self deckScrollSettled];return;}
+    self.pages.contentOffset=CGPointMake(x,0);
+}
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView { if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO; }
+- (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView { if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO; }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if(self.restoring||self.transitioning)return NO;
     if([gesture isKindOfClass:UIPanGestureRecognizer.class]) { CGPoint velocity=[(UIPanGestureRecognizer *)gesture velocityInView:self.view];return fabs(velocity.y)>fabs(velocity.x)*1.2; }
@@ -668,6 +744,7 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)runTransitionWithDuration:(NSTimeInterval)duration damping:(CGFloat)damping velocity:(CGFloat)velocity
                       animations:(void (^)(void))animations completion:(void (^)(void))completion {
+    [self stopDeckGlide];
     self.transitioning=YES;
     self.pages.scrollEnabled=NO;
     if(UIAccessibilityIsReduceMotionEnabled()){completion();return;}
@@ -1017,6 +1094,7 @@ static UIWindow *WindowSwitchWindow;
     if(self.restoring||self.transitioning)return;
     [self finishEntrance];
     [self stopRebound];
+    [self stopDeckGlide];
     [self runTransitionWithDuration:.28 damping:1 velocity:0 animations:^{
         self.backdrop.effect=nil;
         [self setDockVisible:NO];
@@ -1044,7 +1122,7 @@ static UIWindow *WindowSwitchWindow;
     }
 }
 - (void)stopAndRestore {
-    if(self.restoring)return;self.restoring=YES;[self.displayLink invalidate];self.displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self];
+    if(self.restoring)return;self.restoring=YES;[self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;self.displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self];
     [self.entranceAnimator stopAnimation:YES];self.entranceAnimator=nil;
     [self.transitionAnimator stopAnimation:YES];self.transitionAnimator=nil;
     [self.reboundAnimator stopAnimation:YES];self.reboundAnimator=nil;
@@ -1061,7 +1139,7 @@ static UIWindow *WindowSwitchWindow;
     // Keep every task guarded until visibility and input have been restored.
     [self.placements removeAllObjects];
 }
-- (void)dealloc { [self.displayLink invalidate];[NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)dealloc { [self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self]; }
 @end
 
 @implementation LCOrbitTaskSwitcher
