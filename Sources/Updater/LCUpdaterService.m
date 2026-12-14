@@ -2130,11 +2130,20 @@ static NSSet<NSString *> *LCDownloadBarNormalizedNames(NSArray<NSString *> *name
 // SwiftUI Text is not always a UILabel (iOS 26 hosting views), so
 // collect any view carrying visible/accessibility text.
 static void LCCollectLabels(UIView *view, NSMutableArray<UIView *> *out) {
-    NSString *text = nil;
-    if ([view isKindOfClass:[UILabel class]]) { text = ((UILabel *)view).text; }
-    if (!text.length) { text = view.accessibilityLabel; }
-    if (text.length) { [out addObject:view]; }
-    for (UIView *sub in view.subviews) { LCCollectLabels(sub, out); }
+    // Iterative + capped: unbounded recursion over the whole key
+    // window (SwiftUI hosting hierarchy included) ran inside the
+    // download tap and every 0.2s after it; a deep/mutating tree
+    // there is a crash risk. Same cap as the progress manager.
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:view];
+    int seen = 0;
+    while (stack.count && seen < 800) {
+        UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
+        NSString *text = nil;
+        if ([v isKindOfClass:[UILabel class]]) { text = ((UILabel *)v).text; }
+        if (!text.length) { text = v.accessibilityLabel; }
+        if (text.length) { [out addObject:v]; }
+        [stack addObjectsFromArray:[v.subviews copy] ?: @[]];
+    }
 }
 static NSString *LCDownloadBarText(UIView *view) {
     if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
@@ -2518,12 +2527,16 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     };
     NSString *target = norm(downloadURL);
     NSString *targetFile = downloadURL.lastPathComponent.lowercaseString ?: @"";
+    // One snapshot read for the whole tap: refresh publishes swap
+    // latestSnapshot from the main queue, and reading it four
+    // times could mix two generations mid-match.
+    LCUpdaterSnapshot *snapshot = self.latestSnapshot;
     NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
-    [candidates addObjectsFromArray:self.latestSnapshot.library ?: @[]];
-    for (LCAppUpdateMatch *m in self.latestSnapshot.updates ?: @[]) {
+    [candidates addObjectsFromArray:snapshot.library ?: @[]];
+    for (LCAppUpdateMatch *m in snapshot.updates ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
     }
-    for (LCAppUpdateMatch *m in self.latestSnapshot.upToDate ?: @[]) {
+    for (LCAppUpdateMatch *m in snapshot.upToDate ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
     }
     LCSourceApp *matched = nil;
@@ -2546,7 +2559,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
     UIImage *installedIcon = nil;
-    for (LCInstalledApp *app in self.latestSnapshot.installedApps ?: @[]) {
+    for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
         if ((matched.bundleIdentifier.length &&
              [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
             (matched.name.length && [app.displayName isEqualToString:matched.name])) {
@@ -2564,24 +2577,14 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
         [taskNames addObject:downloadURL.lastPathComponent
             .stringByDeletingPathExtension];
     }
-    LCStartDownloadBarWatch(installedIcon, taskNames);
-    if (!installedIcon && matched.iconURL) {
-        NSURL *iconURL = matched.iconURL;
-        NSSet<NSString *> *expected = LCDownloadBarNormalizedNames(taskNames);
-        [[_session dataTaskWithURL:iconURL
-                 completionHandler:^(NSData *data, __unused NSURLResponse *response,
-                                     NSError *error) {
-            UIImage *icon = (!error && data.length) ? [UIImage imageWithData:data] : nil;
-            if (!icon) { return; }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                // Only if this task is still the watched one.
-                if ([LCDownloadBarExpectedNames isEqualToSet:expected]) {
-                    LCDownloadBarIcon = icon;
-                    LCApplyDownloadBarIcon();
-                }
-            });
-        }] resume];
-    }
+    // The download-bar watch (window traversal + overlay removal)
+    // starts deferred, after the host notification below: running
+    // it synchronously inside the tap, before the host has even
+    // enqueued the job, walked the whole SwiftUI hierarchy during
+    // presentation churn. A/B/C all crashed on download tap with
+    // the progress manager inert in A, so this shared path is the
+    // prime suspect; nothing in the tap handler touches the
+    // window any more.
     // Main channel: post InstallAppNotification with the exact keys
     // LiveContainer's receiver reads (LCAppListView): url (NSURL),
     // name / bundleID / version (NSString), iconURL (NSURL),
@@ -2615,6 +2618,33 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
         postNotificationName:LCUpdaterInstallNotificationName
                       object:payload
                     userInfo:nil];
+    // Deferred one runloop turn (see above): start the icon watch
+    // and, if needed, fetch the icon for it.
+    UIImage *watchIcon = installedIcon;
+    NSArray<NSString *> *watchNames = [taskNames copy];
+    NSURL *watchIconURL = matched.iconURL;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LCStartDownloadBarWatch(watchIcon, watchNames);
+        if (!watchIcon && watchIconURL) {
+            NSSet<NSString *> *expected =
+                LCDownloadBarNormalizedNames(watchNames);
+            [[self->_session dataTaskWithURL:watchIconURL
+                     completionHandler:^(NSData *data,
+                                         __unused NSURLResponse *response,
+                                         NSError *error) {
+                UIImage *icon = (!error && data.length)
+                    ? [UIImage imageWithData:data] : nil;
+                if (!icon) { return; }
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    // Only if this task is still the watched one.
+                    if ([LCDownloadBarExpectedNames isEqualToSet:expected]) {
+                        LCDownloadBarIcon = icon;
+                        LCApplyDownloadBarIcon();
+                    }
+                });
+            }] resume];
+        }
+    });
 }
 @end
 

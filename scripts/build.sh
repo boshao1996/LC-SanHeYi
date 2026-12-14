@@ -5,12 +5,12 @@
 # selectively synced v1.4.2/v1.4.3 items 2,4-7, MIT; item 3 native-settings entry removed as duplicate fallback; no host bridge class).
 # Prefixes do not overlap, so no symbols collide.
 #
-# Download-progress crash isolation batch: besides the normal
-# dist/LC-SanHeYi_v<VERSION>.dylib (ring + capsule), this also
-# builds labeled variants for one round of device testing:
-#   _A = no progress UI, _B = card ring only, _C = capsule only
-# (LC_DL_VARIANT in Sources/Updater/LCDownloadProgressUI.h).
-# Remove the variant builds once the crash is isolated.
+# A/B/C crash-isolation variants were removed after device
+# testing: all three crashed on download tap (even A with the
+# progress manager inert), so the fault was in the shared
+# download path, and extra variant dylibs only risk several
+# copies being installed in Tweaks at once. Single normal
+# build again (LC_DL_VARIANT defaults to 3 = ring + capsule).
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
@@ -72,11 +72,6 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # Isolation variants first, normal build last (workflow checks
-  # dist/${NAME}.dylib and its SHA).
-  build_one 0 "${NAME}_A"
-  build_one 1 "${NAME}_B"
-  build_one 2 "${NAME}_C"
   build_one 3 "${NAME}"
   ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
