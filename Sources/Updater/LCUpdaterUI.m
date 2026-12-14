@@ -2396,7 +2396,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-    if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
+    CGFloat tableWidth = self.tableView.bounds.size.width;
+    if (header && tableWidth > 1.0 &&
+        fabs(header.frame.size.width - tableWidth) > 0.5) {
         [self refreshWarningHeader];
     }
 }
@@ -2422,6 +2424,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
+    if (width <= 1.0) {
+        return; // first layout during tab switch: no width yet
+    }
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -2721,7 +2726,9 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-    if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
+    CGFloat tableWidth = self.tableView.bounds.size.width;
+    if (header && tableWidth > 1.0 &&
+        fabs(header.frame.size.width - tableWidth) > 0.5) {
         [self refreshWarningHeader];
     }
 }
@@ -2734,6 +2741,12 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     }
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self applySnapshot:snapshot];
+        });
+        return;
+    }
     _snapshot = snapshot;
     // Always reconcile (even mid-chain): banner count must match the
     // update list, stale/duplicate entries must not survive a refresh.
@@ -2770,25 +2783,28 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     if (updates.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"可更新 · %lu", (unsigned long)updates.count);
-        group.items = updates;
+        group.items = [updates copy];
         [groups addObject:group];
     }
     if (latest.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"已是最新 · %lu", (unsigned long)latest.count);
-        group.items = latest;
+        group.items = [latest copy];
         [groups addObject:group];
     }
     if (unmatched.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"未匹配软件源 · %lu", (unsigned long)unmatched.count);
-        group.items = unmatched;
+        group.items = [unmatched copy];
         [groups addObject:group];
     }
     _groups = groups;
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
+    if (width <= 1.0) {
+        return; // first layout during tab switch: no width yet
+    }
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -2816,13 +2832,16 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     if (!_snapshot || _snapshot.installedApps.count == 0 || _groups.count == 0) {
         return 1;
     }
+    if (section < 0 || section >= (NSInteger)_groups.count) {
+        return 0;
+    }
     return (NSInteger)_groups[section].items.count;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return (_snapshot.installedApps.count > 0 && _groups.count > 0) ? (NSInteger)_groups.count : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (_groups.count == 0) {
+    if (section < 0 || section >= (NSInteger)_groups.count) {
         return nil;
     }
     return _groups[section].title;
@@ -2838,6 +2857,11 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
             [empty configureSymbol:@"magnifyingglass" title:LCLocalized(@"没有匹配的应用") detail:LCLocalized(@"清空搜索或换一个关键词。") actionTitle:nil];
         }
         return empty;
+    }
+    if (indexPath.section < 0 || indexPath.section >= (NSInteger)_groups.count ||
+        indexPath.row < 0 ||
+        indexPath.row >= (NSInteger)_groups[indexPath.section].items.count) {
+        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
     }
     id item = _groups[indexPath.section].items[indexPath.row];
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
@@ -3878,12 +3902,17 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-    if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
+    CGFloat tableWidth = self.tableView.bounds.size.width;
+    if (header && tableWidth > 1.0 &&
+        fabs(header.frame.size.width - tableWidth) > 0.5) {
         [self refreshWarningHeader];
     }
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
+    if (width <= 1.0) {
+        return; // first layout during tab switch: no width yet
+    }
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -3891,6 +3920,12 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     LCSizeTableHeader(self.tableView, header);
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self applySnapshot:snapshot];
+        });
+        return;
+    }
     _snapshot = snapshot;
     // Always reconcile (even mid-chain): banner count must match the
     // update list, stale/duplicate entries must not survive a refresh.
@@ -3960,7 +3995,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
             }
             LCUpdaterSourceAppsSection *section = [[LCUpdaterSourceAppsSection alloc] init];
             section.status = status;
-            section.apps = apps;
+            section.apps = [apps copy];
             [sections addObject:section];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -4017,6 +4052,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     if (_sections.count == 0) {
         return 1;
     }
+    if (section < 0 || section >= (NSInteger)_sections.count) {
+        return 0;
+    }
     LCUpdaterSourceAppsSection *sourceSection = _sections[section];
     if (sourceSection.apps.count == 0) {
         return 1;
@@ -4029,7 +4067,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     return (NSInteger)sourceSection.apps.count;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-    if (_sections.count == 0) {
+    if (section < 0 || section >= (NSInteger)_sections.count) {
         return nil;
     }
     LCUpdaterSourceAppsSection *sourceSection = _sections[section];
@@ -4075,7 +4113,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                   withRowAnimation:UITableViewRowAnimationFade];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (_sections.count == 0) {
+    if (section < 0 || section >= (NSInteger)_sections.count) {
         return nil;
     }
     LCSourceStatus *status = _sections[section].status;
@@ -4100,6 +4138,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         }
         return empty;
     }
+    if (indexPath.section < 0 || indexPath.section >= (NSInteger)_sections.count) {
+        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
+    }
     LCUpdaterSourceAppsSection *section = _sections[indexPath.section];
     if (section.apps.count == 0) {
         LCUpdaterEmptyCell *empty = [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
@@ -4122,6 +4163,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
             [empty configureSymbol:@"tray" title:LCLocalized(@"此源没有应用") detail:LCLocalized(@"源返回的内容中没有可安装的 IPA。") actionTitle:nil];
         }
         return empty;
+    }
+    if (indexPath.row < 0 || indexPath.row >= (NSInteger)section.apps.count) {
+        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
     }
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
     LCSourceApp *app = section.apps[indexPath.row];
