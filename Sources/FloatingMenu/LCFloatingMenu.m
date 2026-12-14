@@ -5258,7 +5258,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         SetPref(@"fmOrbBlinkInterval",@((chip.tag-3100+1)*.5));
         [self refreshOrbPreview];
     } else {
-        CGFloat diameter=@[@36,@48,@72][chip.tag-3200].doubleValue;
+        CGFloat diameter=[@[@36,@48,@72][chip.tag-3200] doubleValue];
         SetPref(@"orbScale",@(diameter/54.0));
         [self refreshOrbPreview];
         [self draw];
