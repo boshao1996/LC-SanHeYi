@@ -109,3 +109,5 @@ main() {
 }
 
 main 2>&1 | tee logs/build.log
+
+# formal v2.7 build retry
