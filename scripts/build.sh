@@ -12,8 +12,18 @@
 # (thread formatters, prepare lock, grid generation, tab/header/
 # bounds/copy/main-thread guards) -- present in ALL S0-S3 packages,
 # which all failed on device, so they are now isolated too.
-# Packages: _C0=0 true baseline, _C1=64 guards only, _C2=7 popup+
-# download+capsule (V3), _C3=71 V3+guards (=S0).
+# V1 (mask 1, popup only) is normal on device; V2 (mask 3,
+# popup+download progress) crashes. Download-progress split, all
+# on the V1 base (no capsule-blink/source-logic/guards bits):
+#   _D0 = mask 1            control (= V1, download batch off)
+#   _D1 = mask 3, variant 0 service/cell path only, manager inert
+#         (traversal caps, snapshot read, autoReplace, deferred
+#          bar watch, cell observers; no ring, no capsule)
+#   _D2 = mask 3, variant 1 manager polling + card ring only
+#   _D3 = mask 3, variant 2 manager polling + bottom capsule only
+# Full both-UI build (variant 3) is the known-crashing V2, omitted.
+# D1 crash = service/cell path; D2 only = ring; D3 only =
+# capsule; D2+D3 crash with D1 normal = manager polling common.
 # Sources/Updater/*.m (incl. LCDownloadProgressUI.m) is compiled via the
 # wildcard in every build; when mask lacks bit 2 its code stays inert via
 # the LC_BATCH_MASK guard in that module.
@@ -23,14 +33,15 @@ cd "$PROJECT_DIR"
 mkdir -p logs build dist
 
 build_one() {
-  # $1 = LC_BATCH_MASK value, $2 = output file base name
-  local MASK="$1" OUT_NAME="$2"
+  # $1 = LC_BATCH_MASK value, $2 = output file base name,
+  # $3 = LC_DL_VARIANT (default 3 = ring+capsule)
+  local MASK="$1" OUT_NAME="$2" DL_VARIANT="${3:-3}"
   local OUTPUT="$PROJECT_DIR/build/${OUT_NAME}.dylib"
-  echo "=== BUILD ${OUT_NAME} (LC_BATCH_MASK=${MASK}) ==="
+  echo "=== BUILD ${OUT_NAME} (LC_BATCH_MASK=${MASK}, LC_DL_VARIANT=${DL_VARIANT}) ==="
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLC_TOP_VARIANT=${TOP_VARIANT_NUM} \
-    -DLC_BATCH_MASK=${MASK} \
+    -DLC_BATCH_MASK=${MASK} -DLC_DL_VARIANT=${DL_VARIANT} \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
     -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -fvisibility-inlines-hidden -g0 -ffunction-sections -fdata-sections -Wl,-needed_framework,Security -Wall -Wextra \
@@ -78,13 +89,13 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 C0 基线）。
-  build_one 0 "${NAME}"
-  build_one 0 "${NAME}_C0"
-  build_one 64 "${NAME}_C1"
-  build_one 7 "${NAME}_C2"
-  build_one 71 "${NAME}_C3"
-  ln -sfn "${NAME}_C0.dylib" dist/LC-SanHeYi.dylib
+  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 D0=V1 对照）。
+  build_one 1 "${NAME}"
+  build_one 1 "${NAME}_D0"
+  build_one 3 "${NAME}_D1" 0
+  build_one 3 "${NAME}_D2" 1
+  build_one 3 "${NAME}_D3" 2
+  ln -sfn "${NAME}_D0.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
 
