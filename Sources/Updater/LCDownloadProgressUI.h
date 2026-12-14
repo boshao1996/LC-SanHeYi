@@ -17,14 +17,28 @@
 //                 1 = B: card ring only, no bottom capsule
 //                 2 = C: bottom capsule only, no card ring
 //                 3 = both (default, normal build)
+//
+// Batch isolation (LC_BATCH_MASK, compile-time; default 0 = the
+// no-flash baseline, every post-baseline batch off):
+//   1 = popup batch, 2 = download-progress batch (this file plus
+//   the download path in LCUpdaterService/LCUpdaterUI),
+//   4 = source-capsule batch, 8 = source-logic batch.
+// LC_DL_VARIANT only takes effect inside batch 2: without bit 2
+// the effective variant is forced to 0 and LCDownloadProgressUI.m
+// compiles to inert stubs (class symbols kept for references, but
+// no constructor, observer, timer/polling or window work at all).
 #import <UIKit/UIKit.h>
 
+#ifndef LC_BATCH_MASK
+#define LC_BATCH_MASK 0
+#endif
 #ifndef LC_DL_VARIANT
 #define LC_DL_VARIANT 3
 #endif
-#define LC_DL_ENABLED        (LC_DL_VARIANT != 0)
-#define LC_DL_RING_ENABLED   (LC_DL_VARIANT == 1 || LC_DL_VARIANT == 3)
-#define LC_DL_CAPSULE_ENABLED (LC_DL_VARIANT == 2 || LC_DL_VARIANT == 3)
+#define LC_DL_EFFECTIVE_VARIANT (((LC_BATCH_MASK) & 2) ? (LC_DL_VARIANT) : 0)
+#define LC_DL_ENABLED        (LC_DL_EFFECTIVE_VARIANT != 0)
+#define LC_DL_RING_ENABLED   (LC_DL_EFFECTIVE_VARIANT == 1 || LC_DL_EFFECTIVE_VARIANT == 3)
+#define LC_DL_CAPSULE_ENABLED (LC_DL_EFFECTIVE_VARIANT == 2 || LC_DL_EFFECTIVE_VARIANT == 3)
 
 NS_ASSUME_NONNULL_BEGIN
 

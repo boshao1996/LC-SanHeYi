@@ -43,6 +43,12 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 #define LCSTRENGTHEN_VERSION "2.7"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
+// Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
+// popup update notes, 2 = download progress, 4 = source capsule blink,
+// 8 = source logic. Undefined defaults to 0 = no-crash baseline.
+#ifndef LC_BATCH_MASK
+#define LC_BATCH_MASK 0
+#endif
 #ifndef FM_BUILD_COMMIT
 #define FM_BUILD_COMMIT @"unknown"
 #endif
@@ -2547,6 +2553,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(!presenter.view.window || presenter.isBeingPresented ||
        presenter.isBeingDismissed) return;
     presenting=YES;
+#if (LC_BATCH_MASK & 1)
     // 正文较长时统一弹窗卡内滚动（上限 300pt），标题与按钮固定。
     NSString *guide=[NSString stringWithFormat:
         @"本版更新：\n"
@@ -2565,6 +2572,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
         alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新内容",FM_MENU_VERSION]
         message:guide
         preferredStyle:LCATGlassAlertStyleAlert];
+#else
+    LCATGlassAlertController *alert=[LCATGlassAlertController
+        alertControllerWithTitle:@"悬浮按钮使用说明"
+        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n配合应用栏开启使用更佳。"
+        preferredStyle:LCATGlassAlertStyleAlert];
+#endif
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
     [alert addAction:ok];

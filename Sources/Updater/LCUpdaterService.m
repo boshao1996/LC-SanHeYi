@@ -48,6 +48,7 @@ static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 /// pre-release stays in the version history, labelled as such. A source
 /// with only pre-releases has no latest (nil), so nothing is pushed.
 static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versions) {
+#if (LC_BATCH_MASK & 8)
     // Highest stable version wins, not the newest-dated entry: sources do
     // not always list versions in version order, and a re-dated older
     // build must not hide a real update.
@@ -66,6 +67,15 @@ static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versio
         }
     }
     return best;
+#else
+    // Baseline: first non-prerelease entry (versions arrive newest-first).
+    for (LCSourceVersion *version in versions ?: @[]) {
+        if (!version.prerelease) {
+            return version;
+        }
+    }
+    return nil;
+#endif
 }
 
 @implementation LCUpdaterService {
@@ -1164,6 +1174,11 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 }
 
 - (NSArray<LCSourceApp *> *)loadJSONSource:(NSURL *)url status:(LCSourceStatus *)status forceNetwork:(BOOL)forceNetwork {
+#if !(LC_BATCH_MASK & 8)
+    // Baseline: validators always sent when a cache exists; a forced
+    // refresh never bypasses ETag/304 revalidation.
+    forceNetwork = NO;
+#endif
     status.url = url;
     status.name = url.host.length ? url.host : (url.absoluteString ?: LCLocalized(@"JSON 源"));
     status.isGitHub = NO;
@@ -1182,7 +1197,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     if (notModified) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
+#if (LC_BATCH_MASK & 8)
         revalidated = fromCache;
+#endif
         error = nil;
         if (fromCache) {
             // Revalidated: restart the TTL clock without re-downloading.
@@ -1280,6 +1297,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                                   installed:(NSArray<LCInstalledApp *> *)installed
                                     status:(LCSourceStatus *)status
                               forceNetwork:(BOOL)forceNetwork {
+#if !(LC_BATCH_MASK & 8)
+    forceNetwork = NO; // baseline: always send validators (see above)
+#endif
     [self prepareStatus:status forGitHubRepo:repo];
     NSURL *api = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/%@/releases?per_page=20",
                                        [repo.owner stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]],
@@ -1302,7 +1322,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     if (response && response.statusCode == 304 && cacheURL) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
+#if (LC_BATCH_MASK & 8)
         revalidated = fromCache;
+#endif
         error = nil;
         if (fromCache) {
             [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
@@ -1703,6 +1725,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 primary = sourceApp;
                 continue;
             }
+#if (LC_BATCH_MASK & 8)
             // Version first across sources: a newer-dated older build in
             // one source must not override a higher version in another
             // (that made updates appear/disappear between refreshes).
@@ -1717,6 +1740,20 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 bestLatest = sourceApp.latestVersion;
                 primary = sourceApp;
             }
+#else
+            // Baseline: release date first, version only as tie-break
+            // when the dates do not already decide.
+            if (sourceApp.latestVersion.releaseDate && bestLatest.releaseDate &&
+                [sourceApp.latestVersion.releaseDate compare:bestLatest.releaseDate] == NSOrderedDescending) {
+                bestLatest = sourceApp.latestVersion;
+                primary = sourceApp;
+            } else if (LCVersionsAreComparable(sourceApp.latestVersion.version, bestLatest.version) &&
+                       LCCompareVersions(sourceApp.latestVersion.version, sourceApp.latestVersion.buildVersion,
+                                         bestLatest.version, bestLatest.buildVersion) == NSOrderedDescending) {
+                bestLatest = sourceApp.latestVersion;
+                primary = sourceApp;
+            }
+#endif
         }
         LCSourceApp *display = [[LCSourceApp alloc] init];
         display.name = primary.name;
@@ -1831,12 +1868,19 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             jsonNow = jsonByKey.allValues;
             githubNow = gitHubByKey.allValues;
         }
+#if (LC_BATCH_MASK & 8)
         // Never publish a partial set: with no previous snapshot a source
         // that has not landed yet would make its updates vanish, then
         // reappear when it lands (update count jumping 0/1/2).
         if (jsonNow.count < jsonURLs.count || githubNow.count < repos.count) {
             return;
         }
+#else
+        // Baseline: publish as soon as any source has landed.
+        if (jsonNow.count == 0 && githubNow.count == 0) {
+            return;
+        }
+#endif
         NSMutableArray<LCSourceApp *> *libraryNow = [NSMutableArray array];
         for (LCSourceStatus *status in jsonNow) [libraryNow addObjectsFromArray:status.apps ?: @[]];
         for (LCSourceStatus *status in githubNow) [libraryNow addObjectsFromArray:status.apps ?: @[]];
@@ -2130,6 +2174,7 @@ static NSSet<NSString *> *LCDownloadBarNormalizedNames(NSArray<NSString *> *name
 // SwiftUI Text is not always a UILabel (iOS 26 hosting views), so
 // collect any view carrying visible/accessibility text.
 static void LCCollectLabels(UIView *view, NSMutableArray<UIView *> *out) {
+#if (LC_BATCH_MASK & 2)
     // Iterative + capped: unbounded recursion over the whole key
     // window (SwiftUI hosting hierarchy included) ran inside the
     // download tap and every 0.2s after it; a deep/mutating tree
@@ -2144,6 +2189,14 @@ static void LCCollectLabels(UIView *view, NSMutableArray<UIView *> *out) {
         if (text.length) { [out addObject:v]; }
         [stack addObjectsFromArray:[v.subviews copy] ?: @[]];
     }
+#else
+    // Baseline: plain recursion.
+    NSString *text = nil;
+    if ([view isKindOfClass:[UILabel class]]) { text = ((UILabel *)view).text; }
+    if (!text.length) { text = view.accessibilityLabel; }
+    if (text.length) { [out addObject:view]; }
+    for (UIView *sub in view.subviews) { LCCollectLabels(sub, out); }
+#endif
 }
 static NSString *LCDownloadBarText(UIView *view) {
     if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length) {
@@ -2154,9 +2207,14 @@ static NSString *LCDownloadBarText(UIView *view) {
 
 static BOOL LCDownloadBarHasPlaceholder(UIView *bar) {
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
+#if (LC_BATCH_MASK & 2)
     int seen = 0;
     while (stack.count && seen < 300) {
         UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
+#else
+    while (stack.count) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+#endif
         if ([v isKindOfClass:[UIImageView class]] &&
             v.tag != kLCDownloadBarIconTag) {
             CGRect r = [v convertRect:v.bounds toView:bar];
@@ -2193,9 +2251,14 @@ static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
     // Leftmost small image view (the arrow) inside the bar.
     NSMutableArray<UIImageView *> *images = [NSMutableArray array];
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
+#if (LC_BATCH_MASK & 2)
     int seen = 0;
     while (stack.count && seen < 300) {
         UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
+#else
+    while (stack.count) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+#endif
         if ([v isKindOfClass:[UIImageView class]] && v.tag != kLCDownloadBarIconTag) {
             [images addObject:(UIImageView *)v];
         }
@@ -2529,11 +2592,12 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     };
     NSString *target = norm(downloadURL);
     NSString *targetFile = downloadURL.lastPathComponent.lowercaseString ?: @"";
+    NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
+#if (LC_BATCH_MASK & 2)
     // One snapshot read for the whole tap: refresh publishes swap
     // latestSnapshot from the main queue, and reading it four
     // times could mix two generations mid-match.
     LCUpdaterSnapshot *snapshot = self.latestSnapshot;
-    NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
     [candidates addObjectsFromArray:snapshot.library ?: @[]];
     for (LCAppUpdateMatch *m in snapshot.updates ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
@@ -2541,6 +2605,15 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     for (LCAppUpdateMatch *m in snapshot.upToDate ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
     }
+#else
+    [candidates addObjectsFromArray:self.latestSnapshot.library ?: @[]];
+    for (LCAppUpdateMatch *m in self.latestSnapshot.updates ?: @[]) {
+        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+    }
+    for (LCAppUpdateMatch *m in self.latestSnapshot.upToDate ?: @[]) {
+        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
+    }
+#endif
     LCSourceApp *matched = nil;
     LCSourceVersion *matchedVersion = nil;
     LCSourceApp *fileMatched = nil;
@@ -2561,6 +2634,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
     UIImage *installedIcon = nil;
+#if (LC_BATCH_MASK & 2)
     BOOL alreadyInstalled = NO;
     for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
         if (matched.bundleIdentifier.length &&
@@ -2574,6 +2648,16 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
             installedIcon = app.icon;
         }
     }
+#else
+    for (LCInstalledApp *app in self.latestSnapshot.installedApps ?: @[]) {
+        if ((matched.bundleIdentifier.length &&
+             [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
+            (matched.name.length && [app.displayName isEqualToString:matched.name])) {
+            installedIcon = app.icon;
+            if (installedIcon) { break; }
+        }
+    }
+#endif
     // Bind the overlay to this task's names (source name and/or
     // the download file name, whichever the native bar shows) so
     // a later share-import task can never inherit this icon.
@@ -2584,6 +2668,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
         [taskNames addObject:downloadURL.lastPathComponent
             .stringByDeletingPathExtension];
     }
+#if (LC_BATCH_MASK & 2)
     // The download-bar watch (window traversal + overlay removal)
     // starts deferred, after the host notification below: running
     // it synchronously inside the tap, before the host has even
@@ -2592,6 +2677,28 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     // the progress manager inert in A, so this shared path is the
     // prime suspect; nothing in the tap handler touches the
     // window any more.
+#else
+    // Baseline: watch starts synchronously inside the tap, and a
+    // missing installed icon is fetched right away.
+    LCStartDownloadBarWatch(installedIcon, taskNames);
+    if (!installedIcon && matched.iconURL) {
+        NSURL *iconURL = matched.iconURL;
+        NSSet<NSString *> *expected = LCDownloadBarNormalizedNames(taskNames);
+        [[_session dataTaskWithURL:iconURL
+                 completionHandler:^(NSData *data, __unused NSURLResponse *response,
+                                     NSError *error) {
+            UIImage *icon = (!error && data.length) ? [UIImage imageWithData:data] : nil;
+            if (!icon) { return; }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                // Only if this task is still the watched one.
+                if ([LCDownloadBarExpectedNames isEqualToSet:expected]) {
+                    LCDownloadBarIcon = icon;
+                    LCApplyDownloadBarIcon();
+                }
+            });
+        }] resume];
+    }
+#endif
     // Main channel: post InstallAppNotification with the exact keys
     // LiveContainer's receiver reads (LCAppListView): url (NSURL),
     // name / bundleID / version (NSString), iconURL (NSURL),
@@ -2601,13 +2708,20 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     // nil), so the native download bar never got the app icon and
     // always showed its generic arrow. preferURLScheme is therefore
     // ignored now; the notification is the only route that carries
-    // the metadata. autoReplace mirrors the host source page:
-    // already-installed apps replace in place with no same-bundle
-    // prompt (that prompt presenting under the plugin source
-    // overlay is on the crash path); new apps keep the prompt.
+    // the metadata. With batch 2, autoReplace mirrors the host source
+    // page: already-installed apps replace in place with no
+    // same-bundle prompt (that prompt presenting under the plugin
+    // source overlay is on the crash path); new apps keep the
+    // prompt. Baseline: autoReplace stays NO so the same-bundle
+    // prompt behaves exactly as before, and the window-level
+    // overlay watch above remains the icon fallback.
     (void)preferURLScheme;
     NSMutableDictionary *payload = [@{@"url": downloadURL,
+#if (LC_BATCH_MASK & 2)
                                       @"autoReplace": @(alreadyInstalled)} mutableCopy];
+#else
+                                      @"autoReplace": @NO} mutableCopy];
+#endif
     if (matched.name.length) { payload[@"name"] = matched.name; }
     if (matched.iconURL) { payload[@"iconURL"] = matched.iconURL; }
     if (matched.bundleIdentifier.length) {
@@ -2620,6 +2734,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
         postNotificationName:LCUpdaterInstallNotificationName
                       object:payload
                     userInfo:nil];
+#if (LC_BATCH_MASK & 2)
     // Progress ring/capsule inside plugin pages (own watch). The
     // manager itself waits for the host queue/capsule to settle
     // before polling or inserting anything into the window.
@@ -2659,6 +2774,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
             }] resume];
         }
     });
+#endif // (LC_BATCH_MASK & 2)
 }
 @end
 

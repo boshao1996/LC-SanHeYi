@@ -1568,10 +1568,12 @@ static UIView *LCMakeTabHeader(CGFloat width,
 @property (nonatomic, copy) void (^actionHandler)(void);
 @property (nonatomic, copy) NSString *iconToken;
 @property (nonatomic, strong) UILabel *metaLabel; // size · date · notes first line
+#if (LC_BATCH_MASK & 2)
 @property (nonatomic, strong) LCDownloadRingView *ringView;
 @property (nonatomic, copy) NSString *downloadBundleID;
 @property (nonatomic, copy) NSString *metaText;
 - (void)refreshDownloadState;
+#endif
 - (void)applyIcon:(UIImage *)icon;
 - (void)applyIconURL:(NSURL *)iconURL;
 - (void)setActionTitle:(NSString *)title style:(LCPillStyle)style;
@@ -1640,12 +1642,14 @@ static UIView *LCMakeTabHeader(CGFloat width,
         text.translatesAutoresizingMaskIntoConstraints = NO;
         [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+#if (LC_BATCH_MASK & 2)
         // Ring created lazily on first active download (see
         // ensureRingView); every-cell creation was shared by all
         // crashing variants, including A with the manager inert.
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(refreshDownloadState)
                 name:LCDownloadProgressDidChangeNotification object:nil];
+#endif
         [self.contentView addSubview:_iconView];
         [self.contentView addSubview:text];
         [self.contentView addSubview:_actionButton];
@@ -1670,16 +1674,19 @@ static UIView *LCMakeTabHeader(CGFloat width,
     [super traitCollectionDidChange:previousTraitCollection];
     LCApplyIconBorder(self.iconView);
 }
+#if (LC_BATCH_MASK & 2)
 - (void)dealloc {
     [[NSNotificationCenter defaultCenter] removeObserver:self
         name:LCDownloadProgressDidChangeNotification object:nil];
 }
+#endif
 - (void)handleAction {
     if (self.actionHandler) {
         LCUpdaterLightHaptic();
         self.actionHandler();
     }
 }
+#if (LC_BATCH_MASK & 2)
 - (void)handleRingTap {
     LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
     if ([mgr phaseForBundleID:self.downloadBundleID] ==
@@ -1721,9 +1728,11 @@ static UIView *LCMakeTabHeader(CGFloat width,
     [self setMetaText:phase == LCDownloadPhaseQueued
         ? @"等待下载" : mgr.statusText];
 }
+#endif // (LC_BATCH_MASK & 2)
 - (void)setMetaText:(NSString *)text {
     self.metaLabel.text = text.length ? text : nil;
     self.metaLabel.hidden = text.length == 0;
+#if (LC_BATCH_MASK & 2)
     // Remember the resting meta line so the download status
     // line can hand it back when the job finishes.
     LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
@@ -1731,6 +1740,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
             LCDownloadPhaseNone) {
         self.metaText = text;
     }
+#endif
 }
 - (void)setActionAccessibilityLabel:(NSString *)label {
     // e.g. "更新 WeChat 到 3.8.0" — distinct from the row, which opens history.
@@ -1791,9 +1801,11 @@ static UIView *LCMakeTabHeader(CGFloat width,
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.actionHandler = nil;
+#if (LC_BATCH_MASK & 2)
     self.downloadBundleID = nil;
     self.metaText = nil;
     self.ringView.hidden = YES;
+#endif
     self.iconToken = nil;
     self.iconView.image = nil;
     self.iconView.tintColor = nil;
@@ -2585,9 +2597,11 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         return empty;
     }
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
+#if (LC_BATCH_MASK & 8)
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= items.count) {
         return cell;
     }
+#endif
     LCAppUpdateMatch *match = items[indexPath.row];
     if (match.installed.icon) {
         [cell applyIcon:match.installed.icon];
@@ -2611,9 +2625,13 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     if (size.length) { [meta addObject:size]; }
     NSString *date = LCFormatDate(match.sourceApp.latestVersion.releaseDate);
     if (date.length) { [meta addObject:date]; }
+#if (LC_BATCH_MASK & 2)
     cell.downloadBundleID = match.installed.bundleIdentifier;
+#endif
     [cell setMetaText:[meta componentsJoinedByString:@" · "]];
+#if (LC_BATCH_MASK & 2)
     [cell refreshDownloadState];
+#endif
     [cell setActionAccessibilityLabel:LCLocalizedFormat(@"%@ %@ 到 %@",
         match.hasUpdate ? LCLocalized(@"更新") : LCLocalized(@"重装"),
         match.installed.displayName,
@@ -5856,11 +5874,17 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     UIViewController *host = LCUpdaterHostTopViewController();
+#if (LC_BATCH_MASK & 1)
     if (!host || host.isBeingPresented || host.isBeingDismissed ||
         [host isKindOfClass:[UIAlertController class]] ||
         [NSStringFromClass([host class]) hasPrefix:@"LCATGlassAlert"]) {
         return;
     }
+#else
+    if (!host) {
+        return;
+    }
+#endif
     if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||
         [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
         return;

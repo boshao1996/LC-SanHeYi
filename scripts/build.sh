@@ -5,26 +5,29 @@
 # selectively synced v1.4.2/v1.4.3 items 2,4-7, MIT; item 3 native-settings entry removed as duplicate fallback; no host bridge class).
 # Prefixes do not overlap, so no symbols collide.
 #
-# A/B/C crash-isolation variants were removed after device
-# testing: all three crashed on download tap (even A with the
-# progress manager inert), so the fault was in the shared
-# download path, and extra variant dylibs only risk several
-# copies being installed in Tweaks at once. Single normal
-# build again (LC_DL_VARIANT defaults to 3 = ring + capsule).
+# Crash-isolation batch mask LC_BATCH_MASK (undefined defaults to 0 =
+# no-crash baseline): bit 1 = first-use popup update notes, 2 = download
+# progress, 4 = source capsule blink, 8 = source logic. This script builds
+# the normal name at mask 0 plus four cumulative variants: _V1 mask 1
+# (popup only), _V2 mask 3 (popup + download progress), _V3 mask 7
+# (popup + progress + source capsule), _V4 mask 15 (all four).
+# Sources/Updater/*.m (incl. LCDownloadProgressUI.m) is compiled via the
+# wildcard in every build; when mask lacks bit 2 its code stays inert via
+# the LC_BATCH_MASK guard in that module.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 mkdir -p logs build dist
 
 build_one() {
-  # $1 = LC_DL_VARIANT number, $2 = output file base name
-  local DL_NUM="$1" OUT_NAME="$2"
+  # $1 = LC_BATCH_MASK value, $2 = output file base name
+  local MASK="$1" OUT_NAME="$2"
   local OUTPUT="$PROJECT_DIR/build/${OUT_NAME}.dylib"
-  echo "=== BUILD ${OUT_NAME} (LC_DL_VARIANT=${DL_NUM}) ==="
+  echo "=== BUILD ${OUT_NAME} (LC_BATCH_MASK=${MASK}) ==="
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLC_TOP_VARIANT=${TOP_VARIANT_NUM} \
-    -DLC_DL_VARIANT=${DL_NUM} \
+    -DLC_BATCH_MASK=${MASK} \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
     -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -fvisibility-inlines-hidden -g0 -ffunction-sections -fdata-sections -Wl,-needed_framework,Security -Wall -Wextra \
@@ -72,7 +75,13 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  build_one 3 "${NAME}"
+  # Normal name = mask 0 no-crash baseline (not a variant package);
+  # then four cumulative variants, _V4 = all four.
+  build_one 0 "${NAME}"
+  build_one 1 "${NAME}_V1"
+  build_one 3 "${NAME}_V2"
+  build_one 7 "${NAME}_V3"
+  build_one 15 "${NAME}_V4"
   ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
