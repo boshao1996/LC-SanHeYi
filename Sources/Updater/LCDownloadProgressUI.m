@@ -341,7 +341,7 @@ static void LCInstallDownloadHooks(void) {
         // Fallback: any loaded *DownloadHelper with the delegate
         // surface (module name differs across host builds).
         int count = objc_getClassList(NULL, 0);
-        Class *classes = malloc(sizeof(Class) * MAX(count, 1));
+        Class *classes = (Class *)malloc(sizeof(Class) * MAX(count, 1));
         count = objc_getClassList(classes, count);
         for (int i = 0; i < count && !cls; i++) {
             NSString *name = NSStringFromClass(classes[i]);
