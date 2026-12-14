@@ -899,18 +899,15 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _versionLabel.numberOfLines = 1;
         _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
-        // vaeann progress ring replaces 获取/更新 while downloading.
-        _ringView = [[LCDownloadRingView alloc] init];
-        _ringView.hidden = YES;
-        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
-        [_ringView addTarget:self action:@selector(handleRingTap)
-            forControlEvents:UIControlEventTouchUpInside];
+        // Progress ring is created lazily on first active download
+        // (ensureRingView): building one in every cell init was on
+        // the shared crash path of all A/B/C variants.
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(refreshDownloadState)
                 name:LCDownloadProgressDidChangeNotification object:nil];
 
         for (UIView *v in @[_iconView, _nameLabel, _sourcePillLabel, _metaLabel, _descLabel,
-                            _duplicateButton, _installButton, _versionLabel, _ringView]) {
+                            _duplicateButton, _installButton, _versionLabel]) {
             [self.contentView addSubview:v];
         }
 
@@ -928,11 +925,6 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             [_versionLabel.topAnchor constraintEqualToAnchor:_installButton.bottomAnchor constant:3],
             [_versionLabel.leadingAnchor constraintEqualToAnchor:_installButton.leadingAnchor],
             [_versionLabel.trailingAnchor constraintEqualToAnchor:_installButton.trailingAnchor],
-
-            [_ringView.centerXAnchor constraintEqualToAnchor:_installButton.centerXAnchor],
-            [_ringView.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
-            [_ringView.widthAnchor constraintEqualToConstant:44],
-            [_ringView.heightAnchor constraintEqualToConstant:44],
 
             [_duplicateButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-10],
             [_duplicateButton.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
@@ -976,10 +968,27 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     }
 }
 
+- (LCDownloadRingView *)ensureRingView {
+    if (!_ringView) {
+        _ringView = [[LCDownloadRingView alloc] init];
+        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
+        [_ringView addTarget:self action:@selector(handleRingTap)
+            forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_ringView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_ringView.centerXAnchor constraintEqualToAnchor:_installButton.centerXAnchor],
+            [_ringView.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
+            [_ringView.widthAnchor constraintEqualToConstant:44],
+            [_ringView.heightAnchor constraintEqualToConstant:44]
+        ]];
+    }
+    return _ringView;
+}
 - (void)refreshDownloadState {
     LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
     LCDownloadPhase phase = [mgr phaseForBundleID:self.bundleID];
     BOOL active = phase != LCDownloadPhaseNone;
+    if (active) { [self ensureRingView]; }
     self.ringView.hidden = !active;
     self.installButton.hidden = active;
     if (!active) {
@@ -2020,7 +2029,12 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) total += r.apps.count;
             [cell configureWithTitle:[NSString stringWithFormat:@"全部 (%lu)", (unsigned long)total] selected:(self.selectedPillIndex == 0)];
         } else {
-            LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)(indexPath.item - 1)];
+            NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
+            if (indexPath.item < 1 || (NSUInteger)(indexPath.item - 1) >= repos.count) {
+                [cell configureWithTitle:@"" selected:NO];
+                return cell;
+            }
+            LCSGSourceRepo *repo = repos[(NSUInteger)(indexPath.item - 1)];
             NSString *t = [NSString stringWithFormat:@"%@ (%lu)", repo.name, (unsigned long)repo.apps.count];
             [cell configureWithTitle:t selected:(self.selectedPillIndex == indexPath.item)];
         }
@@ -2029,11 +2043,16 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     if ([self isShowingSourceList]) {
         LCSGSourceCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"SourceCardCell" forIndexPath:indexPath];
-        LCSGSourceRepo *repo = [self displayedRepos][(NSUInteger)indexPath.item];
-        [cell configureWithRepo:repo];
+        NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
+        if ((NSUInteger)indexPath.item < repos.count) {
+            [cell configureWithRepo:repos[(NSUInteger)indexPath.item]];
+        }
         return cell;
     }
 
+    if ((NSUInteger)indexPath.item >= self.displayedApps.count) {
+        return [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCardCell" forIndexPath:indexPath];
+    }
     LCSGAppItem *app = self.displayedApps[(NSUInteger)indexPath.item];
     if (self.layoutMode == LCSGLayoutModeCards) {
         LCSGAppCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCardCell" forIndexPath:indexPath];
@@ -2066,8 +2085,11 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) total += r.apps.count;
             title = [NSString stringWithFormat:@"全部 (%lu)", (unsigned long)total];
         } else {
-            LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)(indexPath.item - 1)];
-            title = [NSString stringWithFormat:@"%@ (%lu)", repo.name, (unsigned long)repo.apps.count];
+            NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
+            if (indexPath.item >= 1 && (NSUInteger)(indexPath.item - 1) < repos.count) {
+                LCSGSourceRepo *repo = repos[(NSUInteger)(indexPath.item - 1)];
+                title = [NSString stringWithFormat:@"%@ (%lu)", repo.name, (unsigned long)repo.apps.count];
+            }
         }
         CGSize textSize = [title sizeWithAttributes:@{NSFontAttributeName: LCSGFont(13, UIFontWeightSemibold)}];
         return CGSizeMake(ceil(textSize.width) + 28.0, 32.0);
@@ -2114,12 +2136,14 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     }
 
     if ([self isShowingSourceList]) {
-        LCSGSourceRepo *repo = [self displayedRepos][(NSUInteger)indexPath.item];
-        self.activeRepo = repo;
+        NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
+        if ((NSUInteger)indexPath.item >= repos.count) return;
+        self.activeRepo = repos[(NSUInteger)indexPath.item];
         [self rebuildDisplayedApps];
         return;
     }
 
+    if ((NSUInteger)indexPath.item >= self.displayedApps.count) return;
     LCSGAppItem *app = self.displayedApps[(NSUInteger)indexPath.item];
     LCSGAppDetailViewController *detail = [[LCSGAppDetailViewController alloc] init];
     detail.app = app;

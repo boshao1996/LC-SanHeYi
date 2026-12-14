@@ -43,6 +43,7 @@ NSString * const LCDownloadProgressDidChangeNotification =
         _spinner.transform = CGAffineTransformMakeScale(0.7, 0.7);
         [self addSubview:_spinner];
         self.accessibilityTraits = UIAccessibilityTraitButton;
+        [self refresh];
     }
     return self;
 }
@@ -63,7 +64,9 @@ NSString * const LCDownloadProgressDidChangeNotification =
     _glyph.frame = self.bounds;
     _spinner.center = CGPointMake(CGRectGetMidX(self.bounds),
                                   CGRectGetMidY(self.bounds));
-    [self refresh];
+    // Geometry only here. Refreshing (glyph image / spinner state)
+    // from layoutSubviews can invalidate layout again and loop
+    // while cells are being laid out during a download tap.
 }
 - (void)setPhase:(LCDownloadPhase)phase { _phase = phase; [self refresh]; }
 - (void)setProgress:(double)progress { _progress = progress; [self refresh]; }
@@ -370,10 +373,14 @@ static NSString *LCNormalizedName(NSString *name) {
     (void)bundleID; (void)name; (void)iconURL;
     return; // variant A: progress UI fully inert
 #else
-    // Deferred one runloop turn: the caller posts the host install
-    // notification right after this returns; touching the window
-    // synchronously inside the tap handler is avoided entirely.
-    dispatch_async(dispatch_get_main_queue(), ^{
+    // The caller posts the host install notification first. Wait
+    // for the host queue/capsule presentation to settle before
+    // registering, polling the window, or inserting our capsule;
+    // doing any of that in the tap turn crashed on device even
+    // with the manager inert in variant A (ring views in cells
+    // were the other shared piece, now created lazily).
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         [self noteInstallStartedNowBundleID:bundleID name:name
                                     iconURL:iconURL];
     });
@@ -436,7 +443,7 @@ static NSString *LCNormalizedName(NSString *name) {
 }
 - (void)startTimer {
     if (_timer) return;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.75 repeats:YES
         block:^(__unused NSTimer *t) { [self poll]; }];
     _timer.tolerance = 0.1;
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
@@ -518,9 +525,16 @@ static NSString *LCNormalizedName(NSString *name) {
     NSMutableArray<UIView *> *stack =
         [NSMutableArray arrayWithObject:window];
     int seen = 0;
-    while (stack.count && seen < 600) {
+    while (stack.count && seen < 400) {
         UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
         if (_capsule && [v isDescendantOfView:_capsule]) continue;
+        // Never walk the source/update lists: thousands of cells,
+        // their own status lines, and layout churn during the tap.
+        // The host capsule is outside those scroll views.
+        if (v != window && ([v isKindOfClass:[UICollectionView class]] ||
+                            [v isKindOfClass:[UITableView class]])) {
+            continue;
+        }
         NSString *text = LCViewText(v);
         if (text.length && LCIsBarStatusText(text)) {
             BOOL bad = NO;

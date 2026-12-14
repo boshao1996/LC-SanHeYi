@@ -1640,18 +1640,15 @@ static UIView *LCMakeTabHeader(CGFloat width,
         text.translatesAutoresizingMaskIntoConstraints = NO;
         [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-        _ringView = [[LCDownloadRingView alloc] init];
-        _ringView.hidden = YES;
-        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
-        [_ringView addTarget:self action:@selector(handleRingTap)
-            forControlEvents:UIControlEventTouchUpInside];
+        // Ring created lazily on first active download (see
+        // ensureRingView); every-cell creation was shared by all
+        // crashing variants, including A with the manager inert.
         [[NSNotificationCenter defaultCenter] addObserver:self
             selector:@selector(refreshDownloadState)
                 name:LCDownloadProgressDidChangeNotification object:nil];
         [self.contentView addSubview:_iconView];
         [self.contentView addSubview:text];
         [self.contentView addSubview:_actionButton];
-        [self.contentView addSubview:_ringView];
         [NSLayoutConstraint activateConstraints:@[
             [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:kCellMargin],
             [_iconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
@@ -1664,11 +1661,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
             [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-kAppCellPaddingY],
             [text.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-kTextButtonGap],
             [_actionButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-kCellMargin],
-            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_ringView.centerXAnchor constraintEqualToAnchor:_actionButton.centerXAnchor],
-            [_ringView.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
-            [_ringView.widthAnchor constraintEqualToConstant:44],
-            [_ringView.heightAnchor constraintEqualToConstant:44]
+            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]
         ]];
     }
     return self;
@@ -1694,10 +1687,27 @@ static UIView *LCMakeTabHeader(CGFloat width,
         [mgr togglePause];
     }
 }
+- (LCDownloadRingView *)ensureRingView {
+    if (!_ringView) {
+        _ringView = [[LCDownloadRingView alloc] init];
+        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
+        [_ringView addTarget:self action:@selector(handleRingTap)
+            forControlEvents:UIControlEventTouchUpInside];
+        [self.contentView addSubview:_ringView];
+        [NSLayoutConstraint activateConstraints:@[
+            [_ringView.centerXAnchor constraintEqualToAnchor:_actionButton.centerXAnchor],
+            [_ringView.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
+            [_ringView.widthAnchor constraintEqualToConstant:44],
+            [_ringView.heightAnchor constraintEqualToConstant:44]
+        ]];
+    }
+    return _ringView;
+}
 - (void)refreshDownloadState {
     LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
     LCDownloadPhase phase = [mgr phaseForBundleID:self.downloadBundleID];
     BOOL active = phase != LCDownloadPhaseNone;
+    if (active) { [self ensureRingView]; }
     self.ringView.hidden = !active;
     if (active) self.actionButton.hidden = YES;
     else if (self.actionButton.alpha > 0) self.actionButton.hidden = NO;
@@ -2575,6 +2585,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         return empty;
     }
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
+    if (indexPath.row < 0 || (NSUInteger)indexPath.row >= items.count) {
+        return cell;
+    }
     LCAppUpdateMatch *match = items[indexPath.row];
     if (match.installed.icon) {
         [cell applyIcon:match.installed.icon];
@@ -5843,7 +5856,9 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     UIViewController *host = LCUpdaterHostTopViewController();
-    if (!host) {
+    if (!host || host.isBeingPresented || host.isBeingDismissed ||
+        [host isKindOfClass:[UIAlertController class]] ||
+        [NSStringFromClass([host class]) hasPrefix:@"LCATGlassAlert"]) {
         return;
     }
     if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||

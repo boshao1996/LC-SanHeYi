@@ -2154,8 +2154,9 @@ static NSString *LCDownloadBarText(UIView *view) {
 
 static BOOL LCDownloadBarHasPlaceholder(UIView *bar) {
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
-    while (stack.count) {
-        UIView *v = stack.lastObject; [stack removeLastObject];
+    int seen = 0;
+    while (stack.count && seen < 300) {
+        UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
         if ([v isKindOfClass:[UIImageView class]] &&
             v.tag != kLCDownloadBarIconTag) {
             CGRect r = [v convertRect:v.bounds toView:bar];
@@ -2192,8 +2193,9 @@ static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
     // Leftmost small image view (the arrow) inside the bar.
     NSMutableArray<UIImageView *> *images = [NSMutableArray array];
     NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:bar];
-    while (stack.count) {
-        UIView *v = stack.lastObject; [stack removeLastObject];
+    int seen = 0;
+    while (stack.count && seen < 300) {
+        UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
         if ([v isKindOfClass:[UIImageView class]] && v.tag != kLCDownloadBarIconTag) {
             [images addObject:(UIImageView *)v];
         }
@@ -2559,12 +2561,17 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
     UIImage *installedIcon = nil;
+    BOOL alreadyInstalled = NO;
     for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
-        if ((matched.bundleIdentifier.length &&
-             [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
-            (matched.name.length && [app.displayName isEqualToString:matched.name])) {
+        if (matched.bundleIdentifier.length &&
+            [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
+            alreadyInstalled = YES;
             installedIcon = app.icon;
-            if (installedIcon) { break; }
+            break;
+        }
+        if (!installedIcon && matched.name.length &&
+            [app.displayName isEqualToString:matched.name]) {
+            installedIcon = app.icon;
         }
     }
     // Bind the overlay to this task's names (source name and/or
@@ -2594,13 +2601,13 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     // nil), so the native download bar never got the app icon and
     // always showed its generic arrow. preferURLScheme is therefore
     // ignored now; the notification is the only route that carries
-    // the metadata. autoReplace stays NO so the same-bundle prompt
-    // behaves exactly as before. The window-level overlay watch
-    // above remains as a fallback for installs whose iconURL the
-    // host cannot load (and for the paused/waiting states).
+    // the metadata. autoReplace mirrors the host source page:
+    // already-installed apps replace in place with no same-bundle
+    // prompt (that prompt presenting under the plugin source
+    // overlay is on the crash path); new apps keep the prompt.
     (void)preferURLScheme;
     NSMutableDictionary *payload = [@{@"url": downloadURL,
-                                      @"autoReplace": @NO} mutableCopy];
+                                      @"autoReplace": @(alreadyInstalled)} mutableCopy];
     if (matched.name.length) { payload[@"name"] = matched.name; }
     if (matched.iconURL) { payload[@"iconURL"] = matched.iconURL; }
     if (matched.bundleIdentifier.length) {
@@ -2609,21 +2616,28 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     NSString *versionString = matchedVersion.version.length
         ? matchedVersion.version : matched.latestVersion.version;
     if (versionString.length) { payload[@"version"] = versionString; }
-    // Progress ring/capsule inside plugin pages (own watch).
-    [[LCDownloadProgressManager sharedManager]
-        noteInstallStartedBundleID:matched.bundleIdentifier
-                              name:matched.name
-                           iconURL:matched.iconURL];
     [[NSNotificationCenter defaultCenter]
         postNotificationName:LCUpdaterInstallNotificationName
                       object:payload
                     userInfo:nil];
-    // Deferred one runloop turn (see above): start the icon watch
-    // and, if needed, fetch the icon for it.
+    // Progress ring/capsule inside plugin pages (own watch). The
+    // manager itself waits for the host queue/capsule to settle
+    // before polling or inserting anything into the window.
+    [[LCDownloadProgressManager sharedManager]
+        noteInstallStartedBundleID:matched.bundleIdentifier
+                              name:matched.name
+                           iconURL:matched.iconURL];
+    // Icon overlay watch is only a fallback for when the host got
+    // no iconURL to show itself. With an iconURL the host capsule
+    // already displays the app icon, and running a second
+    // whole-window traversal every 0.2s beside the progress poll
+    // is needless work on the tap path.
+    if (matched.iconURL) { return; }
     UIImage *watchIcon = installedIcon;
     NSArray<NSString *> *watchNames = [taskNames copy];
     NSURL *watchIconURL = matched.iconURL;
-    dispatch_async(dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         LCStartDownloadBarWatch(watchIcon, watchNames);
         if (!watchIcon && watchIconURL) {
             NSSet<NSString *> *expected =
