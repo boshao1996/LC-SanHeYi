@@ -149,6 +149,38 @@ static void PauseAllGuestVideo(void) {
                 SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
 }
 @implementation LCOrbitMultitask
++ (void)pauseActiveGuestVideoForTaskSwitcher {
+    // Only the task the switcher opened over; background tasks were
+    // already paused when they were hidden. Active PiP is deliberate
+    // floating video; never pause under it. The guest keeps the saved
+    // rate until an explicit "playing" signal, so cancelling the
+    // switcher leaves the video paused, as requested.
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI] || [self isPiPActive]) return;
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
+        if(entry.window && entry.window==ActiveWindow) {
+            SignalGuestVideo(@"background",entry.bundle,entry.container);
+            return;
+        }
+    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+    if([nativeTasks isKindOfClass:NSArray.class])
+        for(id task in nativeTasks)
+            if([task isKindOfClass:NSDictionary.class] && [task[@"active"] boolValue])
+                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
+}
++ (void)resumeActiveGuestVideo {
+    // Entering the already-current task from the dock: its window is
+    // never re-activated, so didActivateWindow cannot resume for us.
+    // Only when that window is actually on screen; a home-paused guest
+    // must not start playing behind the app list.
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI] || !ActiveWindow) return;
+    id view=Call(ActiveWindow,@"view");
+    SEL hidden=NSSelectorFromString(@"isHidden"), alpha=NSSelectorFromString(@"alpha");
+    if(!view || ([view respondsToSelector:hidden] &&
+                 ((BOOL(*)(id,SEL))objc_msgSend)(view,hidden)) ||
+       ([view respondsToSelector:alpha] &&
+        ((double(*)(id,SEL))objc_msgSend)(view,alpha)<=.01)) return;
+    SignalWindowVideo(@"playing",ActiveWindow);
+}
 + (BOOL)isUserMultitaskEnabled {
     LCOrbitPreferences *defaults=[LCOrbitStorage preferences];
     id module=[defaults objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
@@ -741,7 +773,12 @@ static void PauseAllGuestVideo(void) {
     if(native) {
         if(!MatchingNativeTask(guest,native)) return Fail(error,@"系统任务尚未就绪或应用作用域已变化，请稍后重试。");
         Class manager=NativeManager();SEL activate=NSSelectorFromString(@"orbitActivateTaskWithBundleId:dataUUID:");
-        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,guest[@"path"],guest[@"uuid"])) return YES;
+        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,guest[@"path"],guest[@"uuid"])) {
+            // Entering the task resumes video the switcher/home paused;
+            // the native path has no didActivateWindow to do it.
+            SignalGuestVideo(@"playing",guest[@"path"],guest[@"uuid"]);
+            return YES;
+        }
         return Fail(error,@"系统窗口暂不可激活，请从系统多任务切回。");
     }
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {

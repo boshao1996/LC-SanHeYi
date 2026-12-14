@@ -1199,6 +1199,10 @@ static UIWindow *WindowSwitchWindow;
     controller.iconProvider=provider;
     for(NSUInteger index=0;index<tasks.count;index++)if([tasks[index][@"active"] boolValue]){controller.selectedIndex=index;break;}
     if(focusToken)for(NSUInteger index=0;index<tasks.count;index++)if([tasks[index][@"token"] isEqual:focusToken]){controller.selectedIndex=index;break;}
+    // Switcher is opening over the current task: pause its playing
+    // video. Cancelling/dismissing does not resume; entering a task
+    // (card or dock) does, through the activation paths.
+    [LCOrbitMultitask pauseActiveGuestVideoForTaskSwitcher];
     CurrentOverview=controller;OverviewWindow=[[UIWindow alloc] initWithWindowScene:scene];OverviewWindow.accessibilityIdentifier=@"orbit.task.overview";OverviewWindow.backgroundColor=UIColor.clearColor;OverviewWindow.opaque=NO;OverviewWindow.windowLevel=UIWindowLevelNormal+80;OverviewWindow.rootViewController=controller;
     [controller installBackdrop];
     OverviewWindow.hidden=NO;[controller.view setNeedsLayout];[controller.view layoutIfNeeded];

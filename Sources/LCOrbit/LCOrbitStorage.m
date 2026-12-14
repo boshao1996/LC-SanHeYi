@@ -50,7 +50,7 @@ static BOOL PreferenceValue(NSString *key,id value) {
         if(![value isKindOfClass:NSArray.class]) return NO;
         for(id item in value) if(![item isKindOfClass:NSString.class]) return NO;
     } else if([key hasPrefix:@"LCOrbit.module."] ||
-              [@[@"fullscreenMultitask",@"idleAlpha",@"fadeDelay",@"fadedOpacity",@"orbScale",@"fmOrbBlinkInterval",@"fmOrbColor",@"orbY",@"onLeft",@"haptic",@"hapticStrength",@"fmReturnAppTab",@"fmShowDock"] containsObject:name] ||
+              [@[@"fullscreenMultitask",@"idleAlpha",@"fadeDelay",@"fadedOpacity",@"orbScale",@"fmOrbBlinkInterval",@"fmOrbColor",@"orbY",@"onLeft",@"haptic",@"fmReturnAppTab",@"fmShowDock"] containsObject:name] ||
               [name hasPrefix:@"appAlpha."] || [name hasPrefix:@"override."] ||
               [name hasPrefix:@"doubleTap."]) {
         return [value isKindOfClass:NSNumber.class];

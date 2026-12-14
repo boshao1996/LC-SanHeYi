@@ -381,29 +381,35 @@ static BOOL FMKeepScreenAwake(void) {
     return FMCachedKeepScreenAwake;
 }
 BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
-// 0 关闭，1 为 100%（默认）。旧版本只存开/关布尔，缺少 hapticStrength 时
-// 回退读 haptic：没存过或开 → 1（100%），明确关过 → 0，保留用户选择。
+// 触觉震动化开关：默认开，强度写死 100%（1），关则 0。
 static CGFloat HapticStrength(void) {
-    id v=FMStaged[Pref(@"hapticStrength")] ?: [HostDefaults() objectForKey:Pref(@"hapticStrength")];
-    if([v isKindOfClass:NSNumber.class]) return Clamp([v doubleValue],0,1);
     return BoolPref(@"haptic",YES)?1:0;
 }
-// The row shows the raw percentage only; the midpoint is where the old fixed
-// feel sat, so 50% always means "same as before" without extra words.
-static NSString *FMHapticPercent(CGFloat value) {
-    return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
+static CGFloat FloatPref(NSString *key,CGFloat def);
+// 长按时长点击选秒：0.3（默认）及 0.5-5.0 秒每 0.5 一档；旧存值就近归档。
+static NSArray<NSNumber *> *FMLongPressOptions(void) {
+    return @[@.3,@.5,@1,@1.5,@2,@2.5,@3,@3.5,@4,@4.5,@5];
 }
-// Long-press duration steps by 0.05s; show it trimmed (0.5 秒 / 0.55 秒 / 1 秒).
+static CGFloat FMLongPressDuration(void) {
+    CGFloat value=FloatPref(@"fmLongPressDuration",.3);
+    if(!isfinite(value)) value=.3;
+    CGFloat best=.3,bestDiff=CGFLOAT_MAX;
+    for(NSNumber *option in FMLongPressOptions()) {
+        CGFloat diff=fabs(value-option.doubleValue);
+        if(diff<bestDiff) { bestDiff=diff;best=option.doubleValue; }
+    }
+    return best;
+}
 static NSString *FMLongPressSeconds(CGFloat value) {
-    NSString *text=[NSString stringWithFormat:@"%.2f",Clamp(value,.2,1.5)];
+    NSString *text=[NSString stringWithFormat:@"%.1f",Clamp(value,.3,5.0)];
     while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
     if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
     return [text stringByAppendingString:@" 秒"];
 }
-// Every tap-confirmation goes through here so one setting decides whether it
-// happens and how strong it feels. iOS 13 gained an intensity argument; older
+// Every tap-confirmation goes through here; the switch decides whether it
+// happens, at fixed 100% strength. iOS 13 gained an intensity argument; older
 // systems keep their fixed weight, so callers pass a value that matches the
-// style they picked. The slider's midpoint leaves that value untouched.
+// style they picked.
 static void FMHaptic(UIImpactFeedbackStyle style,CGFloat intensity) {
     CGFloat strength=HapticStrength();
     if(strength<=0) return;
@@ -466,7 +472,7 @@ static void FMShakeStart(void) {
                     if(swings>=4) {
                         swings=0; disarmed=YES; quietSince=0;
                         FMShakeHidden=!FMShakeHidden;
-                        // 摇一摇震动同样走触觉强度：关（0）不震，强度按滑杆缩放。
+                        // 摇一摇震动同样走触觉震动化开关：关不震，开为 100%。
                         if(FMShakeHidden) {
                             FMHaptic(UIImpactFeedbackStyleHeavy,.5);
                         } else {
@@ -915,7 +921,7 @@ static CGFloat FMOrbScale(void) {
     return Clamp(FloatPref(@"orbScale",1.0),.70,1.90);
 }
 // Ball appearance (managed in the floating-button settings): size reuses orbScale
-// (54pt at 1.0), blink interval 0 = off, colour is an index into the palette.
+// (54pt at 1.0), blink interval 0.5-5.0s, colour is an index into the palette.
 static NSArray<UIColor *> *FMOrbColors(void) {
     return @[UIColor.whiteColor,
              [UIColor colorWithRed:.10 green:.10 blue:.12 alpha:1],
@@ -928,16 +934,17 @@ static NSArray<UIColor *> *FMOrbColors(void) {
 static NSInteger FMOrbColorIndex(void) {
     return (NSInteger)Clamp(FloatPref(@"fmOrbColor",5),0,6);
 }
+// 小圆点闪烁点击选秒：0.5-5.0 秒，每 0.5 一档，默认 0.5；旧存值就近归档。
 static CGFloat FMOrbBlinkInterval(void) {
     CGFloat value=FloatPref(@"fmOrbBlinkInterval",0.5);
-    return isfinite(value)?Clamp(value,0,3):0;
+    if(!isfinite(value)) value=0.5;
+    return round(Clamp(value,.5,5.0)*2)/2;
 }
 static NSString *FMOrbBlinkText(CGFloat value) {
-    if(value<.1) return @"关闭";
-    NSString *text=[NSString stringWithFormat:@"%.2f",value];
+    NSString *text=[NSString stringWithFormat:@"%.1f",Clamp(value,.5,5.0)];
     while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
     if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
-    return [text stringByAppendingString:@"s"];
+    return [text stringByAppendingString:@" 秒"];
 }
 // Floating dock (悬浮坞): the classic drawer is now always the edge-docked
 // vertical icon strip from LC's multitask settings screenshot -- icons only,
@@ -957,7 +964,7 @@ static UIColor *FMDockBreathColor(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        @{@"key":@"fadeDelay",@"title":@"停手多久后淡化",@"min":@(2),@"max":@(15),@"default":@(5),@"unit":@"秒",@"step":@(1)},
+        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(10),@"default":@(5),@"unit":@"秒",@"step":@(1)},
         @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
     ]; });
     return options;
@@ -1924,7 +1931,7 @@ static UIControl *FMSettingsNavigationRow(NSString *name,NSString *subtitle,NSSt
 - (instancetype)initWithSection:(NSString *)key;
 - (void)rebuild;
 @end
-static id FMOrientationObserver=nil;
+static id FMWillTransitionObserver=nil;
 static id FMLayoutChangeObserver=nil;
 static id FMScreenAwakeActiveObserver=nil;
 static id FMScreenAwakeBackgroundObserver=nil;
@@ -2056,7 +2063,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,strong) NSTimer *orbFadeTimer;
 @property(nonatomic,strong) NSTimer *orbSnapTimer;
 @property(nonatomic,assign) BOOL orbSnapped;
-@property(nonatomic,assign) BOOL orbDragMode; // 左滑恢复后长按拖动，重新吸附后恢复长按进设置
 @property(nonatomic,assign) BOOL orbFaded;
 @property(nonatomic,assign) CGFloat orbNormalAlpha;
 @property(nonatomic,strong) id screenTouchObserver;
@@ -2114,8 +2120,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (UIView *)settingSwitch:(UIStackView*)s title:(NSString*)title key:(NSString*)key defaultValue:(BOOL)def tag:(NSInteger)tag;
 - (UIView *)settingSlider:(UIStackView*)s title:(NSString*)title key:(NSString*)key min:(float)min max:(float)max def:(float)def tag:(NSInteger)tag;
 - (NSString *)sliderValueText:(NSInteger)tag value:(CGFloat)value;
-- (void)settingHapticSlider:(UIStackView *)s;
-- (void)hapticSliderReleased:(UISlider *)slider;
 - (void)updateEasterEggSnowEffect;
 - (void)stopEasterEggSnowEffect;
 - (void)triggerEasterEggConfetti;
@@ -2144,7 +2148,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
     BOOL _isPanning;
-    BOOL _panWasSnapped,_panSnapRestored,_holdDragMode;
+    BOOL _panWasSnapped,_panSnapRestored,_holdDragMode,_panFromFaded;
     NSDictionary *_panPreferences;
     __weak UIButton *_panOrb;
     // Bead <-> drawer morph. Progress 0 is the docked bead, 1 the open drawer;
@@ -2267,10 +2271,22 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
             }
         }];
     }
-    if(!FMOrientationObserver) {
+    // 设备方向通知一路已删：它在界面方向落定前就触发 draw，
+    // 横屏隐藏判定还认竖屏、微珠先重绘一帧再被 completion 藏掉，
+    // 就是旋转闪一下。重绘只留 Overlay completion 一路。
+    // will-transition 只做提前隐藏：目标横屏且自动隐藏开时，
+    // alongside 阶段先藏球，落定 draw 再做完整清理；转回竖屏
+    // 或取消旋转时 completion draw 会重建球，不会卡在隐藏。
+    if(!FMWillTransitionObserver) {
         __weak typeof(self) weakSelf=self;
-        FMOrientationObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
-            [weakSelf handleOrientationOrLayoutChange];
+        // queue:nil 同步投递（alongside 在主线程发）：排队到下一
+        // runloop 还会露一帧，提前藏就白藏了。
+        FMWillTransitionObserver=[NSNotificationCenter.defaultCenter addObserverForName:@"LCOrbitOverlayWillTransitionNotification" object:nil queue:nil usingBlock:^(NSNotification * _Nonnull note) {
+            __strong typeof(weakSelf) self=weakSelf;
+            if(!self || self->_isPanning || !self.orb) return;
+            CGSize target=[note.userInfo[@"size"] CGSizeValue];
+            if(target.width>target.height && BoolPref(@"fmHideInLandscape",YES))
+                self.orb.hidden=YES;
         }];
     }
     if(!FMLayoutChangeObserver) {
@@ -2562,7 +2578,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     presenting=YES;
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复后长按可拖动移动，重新吸附后长按恢复进设置。\n\n配合应用栏开启使用更佳。"
+        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n配合应用栏开启使用更佳。"
         preferredStyle:LCATGlassAlertStyleAlert];
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
@@ -2666,13 +2682,13 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 
 // 闲置 5 秒自动吸附：原来圆圈整体缩进边缘一半，不重画、不偏移
-// 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮并进入可拖动
-// 模式：此后长按改为拖动，重新吸附后恢复平时长按进设置。吸附态
-// 上下滑动跟手移动；单击/双击动作前先无动画恢复位置。
+// 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮，上下滑动
+// 跟手移动；单击/双击动作前先无动画恢复位置。闲置淡化后长按
+// 武装拖动，未淡化时长按进设置。
 - (void)syncOrbHoldMovement {
     for(UIGestureRecognizer *g in self.orb.gestureRecognizers)
         if([g isKindOfClass:UILongPressGestureRecognizer.class])
-            ((UILongPressGestureRecognizer *)g).allowableMovement=self.orbDragMode?10000:10;
+            ((UILongPressGestureRecognizer *)g).allowableMovement=(self.orbFaded||_panFromFaded||_holdDragMode)?10000:10;
 }
 - (void)scheduleOrbSnap {
     [self.orbSnapTimer invalidate];
@@ -2693,8 +2709,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)snapOrb {
     if(_morphActive || _isPanning || self.isOpen || !self.orb || !self.window ||
        self.settingsWindow || self.orbSnapped) return;
-    self.orbDragMode=NO; // 重新吸附：长按恢复进设置
-    [self syncOrbHoldMovement];
     self.orbSnapped=YES;
     CGPoint destination=CGPointMake([self orbSnappedCenterX],self.orb.center.y);
     if(UIAccessibilityIsReduceMotionEnabled()) {
@@ -2741,6 +2755,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)fadeOrb {
     if(_morphActive || self.isOpen || !self.orb || self.orbFaded) return;
     self.orbFaded=YES;
+    [self syncOrbHoldMovement];
     [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:^{
         self.orb.alpha=FMOrbStyleValue(@"fadedOpacity");
     } completion:nil];
@@ -2751,6 +2766,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     BOOL wasFaded = self.orbFaded || self.orb.alpha < (self.orbNormalAlpha?:0.72) - 0.05;
     if(wasFaded) {
         self.orbFaded=NO;
+        [self syncOrbHoldMovement];
         [UIView animateWithDuration:0.20 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:^{
             self.orb.alpha=self.orbNormalAlpha?:0.72;
         } completion:nil];
@@ -2798,10 +2814,9 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // double tap for settings (single tap still opens the dock).
     BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
         BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
-    button.accessibilityHint=self.orbDragMode?@"长按拖动移动":
-        (antiMistouch?@"双击展开，长按进入菜单设置":
-        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，长按进入菜单设置":
-         @"轻触打开悬浮坞，双击或长按进入菜单设置"));
+    button.accessibilityHint=antiMistouch?@"双击展开，未淡化时长按进入菜单设置，淡化后长按拖动移动":
+        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，未淡化时长按进入菜单设置，淡化后长按拖动移动":
+         @"轻触打开悬浮坞，双击或未淡化时长按进入菜单设置，淡化后长按拖动移动");
     button.accessibilityTraits=UIAccessibilityTraitButton;
     // No TouchDown wake target: waking/scheduling idle fade on touch-down
     // must never sit in front of the tap recognizers. A faded orb still
@@ -2821,8 +2836,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         [button addGestureRecognizer:singleTap];
     }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
-    hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
-    hold.allowableMovement=self.orbDragMode?10000:10; // 拖动模式长按后跟手移动
+    hold.minimumPressDuration=FMLongPressDuration();
+    hold.allowableMovement=10; // 淡化后由 syncOrbHoldMovement 放宽，长按武装拖动
     hold.delegate=self;
     [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
@@ -2833,7 +2848,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [button addGestureRecognizer:pan];
     [self.overlayView addSubview:button];
     self.orb=button;
-    // 冷启动/重绘后重新调度闲置淡出（此前只在交互后调度，冷启动不淡）。
+    // 冷启动/重绘后重新调度闲置时淡出化（此前只在交互后调度，冷启动不淡）。
     if(!self.isOpen) [self scheduleOrbFade];
 }
 // Layout is gesture-driven, not a settings entry: with multitask on, single
@@ -2884,13 +2899,19 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state==UIGestureRecognizerStateBegan) {
         FMHaptic(UIImpactFeedbackStyleMedium,.55);
-        _holdDragMode=self.orbDragMode && !self.orbSnapped;
+        _holdDragMode=self.orbFaded || _panFromFaded;
         if(_holdDragMode) {
-            // 左滑恢复后的可拖动模式：长按武装拖动（pan 执行移动），
-            // 不进设置；重新吸附后 orbDragMode 清除、长按恢复进设置。
-            if(!_isPanning) {
+            // 闲置淡化后长按武装拖动（pan 执行移动），不进设置；
+            // 未淡化时长按走下面进设置。吸附中也先恢复完整按钮。
+            [self unsnapOrbAnimated:NO];
+            _panSnapRestored=YES;
+            if(_isPanning) {
+                _panStartPoint=[gesture locationInView:self.overlayView];
+                _panOriginalCenter=self.orb.center;
+            } else {
                 [self cancelOrbFade];
                 self.orbFaded=NO;
+                [self syncOrbHoldMovement];
                 self.orb.alpha=1;
                 if(!UIAccessibilityIsReduceMotionEnabled())
                     [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformMakeScale(1.07,1.07); }];
@@ -2898,8 +2919,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
             FMLog(@"orb-gesture",@"orb-long-press-drag");
             return;
         }
-        // 平时（含吸附态）长按进设置；吸附态先无动画恢复完整位置，
-        // 但这不是左滑恢复，不进入可拖动模式。
+        // 未淡化（含吸附未淡化）长按进设置；吸附态先无动画恢复
+        // 完整位置。
         [self unsnapOrbAnimated:NO];
         FMLog(@"settings-gesture",@"orb-long-press");
         [self openSettings];
@@ -2911,6 +2932,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
             [self scheduleOrbFade];
         }
         _holdDragMode=NO;
+        if(!_isPanning) _panFromFaded=NO;
+        [self syncOrbHoldMovement];
     }
 }
 - (void)holdPanel:(UILongPressGestureRecognizer *)gesture {
@@ -2970,7 +2993,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(!visible) {
         self.isOpen=NO;
         [self removePanel];
-        [self cancelOrbFade];self.orbSnapped=NO;self.orbDragMode=NO;
+        [self cancelOrbFade];self.orbSnapped=NO;
         [self.orb removeFromSuperview];self.orb=nil;
         return;
     }
@@ -3025,6 +3048,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         _isPanning=YES;
         _panWasSnapped=self.orbSnapped;
         _panSnapRestored=NO;
+        _panFromFaded=self.orbFaded;
         _panOrb=self.orb;
         _panPreferences=FMSnapshot.values;
         CGPoint translation=[g translationInView:self.overlayView];
@@ -3033,6 +3057,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         [self.orb.layer removeAllAnimations];
         [self cancelOrbFade];
         self.orbFaded=NO;
+        [self syncOrbHoldMovement];
         self.orb.alpha=1;
         if(!UIAccessibilityIsReduceMotionEnabled())
             [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformMakeScale(1.07,1.07); }];
@@ -3043,12 +3068,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
             CGPoint move=CGPointMake(p.x-_panStartPoint.x,p.y-_panStartPoint.y);
             CGFloat inward=self.left?move.x:-move.x;
             if(inward>14 && fabs(move.x)>fabs(move.y)) {
-                // 左滑恢复（左贴边为右滑）：弹回完整按钮并进入可拖动
-                // 模式，此后长按改为拖动，重新吸附后恢复长按进设置。
+                // 左滑恢复（左贴边为右滑）：弹回完整按钮并继续拖动；
+                // 不改变长按口径（淡化后拖动、未淡化进设置）。
                 _panSnapRestored=YES;
-                self.orbDragMode=YES;
                 [self unsnapOrbAnimated:YES];
-                [self syncOrbHoldMovement];
                 _panStartPoint=p;
                 _panOriginalCenter=self.orb.center;
             } else {
@@ -3079,6 +3102,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
               g.state==UIGestureRecognizerStateCancelled ||
               g.state==UIGestureRecognizerStateFailed) {
         _isPanning=NO;
+        _panFromFaded=NO;
+        [self syncOrbHoldMovement];
         if(_panWasSnapped && !_panSnapRestored) {
             if(g.state==UIGestureRecognizerStateEnded) {
                 self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
@@ -3450,9 +3475,9 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // bead under the finger, and a flick or a long enough drag closes it.
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
-    // 只有吸附态长按武装拖动时，长按与 pan 才同时识别；平时长按
-    // 进设置，拖动应取消长按、不能拖到一半弹设置。
-    if(!self.orbSnapped) return NO;
+    // 只有闲置淡化后长按武装拖动时，长按与 pan 才同时识别；
+    // 未淡化时长按进设置，拖动应取消长按、不能拖到一半弹设置。
+    if(!self.orbFaded && !_panFromFaded && !_holdDragMode) return NO;
     if(gestureRecognizer.view.tag!=9200 || otherGestureRecognizer.view.tag!=9200) return NO;
     return ([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class] &&
             [otherGestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) ||
@@ -3461,7 +3486,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]) {
-        if(gestureRecognizer.view.tag==9200) return YES; // orb long-press (settings / snapped drag)
+        if(gestureRecognizer.view.tag==9200) return YES; // orb long-press (settings when unfaded, drag when faded)
         // A long press over an app row belongs to the icon (hide/restore);
         // anywhere else on the dock it opens settings.
         CGPoint point=[gestureRecognizer locationInView:self.appsScroll];
@@ -3706,7 +3731,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 
     if(![app[@"builtin"] boolValue] && !current) {
         UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(appIconHold:)];
-        hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5); // 图标隐藏跟随长按时长
+        hold.minimumPressDuration=FMLongPressDuration(); // 图标隐藏跟随长按时长
         objc_setAssociatedObject(hold,@selector(appIconHold:),app,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         [box addGestureRecognizer:hold];
     }
@@ -3922,8 +3947,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UILongPressGestureRecognizer *settingsHold=
             [[UILongPressGestureRecognizer alloc] initWithTarget:self
                                                           action:@selector(holdPanel:)];
-        // 与悬浮球一致：长按时长跟随设置「微珠：切换手势」里的长按时长。
-        settingsHold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
+        // 与悬浮球一致：长按时长跟随设置「悬浮球管理」里的长按时长。
+        settingsHold.minimumPressDuration=FMLongPressDuration();
         settingsHold.delegate=self; // yields to the icon long-press over app rows
         [shadow addGestureRecognizer:settingsHold];
         shadow.accessibilityHint=@"长按打开微珠菜单设置";
@@ -4567,7 +4592,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if([spec[0] isEqualToString:@"house.fill"]) {
             UILongPressGestureRecognizer *homeHold=[[UILongPressGestureRecognizer alloc]
                 initWithTarget:self action:@selector(holdHomeButton:)];
-            homeHold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5); // 房子长按跟随长按时长
+            homeHold.minimumPressDuration=FMLongPressDuration(); // 房子长按跟随长按时长
             [button addGestureRecognizer:homeHold];
         }
         [footer addSubview:button];
@@ -4776,7 +4801,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             BOOL moduleOn=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置 5 秒吸附进边缘一半，左滑恢复后长按可拖动移动，重新吸附后长按恢复进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
+            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
             UIView *mt3=[self switchColumnWithTitle:@"微珠模块" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
@@ -4862,31 +4887,24 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if(rotCard) [s addArrangedSubview:rotCard];
         [self note:@"LiveContainer 右横屏有 BUG：左横屏自适应本身就不进右横屏；自适应关时也可单独开锁定禁右横屏。" in:s];
         [self spacer:s size:14];
-        [self section:@"悬浮按钮外观" sub:nil in:s];
-        [self settingOrbAppearance:s];
-        [self settingSlider:s title:@"微珠透明度" key:@"idleAlpha" min:.20 max:1 def:.72 tag:119];
-        [self spacer:s size:14];
-        [self section:@"微珠：切换手势" sub:nil in:s];
-        [self settingHapticSlider:s];
-        [self settingLongPressSlider:s];
-        [self settingSwitch:s title:@"横屏自动隐藏悬浮控件" key:@"fmHideInLandscape" defaultValue:YES tag:41];
-        [self spacer:s size:14];
         [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。最小化省电保护在 LC 本体判定：任务关完自动停保活；在 App 内（guest）保活由该 App 进程播放，关掉该 App 即停止。" in:s];
         [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:YES tag:42];
         [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:0 tag:114];
         [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:YES tag:43];
         [self spacer:s size:14];
-        [self section:@"悬浮管理" sub:nil in:s];
+        [self section:@"悬浮球管理" sub:nil in:s];
         // Two rows of two equal-width columns; FillEqually adapts to width.
         UIView *sw4=[self switchColumnWithTitle:@"打开的app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIView *swIdle=[self switchColumnWithTitle:@"悬浮按钮闲置淡出" key:@"idleFade" defaultValue:YES tag:46];
+        UIView *swIdle=[self switchColumnWithTitle:@"闲置时淡出化" key:@"idleFade" defaultValue:YES tag:46];
+        UIView *swLandscape=[self switchColumnWithTitle:@"横屏自动隐藏按钮" key:@"fmHideInLandscape" defaultValue:YES tag:41];
+        UIView *swHaptic=[self switchColumnWithTitle:@"触觉震动化" key:@"haptic" defaultValue:YES tag:1];
         BOOL appDark=FMMenuDark();
         UIColor *appSepColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
         NSMutableArray<UIView *> *appRows=[NSMutableArray array];
-        for(NSArray<UIView *> *pair in @[@[sw4,sw7],@[swShake,swIdle]]) {
+        for(NSArray<UIView *> *pair in @[@[sw4,sw7],@[swShake,swLandscape],@[swIdle,swHaptic]]) {
             UIStackView *appRow=[UIStackView new];
             appRow.translatesAutoresizingMaskIntoConstraints=NO;
             appRow.axis=UILayoutConstraintAxisHorizontal;
@@ -4908,19 +4926,28 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             ]];
             [appRows addObject:appRow];
         }
-        // Horizontal hairline between the two rows.
-        UIView *rowSep=[UIView new];
-        rowSep.translatesAutoresizingMaskIntoConstraints=NO;
-        rowSep.backgroundColor=appSepColor;
-        [rowSep.heightAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale].active=YES;
-        UIView *appCard=FMCreateGroupedCard(@[appRows[0],rowSep,appRows[1]],16);
+        // Horizontal hairlines between the rows.
+        NSMutableArray<UIView *> *cardRows=[NSMutableArray array];
+        for(NSUInteger i=0;i<appRows.count;i++) {
+            if(i) {
+                UIView *rowSep=[UIView new];
+                rowSep.translatesAutoresizingMaskIntoConstraints=NO;
+                rowSep.backgroundColor=appSepColor;
+                [rowSep.heightAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale].active=YES;
+                [cardRows addObject:rowSep];
+            }
+            [cardRows addObject:appRows[i]];
+        }
+        UIView *appCard=FMCreateGroupedCard(cardRows,16);
         if(appCard) [s addArrangedSubview:appCard];
-        UIView *fadeDelayCard=[self settingSlider:s title:@"停手多久后淡化" key:@"fadeDelay" min:2 max:15 def:5 tag:120];
+        [self spacer:s size:14];
+        UIView *fadeDelayColumn=[self settingOrbAppearance:s];
+        [self settingSlider:s title:@"微珠透明度" key:@"idleAlpha" min:.20 max:1 def:.72 tag:119];
         UIView *fadedOpacityCard=[self settingSlider:s title:@"淡化后的透明度" key:@"fadedOpacity" min:.05 max:.6 def:.2 tag:121];
         if(!BoolPref(@"idleFade",YES)) {
-            fadeDelayCard.alpha=.45;fadeDelayCard.userInteractionEnabled=NO;
+            fadeDelayColumn.alpha=.45;fadeDelayColumn.userInteractionEnabled=NO;
             fadedOpacityCard.alpha=.45;fadedOpacityCard.userInteractionEnabled=NO;
-            [self note:@"悬浮按钮闲置淡出已关闭，上面两项不生效；打开后可调整。" in:s];
+            [self note:@"闲置时淡出化已关闭，这两项不生效；打开后可调整。" in:s];
         }
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -5103,95 +5130,131 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(card) [s addArrangedSubview:card];
     return card;
 }
-// A switch can only say off or on. The slider keeps that off position at its left
-// end, puts the old fixed feel in the middle and lets the right end reach twice
-// the intensity. Only the release writes, so dragging does not hammer the config
-// file, and the touch that lands the value previews the new strength.
-- (void)settingHapticSlider:(UIStackView*)s {
-    UIView *row=[UIView new];
-    row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:74].active=YES;
-    UILabel *title=[self label:@"触觉反馈" size:15 weight:UIFontWeightMedium];
-    title.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:title];
-    // Percent sits opposite the title, sharing its baseline so the two sizes line up.
-    UILabel *pct=[self label:@"" size:12 weight:UIFontWeightMedium];
-    pct.tag=1113;
-    pct.textAlignment=NSTextAlignmentRight;
-    pct.textColor=FMThemeColor(FMColorSecondary);
-    pct.translatesAutoresizingMaskIntoConstraints=NO;
-    [pct setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [pct setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [row addSubview:pct];
-    UISlider *slider=[UISlider new];
-    slider.minimumValue=0;slider.maximumValue=1;
-    slider.value=HapticStrength();slider.tag=113;
-    slider.continuous=YES; // The percent follows the thumb; only touch-up persists.
-    slider.tintColor=FMAccent();
-    slider.accessibilityLabel=@"触觉反馈强度";
-    slider.translatesAutoresizingMaskIntoConstraints=NO;
-    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-    // The release is what writes; dragging only updates the percent shown.
-    [slider addTarget:self action:@selector(hapticSliderReleased:)
-     forControlEvents:UIControlEventTouchUpInside|UIControlEventTouchUpOutside|UIControlEventTouchCancel];
-    [row addSubview:slider];
+// 小圆点闪烁 / 长按时长 / 闲置多久后淡化：一排三列，点击选秒，不用滑杆。
+// 闪烁 0.5-5.0 秒每 0.5（默认 0.5）；长按 0.3（默认）及 0.5-5.0 每 0.5；
+// 闲置 1-10 秒整数（默认 5）。返回闲置列，闲置时淡出化关闭时只置灰该列。
+- (UIView *)secondsColumnWithTitle:(NSString *)title value:(NSString *)value tag:(NSInteger)tag {
+    UIView *col=[UIView new];
+    col.translatesAutoresizingMaskIntoConstraints=NO;
+    [col.heightAnchor constraintEqualToConstant:84].active=YES;
+    UILabel *l=[self label:title size:14 weight:UIFontWeightMedium];
+    l.translatesAutoresizingMaskIntoConstraints=NO;
+    l.textAlignment=NSTextAlignmentCenter;
+    l.adjustsFontSizeToFitWidth=YES;
+    l.minimumScaleFactor=.75;
+    [col addSubview:l];
+    UIButton *button=[UIButton buttonWithType:UIButtonTypeCustom];
+    button.tag=tag;
+    [button setTitle:[value stringByAppendingString:@"  ▾"] forState:UIControlStateNormal];
+    button.titleLabel.font=[UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [button setTitleColor:FMThemeColor(FMColorText) forState:UIControlStateNormal];
+    button.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12]
+                                        : [UIColor colorWithWhite:0.0 alpha:0.06];
+    button.layer.cornerRadius=18;
+    button.layer.cornerCurve=kCACornerCurveContinuous;
+    button.accessibilityLabel=title;
+    button.accessibilityValue=value;
+    button.translatesAutoresizingMaskIntoConstraints=NO;
+    [button addTarget:self action:@selector(secondsPickerTapped:) forControlEvents:UIControlEventTouchUpInside];
+    [col addSubview:button];
     [NSLayoutConstraint activateConstraints:@[
-        [title.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [title.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-        [pct.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [pct.firstBaselineAnchor constraintEqualToAnchor:title.firstBaselineAnchor],
-        [pct.leadingAnchor constraintGreaterThanOrEqualToAnchor:title.trailingAnchor constant:8],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [slider.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8]
+        [l.leadingAnchor constraintEqualToAnchor:col.leadingAnchor constant:6],
+        [l.trailingAnchor constraintEqualToAnchor:col.trailingAnchor constant:-6],
+        [l.topAnchor constraintEqualToAnchor:col.topAnchor constant:14],
+        [button.centerXAnchor constraintEqualToAnchor:col.centerXAnchor],
+        [button.topAnchor constraintEqualToAnchor:l.bottomAnchor constant:10],
+        [button.widthAnchor constraintEqualToConstant:88],
+        [button.heightAnchor constraintEqualToConstant:36]
     ]];
-    pct.text=FMHapticPercent(slider.value);
-    UIView *card=FMCreateGroupedCard(@[row],16);
-    if(card) [s addArrangedSubview:card];
+    return col;
+}
+- (UIView *)secondsRowWithFadeColumn:(UIView **)fadeColumn {
+    UIView *blink=[self secondsColumnWithTitle:@"小圆点闪烁"
+        value:FMOrbBlinkText(FMOrbBlinkInterval()) tag:118];
+    UIView *longPress=[self secondsColumnWithTitle:@"长按时长"
+        value:FMLongPressSeconds(FMLongPressDuration()) tag:115];
+    NSInteger delay=(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"));
+    UIView *fadeDelay=[self secondsColumnWithTitle:@"闲置多久后淡化"
+        value:[NSString stringWithFormat:@"%ld 秒",(long)delay] tag:120];
+    if(fadeColumn) *fadeColumn=fadeDelay;
+    UIStackView *row=[UIStackView new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    row.axis=UILayoutConstraintAxisHorizontal;
+    row.alignment=UIStackViewAlignmentFill;
+    row.distribution=UIStackViewDistributionFillEqually;
+    row.spacing=0;
+    [row addArrangedSubview:blink];
+    [row addArrangedSubview:longPress];
+    [row addArrangedSubview:fadeDelay];
+    // Vertical hairlines between the three columns.
+    for(int i=1;i<3;i++) {
+        UIView *sep=[UIView new];
+        sep.translatesAutoresizingMaskIntoConstraints=NO;
+        sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12]
+                                         : [UIColor colorWithWhite:0.0 alpha:0.09];
+        [row addSubview:sep];
+        [NSLayoutConstraint activateConstraints:@[
+            [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+            [sep.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+            [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-12]
+        ]];
+        [NSLayoutConstraint constraintWithItem:sep
+            attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
+            toItem:row attribute:NSLayoutAttributeTrailing
+            multiplier:(CGFloat)i/3.0 constant:0].active=YES;
+    }
+    return row;
+}
+- (void)secondsPickerTapped:(UIButton *)button {
+    BOOL blink=button.tag==118;
+    BOOL longPress=button.tag==115;
+    UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
+    if(!presenter || presenter.presentedViewController) return;
+    NSString *title=blink?@"小圆点闪烁":(longPress?@"长按时长":@"闲置多久后淡化");
+    LCATGlassAlertController *alert=[LCATGlassAlertController
+        alertControllerWithTitle:title
+        message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
+    __weak typeof(self) weakSelf=self;
+    __weak UIButton *weakButton=button;
+    NSMutableArray<NSNumber *> *options=[NSMutableArray array];
+    if(longPress) [options addObjectsFromArray:FMLongPressOptions()];
+    else if(blink) { for(NSInteger i=1;i<=10;i++) [options addObject:@(i*.5)]; }
+    else { for(NSInteger i=1;i<=10;i++) [options addObject:@(i)]; }
+    for(NSNumber *option in options) {
+        CGFloat value=option.doubleValue;
+        NSString *text=blink?FMOrbBlinkText(value)
+                       :(longPress?FMLongPressSeconds(value)
+                                  :[NSString stringWithFormat:@"%ld 秒",(long)lround(value)]);
+        BOOL current=blink?fabs(FMOrbBlinkInterval()-value)<.001
+                     :(longPress?fabs(FMLongPressDuration()-value)<.001
+                                :(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"))==(NSInteger)lround(value));
+        [alert addAction:[LCATGlassAlertAction
+            actionWithTitle:current?[text stringByAppendingString:@"  ✓"]:text
+            style:LCATGlassAlertActionStyleDefault
+            handler:^(LCATGlassAlertAction *action) {
+                typeof(self) manager=weakSelf;
+                if(!manager) return;
+                if(blink) {
+                    SetPref(@"fmOrbBlinkInterval",@(value));
+                    [manager refreshOrbPreview];
+                } else if(longPress) {
+                    SetPref(@"fmLongPressDuration",@(value));
+                    [manager draw]; // 重建微珠使长按时长立即生效
+                } else {
+                    SetPref(@"fadeDelay",@(value));
+                    [manager scheduleOrbFade];
+                }
+                [weakButton setTitle:[text stringByAppendingString:@"  ▾"]
+                            forState:UIControlStateNormal];
+                weakButton.accessibilityValue=text;
+            }]];
+    }
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消"
+        style:LCATGlassAlertActionStyleCancel handler:nil]];
+    [presenter presentViewController:alert animated:YES completion:nil];
 }
 
-// Same card layout as the haptic slider: title left, current seconds right,
-// slider below; the seconds label follows the thumb while dragging.
-- (void)settingLongPressSlider:(UIStackView*)s {
-    UIView *row=[UIView new];
-    row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:74].active=YES;
-    UILabel *title=[self label:@"长按时长" size:15 weight:UIFontWeightMedium];
-    title.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:title];
-    UILabel *seconds=[self label:@"" size:12 weight:UIFontWeightMedium];
-    seconds.tag=1115;
-    seconds.textAlignment=NSTextAlignmentRight;
-    seconds.textColor=FMThemeColor(FMColorSecondary);
-    seconds.translatesAutoresizingMaskIntoConstraints=NO;
-    [seconds setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [seconds setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [row addSubview:seconds];
-    UISlider *slider=[UISlider new];
-    slider.minimumValue=.2;slider.maximumValue=1.5;
-    slider.value=FloatPref(@"fmLongPressDuration",.3);slider.tag=115;
-    slider.continuous=YES; // Seconds follow the thumb in sliderChanged:.
-    slider.tintColor=FMAccent();
-    slider.accessibilityLabel=@"长按时长";
-    slider.translatesAutoresizingMaskIntoConstraints=NO;
-    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [row addSubview:slider];
-    [NSLayoutConstraint activateConstraints:@[
-        [title.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [title.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-        [seconds.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [seconds.firstBaselineAnchor constraintEqualToAnchor:title.firstBaselineAnchor],
-        [seconds.leadingAnchor constraintGreaterThanOrEqualToAnchor:title.trailingAnchor constant:8],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:16],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-16],
-        [slider.topAnchor constraintEqualToAnchor:title.bottomAnchor constant:8]
-    ]];
-    seconds.text=FMLongPressSeconds(slider.value);
-    UIView *card=FMCreateGroupedCard(@[row],16);
-    if(card) [s addArrangedSubview:card];
-}
-
-// 悬浮球大小 / 小圆点闪烁间隔 / 小圆点颜色：在悬浮按钮设置界面管理
+// 悬浮球大小 / 三项选秒（闪烁·长按·闲置）/ 小圆点颜色：在悬浮按钮设置界面管理
 // 三项共用
 // 原偏好键，改动即时刷新设置页悬浮球预览，关设置后球体按新值重绘。
 - (UIView *)orbAppearanceSliderRow:(NSString *)title value:(NSString *)value
@@ -5239,14 +5302,13 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return row;
 }
-- (void)settingOrbAppearance:(UIStackView *)s {
+- (UIView *)settingOrbAppearance:(UIStackView *)s {
     CGFloat diameter=FMOrbDiameter();
     UIView *sizeRow=[self orbAppearanceSliderRow:@"悬浮球大小"
         value:[NSString stringWithFormat:@"%d",(int)lround(diameter)]
         tag:116 min:40 max:72 current:diameter];
-    CGFloat blink=FMOrbBlinkInterval();
-    UIView *blinkRow=[self orbAppearanceSliderRow:@"小圆点闪烁间隔"
-        value:FMOrbBlinkText(blink) tag:118 min:0 max:3 current:blink];
+    UIView *fadeDelayColumn=nil;
+    UIView *secondsRow=[self secondsRowWithFadeColumn:&fadeDelayColumn];
     UIView *colorRow=[UIView new];
     colorRow.translatesAutoresizingMaskIntoConstraints=NO;
     [colorRow.heightAnchor constraintEqualToConstant:62].active=YES;
@@ -5284,8 +5346,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:6],
         [dots.heightAnchor constraintEqualToConstant:22]
     ]];
-    UIView *card=FMCreateGroupedCard(@[sizeRow,blinkRow,colorRow],16);
+    UIView *card=FMCreateGroupedCard(@[sizeRow,secondsRow,colorRow],16);
     if(card) [s addArrangedSubview:card];
+    return fadeDelayColumn;
 }
 - (void)orbColorTapped:(UIButton *)dot {
     NSInteger index=dot.tag-2100;
@@ -5345,8 +5408,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
     if(tag==12 || tag==119) // 透明度
         return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
-    if(tag==120) // 停手多久后淡化
-        return [NSString stringWithFormat:@"%d 秒",(int)lround(Clamp(value,2,15))];
     if(tag==121) // 淡化后的透明度
         return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
     return [NSString stringWithFormat:@"%.2f",value];
@@ -5363,10 +5424,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(sub.length) [self note:sub in:stack];
 }
 - (void)settingsPage:(UIStackView*)s {
-    [self section:@"微珠：切换手势" sub:nil in:s];
     [self settingSwitch:s title:@"打开的app置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
-    [self settingHapticSlider:s];
+    [self settingSwitch:s title:@"触觉震动化" key:@"haptic" defaultValue:YES tag:1];
     [self spacer:s size:10];
     [self managePage:s];
     [self spacer:s size:10];
@@ -5983,7 +6043,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         }
         UILongPressGestureRecognizer *drag=[[UILongPressGestureRecognizer alloc]
             initWithTarget:self action:@selector(sortDrag:)];
-        drag.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
+        drag.minimumPressDuration=FMLongPressDuration();
         drag.cancelsTouchesInView=YES;
         [row addGestureRecognizer:drag];
         objc_setAssociatedObject(row,@selector(sortDrag:),app,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
@@ -6154,6 +6214,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         default:return;
     }
     SetPref(key,@(sw.isOn));
+    if(sw.tag==1 && sw.isOn) FMHaptic(UIImpactFeedbackStyleLight,.40); // 打开时震一下预览
     if(sw.tag==25) {
         [self syncAutomaticUpdateTimer];
         if(sw.isOn) [self checkOrbUpdateForced];
@@ -6185,27 +6246,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 }
 // The per-app bead opacity slider.
 - (void)sliderChanged:(UISlider*)slider {
-    if(slider.tag==113) {
-        // Follow the thumb so the percent tracks it, but leave the write to release.
-        CGFloat strength=round(Clamp(slider.value,0,1)*20)/20; // 5% steps keep the middle a real midpoint
-        ((UILabel *)[slider.superview viewWithTag:1113]).text=FMHapticPercent(strength);
-        return;
-    }
     if(slider.tag==114) {
         CGFloat minutes=round(Clamp(slider.value,0,480));
         slider.value=minutes;
         ((UILabel *)[slider.superview viewWithTag:1114]).text=
             [self sliderValueText:114 value:minutes];
         SetPref(@"fmKeepAliveMinutes",@(minutes));
-        return;
-    }
-    if(slider.tag==120) {
-        CGFloat delay=round(Clamp(slider.value,2,15));
-        slider.value=delay;
-        ((UILabel *)[slider.superview viewWithTag:1120]).text=
-            [self sliderValueText:120 value:delay];
-        SetPref(@"fadeDelay",@(delay));
-        [self scheduleOrbFade];
         return;
     }
     if(slider.tag==121) {
@@ -6229,29 +6275,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         }
         return;
     }
-    if(slider.tag==115) {
-        CGFloat duration=round(Clamp(slider.value,.2,1.5)*20)/20;
-        slider.value=duration;
-        ((UILabel *)[slider.superview viewWithTag:1115]).text=FMLongPressSeconds(duration);
-        SetPref(@"fmLongPressDuration",@(duration));
-        [self draw]; // 重建微珠使长按时长立即生效
-        return;
-    }
     if(slider.tag==116) {
         CGFloat diameter=round(Clamp(slider.value,40,72));
         slider.value=diameter;
         ((UILabel *)[slider.superview viewWithTag:1116]).text=
             [NSString stringWithFormat:@"%d",(int)diameter];
         SetPref(@"orbScale",@(diameter/54.0));
-        [self refreshOrbPreview];
-        return;
-    }
-    if(slider.tag==118) {
-        CGFloat blink=round(Clamp(slider.value,0,3)*20)/20;
-        if(blink<.1) blink=0;
-        slider.value=blink;
-        ((UILabel *)[slider.superview viewWithTag:1118]).text=FMOrbBlinkText(blink);
-        SetPref(@"fmOrbBlinkInterval",@(blink));
         [self refreshOrbPreview];
         return;
     }
@@ -6272,17 +6301,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FloatPref(@"idleAlpha",.72);
     self.orb.alpha=Clamp(alpha,.20,1);
     self.orbNormalAlpha=Clamp(alpha,.20,1);
-}
-// Settle the haptic strength slider: snap to the 5% grid, store it, preview it.
-- (void)hapticSliderReleased:(UISlider*)slider {
-    CGFloat strength=round(Clamp(slider.value,0,1)*20)/20;
-    slider.value=strength;
-    ((UILabel *)[slider.superview viewWithTag:1113]).text=FMHapticPercent(strength);
-    FMStagePreference(@"hapticStrength",@(strength));
-    // The boolean is what older builds read. Keep it in step with the slider.
-    SetPref(@"haptic",@(strength>0));
-    FMCommitStagedPreferences();
-    FMHaptic(UIImpactFeedbackStyleLight,.40);
 }
 - (void)appendResetStyleRow:(UIStackView *)stack {
     [self appendResetRow:stack title:@"恢复默认设置" action:@selector(resetStyle)];
@@ -6340,7 +6358,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"会恢复：微珠模块（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
+        message:@"会恢复：微珠模块（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -6378,8 +6396,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
     SetPref(@"haptic",@YES);
-    FMStagePreference(@"hapticStrength",@1);
-    FMCommitStagedPreferences();
     SetPref(@"fmLongPressDuration",@(.3));
     SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
@@ -6843,6 +6859,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     if([LCOrbitGuestService isCurrentGuest:app]) {
         // 已是当前应用：只收坞，不重新启动（避免闪一下像重开）。
+        // 点进当前任务才恢复切换器暂停的视频；窗口没重新激活，
+        // 恢复信号要在这里补发（宿主侧且窗口在屏才生效）。
+        [LCOrbitMultitask resumeActiveGuestVideo];
         self.isOpen=NO;[self draw];
         return;
     }
@@ -7305,8 +7324,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(@available(iOS 11.0, *)) {
         self.navigationItem.largeTitleDisplayMode=UINavigationItemLargeTitleDisplayModeNever;
     }
-    NSDictionary *titles=@{@"behavior":@"微珠：切换手势",
-                           @"apps":@"应用管理",@"compatibility":@"应用兼容性"};
+    NSDictionary *titles=@{@"apps":@"应用管理",@"compatibility":@"应用兼容性"};
     self.title=titles[self.sectionKey]?:@"设置";
     self.view.backgroundColor=FMThemeColor(FMColorBackground);
     UIScrollView *scroll=[UIScrollView new];

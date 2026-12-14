@@ -52,6 +52,14 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotificati
 + (BOOL)setAutomaticPiPEnabled:(BOOL)enabled forGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
 + (nullable NSDictionary *)activeGuestForAutomaticPiP;
 + (void)showHome;
+// Task switcher opened over the current task: pause its playing video
+// (same guest signal as going home). Dismissing/cancelling the switcher
+// deliberately does not resume; only entering a task does, via the
+// activation paths (didActivateWindow / native activate), plus
+// resumeActiveGuestVideo for the dock tap on the already-current app,
+// which never re-activates its window.
++ (void)pauseActiveGuestVideoForTaskSwitcher;
++ (void)resumeActiveGuestVideo;
 // Exact target close: no fallback to the foreground task or a namesake app.
 + (BOOL)isRunningGuest:(NSDictionary *)guest;
 + (BOOL)closeGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
