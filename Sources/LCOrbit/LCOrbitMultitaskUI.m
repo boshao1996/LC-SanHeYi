@@ -76,7 +76,7 @@ BOOL OrbitMethodMatches(Class cls, NSString *name, const char *result, NSArray<N
 static char SnapshotKey, ConstraintsKey, HostingPlacementKey, GeometryLogKey, ViewportReadyKey;
 static char BarArrangedIndexKey, BarRecomputePendingKey;
 static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
-static char LayoutSignatureKey, ApplySignatureKey;
+static char LayoutSignatureKey, ApplySignatureKey, ChromeInstalledKey;
 static char DockSwitchKey;
 static char DockSwitchDimKey;
 static NSUInteger DockSwitchGeneration;
@@ -178,9 +178,10 @@ static void PositionHostingView(UIViewController *window,BOOL fullscreen) {
             objc_setAssociatedObject(hosting,&HostingPlacementKey,placement,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         if(hosting.superview!=root) [root addSubview:hosting];
-        [root bringSubviewToFront:hosting];
-        hosting.frame=bounds;
-        hosting.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if(root.subviews.lastObject!=hosting) [root bringSubviewToFront:hosting];
+        if(!CGRectEqualToRect(hosting.frame,bounds)) hosting.frame=bounds;
+        UIViewAutoresizing mask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if(hosting.autoresizingMask!=mask) hosting.autoresizingMask=mask;
     } else if(placement) {
         UIView *parent=placement.parent;
         if(parent) {
@@ -548,7 +549,9 @@ static void ConfigureSafeArea(UIViewController *window,id settings) {
 static void HideResizeHandle(UIViewController *window) {
     if(!window || ![window respondsToSelector:@selector(resizeHandle)]) return;
     UIView *handle=[(id)window resizeHandle];
-    handle.hidden=YES;handle.alpha=0;handle.userInteractionEnabled=NO;
+    if(!handle.hidden) handle.hidden=YES;
+    if(handle.alpha!=0) handle.alpha=0;
+    if(handle.userInteractionEnabled) handle.userInteractionEnabled=NO;
 }
 
 
@@ -588,16 +591,18 @@ static void HideWindowBar(UIViewController *window) {
 static void PinGuestContent(UIViewController *window) {
     UIView *view=window.view;
     UIViewController *scene=SceneController(window);
-    if(scene.view.superview==view) scene.view.frame=view.bounds;
+    UIViewAutoresizing mask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    if(scene.view.superview==view && !CGRectEqualToRect(scene.view.frame,view.bounds))
+        scene.view.frame=view.bounds;
     UIView *content=[(id)scene contentView];
     UIView *wrapper=content.superview;
     if(wrapper && wrapper!=view && [wrapper isDescendantOfView:view]) {
-        wrapper.frame=view.bounds;
-        wrapper.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if(!CGRectEqualToRect(wrapper.frame,view.bounds)) wrapper.frame=view.bounds;
+        if(wrapper.autoresizingMask!=mask) wrapper.autoresizingMask=mask;
     }
     if(content && wrapper) {
-        content.frame=wrapper.bounds;
-        content.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        if(!CGRectEqualToRect(content.frame,wrapper.bounds)) content.frame=wrapper.bounds;
+        if(content.autoresizingMask!=mask) content.autoresizingMask=mask;
     }
 }
 // Undo HideWindowBar when the window leaves maximized/fullscreen, so
@@ -663,37 +668,46 @@ static void LayoutFullscreen(UIViewController *window) {
         if(!OrbitValidFrame(physical)) return;
         if(!CGRectEqualToRect(view.frame,physical)) view.frame=physical;
     }
-    view.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
-    view.layer.cornerRadius=0;
-    view.layer.borderWidth=0;
-    [(id)window setIsMaximized:YES];
-    [(id)window setScaleRatio:1];
-    [(id)scene setScaleRatio:1];
+    UIViewAutoresizing mask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+    if(view.autoresizingMask!=mask) view.autoresizingMask=mask;
+    if(view.layer.cornerRadius!=0) view.layer.cornerRadius=0;
+    if(view.layer.borderWidth!=0) view.layer.borderWidth=0;
+    if(![(id)window isMaximized]) [(id)window setIsMaximized:YES];
+    if([(id)window scaleRatio]!=1) [(id)window setScaleRatio:1];
+    if([(id)scene scaleRatio]!=1) [(id)scene setScaleRatio:1];
     UIView *content=[(id)scene contentView];
-    content.transform=CGAffineTransformIdentity;
-    content.layer.sublayerTransform=CATransform3DIdentity;
-    UINavigationBar *bar=[(id)window navigationBar];
-    bar.hidden=YES;bar.alpha=0;
-    HideWindowBar(window);
-    UIView *handle=[(id)window resizeHandle];
-    handle.hidden=YES;handle.alpha=0;
-    // Re-assert on every layout, not once: LC can reactivate its own
-    // vertical constraints (44pt bar height) after our setup, and the
-    // old one-shot guard then never took them down again.
-    NSArray *constraints=objc_getAssociatedObject(window,&ConstraintsKey);
-    if(!constraints) {
-        constraints=@[
-            [scene.view.topAnchor constraintEqualToAnchor:view.topAnchor],
-            [scene.view.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
-            [bar.heightAnchor constraintEqualToConstant:0]];
-        objc_setAssociatedObject(window,&ConstraintsKey,constraints,
-                                 OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    if(!CGAffineTransformIsIdentity(content.transform))
+        content.transform=CGAffineTransformIdentity;
+    if(!CATransform3DIsIdentity(content.layer.sublayerTransform))
+        content.layer.sublayerTransform=CATransform3DIdentity;
+    // 约束+隐藏只装一次（每窗口每全屏会话）：旋转期 LayoutFullscreen
+    // 因几何变化反复进来时不再 deactivate/activate 约束、不再重藏
+    // 栏/把手，单一所有权下这些只在首次接管时写。Restore 清标记。
+    if(!objc_getAssociatedObject(window,&ChromeInstalledKey)) {
+        UINavigationBar *bar=[(id)window navigationBar];
+        if(!bar.hidden) bar.hidden=YES;
+        if(bar.alpha!=0) bar.alpha=0;
+        HideWindowBar(window);
+        HideResizeHandle(window);
+        NSArray *constraints=objc_getAssociatedObject(window,&ConstraintsKey);
+        if(!constraints) {
+            constraints=@[
+                [scene.view.topAnchor constraintEqualToAnchor:view.topAnchor],
+                [scene.view.bottomAnchor constraintEqualToAnchor:view.bottomAnchor],
+                [bar.heightAnchor constraintEqualToConstant:0]];
+            objc_setAssociatedObject(window,&ConstraintsKey,constraints,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        NSArray *activated=[(id)window activatedVerticalConstraints]?:@[];
+        if(activated!=constraints)
+            [NSLayoutConstraint deactivateConstraints:activated];
+        [(id)window setActivatedVerticalConstraints:constraints];
+        [NSLayoutConstraint activateConstraints:constraints];
+        // 把手还没生成时不标记，下次进来补装；栏已确认存在。
+        if([(id)window resizeHandle])
+            objc_setAssociatedObject(window,&ChromeInstalledKey,@YES,
+                                     OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
-    NSArray *activated=[(id)window activatedVerticalConstraints]?:@[];
-    if(activated!=constraints)
-        [NSLayoutConstraint deactivateConstraints:activated];
-    [(id)window setActivatedVerticalConstraints:constraints];
-    [NSLayoutConstraint activateConstraints:constraints];
     if(WindowBarVariantC()) PinGuestContent(window);
     // 记录写后签名（view.frame/superview 可能已被本次排版改动）。
     NSString *writtenSignature=[NSString stringWithFormat:@"%@|%ld|%@|%@|%p:%@|%p",
@@ -702,85 +716,16 @@ static void LayoutFullscreen(UIViewController *window) {
     objc_setAssociatedObject(window,&LayoutSignatureKey,writtenSignature,
                              OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
-static NSString *UIKitGeometrySignature(UIViewController *window) {
-    if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return nil;
-    UIViewController *scene=SceneController(window);
-    if(!UIKitTopInsetEnhanced([(id)scene bundleId]) ||
-       ![objc_getAssociatedObject(window,&ViewportReadyKey) boolValue]) return nil;
-    UIWindow *host=window.view.window ?: window.parentViewController.view.window;
-    if(!host || window.view.hidden || !window.view.window) return nil;
-    CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
-    if(!FullscreenGeometry(window,&frame,&orientation,&insets)) return nil;
-    UIStatusBarManager *bar=host.windowScene.statusBarManager;
-    // Include status-bar geometry because UIKit may resolve it independently
-    // from the ordinary safeAreaInsets callback.
-    return [NSString stringWithFormat:@"host=%p frame=%@ orientation=%ld insets=%@ status=%@ hidden=%d",
-        host,NSStringFromCGRect(frame),(long)orientation,NSStringFromUIEdgeInsets(insets),
-        NSStringFromCGRect(bar?bar.statusBarFrame:CGRectZero),bar?bar.statusBarHidden:YES];
-}
+// FBScene 只由原生事务写：几何只在 LC 自己的事务里注入
+// （SceneSettings/FinalSceneSettings/InitialSceneSettings 的原生
+// block、Frame/SafeArea 的原生 settings）。UpdateScene 不再自建
+// updateSettingsWithBlock 事务与原生旋转事务打架，只做本地排版。
 static void UpdateScene(UIViewController *window,id baseSettings) {
+    (void)baseSettings;
     if(!NSThread.isMainThread || OrbitPiPProtectedWindow(window)) return;
     LayoutFullscreen(window);
     [window.view layoutIfNeeded];
-    CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
-    if(!FullscreenGeometry(window,&frame,&orientation,&insets)) return;
     RecordGeometry(@"layout",window,nil);
-    UIViewController *scene=SceneController(window);
-    if(!scene) return;
-    // Remember only the resolved UIKit experiment geometry. A later host safe
-    // area change can then be resent once without spinning on layout callbacks.
-    if(UIKitTopInsetEnhanced([(id)scene bundleId]) &&
-       [objc_getAssociatedObject(window,&ViewportReadyKey) boolValue])
-        objc_setAssociatedObject(window,&UIKitSyncSignatureKey,
-            UIKitGeometrySignature(window),OBJC_ASSOCIATION_COPY_NONATOMIC);
-    __weak UIViewController *weakWindow=window;
-    [(id)scene updateSettingsWithBlock:^(id settings) {
-        UIViewController *strongWindow=weakWindow;
-        if(!strongWindow) return;
-        if(baseSettings) {
-            [settings setUserInterfaceStyle:[baseSettings userInterfaceStyle]];
-            [settings setDeviceOrientation:[baseSettings deviceOrientation]];
-            // Follow the host scene even when a guest requests another size.
-        } else {
-            [settings setDeviceOrientation:UIDevice.currentDevice.orientation];
-        }
-        [settings setForeground:YES];
-        ApplyGeometry(strongWindow,settings,frame,orientation,insets);
-    }];
-}
-// A one-way, per-App experiment: only resend after the resolved host geometry
-// actually changes. Never move the physical Guest window or synthesize insets.
-static void UIKitResyncIfChanged(UIViewController *window,NSString *trigger) {
-    NSString *signature=UIKitGeometrySignature(window);
-    if(!signature) return;
-    NSString *previous=objc_getAssociatedObject(window,&UIKitSyncSignatureKey);
-    if([previous isEqualToString:signature]) return;
-    UIViewController *scene=SceneController(window);
-    [LCOrbitLog appendEvent:@"uikit-host-safe-area-change"
-        details:@{@"guestBundle":[(id)scene bundleId]?:@"unknown",
-                  @"trigger":trigger?:@"unknown",@"previous":previous?:@"none",
-                  @"resolved":signature} kind:@"runtime"];
-    RecordGeometry(@"uikit-before-resync",window,nil);
-    // UpdateScene caches the new signature before touching the FBScene. If the
-    // remote update itself causes another UIKit layout pass it cannot loop.
-    UpdateScene(window,nil);
-    RecordGeometry(@"uikit-after-resync",window,nil);
-}
-static void UIKitScheduleGeometryProbe(UIViewController *window,NSTimeInterval delay,NSString *trigger) {
-    if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window) ||
-       !UIKitTopInsetEnhanced([(id)SceneController(window) bundleId])) return;
-    if(delay<=0 && objc_getAssociatedObject(window,&UIKitSyncPendingKey)) return;
-    if(delay<=0) objc_setAssociatedObject(window,&UIKitSyncPendingKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    __weak UIViewController *weakWindow=window;
-    void (^probe)(void)=^{
-        UIViewController *strongWindow=weakWindow;
-        if(!strongWindow) return;
-        if(delay<=0) objc_setAssociatedObject(strongWindow,&UIKitSyncPendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        UIKitResyncIfChanged(strongWindow,trigger);
-    };
-    if(delay<=0) dispatch_async(dispatch_get_main_queue(),probe);
-    else dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(delay*NSEC_PER_SEC)),
-                        dispatch_get_main_queue(),probe);
 }
 static void SceneSettings(id scene,SEL selector,void (^block)(id)) {
     UIViewController *window=[scene delegate];
@@ -861,12 +806,6 @@ static void PresenterReady(id scene,SEL selector) {
         RecordGeometry(@"presenter-mounted",window,nil);
         [window.view layoutIfNeeded];
         UpdateScene(window,nil);
-        // On iOS 27 the host UIWindow may resolve its Dynamic Island safe
-        // area after FBScene's first configure/activation transaction. Only
-        // the explicit per-App UIKit experiment runs these bounded checks.
-        UIKitScheduleGeometryProbe(window,.2,@"presenter+0.2s");
-        UIKitScheduleGeometryProbe(window,.8,@"presenter+0.8s");
-        UIKitScheduleGeometryProbe(window,2.0,@"presenter+2.0s");
     }
     Class automatic=NSClassFromString(@"LCOrbitAutomaticPiP");
     SEL refresh=NSSelectorFromString(@"refresh");
@@ -881,6 +820,7 @@ static void RestoreAppearance(UIViewController *window) {
     objc_setAssociatedObject(window,&UIKitSyncSignatureKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(window,&UIKitSyncPendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(window,&LayoutSignatureKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(window,&ChromeInstalledKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PositionHostingView(window,NO);
     [NSLayoutConstraint deactivateConstraints:[(id)window activatedVerticalConstraints]?:@[]];
     [(id)window setActivatedVerticalConstraints:@[]];
@@ -1225,9 +1165,9 @@ static void Layout(UIViewController *window,SEL selector) {
     ((void(*)(id,SEL))OriginalLayout)(window,selector);
     HideResizeHandle(window); // LC re-shows it on layout; keep it gone
     if(Fullscreen()) {
-        LayoutFullscreen(window);
-        // Never push FBScene settings synchronously from UIKit's layout pass.
-        UIKitScheduleGeometryProbe(window,0,@"host-layout");
+        // 布局 hook 不重申：旋转期几何归原生事务+completion 落定，
+        // layout 回调里不再 LayoutFullscreen/UpdateScene。把手隐藏
+        // 已条件化（LC 改回可见才写一次）。
     } else if(NativeMaximizedWindow(window)) {
         // LC's own layout may re-show the bar (Dock not collapsed);
         // take it back out and recompute geometry outside layout.

@@ -29,9 +29,15 @@
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     __weak typeof(self) weakSelf=self;
+    if(!coordinator) {
+        [self.manager updateFrame];
+        [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayLayoutDidChangeNotification" object:nil];
+        return;
+    }
+    // alongside 只跟随更新自身 frame，不发通知：通知会让微珠在
+    // 旋转中间帧重绘/判横屏隐藏。completion 落定后只通知一次。
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
         [weakSelf.manager updateFrame];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayLayoutDidChangeNotification" object:nil];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
         [weakSelf.manager updateFrame];
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayLayoutDidChangeNotification" object:nil];

@@ -1345,7 +1345,7 @@ static BOOL FMShouldEnforceScreenAwake(void) {
 }
 @end
 
-static void FMEnsureWindowOrientationLayout(void);
+static void FMEnsureWindowOrientationLayout(CGSize finalSize);
 @interface UIViewController (FMOrientationUnlockDecl)
 - (UIInterfaceOrientationMask)fm_supportedInterfaceOrientations;
 @end
@@ -1418,18 +1418,20 @@ static BOOL FMOrientationAdaptationActive(void) {
 }
 - (void)fm_viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [self fm_viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
-    if(FMOrientationAdaptationActive()) {
-        if(coordinator) {
-            // 只在 completion 落定写一次权威几何：animateAlongside 期间
-            // bounds 还是中间值，强写与落定写互相打架就是横屏闪烁。
-            // completion 保证写上，不跳帧、不留黑边。
-            [coordinator animateAlongsideTransition:nil
-                completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
-                FMEnsureWindowOrientationLayout();
-            }];
-        } else {
-            FMEnsureWindowOrientationLayout();
-        }
+    // 旋转期单一所有权：FMEnsure 只由 transition completion 以最终
+    // size 触发一次。设备方向/窗口可见/layout 三路触发已删，旋转
+    // 动画期间不再有人强写窗口几何与 UIKit 打架。
+    if(FMOrientationAdaptationActive() && coordinator) {
+        __weak UIViewController *weakSelf=self;
+        [coordinator animateAlongsideTransition:nil
+            completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
+            // 只认与窗口最终 bounds 一致的 size（根/全屏控制器），
+            // 子控制器的小尺寸 completion 不写窗口几何。
+            UIWindow *window=weakSelf.view.window;
+            if(window && fabs(size.width-window.bounds.size.width)<=1.0 &&
+               fabs(size.height-window.bounds.size.height)<=1.0)
+                FMEnsureWindowOrientationLayout(size);
+        }];
     }
 }
 @end
@@ -1497,45 +1499,21 @@ static Class FMOverlayControllerClass(void) {
 static Class FMSettingsRootClass(void) {
     static Class cls; if(!cls) cls=NSClassFromString(@"FMSettingsRootController"); return cls;
 }
-static void FMEnsureWindowOrientationLayout(void) {
+static void FMEnsureWindowOrientationLayout(CGSize finalSize) {
     if(!FMOrientationAdaptationActive()) return;
     static BOOL isEnsuring = NO;
     if(isEnsuring) return;
     isEnsuring = YES;
     
     @try {
-        UIScreen *screen = UIScreen.mainScreen;
-        if(!screen) { isEnsuring = NO; return; }
-        CGSize screenSize = screen.bounds.size;
-        CGFloat portraitW = MIN(screenSize.width, screenSize.height);
-        CGFloat portraitH = MAX(screenSize.width, screenSize.height);
-        
-        BOOL isLandscape = NO;
-        if(@available(iOS 13.0, *)) {
-            for(UIScene *s in UIApplication.sharedApplication.connectedScenes) {
-                if([s isKindOfClass:UIWindowScene.class] && s.activationState == UISceneActivationStateForegroundActive) {
-                    UIInterfaceOrientation orient = ((UIWindowScene *)s).interfaceOrientation;
-                    if(orient == UIInterfaceOrientationLandscapeRight) {
-                        isLandscape = YES;
-                        break;
-                    }
-                }
-            }
-        }
-        if(!isLandscape) {
-            UIDeviceOrientation dev = UIDevice.currentDevice.orientation;
-            if(dev == UIDeviceOrientationLandscapeLeft) {
-                isLandscape = YES;
-            }
-        }
-        
-        // 关键防护：竖屏状态下（包括应用启动）绝对不干涉 Window 布局，直接返回，杜绝死循环
-        if(!isLandscape) {
+        // 只认 completion 给的最终 size，不再读设备方向猜横竖：
+        // 竖屏落定不干涉 Window 布局；横屏目标就是最终 size 本身。
+        if(finalSize.width<=finalSize.height ||
+           !isfinite(finalSize.width) || !isfinite(finalSize.height)) {
             isEnsuring = NO;
             return;
         }
-        
-        CGRect targetBounds = CGRectMake(0, 0, portraitH, portraitW);
+        CGRect targetBounds = CGRectMake(0, 0, finalSize.width, finalSize.height);
         CGFloat targetW = targetBounds.size.width;
         CGFloat targetH = targetBounds.size.height;
         
@@ -1555,7 +1533,7 @@ static void FMEnsureWindowOrientationLayout(void) {
         }
         
         // 签名去重：目标几何+各窗口当前 bounds/root bounds 全同则
-        // 上次已写到位，重复触发（通知/可见/layout 排队）直接放行，
+        // 上次已写到位，多个控制器同次 completion 直接放行，
         // 不再重复强写 frame/bounds 引发闪烁。窗口被外部改动时
         // bounds 进签名，必然重新写。
         NSMutableString *signature=[NSMutableString stringWithFormat:@"%@|",NSStringFromCGRect(targetBounds)];
@@ -1592,44 +1570,6 @@ static void FMEnsureWindowOrientationLayout(void) {
     isEnsuring = NO;
 }
 
-@interface UIWindow (FMOrientationLayout)
-- (void)fm_layoutSubviews;
-@end
-
-@implementation UIWindow (FMOrientationLayout)
-- (void)fm_layoutSubviews {
-    [self fm_layoutSubviews];
-    // 先便宜判断：缓存偏好+windowLevel，绝大多数 layout 直接放行，
-    // 零磁盘读、零类查找（类已缓存）。
-    if(self.windowLevel >= UIWindowLevelAlert) return;
-    if(!FMOrientationAdaptationActive()) return;
-    if([self isKindOfClass:FMOverlayWindowClass()]) return;
-    BOOL isLandscape=NO;
-    if(@available(iOS 13.0,*)) {
-        UIWindowScene *scene=self.windowScene;
-        if(scene && scene.interfaceOrientation==UIInterfaceOrientationLandscapeRight)
-            isLandscape=YES;
-    }
-    if(!isLandscape && UIDevice.currentDevice.orientation==UIDeviceOrientationLandscapeLeft)
-        isLandscape=YES;
-    if(!isLandscape) return;
-    // 只比对不强写：bounds 已是目标横屏尺寸就放行；不一致只排
-    // 主队列合并一次落定写，避免 layout 递归里同步改 frame 闪烁。
-    CGSize screenSize=UIScreen.mainScreen.bounds.size;
-    CGFloat targetW=MAX(screenSize.width,screenSize.height);
-    CGFloat targetH=MIN(screenSize.width,screenSize.height);
-    if(fabs(self.bounds.size.width-targetW)<=1.0 &&
-       fabs(self.bounds.size.height-targetH)<=1.0) return;
-    static BOOL ensurePending=NO;
-    if(ensurePending) return;
-    ensurePending=YES;
-    dispatch_async(dispatch_get_main_queue(),^{
-        ensurePending=NO;
-        FMEnsureWindowOrientationLayout();
-    });
-}
-@end
-
 static void FMInstallOrientationHooks(void) {
     static dispatch_once_t onceToken;
     dispatch_once(&onceToken, ^{
@@ -1652,8 +1592,6 @@ static void FMInstallOrientationHooks(void) {
         }
         FMSwizzle(UIViewController.class, @selector(viewWillTransitionToSize:withTransitionCoordinator:), @selector(fm_viewWillTransitionToSize:withTransitionCoordinator:));
         
-        FMSwizzle(UIWindow.class, @selector(layoutSubviews), @selector(fm_layoutSubviews));
-        
         FMSwizzle(UIApplication.class, @selector(setDelegate:), @selector(fm_setDelegate:));
         FMSwizzle(UIApplication.class, @selector(supportedInterfaceOrientationsForWindow:), @selector(fm_supportedInterfaceOrientationsForWindow:));
         FMSwizzle(UIApplication.class, @selector(setIdleTimerDisabled:), @selector(fm_setIdleTimerDisabled:));
@@ -1661,14 +1599,6 @@ static void FMInstallOrientationHooks(void) {
             FMHookAppDelegate(UIApplication.sharedApplication.delegate);
         }
         
-        [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
-            // 单次触发：落定由 transition completion 与 layout
-            // 比对排队保证，不再 0.15 秒后重复强写。
-            FMEnsureWindowOrientationLayout();
-        }];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
-            FMEnsureWindowOrientationLayout();
-        }];
     });
 }
 
@@ -2126,6 +2056,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,strong) NSTimer *orbFadeTimer;
 @property(nonatomic,strong) NSTimer *orbSnapTimer;
 @property(nonatomic,assign) BOOL orbSnapped;
+@property(nonatomic,assign) BOOL orbDragMode; // 左滑恢复后长按拖动，重新吸附后恢复长按进设置
 @property(nonatomic,assign) BOOL orbFaded;
 @property(nonatomic,assign) CGFloat orbNormalAlpha;
 @property(nonatomic,strong) id screenTouchObserver;
@@ -2213,7 +2144,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
     BOOL _isPanning;
-    BOOL _panWasSnapped,_panSnapRestored;
+    BOOL _panWasSnapped,_panSnapRestored,_holdDragMode;
     NSDictionary *_panPreferences;
     __weak UIButton *_panOrb;
     // Bead <-> drawer morph. Progress 0 is the docked bead, 1 the open drawer;
@@ -2388,15 +2319,10 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
 }
 - (void)handleOrientationOrLayoutChange {
     if(_isPanning) return;
+    // 只重绘一次：0.12/0.35 秒延迟重绘已删，旋转期反复 draw
+    // （含横屏隐藏判定）是闪烁来源之一；落定由 Overlay
+    // completion 通知再触发这一次。
     [self refreshLayoutForOrientation];
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        if(self->_isPanning) return;
-        [self refreshLayoutForOrientation];
-    });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.35*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-        if(self->_isPanning) return;
-        [self refreshLayoutForOrientation];
-    });
 }
 - (void)refreshLayoutForOrientation {
     if(_isPanning || !self.window) return;
@@ -2636,7 +2562,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     presenting=YES;
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：\n单击打开坞列表，双击或者长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置。\n\n配合应用栏开启使用更佳。"
+        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复后长按可拖动移动，重新吸附后长按恢复进设置。\n\n配合应用栏开启使用更佳。"
         preferredStyle:LCATGlassAlertStyleAlert];
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
@@ -2739,15 +2665,21 @@ static BOOL FMFirstUseGuideShownCached=NO;
     });
 }
 
-// 闲置 3 秒自动吸附：原来圆圈整体缩进边缘一半，不重画、不偏移
-// 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮，上下
-// 滑动跟手移动；单击/双击/长按仍走原手势，动作前先无动画恢复位置。
+// 闲置 5 秒自动吸附：原来圆圈整体缩进边缘一半，不重画、不偏移
+// 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮并进入可拖动
+// 模式：此后长按改为拖动，重新吸附后恢复平时长按进设置。吸附态
+// 上下滑动跟手移动；单击/双击动作前先无动画恢复位置。
+- (void)syncOrbHoldMovement {
+    for(UIGestureRecognizer *g in self.orb.gestureRecognizers)
+        if([g isKindOfClass:UILongPressGestureRecognizer.class])
+            ((UILongPressGestureRecognizer *)g).allowableMovement=self.orbDragMode?10000:10;
+}
 - (void)scheduleOrbSnap {
     [self.orbSnapTimer invalidate];
     self.orbSnapTimer=nil;
     if(self.isOpen || !self.orb || self.orbSnapped || _isPanning || _morphActive) return;
     __weak typeof(self) weakSelf=self;
-    self.orbSnapTimer=[NSTimer scheduledTimerWithTimeInterval:3.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
+    self.orbSnapTimer=[NSTimer scheduledTimerWithTimeInterval:5.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
         [weakSelf snapOrb];
     }];
 }
@@ -2761,6 +2693,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)snapOrb {
     if(_morphActive || _isPanning || self.isOpen || !self.orb || !self.window ||
        self.settingsWindow || self.orbSnapped) return;
+    self.orbDragMode=NO; // 重新吸附：长按恢复进设置
+    [self syncOrbHoldMovement];
     self.orbSnapped=YES;
     CGPoint destination=CGPointMake([self orbSnappedCenterX],self.orb.center.y);
     if(UIAccessibilityIsReduceMotionEnabled()) {
@@ -2864,9 +2798,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // double tap for settings (single tap still opens the dock).
     BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
         BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
-    button.accessibilityHint=antiMistouch?@"双击展开，拖动移动，长按进入菜单设置":
-        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，拖动移动，长按进入菜单设置":
-         @"轻触打开悬浮坞，双击进入菜单设置，拖动移动，长按进入菜单设置");
+    button.accessibilityHint=self.orbDragMode?@"长按拖动移动":
+        (antiMistouch?@"双击展开，长按进入菜单设置":
+        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，长按进入菜单设置":
+         @"轻触打开悬浮坞，双击或长按进入菜单设置"));
     button.accessibilityTraits=UIAccessibilityTraitButton;
     // No TouchDown wake target: waking/scheduling idle fade on touch-down
     // must never sit in front of the tap recognizers. A faded orb still
@@ -2887,6 +2822,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=Clamp(FloatPref(@"fmLongPressDuration",.3),.2,1.5);
+    hold.allowableMovement=self.orbDragMode?10000:10; // 拖动模式长按后跟手移动
+    hold.delegate=self;
     [button addGestureRecognizer:hold];
     UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
     pan.delegate=self; // orb pan needs a real drag (see gestureRecognizerShouldBegin:)
@@ -2945,11 +2882,36 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self toggle];
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateBegan) return;
-    [self unsnapOrbAnimated:NO];
-    FMHaptic(UIImpactFeedbackStyleMedium,.55);
-    FMLog(@"settings-gesture",@"orb-long-press");
-    [self openSettings];
+    if(gesture.state==UIGestureRecognizerStateBegan) {
+        FMHaptic(UIImpactFeedbackStyleMedium,.55);
+        _holdDragMode=self.orbDragMode && !self.orbSnapped;
+        if(_holdDragMode) {
+            // 左滑恢复后的可拖动模式：长按武装拖动（pan 执行移动），
+            // 不进设置；重新吸附后 orbDragMode 清除、长按恢复进设置。
+            if(!_isPanning) {
+                [self cancelOrbFade];
+                self.orbFaded=NO;
+                self.orb.alpha=1;
+                if(!UIAccessibilityIsReduceMotionEnabled())
+                    [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformMakeScale(1.07,1.07); }];
+            }
+            FMLog(@"orb-gesture",@"orb-long-press-drag");
+            return;
+        }
+        // 平时（含吸附态）长按进设置；吸附态先无动画恢复完整位置，
+        // 但这不是左滑恢复，不进入可拖动模式。
+        [self unsnapOrbAnimated:NO];
+        FMLog(@"settings-gesture",@"orb-long-press");
+        [self openSettings];
+    } else if(gesture.state==UIGestureRecognizerStateEnded ||
+              gesture.state==UIGestureRecognizerStateCancelled ||
+              gesture.state==UIGestureRecognizerStateFailed) {
+        if(_holdDragMode && !_isPanning && self.orb) {
+            [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformIdentity; }];
+            [self scheduleOrbFade];
+        }
+        _holdDragMode=NO;
+    }
 }
 - (void)holdPanel:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateBegan) return;
@@ -2999,13 +2961,16 @@ static BOOL FMFirstUseGuideShownCached=NO;
     });
     BOOL visible=[LCOrbitMultitask shouldShowFloatingMenu] && !FMShakeHidden &&
                  FMHostTabAllowsBead(self.window.windowScene); // 宿主只在 App 标签显示
+    // 横屏隐藏认 interfaceOrientation，不认 bounds 宽高：旋转动画
+    // 中间帧 bounds 先变宽会误藏、落定又显，来回闪。
+    UIWindowScene *drawScene=self.window.windowScene ?: [self foregroundScene];
     if(visible && BoolPref(@"fmHideInLandscape",YES) &&
-       self.window.bounds.size.width>self.window.bounds.size.height) visible=NO; // 横屏自动隐藏悬浮控件
+       UIInterfaceOrientationIsLandscape(drawScene.interfaceOrientation)) visible=NO;
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
     if(!visible) {
         self.isOpen=NO;
         [self removePanel];
-        [self cancelOrbFade];self.orbSnapped=NO;
+        [self cancelOrbFade];self.orbSnapped=NO;self.orbDragMode=NO;
         [self.orb removeFromSuperview];self.orb=nil;
         return;
     }
@@ -3078,9 +3043,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
             CGPoint move=CGPointMake(p.x-_panStartPoint.x,p.y-_panStartPoint.y);
             CGFloat inward=self.left?move.x:-move.x;
             if(inward>14 && fabs(move.x)>fabs(move.y)) {
-                // 左滑恢复（左贴边为右滑）：弹回完整按钮后继续正常拖动。
+                // 左滑恢复（左贴边为右滑）：弹回完整按钮并进入可拖动
+                // 模式，此后长按改为拖动，重新吸附后恢复长按进设置。
                 _panSnapRestored=YES;
+                self.orbDragMode=YES;
                 [self unsnapOrbAnimated:YES];
+                [self syncOrbHoldMovement];
                 _panStartPoint=p;
                 _panOriginalCenter=self.orb.center;
             } else {
@@ -3480,8 +3448,20 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 // Dragging the open drawer toward its docking edge shrinks it back into the
 // bead under the finger, and a flick or a long enough drag closes it.
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
+    shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
+    // 只有吸附态长按武装拖动时，长按与 pan 才同时识别；平时长按
+    // 进设置，拖动应取消长按、不能拖到一半弹设置。
+    if(!self.orbSnapped) return NO;
+    if(gestureRecognizer.view.tag!=9200 || otherGestureRecognizer.view.tag!=9200) return NO;
+    return ([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class] &&
+            [otherGestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) ||
+           ([gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class] &&
+            [otherGestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]);
+}
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gestureRecognizer {
     if([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class]) {
+        if(gestureRecognizer.view.tag==9200) return YES; // orb long-press (settings / snapped drag)
         // A long press over an app row belongs to the icon (hide/restore);
         // anywhere else on the dock it opens settings.
         CGPoint point=[gestureRecognizer locationInView:self.appsScroll];
@@ -4796,7 +4776,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             BOOL moduleOn=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局；未开启时单击开悬浮坞、双击或长按进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
+            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置 5 秒吸附进边缘一半，左滑恢复后长按可拖动移动，重新吸附后长按恢复进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
             UIView *mt3=[self switchColumnWithTitle:@"微珠模块" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
