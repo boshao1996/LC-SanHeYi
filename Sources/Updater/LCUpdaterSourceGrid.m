@@ -2072,7 +2072,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) total += r.apps.count;
             [cell configureWithTitle:[NSString stringWithFormat:@"全部 (%lu)", (unsigned long)total] selected:(self.selectedPillIndex == 0)];
         } else {
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
             NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
             if (indexPath.item < 1 || (NSUInteger)(indexPath.item - 1) >= repos.count) {
                 [cell configureWithTitle:@"" selected:NO];
@@ -2090,7 +2090,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
     if ([self isShowingSourceList]) {
         LCSGSourceCardCell *cell = [collectionView dequeueReusableCellWithReuseIdentifier:@"SourceCardCell" forIndexPath:indexPath];
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
         NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
         if ((NSUInteger)indexPath.item < repos.count) {
             [cell configureWithRepo:repos[(NSUInteger)indexPath.item]];
@@ -2102,7 +2102,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         return cell;
     }
 
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
     if ((NSUInteger)indexPath.item >= self.displayedApps.count) {
         return [collectionView dequeueReusableCellWithReuseIdentifier:@"AppCardCell" forIndexPath:indexPath];
     }
@@ -2139,7 +2139,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) total += r.apps.count;
             title = [NSString stringWithFormat:@"全部 (%lu)", (unsigned long)total];
         } else {
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
             NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
             if (indexPath.item >= 1 && (NSUInteger)(indexPath.item - 1) < repos.count) {
                 LCSGSourceRepo *repo = repos[(NSUInteger)(indexPath.item - 1)];
@@ -2203,7 +2203,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     }
 
     if ([self isShowingSourceList]) {
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
         NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
         if ((NSUInteger)indexPath.item >= repos.count) return;
         self.activeRepo = repos[(NSUInteger)indexPath.item];
@@ -2215,7 +2215,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         return;
     }
 
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
     if ((NSUInteger)indexPath.item >= self.displayedApps.count) return;
 #endif
     LCSGAppItem *app = self.displayedApps[(NSUInteger)indexPath.item];

@@ -2602,7 +2602,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         return empty;
     }
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & (8|16|32))
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= items.count) {
         return cell;
     }

@@ -48,7 +48,7 @@ static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 /// pre-release stays in the version history, labelled as such. A source
 /// with only pre-releases has no latest (nil), so nothing is pushed.
 static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versions) {
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & 16)
     // Highest stable version wins, not the newest-dated entry: sources do
     // not always list versions in version order, and a re-dated older
     // build must not hide a real update.
@@ -1733,7 +1733,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 primary = sourceApp;
                 continue;
             }
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & 16)
             // Version first across sources: a newer-dated older build in
             // one source must not override a higher version in another
             // (that made updates appear/disappear between refreshes).
@@ -1876,7 +1876,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             jsonNow = jsonByKey.allValues;
             githubNow = gitHubByKey.allValues;
         }
-#if (LC_BATCH_MASK & 8)
+#if (LC_BATCH_MASK & 32)
         // Never publish an intermediate set at all. A partial set makes
         // updates vanish/reappear (count jumping 0/1/2), and the first
         // complete intermediate lands exactly when the final snapshot
