@@ -345,13 +345,8 @@ static NSString *FMAppRowTitle(NSDictionary *app) {
     return FMAppCaption(app);
 }
 static NSString *Pref(NSString *key) { return [LCOrbitStorage key:key forModule:@"LCFloatingMenu"]; }
-// A drag produces dozens of values a second, and every write is a locked read-modify-write
-// of the whole configuration document. Values therefore wait in this overlay while the finger
-// moves (reads see them at once, so the preview follows), and land on disk once it lifts.
-static NSMutableDictionary *FMStaged=nil;
-static NSUInteger FMStagedRev=0;
 static BOOL BoolPref(NSString *key,BOOL def) {
-    id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
+    id v=[HostDefaults() objectForKey:Pref(key)];
     return v?[v boolValue]:def;
 }
 // 方向/常亮偏好在 supportedInterfaceOrientations、shouldAutorotate、
@@ -420,7 +415,7 @@ static void FMHaptic(UIImpactFeedbackStyle style,CGFloat intensity) {
     else [generator impactOccurred];
 }
 static CGFloat FloatPref(NSString *key,CGFloat def) {
-    id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
+    id v=[HostDefaults() objectForKey:Pref(key)];
     return v?[v doubleValue]:def;
 }
 
@@ -562,7 +557,7 @@ static void FMKeepAliveSync(void) {
     else FMKeepAliveStart();
 }
 static NSString *StringPref(NSString *key,NSString *def) {
-    id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
+    id v=[HostDefaults() objectForKey:Pref(key)];
     return [v isKindOfClass:NSString.class]?v:def;
 }
 static void SetPref(NSString *key,id value) {
@@ -672,24 +667,6 @@ static BOOL FMSelectAppTab(void) {
         }
     }
     return NO;
-}
-static void FMStagePreference(NSString *key,id value) {
-    if(!key.length) return;
-    if(!FMStaged) FMStaged=[NSMutableDictionary dictionary];
-    FMStaged[Pref(key)]=value;
-    FMStagedRev++;
-}
-static void FMCommitStagedPreferences(void) {
-    if(!FMStaged.count) return;
-    NSDictionary *pending=[FMStaged copy];
-    [FMStaged removeAllObjects];
-    for(NSString *key in pending) [HostDefaults() setObject:pending[key] forKey:key];
-    if(pending[Pref(@"unlockOrientation")] || pending[Pref(@"lockBanRightLandscape")] ||
-       pending[Pref(@"keepScreenAwake")]) FMRefreshOrientationPrefs();
-    FMStagedRev++;
-    NSError *error=[LCOrbitStorage lastError];
-    if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
-        object:nil userInfo:@{@"error":error}];
 }
 // Cold-start auto-launch state, declared early: rememberCurrentApp must
 // not overwrite the saved last app with "ui" before the one-shot
@@ -958,9 +935,6 @@ static CGFloat FMDockRowHeight(void) { return MAX(63,FMDockIconSize()+10); }
 static UIColor *FMDockBreathColor(void) {
     return [UIColor colorWithRed:.04 green:.52 blue:1 alpha:1]; // 雾霭蓝
 }
-// The shape a drawer morph is built with, caught up with the staged values. Each key is
-// asked for again only after one of them changes: the geometry reads several, and the store
-// behind them is a file.
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
@@ -980,13 +954,10 @@ static NSArray<NSDictionary *> *FMMenuStyleOptions(void) {
         @{@"key":@"menuTopPadding",@"title":@"上方留白",@"min":@0,@"max":@0,@"default":@0,@"unit":@"点",@"step":@1}
     ];
 }
-// The same lookup for the drawer's shape while a morph is being prepared: staged values win,
-// and a box is rebuilt only when one of them changes.
+// 坞样式固定值（min=max=default）：直接回默认，不读旧存值。
 static CGFloat FMMenuStyleValue(NSString *key) {
-    for(NSDictionary *option in FMMenuStyleOptions()) if([option[@"key"] isEqualToString:key]) {
-        CGFloat fallback=[option[@"default"] doubleValue],value=FloatPref(key,fallback);
-        return Clamp(isfinite(value)?value:fallback,[option[@"min"] doubleValue],[option[@"max"] doubleValue]);
-    }
+    for(NSDictionary *option in FMMenuStyleOptions())
+        if([option[@"key"] isEqualToString:key]) return [option[@"default"] doubleValue];
     return 0;
 }
 static CGFloat FMOrbStyleValue(NSString *key) {
@@ -2771,9 +2742,9 @@ static BOOL FMFirstUseGuideShownCached=NO;
             self.orb.alpha=self.orbNormalAlpha?:0.72;
         } completion:nil];
     }
-    if(BoolPref(@"idleFade",YES)) {
-        [self scheduleOrbFade];
-    }
+    // 吸附与闲置淡化独立：关淡化也要重新调度 5 秒吸附，
+    // scheduleOrbFade 内部只门控淡化计时。
+    [self scheduleOrbFade];
 }
 
 - (void)drawOrb {
@@ -5406,9 +5377,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         NSInteger minutes=(NSInteger)lround(Clamp(value,0,480));
         return minutes<=0?@"无限":[NSString stringWithFormat:@"%ld 分钟",(long)minutes];
     }
-    if(tag==12 || tag==119) // 透明度
-        return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
-    if(tag==121) // 淡化后的透明度
+    if(tag==12 || tag==119 || tag==121) // 透明度 / 淡化后的透明度
         return [NSString stringWithFormat:@"%d%%",(int)lround(Clamp(value,0,1)*100)];
     return [NSString stringWithFormat:@"%.2f",value];
 }
@@ -5744,7 +5713,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 // Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
-    for(NSDictionary *option in FMMenuStyleOptions()) SetPref(option[@"key"],option[@"default"]);
     SetPref(@"orbScale",@(1.0));
     SetPref(@"fmOrbBlinkInterval",@0.5);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
@@ -6237,7 +6205,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     if(sw.tag==45) [LCOrbitTaskSwitcher refreshDockVisibility]; // 已打开切换器即时刷新应用栏
     if(sw.tag==7) [self refreshUI]; // 独立设置门控置灰即时反映
-    else if(sw.tag==3||sw.tag==8||sw.tag==41) [self draw];
+    else if(sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
     if(sw.tag==46) {
         if(sw.isOn) [self scheduleOrbFade]; else [self wakeOrb];
@@ -6282,13 +6250,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             [NSString stringWithFormat:@"%d",(int)diameter];
         SetPref(@"orbScale",@(diameter/54.0));
         [self refreshOrbPreview];
-        return;
-    }
-    if(slider.tag==117) {
-        CGFloat percent=round(Clamp(slider.value,0,100));
-        slider.value=percent;
-        ((UILabel *)[slider.superview viewWithTag:1117]).text=
-            [NSString stringWithFormat:@"%d%%",(int)percent];
         return;
     }
     if(slider.tag!=12) return;

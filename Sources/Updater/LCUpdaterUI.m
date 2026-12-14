@@ -989,6 +989,19 @@ static void LCStyleCurrentBadge(UILabel *badge) {
     badge.clipsToBounds = YES;
 }
 
+static UISearchController *LCInstallSearch(UIViewController *vc, NSString *placeholder) {
+    UISearchController *search = [[UISearchController alloc] initWithSearchResultsController:nil];
+    search.searchResultsUpdater = (id<UISearchResultsUpdating>)vc;
+    search.obscuresBackgroundDuringPresentation = NO;
+    search.automaticallyShowsCancelButton = YES;
+    search.searchBar.placeholder = placeholder;
+    search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
+    vc.navigationItem.searchController = search;
+    vc.navigationItem.hidesSearchBarWhenScrolling = NO;
+    vc.definesPresentationContext = YES;
+    return search;
+}
+
 static UIBarButtonItem *LCSymbolBarItem(NSString *symbol, NSString *fallbackTitle, id target, SEL action) {
     UIImage *image = [UIImage systemImageNamed:symbol];
     if (image) {
@@ -2288,15 +2301,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh)),
         _updateAllItem
     ];
-    _search = [[UISearchController alloc] initWithSearchResultsController:nil];
-    _search.searchResultsUpdater = self;
-    _search.obscuresBackgroundDuringPresentation = NO;
-    _search.automaticallyShowsCancelButton = YES;
-    _search.searchBar.placeholder = LCLocalized(@"搜索应用、包名或来源");
-    _search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    self.navigationItem.searchController = _search;
-    self.navigationItem.hidesSearchBarWhenScrolling = NO;
-    self.definesPresentationContext = YES;
+    _search = LCInstallSearch(self, LCLocalized(@"搜索应用、包名或来源"));
     _refresh = [[UIRefreshControl alloc] init];
     [_refresh addTarget:self action:@selector(manualRefresh) forControlEvents:UIControlEventValueChanged];
     self.tableView.refreshControl = _refresh;
@@ -2610,15 +2615,7 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.navigationItem.leftBarButtonItem = LCSymbolBarItem(@"xmark", LCLocalized(@"关闭"), self, @selector(close));
     self.navigationItem.rightBarButtonItem = LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh));
-    _search = [[UISearchController alloc] initWithSearchResultsController:nil];
-    _search.searchResultsUpdater = self;
-    _search.obscuresBackgroundDuringPresentation = NO;
-    _search.automaticallyShowsCancelButton = YES;
-    _search.searchBar.placeholder = LCLocalized(@"搜索应用、包名或来源");
-    _search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    self.navigationItem.searchController = _search;
-    self.navigationItem.hidesSearchBarWhenScrolling = NO;
-    self.definesPresentationContext = YES;
+    _search = LCInstallSearch(self, LCLocalized(@"搜索应用、包名或来源"));
     _refresh = [[UIRefreshControl alloc] init];
     [_refresh addTarget:self action:@selector(manualRefresh) forControlEvents:UIControlEventValueChanged];
     self.tableView.refreshControl = _refresh;
@@ -3746,15 +3743,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh)),
         LCSymbolBarItem(@"plus", LCLocalized(@"添加"), self, @selector(addSource))
     ];
-    _search = [[UISearchController alloc] initWithSearchResultsController:nil];
-    _search.searchResultsUpdater = self;
-    _search.obscuresBackgroundDuringPresentation = NO;
-    _search.automaticallyShowsCancelButton = YES;
-    _search.searchBar.placeholder = LCLocalized(@"搜索应用、包名或源名称");
-    _search.searchBar.searchBarStyle = UISearchBarStyleMinimal;
-    self.navigationItem.searchController = _search;
-    self.navigationItem.hidesSearchBarWhenScrolling = NO;
-    self.definesPresentationContext = YES;
+    _search = LCInstallSearch(self, LCLocalized(@"搜索应用、包名或源名称"));
     _refresh = [[UIRefreshControl alloc] init];
     [_refresh addTarget:self action:@selector(manualRefresh) forControlEvents:UIControlEventValueChanged];
     self.tableView.refreshControl = _refresh;
