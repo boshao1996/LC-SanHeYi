@@ -270,7 +270,12 @@ static NSUInteger LCUpdaterChainCompletedCount = 0;
 static BOOL LCUpdaterHostInstallUIBusy(void) {
     UIViewController *top = LCUpdaterHostTopViewController();
     if (!top) { return NO; }
-    if ([top isKindOfClass:[LCATGlassAlertController class]] || [top isKindOfClass:[UIAlertController class]]) { return YES; }
+    // Our own glass alerts (incl. the Update All confirmation whose
+    // handler runs while it is still topmost) are not host install UI;
+    // counting them as busy wedged the chain: the stale active item
+    // could never be released and every tap silently no-oped.
+    if ([top isKindOfClass:[LCATGlassAlertController class]]) { return NO; }
+    if ([top isKindOfClass:[UIAlertController class]]) { return YES; }
     // Our own manager UI reopened mid-chain is not the host installing.
     if ([NSStringFromClass([top class]) hasPrefix:@"LCUpdater"]) { return NO; }
     // Any presented controller while the plugin itself is dismissed is
@@ -2501,7 +2506,16 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                                                               match.sourceApp.latestVersion.downloadURL);
             if (entry) { [queue addObject:entry]; }
         }
-        LCUpdaterChainReleaseStaleActive(60);
+        // Explicit new batch supersedes any wedged active item: the
+        // user is in the manager confirming, so nothing is mid-install
+        // on screen; keeping the old active excluded it from the queue
+        // and StartNext then no-oped on it (tap did nothing).
+        if (LCUpdaterActiveInstall()) {
+            LCUpdaterChainLog(@"updateAll clears previous active %@",
+                              LCSafeString(LCUpdaterActiveInstall()[@"name"]) ?: @"?");
+            LCUpdaterSaveActiveInstall(nil);
+            LCUpdaterChainStopWatcher();
+        }
         LCUpdaterEnqueuePendingInstalls(queue);
         LCUpdaterLightHaptic();
         LCUpdaterSetAutoInstallChainActive(YES);

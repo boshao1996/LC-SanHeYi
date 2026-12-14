@@ -98,12 +98,13 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 F0 对照）。
-  build_one 1 "${NAME}"
-  build_one 1 "${NAME}_F0"
-  build_one 61 "${NAME}_F1"
-  build_one 63 "${NAME}_F2" 3
-  ln -sfn "${NAME}_F0.dylib" dist/LC-SanHeYi.dylib
+  # F1 confirmed normal on device, F2 (download progress) crashes and
+  # WU said do not change download progress: ship mask 61 only
+  # (popup + capsule blink + source logic, no download progress),
+  # plus Update All fix and accumulated settings. Formal v2.6 first,
+  # then test v2.7, versions kept.
+  build_one 61 "${NAME}"
+  ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
 

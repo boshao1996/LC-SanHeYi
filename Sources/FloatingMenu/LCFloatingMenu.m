@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.7"
+#define LCSTRENGTHEN_VERSION "2.6"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -946,7 +946,7 @@ static UIColor *FMDockBreathColor(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(10),@"default":@(3),@"unit":@"秒",@"step":@(1)},
+        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(6),@"default":@(3),@"unit":@"秒",@"step":@(1)},
         @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
     ]; });
     return options;
@@ -2569,7 +2569,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n"
         @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n"
         @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%%。\n"
-        @"• 长按时长、闲置多久后淡化移入悬浮球管理，默认均为 3 秒。\n"
+        @"• 长按时长、闲置多久后淡化移入悬浮球管理，默认均为 3 秒，闲置选项 1–6 秒。\n"
+        @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n"
         @"• 小圆点闪烁改为 0.5–3.0 秒选项，默认 1.5 秒；悬浮球大小改为 36 / 48 / 72 选项，默认 72。\n"
         @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n"
         @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n\n"
@@ -5207,7 +5208,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return row;
 }
-// 小圆点闪烁 / 悬浮球大小：各占一列（整行），标题下选项胶囊，选中蓝底白字。
+// 小圆点闪烁 / 悬浮球大小：两列并排（与开关/秒数列同式），
+// 标题居中、下面筛选胶囊，选中蓝底白字。
 - (UIView *)optionChipsRowWithTitle:(NSString *)title texts:(NSArray<NSString *> *)texts
                        selected:(NSInteger)selected tagBase:(NSInteger)tagBase {
     UIView *row=[UIView new];
@@ -5215,19 +5217,24 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [row.heightAnchor constraintEqualToConstant:84].active=YES;
     UILabel *name=[self label:title size:14 weight:UIFontWeightMedium];
     name.translatesAutoresizingMaskIntoConstraints=NO;
+    name.textAlignment=NSTextAlignmentCenter;
+    name.adjustsFontSizeToFitWidth=YES;
+    name.minimumScaleFactor=.75;
     [row addSubview:name];
     UIStackView *chips=[UIStackView new];
     chips.translatesAutoresizingMaskIntoConstraints=NO;
     chips.axis=UILayoutConstraintAxisHorizontal;
     chips.alignment=UIStackViewAlignmentFill;
     chips.distribution=UIStackViewDistributionFillEqually;
-    chips.spacing=8;
+    chips.spacing=4;
     [row addSubview:chips];
     for(NSInteger i=0;i<(NSInteger)texts.count;i++) {
         UIButton *chip=[UIButton buttonWithType:UIButtonTypeCustom];
         chip.tag=tagBase+i;
         [chip setTitle:texts[i] forState:UIControlStateNormal];
-        chip.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        chip.titleLabel.font=[UIFont systemFontOfSize:11 weight:UIFontWeightSemibold];
+        chip.titleLabel.adjustsFontSizeToFitWidth=YES;
+        chip.titleLabel.minimumScaleFactor=.7;
         chip.layer.cornerRadius=18;
         chip.layer.cornerCurve=kCACornerCurveContinuous;
         chip.accessibilityLabel=[NSString stringWithFormat:@"%@ %@",title,texts[i]];
@@ -5241,11 +5248,12 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [chips addArrangedSubview:chip];
     }
     [NSLayoutConstraint activateConstraints:@[
-        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
-        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-        [chips.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
-        [chips.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
-        [chips.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:8],
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:6],
+        [name.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-6],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:14],
+        [chips.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:8],
+        [chips.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-8],
+        [chips.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:10],
         [chips.heightAnchor constraintEqualToConstant:36]
     ]];
     return row;
@@ -5284,7 +5292,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     __weak UIButton *weakButton=button;
     NSMutableArray<NSNumber *> *options=[NSMutableArray array];
     if(longPress) [options addObjectsFromArray:FMLongPressOptions()];
-    else { for(NSInteger i=1;i<=10;i++) [options addObject:@(i)]; }
+    else { for(NSInteger i=1;i<=6;i++) [options addObject:@(i)]; }
     for(NSNumber *option in options) {
         CGFloat value=option.doubleValue;
         NSString *text=longPress?FMLongPressSeconds(value)
@@ -5314,8 +5322,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [presenter presentViewController:alert animated:YES completion:nil];
 }
 
-// 小圆点闪烁（0.5–3.0 秒，默认 1.5）/ 悬浮球大小（36/48/72，默认 72）/
-// 小圆点颜色：各占一列，共用原偏好键，改动即时刷新预览与球体。
+// 小圆点闪烁（0.5–3.0 秒，默认 1.5）/ 悬浮球大小（36/48/72，默认 72）
+// 两列并排筛选胶囊；小圆点颜色整行。共用原偏好键，即时刷新。
 - (UIView *)settingOrbAppearance:(UIStackView *)s {
     NSInteger blinkSelected=(NSInteger)lround(FMOrbBlinkInterval()*2)-1;
     UIView *blinkRow=[self optionChipsRowWithTitle:@"小圆点闪烁"
@@ -5361,7 +5369,26 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:6],
         [dots.heightAnchor constraintEqualToConstant:22]
     ]];
-    UIView *card=FMCreateGroupedCard(@[blinkRow,sizeRow,colorRow],16);
+    UIStackView *pair=[UIStackView new];
+    pair.translatesAutoresizingMaskIntoConstraints=NO;
+    pair.axis=UILayoutConstraintAxisHorizontal;
+    pair.alignment=UIStackViewAlignmentFill;
+    pair.distribution=UIStackViewDistributionFillEqually;
+    pair.spacing=0;
+    [pair addArrangedSubview:blinkRow];
+    [pair addArrangedSubview:sizeRow];
+    UIView *sep=[UIView new];
+    sep.translatesAutoresizingMaskIntoConstraints=NO;
+    sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12]
+                                     : [UIColor colorWithWhite:0.0 alpha:0.09];
+    [pair addSubview:sep];
+    [NSLayoutConstraint activateConstraints:@[
+        [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+        [sep.topAnchor constraintEqualToAnchor:pair.topAnchor constant:12],
+        [sep.bottomAnchor constraintEqualToAnchor:pair.bottomAnchor constant:-12],
+        [sep.centerXAnchor constraintEqualToAnchor:pair.centerXAnchor]
+    ]];
+    UIView *card=FMCreateGroupedCard(@[pair,colorRow],16);
     if(card) [s addArrangedSubview:card];
     return nil;
 }

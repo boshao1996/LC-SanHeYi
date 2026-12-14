@@ -414,7 +414,7 @@
     self.customCategories = @[@"大型游戏", @"模拟器", @"工具"];
     self.selectedCategoryKey = @"__all__";
     self.showCategoryBar = YES;
-    self.showStatusPill = NO;
+    self.showStatusPill = YES;
     self.autoGameAccentColor = NO;
     self.openDetailOnTap = NO;
     self.gameControllerEnabled = YES;
@@ -523,7 +523,9 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     // 自动识别日夜改为默认开启：旧配置里存的关闭值（此前默认关时写入）
     // 只迁移一次强制开启，之后用户手动关闭会被 configRevision 4 记住。
     if (cfgRev < 4) self.autoDayNightThemeEnabled = YES;
-    self.showStatusPill = (cfgRev >= 2) ? LCATOptBool(d, @"showStatusPill", NO) : NO;
+    // 底部状态小胶囊改为默认开启：旧配置存的关闭值一次性迁移开启，
+    // 之后用户手动关闭由 configRevision 6 记住。
+    self.showStatusPill = (cfgRev >= 6) ? LCATOptBool(d, @"showStatusPill", YES) : YES;
     self.autoGameAccentColor = LCATOptBool(d, @"autoGameAccentColor", self.autoGameAccentColor);
     self.openDetailOnTap = LCATOptBool(d, @"openDetailOnTap", self.openDetailOnTap);
     self.gameControllerEnabled = LCATOptBool(d, @"gameControllerEnabled", self.gameControllerEnabled);
@@ -641,7 +643,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showStatusPill"] = @(self.showStatusPill);
     d[@"autoGameAccentColor"] = @(self.autoGameAccentColor);
     d[@"openDetailOnTap"] = @(self.openDetailOnTap);
-    d[@"configRevision"] = @5;
+    d[@"configRevision"] = @6;
     d[@"gameControllerEnabled"] = @(self.gameControllerEnabled);
     return d;
 }
