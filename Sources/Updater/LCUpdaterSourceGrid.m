@@ -571,7 +571,9 @@ static UIColor *LCSGRGB(CGFloat r, CGFloat g, CGFloat b) {
     return [UIColor colorWithRed:r/255.0 green:g/255.0 blue:b/255.0 alpha:1.0];
 }
 /// Deterministic pastel card + saturated button pair, rotated by bundle ID hash.
-static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut) {
+// Shared with the manager's 软件源 tab (LCUpdaterUI.m) so both lists
+// use identical card colours.
+void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor **bgOut, UIColor **btnOut) {
     static NSArray<NSArray<UIColor *> *> *palette;
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -586,7 +588,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             @[LCSGRGB(250,214,160), LCSGRGB(224,128,24)],  // 橙
         ];
     });
-    UIColor *tint = LCSGColorFromHex(app.tintColorHex);
+    UIColor *tint = LCSGColorFromHex(tintColorHex);
     if (tint) {
         *btnOut = tint;
         CGFloat h,s,b,a;
@@ -598,8 +600,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         return;
     }
     NSUInteger hash = 5381;
-    for (NSUInteger i = 0; i < app.bundleIdentifier.length; i++)
-        hash = ((hash << 5) + hash) + [app.bundleIdentifier characterAtIndex:i];
+    for (NSUInteger i = 0; i < bundleIdentifier.length; i++)
+        hash = ((hash << 5) + hash) + [bundleIdentifier characterAtIndex:i];
     NSArray<UIColor *> *pair = palette[hash % palette.count];
     *bgOut = pair[0]; *btnOut = pair[1];
 }
@@ -1094,7 +1096,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     [_installButton setTitle:hasUpdate ? @"更新" : @"获取" forState:UIControlStateNormal];
 
     UIColor *bg = nil, *btn = nil;
-    LCSGCardPalette(app, &bg, &btn);
+    LCSGCardPalette(app.bundleIdentifier, app.tintColorHex, &bg, &btn);
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
     if (![glassKey isEqualToString:self.lastGlassKey]) {
@@ -1273,7 +1275,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     [_installButton setTitle:hasUpdate ? @"更新" : @"获取" forState:UIControlStateNormal];
 
     UIColor *bg = nil, *btn = nil;
-    LCSGCardPalette(app, &bg, &btn);
+    LCSGCardPalette(app.bundleIdentifier, app.tintColorHex, &bg, &btn);
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
     if (dark) {
         CGFloat h, sat, bri, a;

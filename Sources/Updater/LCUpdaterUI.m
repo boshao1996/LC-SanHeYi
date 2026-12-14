@@ -664,6 +664,10 @@ static const CGFloat kCellPaddingY = 12.0;
 static const CGFloat kAppCellPaddingY = 10.0;
 static const CGFloat kIconTextGap = 12.0;
 static const CGFloat kTextButtonGap = 10.0;
+// Shared card palette from LCUpdaterSourceGrid.m (outside source page):
+// 更新/已安装/软件源三页列表共用外面源页彩色大卡片配色。
+extern void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex,
+                            UIColor **bgOut, UIColor **btnOut);
 static NSString * const LCUpdaterSourcesDidChangeNotification = @"LCUpdaterSourcesDidChange";
 
 // Tweaks tab view controllers (defined below the tab-wiring function;
@@ -1564,6 +1568,9 @@ static UIView *LCMakeTabHeader(CGFloat width,
 #pragma mark - App row cell
 
 @interface LCUpdaterAppCell : UITableViewCell
+@property (nonatomic, strong) LCATGlassView *glassView;
+@property (nonatomic, strong) UIColor *cardTint;
+@property (nonatomic, strong) UIColor *buttonTint;
 @property (nonatomic, strong) UIImageView *iconView;
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UILabel *subtitleLabel;
@@ -1573,6 +1580,8 @@ static UIView *LCMakeTabHeader(CGFloat width,
 @property (nonatomic, copy) void (^actionHandler)(void);
 @property (nonatomic, copy) NSString *iconToken;
 @property (nonatomic, strong) UILabel *metaLabel; // size · date · notes first line
+// 来源详情页原样行（非卡片）：三页不设此项，保持彩色卡片。
+@property (nonatomic, assign) BOOL plainStyle;
 #if (LC_BATCH_MASK & 2)
 @property (nonatomic, strong) LCDownloadRingView *ringView;
 @property (nonatomic, copy) NSString *downloadBundleID;
@@ -1594,15 +1603,29 @@ static UIView *LCMakeTabHeader(CGFloat width,
           actionStyle:(LCPillStyle)style;
 @end
 
-@implementation LCUpdaterAppCell
+@implementation LCUpdaterAppCell {
+    NSLayoutConstraint *_glassHeightConstraint;
+    NSLayoutConstraint *_iconWidthConstraint;
+    NSLayoutConstraint *_iconHeightConstraint;
+    NSArray<NSLayoutConstraint *> *_cardConstraints;
+    NSArray<NSLayoutConstraint *> *_plainConstraints;
+}
 - (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
     self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
     if (self) {
         self.accessoryType = UITableViewCellAccessoryNone;
-        self.backgroundColor = [UIColor secondarySystemGroupedBackgroundColor];
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        _glassView = [[LCATGlassView alloc] initWithCornerRadius:24];
+        _glassView.interactiveGlass = NO;
+        _glassView.enhancedRim = NO;
+        _glassView.userInteractionEnabled = NO;
+        _glassView.translatesAutoresizingMaskIntoConstraints = NO;
         _iconView = LCMakeAppIconView();
+        _iconView.layer.cornerRadius = 14;
         _titleLabel = [[UILabel alloc] init];
-        _titleLabel.font = LCScaledFont(16, UIFontWeightSemibold);
+        _titleLabel.font = LCScaledFont(16, UIFontWeightBold);
         _titleLabel.textColor = [UIColor labelColor];
         _titleLabel.numberOfLines = 1;
         _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -1622,7 +1645,9 @@ static UIView *LCMakeTabHeader(CGFloat width,
         _subtitleLabel.adjustsFontForContentSizeCategory = YES;
         _subtitleLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _sourceLabel = [[UILabel alloc] init];
-        _sourceLabel.font = LCScaledFont(12, UIFontWeightRegular);
+        _sourceLabel.font = LCScaledFont(10, UIFontWeightSemibold);
+        _sourceLabel.layer.cornerRadius = 9;
+        _sourceLabel.layer.masksToBounds = YES;
         _sourceLabel.textColor = [UIColor secondaryLabelColor];
         _sourceLabel.numberOfLines = 1;
         _sourceLabel.lineBreakMode = NSLineBreakByTruncatingTail;
@@ -1641,7 +1666,8 @@ static UIView *LCMakeTabHeader(CGFloat width,
         _metaLabel.adjustsFontForContentSizeCategory = YES;
         _metaLabel.translatesAutoresizingMaskIntoConstraints = NO;
         _metaLabel.hidden = YES;
-        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _versionLabel, _subtitleLabel, _sourceLabel, _metaLabel]];
+        UIStackView *text = [[UIStackView alloc] initWithArrangedSubviews:@[_titleLabel, _sourceLabel, _versionLabel, _subtitleLabel, _metaLabel]];
+        text.alignment = UIStackViewAlignmentLeading;
         text.axis = UILayoutConstraintAxisVertical;
         text.spacing = 3.0; // 1.5.0: was 5.0
         text.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1655,28 +1681,106 @@ static UIView *LCMakeTabHeader(CGFloat width,
             selector:@selector(refreshDownloadState)
                 name:LCDownloadProgressDidChangeNotification object:nil];
 #endif
+        [self.contentView addSubview:_glassView];
         [self.contentView addSubview:_iconView];
         [self.contentView addSubview:text];
         [self.contentView addSubview:_actionButton];
-        [NSLayoutConstraint activateConstraints:@[
+        _glassHeightConstraint = [_glassView.heightAnchor constraintGreaterThanOrEqualToConstant:86];
+        _iconWidthConstraint = [_iconView.widthAnchor constraintEqualToConstant:56];
+        _iconHeightConstraint = [_iconView.heightAnchor constraintEqualToConstant:56];
+        _cardConstraints = @[
+            [_iconView.leadingAnchor constraintEqualToAnchor:_glassView.leadingAnchor constant:12],
+            [text.topAnchor constraintEqualToAnchor:_glassView.topAnchor constant:12],
+            [text.bottomAnchor constraintEqualToAnchor:_glassView.bottomAnchor constant:-12],
+            [_actionButton.trailingAnchor constraintEqualToAnchor:_glassView.trailingAnchor constant:-14]
+        ];
+        _plainConstraints = @[
             [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:kCellMargin],
+            [text.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:kAppCellPaddingY],
+            [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-kAppCellPaddingY],
+            [_actionButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-kCellMargin]
+        ];
+        [NSLayoutConstraint activateConstraints:@[
+            [_glassView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [_glassView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            [_glassView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
+            [_glassView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
+            _glassHeightConstraint,
             [_iconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
-            [_iconView.widthAnchor constraintEqualToConstant:kAppIconSize],
-            [_iconView.heightAnchor constraintEqualToConstant:kAppIconSize],
+            _iconWidthConstraint,
+            _iconHeightConstraint,
             [_iconView.topAnchor constraintGreaterThanOrEqualToAnchor:self.contentView.topAnchor constant:kAppCellPaddingY],
             [_iconView.bottomAnchor constraintLessThanOrEqualToAnchor:self.contentView.bottomAnchor constant:-kAppCellPaddingY],
             [text.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:kIconTextGap],
-            [text.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:kAppCellPaddingY],
-            [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-kAppCellPaddingY],
             [text.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-kTextButtonGap],
-            [_actionButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-kCellMargin],
-            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]
+            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_titleLabel.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor],
+            [_sourceLabel.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor],
+            [_versionLabel.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor],
+            [_subtitleLabel.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor],
+            [_metaLabel.widthAnchor constraintLessThanOrEqualToAnchor:text.widthAnchor]
         ]];
+        [NSLayoutConstraint activateConstraints:_cardConstraints];
     }
     return self;
 }
+- (void)setPlainStyle:(BOOL)plainStyle {
+    _plainStyle = plainStyle;
+    _glassView.hidden = plainStyle;
+    self.backgroundColor = plainStyle ? [UIColor secondarySystemGroupedBackgroundColor] : [UIColor clearColor];
+    self.selectionStyle = plainStyle ? UITableViewCellSelectionStyleDefault : UITableViewCellSelectionStyleNone;
+    _titleLabel.font = LCScaledFont(16, plainStyle ? UIFontWeightSemibold : UIFontWeightBold);
+    _iconView.layer.cornerRadius = plainStyle ? 11 : 14;
+    _sourceLabel.font = plainStyle ? LCScaledFont(12, UIFontWeightRegular)
+                                   : LCScaledFont(10, UIFontWeightSemibold);
+    _sourceLabel.layer.cornerRadius = plainStyle ? 0 : 9;
+    _glassHeightConstraint.constant = plainStyle ? 0 : 86;
+    _iconWidthConstraint.constant = plainStyle ? kAppIconSize : 56;
+    _iconHeightConstraint.constant = plainStyle ? kAppIconSize : 56;
+    [NSLayoutConstraint deactivateConstraints:plainStyle ? _cardConstraints : _plainConstraints];
+    [NSLayoutConstraint activateConstraints:plainStyle ? _plainConstraints : _cardConstraints];
+    if (plainStyle) {
+        _titleLabel.textColor = [UIColor labelColor];
+        _sourceLabel.textColor = [UIColor secondaryLabelColor];
+        _sourceLabel.backgroundColor = nil;
+        _versionLabel.textColor = [UIColor secondaryLabelColor];
+        _subtitleLabel.textColor = [UIColor secondaryLabelColor];
+        _metaLabel.textColor = [UIColor secondaryLabelColor];
+        _iconView.tintColor = nil;
+    } else {
+        [self applyCardColors];
+    }
+}
+- (void)applyCardColors {
+    if (self.plainStyle) { return; }
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (self.cardTint) {
+        [_glassView applyThemeWithTint:self.cardTint borderColor:nil opacity:0.5 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.75];
+        _glassView.layer.borderWidth = 0;
+        _glassView.layer.borderColor = nil;
+    }
+    UIColor *primary = dark ? [UIColor colorWithWhite:1 alpha:0.95]
+                            : [UIColor colorWithWhite:0.08 alpha:0.95];
+    UIColor *secondary = dark ? [UIColor colorWithWhite:1 alpha:0.72]
+                              : [UIColor colorWithWhite:0.15 alpha:0.72];
+    _titleLabel.textColor = primary;
+    _sourceLabel.textColor = primary;
+    _versionLabel.textColor = secondary;
+    _subtitleLabel.textColor = secondary;
+    _metaLabel.textColor = secondary;
+    if (self.buttonTint) {
+        _actionButton.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.30 : 0.18];
+        [_actionButton setTitleColor:self.buttonTint forState:UIControlStateNormal];
+        _sourceLabel.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.28 : 0.15];
+        _iconView.tintColor = self.buttonTint;
+    }
+}
 - (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
     [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self applyCardColors];
+    }
     LCApplyIconBorder(self.iconView);
 }
 #if (LC_BATCH_MASK & 2)
@@ -1773,7 +1877,8 @@ static UIView *LCMakeTabHeader(CGFloat width,
 }
 - (void)setActionTitle:(NSString *)title style:(LCPillStyle)style {
     LCStylePillButton(self.actionButton, title, style);
-    self.actionButton.layer.cornerRadius = kActionPillRadius;
+    self.actionButton.layer.cornerRadius = self.plainStyle ? kActionPillRadius : 16;
+    [self applyCardColors];
 }
 - (void)configureTitle:(NSString *)title
            versionFrom:(NSString *)from
@@ -1788,7 +1893,8 @@ static UIView *LCMakeTabHeader(CGFloat width,
     self.versionLabel.hidden = (from.length + to.length) == 0;
     self.subtitleLabel.text = secondary.length ? secondary : nil;
     self.subtitleLabel.hidden = secondary.length == 0;
-    self.sourceLabel.text = source.length ? source : nil;
+    self.sourceLabel.text = source.length
+        ? (self.plainStyle ? source : [NSString stringWithFormat:@"  %@  ", source]) : nil;
     self.sourceLabel.hidden = source.length == 0;
     BOOL hasAction = actionTitle.length > 0;
     if (hasAction) {
@@ -1802,6 +1908,13 @@ static UIView *LCMakeTabHeader(CGFloat width,
     self.actionButton.hidden = !hasAction;
     [self setMetaText:nil];
     self.actionButton.accessibilityLabel = nil;
+    if (!self.plainStyle) {
+        UIColor *bg = nil, *btn = nil;
+        LCSGCardPalette(title, nil, &bg, &btn);
+        self.cardTint = bg;
+        self.buttonTint = btn;
+        [self applyCardColors];
+    }
 }
 - (void)prepareForReuse {
     [super prepareForReuse];
@@ -2069,7 +2182,9 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
 }
 @end
 
+
 #pragma mark - Forward declarations
+
 
 @interface LCUpdaterVersionsViewController : UITableViewController
 - (instancetype)initWithTitle:(NSString *)title
@@ -2391,7 +2506,8 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     [self.tableView registerClass:[LCUpdaterAppCell class] forCellReuseIdentifier:@"app"];
     [self.tableView registerClass:[LCUpdaterEmptyCell class] forCellReuseIdentifier:@"empty"];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 88;
+    self.tableView.estimatedRowHeight = 106;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self applySnapshot:[LCUpdaterService sharedService].latestSnapshot];
     if (!_snapshot) {
         [self manualRefresh];
@@ -2640,7 +2756,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                versionTo:(match.sourceApp.latestVersion.displayVersion ?: @"?")
            emphasizeNew:match.hasUpdate
               secondary:nil
-                 source:nil
+                 source:match.sourceApp.sourceName
             actionTitle:match.hasUpdate ? LCLocalized(@"更新") : LCLocalized(@"重装")
             actionStyle:match.hasUpdate ? LCPillStylePrimary : LCPillStyleNeutral];
     // Row meta: size · date only (notes first line moved to the Versions
@@ -2678,7 +2794,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
             LCDismissAndInstall(controller, latest.downloadURL);
         });
     };
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.accessoryType = UITableViewCellAccessoryNone;
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -2736,7 +2852,8 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     [self.tableView registerClass:[LCUpdaterAppCell class] forCellReuseIdentifier:@"app"];
     [self.tableView registerClass:[LCUpdaterEmptyCell class] forCellReuseIdentifier:@"empty"];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 72;
+    self.tableView.estimatedRowHeight = 106;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     [self applySnapshot:[LCUpdaterService sharedService].latestSnapshot];
     if (!_snapshot) {
         [self manualRefresh];
@@ -2915,7 +3032,7 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
 #endif
     id item = _groups[indexPath.section].items[indexPath.row];
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.accessoryType = UITableViewCellAccessoryNone;
     // 1.5.0: compact rows — bundle ID moves to the Manage page / Versions
     // page; every row gets a 管理 pill.
     if ([item isKindOfClass:[LCAppUpdateMatch class]]) {
@@ -3755,12 +3872,300 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 
 @end
 
+#pragma mark - Source card cell (软件源页，外面源页同款卡片)
+
+@interface LCUpdaterSourceCardCell : UITableViewCell
+@property (nonatomic, strong) LCATGlassView *glassView;
+@property (nonatomic, strong) UIImageView *iconView;
+@property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, strong) UILabel *sourcePillLabel;
+@property (nonatomic, strong) UILabel *metaLabel;
+@property (nonatomic, strong) UILabel *descLabel;
+@property (nonatomic, strong) UIButton *copyButton;
+@property (nonatomic, strong) UIButton *actionButton;
+@property (nonatomic, strong) UILabel *versionLabel;
+@property (nonatomic, copy) void (^actionHandler)(void);
+@property (nonatomic, copy) NSString *iconToken;
+@property (nonatomic, copy) NSString *copyText;
+@property (nonatomic, strong) UIColor *cardTint;
+@property (nonatomic, strong) UIColor *buttonTint;
+- (void)applyIcon:(UIImage *)icon;
+- (void)applyIconURL:(NSURL *)iconURL;
+- (void)configureApp:(LCSourceApp *)app
+          sourceName:(NSString *)sourceName
+         actionTitle:(NSString *)actionTitle;
+@end
+
+@implementation LCUpdaterSourceCardCell
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)reuseIdentifier {
+    self = [super initWithStyle:style reuseIdentifier:reuseIdentifier];
+    if (self) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        self.backgroundColor = [UIColor clearColor];
+        self.contentView.backgroundColor = [UIColor clearColor];
+        _glassView = [[LCATGlassView alloc] initWithCornerRadius:24];
+        _glassView.interactiveGlass = NO;
+        _glassView.enhancedRim = NO;
+        _glassView.userInteractionEnabled = NO;
+        _glassView.translatesAutoresizingMaskIntoConstraints = NO;
+        _iconView = LCMakeAppIconView();
+        _iconView.layer.cornerRadius = 14;
+        _titleLabel = [[UILabel alloc] init];
+        _titleLabel.font = LCScaledFont(16, UIFontWeightBold);
+        _titleLabel.numberOfLines = 1;
+        _titleLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _sourcePillLabel = [[UILabel alloc] init];
+        _sourcePillLabel.font = LCScaledFont(10, UIFontWeightSemibold);
+        _sourcePillLabel.layer.cornerRadius = 9;
+        _sourcePillLabel.layer.masksToBounds = YES;
+        _sourcePillLabel.numberOfLines = 1;
+        _sourcePillLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        _metaLabel = [[UILabel alloc] init];
+        _metaLabel.font = LCScaledFont(12, UIFontWeightRegular);
+        _metaLabel.numberOfLines = 1;
+        _descLabel = [[UILabel alloc] init];
+        _descLabel.font = LCScaledFont(12, UIFontWeightRegular);
+        _descLabel.numberOfLines = 1;
+        _descLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+        for (UILabel *label in @[_titleLabel, _sourcePillLabel, _metaLabel, _descLabel]) {
+            label.translatesAutoresizingMaskIntoConstraints = NO;
+            label.adjustsFontForContentSizeCategory = YES;
+        }
+        _copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+        _copyButton.accessibilityLabel = LCLocalized(@"复制 IPA 直链");
+        _copyButton.translatesAutoresizingMaskIntoConstraints = NO;
+        [_copyButton addTarget:self action:@selector(handleCopy) forControlEvents:UIControlEventTouchUpInside];
+        _actionButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _actionButton.titleLabel.font = LCScaledFont(14, UIFontWeightBold);
+        _actionButton.layer.cornerRadius = 16;
+        _actionButton.translatesAutoresizingMaskIntoConstraints = NO;
+        _actionButton.accessibilityHint = LCLocalized(@"点按后会先确认，再交给 LiveContainer 安装");
+        [_actionButton addTarget:self action:@selector(handleAction) forControlEvents:UIControlEventTouchUpInside];
+        _versionLabel = [[UILabel alloc] init];
+        _versionLabel.font = LCScaledFont(11, UIFontWeightRegular);
+        _versionLabel.textAlignment = NSTextAlignmentCenter;
+        _versionLabel.numberOfLines = 1;
+        _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
+        for (UIView *v in @[_glassView, _iconView, _titleLabel, _sourcePillLabel,
+                            _metaLabel, _descLabel, _copyButton, _actionButton, _versionLabel]) {
+            [self.contentView addSubview:v];
+        }
+        [NSLayoutConstraint activateConstraints:@[
+            [_glassView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:16],
+            [_glassView.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-16],
+            [_glassView.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:5],
+            [_glassView.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-5],
+            [_iconView.leadingAnchor constraintEqualToAnchor:_glassView.leadingAnchor constant:12],
+            [_iconView.centerYAnchor constraintEqualToAnchor:_glassView.centerYAnchor],
+            [_iconView.widthAnchor constraintEqualToConstant:56],
+            [_iconView.heightAnchor constraintEqualToConstant:56],
+            [_actionButton.trailingAnchor constraintEqualToAnchor:_glassView.trailingAnchor constant:-14],
+            [_actionButton.topAnchor constraintEqualToAnchor:_glassView.topAnchor constant:20],
+            [_actionButton.widthAnchor constraintEqualToConstant:68],
+            [_actionButton.heightAnchor constraintEqualToConstant:32],
+            [_versionLabel.topAnchor constraintEqualToAnchor:_actionButton.bottomAnchor constant:3],
+            [_versionLabel.leadingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor],
+            [_versionLabel.trailingAnchor constraintEqualToAnchor:_actionButton.trailingAnchor],
+            [_copyButton.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-10],
+            [_copyButton.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
+            [_copyButton.widthAnchor constraintEqualToConstant:26],
+            [_copyButton.heightAnchor constraintEqualToConstant:26],
+            [_titleLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12],
+            [_titleLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_titleLabel.topAnchor constraintEqualToAnchor:_glassView.topAnchor constant:10],
+            [_sourcePillLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
+            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_sourcePillLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:4],
+            [_sourcePillLabel.heightAnchor constraintEqualToConstant:16],
+            [_metaLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
+            [_metaLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_metaLabel.topAnchor constraintEqualToAnchor:_sourcePillLabel.bottomAnchor constant:5],
+            [_descLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
+            [_descLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_descLabel.topAnchor constraintEqualToAnchor:_metaLabel.bottomAnchor constant:3],
+            [_descLabel.bottomAnchor constraintLessThanOrEqualToAnchor:_glassView.bottomAnchor constant:-10],
+            [_glassView.heightAnchor constraintGreaterThanOrEqualToConstant:96]
+        ]];
+    }
+    return self;
+}
+- (void)handleAction {
+    if (self.actionHandler) {
+        LCUpdaterLightHaptic();
+        self.actionHandler();
+    }
+}
+- (void)handleCopy {
+    if (!self.copyText.length) { return; }
+    [UIPasteboard generalPasteboard].string = self.copyText;
+    LCUpdaterLightHaptic();
+    [_copyButton setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
+    NSString *copied = self.copyText;
+    __weak typeof(self) weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if ([weakSelf.copyText isEqualToString:copied]) {
+            [weakSelf.copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"]
+                                 forState:UIControlStateNormal];
+        }
+    });
+}
+- (void)applyIcon:(UIImage *)icon {
+    self.iconToken = nil;
+    LCApplyIcon(self.iconView, icon);
+}
+- (void)applyIconURL:(NSURL *)iconURL {
+    NSString *token = iconURL.absoluteString;
+    self.iconToken = token;
+    LCApplyIcon(self.iconView, nil);
+    if (!token.length) { return; }
+    __weak typeof(self) weakSelf = self;
+    [[LCUpdaterIconLoader sharedLoader] loadIconURL:iconURL completion:^(UIImage *image) {
+        LCUpdaterSourceCardCell *cell = weakSelf;
+        if (cell && [cell.iconToken isEqualToString:token]) {
+            LCApplyIcon(cell.iconView, image);
+        }
+    }];
+}
+- (void)applyCardColors {
+    BOOL dark = self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark;
+    if (self.cardTint) {
+        [_glassView applyThemeWithTint:self.cardTint borderColor:nil opacity:0.5 isDark:dark
+                          glassEnabled:YES preferNativeGlass:YES glassIntensity:0.75];
+        _glassView.layer.borderWidth = 0;
+        _glassView.layer.borderColor = nil;
+    }
+    UIColor *primary = dark ? [UIColor colorWithWhite:1 alpha:0.95]
+                            : [UIColor colorWithWhite:0.08 alpha:0.95];
+    UIColor *secondary = dark ? [UIColor colorWithWhite:1 alpha:0.72]
+                              : [UIColor colorWithWhite:0.15 alpha:0.72];
+    _titleLabel.textColor = primary;
+    _sourcePillLabel.textColor = primary;
+    _metaLabel.textColor = secondary;
+    _descLabel.textColor = secondary;
+    _versionLabel.textColor = secondary;
+    if (self.buttonTint) {
+        _actionButton.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.30 : 0.18];
+        [_actionButton setTitleColor:self.buttonTint forState:UIControlStateNormal];
+        _sourcePillLabel.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.28 : 0.15];
+        _copyButton.tintColor = [self.buttonTint colorWithAlphaComponent:0.85];
+        _iconView.tintColor = self.buttonTint;
+    }
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previousTraitCollection {
+    [super traitCollectionDidChange:previousTraitCollection];
+    if (previousTraitCollection.userInterfaceStyle != self.traitCollection.userInterfaceStyle) {
+        [self applyCardColors];
+    }
+    LCApplyIconBorder(self.iconView);
+}
+- (void)configureApp:(LCSourceApp *)app
+          sourceName:(NSString *)sourceName
+         actionTitle:(NSString *)actionTitle {
+    LCSourceVersion *latest = app.latestVersion;
+    _titleLabel.text = app.name;
+    NSString *source = sourceName.length ? sourceName : app.sourceName;
+    _sourcePillLabel.text = source.length ? [NSString stringWithFormat:@"  %@  ", source] : nil;
+    _sourcePillLabel.hidden = source.length == 0;
+    NSMutableArray *parts = [NSMutableArray array];
+    if (latest.releaseDate) {
+        static NSDateFormatter *fmt;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            fmt = [[NSDateFormatter alloc] init];
+            fmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+            fmt.dateFormat = @"yyyy-MM-dd";
+        });
+        [parts addObject:[fmt stringFromDate:latest.releaseDate]];
+    }
+    NSString *size = LCFormatSize(latest.size);
+    if (size.length) { [parts addObject:size]; }
+    _metaLabel.text = [parts componentsJoinedByString:@" · "];
+    _metaLabel.hidden = parts.count == 0;
+    NSString *desc = app.subtitle.length ? app.subtitle
+        : (latest.localizedDescription.length ? latest.localizedDescription
+        : (app.developerName.length ? app.developerName : app.bundleIdentifier));
+    // First line only, like the outside card.
+    desc = [[desc componentsSeparatedByCharactersInSet:
+             [NSCharacterSet newlineCharacterSet]] firstObject];
+    _descLabel.text = desc.length ? desc : nil;
+    _descLabel.hidden = desc.length == 0;
+    _versionLabel.text = latest.displayVersion ?: LCLocalized(@"无可用版本");
+    self.copyText = latest.downloadURL.absoluteString;
+    [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+    _copyButton.hidden = self.copyText.length == 0;
+    BOOL hasAction = actionTitle.length > 0;
+    [_actionButton setTitle:actionTitle forState:UIControlStateNormal];
+    _actionButton.hidden = !hasAction;
+    _actionButton.enabled = hasAction;
+    _versionLabel.hidden = !hasAction;
+    _actionButton.accessibilityLabel = hasAction
+        ? LCLocalizedFormat(@"%@ %@ 到 %@", actionTitle, app.name,
+                            latest.displayVersion ?: @"?") : nil;
+    UIColor *bg = nil, *btn = nil;
+    LCSGCardPalette(app.bundleIdentifier ?: app.name, app.tintColorHex, &bg, &btn);
+    self.cardTint = bg;
+    self.buttonTint = btn;
+    [self applyCardColors];
+}
+- (void)prepareForReuse {
+    [super prepareForReuse];
+    self.actionHandler = nil;
+    self.iconToken = nil;
+    self.copyText = nil;
+    self.iconView.image = nil;
+    self.iconView.tintColor = nil;
+    [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+}
+@end
+
 #pragma mark - Browse tab
 
-static void LCUpdaterConfigureSourceAppCell(LCUpdaterAppCell *cell,
+static void LCUpdaterConfigureSourceAppCell(LCUpdaterSourceCardCell *cell,
                                             LCSourceApp *app,
+                                            NSString *sourceName,
                                             LCUpdaterSnapshot *snapshot,
                                             UIViewController *controller) {
+    LCAppUpdateMatch *match = LCUpdaterMatchForBundleIdentifier(snapshot, app.bundleIdentifier);
+    LCInstalledApp *installed = match.installed ?: LCUpdaterInstalledAppForBundleIdentifier(snapshot, app.bundleIdentifier);
+    if (installed.icon) {
+        [cell applyIcon:installed.icon];
+    } else {
+        [cell applyIconURL:app.iconURL];
+    }
+    BOOL canInstall = app.latestVersion.downloadURL != nil;
+    NSString *actionTitle = nil;
+    if (canInstall) {
+        if (match.hasUpdate) {
+            actionTitle = LCLocalized(@"更新");
+        } else if (installed) {
+            actionTitle = LCLocalized(@"重装");
+        } else {
+            actionTitle = LCLocalized(@"安装");
+        }
+    }
+    // Outside source-page card style: source pill, date · size,
+    // one-line description, copy icon, pill + version below.
+    [cell configureApp:app sourceName:sourceName actionTitle:actionTitle];
+    __weak UIViewController *weakController = controller;
+    LCSourceVersion *latest = app.latestVersion;
+    cell.actionHandler = ^{
+        UIViewController *host = weakController;
+        if (!host || !latest.downloadURL) { return; }
+        LCUpdaterConfirmInstall(host, app.name, installed.version, latest.displayVersion, latest, actionTitle, ^{
+            LCDismissAndInstall(host, latest.downloadURL);
+        });
+    };
+}
+
+
+// 来源详情页应用行：恢复原样（非卡片），逻辑与卡片化前一致。
+static void LCUpdaterConfigureLegacySourceAppCell(LCUpdaterAppCell *cell,
+                                                  LCSourceApp *app,
+                                                  LCUpdaterSnapshot *snapshot,
+                                                  UIViewController *controller) {
+    cell.plainStyle = YES;
     LCAppUpdateMatch *match = LCUpdaterMatchForBundleIdentifier(snapshot, app.bundleIdentifier);
     LCInstalledApp *installed = match.installed ?: LCUpdaterInstalledAppForBundleIdentifier(snapshot, app.bundleIdentifier);
     if (installed.icon) {
@@ -3782,8 +4187,6 @@ static void LCUpdaterConfigureSourceAppCell(LCUpdaterAppCell *cell,
             actionTitle = LCLocalized(@"安装");
         }
     }
-    // 1.5.0: compact rows — the source name is the section header in
-    // Browse, so rows keep only the bundle ID as secondary.
     [cell configureTitle:app.name
              versionFrom:nil
                versionTo:app.latestVersion.displayVersion ?: LCLocalized(@"无可用版本")
@@ -3910,10 +4313,11 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     _refresh = [[UIRefreshControl alloc] init];
     [_refresh addTarget:self action:@selector(manualRefresh) forControlEvents:UIControlEventValueChanged];
     self.tableView.refreshControl = _refresh;
-    [self.tableView registerClass:[LCUpdaterAppCell class] forCellReuseIdentifier:@"app"];
+    [self.tableView registerClass:[LCUpdaterSourceCardCell class] forCellReuseIdentifier:@"sourceCard"];
     [self.tableView registerClass:[LCUpdaterEmptyCell class] forCellReuseIdentifier:@"empty"];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 88;
+    self.tableView.estimatedRowHeight = 106;
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.estimatedSectionHeaderHeight = 32;
     self.tableView.sectionHeaderHeight = UITableViewAutomaticDimension;
     [self.tableView registerClass:[LCUpdaterSourceHeaderView class] forHeaderFooterViewReuseIdentifier:@"sourceHeader"];
@@ -4247,10 +4651,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
     }
 #endif
-    LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
+    LCUpdaterSourceCardCell *cell = [tableView dequeueReusableCellWithIdentifier:@"sourceCard" forIndexPath:indexPath];
     LCSourceApp *app = section.apps[indexPath.row];
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    LCUpdaterConfigureSourceAppCell(cell, app, _snapshot, self);
+    LCUpdaterConfigureSourceAppCell(cell, app, section.status.name, _snapshot, self);
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -4342,148 +4745,38 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 @implementation LCUpdaterAddSourceViewController {
     UITextField *_field;
     UILabel *_hint;
-    UIButton *_addButton;
     BOOL _previewing;
-    /// One entry per added source, JSON and GitHub merged in stored
-    /// order: {kind: json|github, url: NSURL, repo: LCGitHubRepo,
-    /// key: identity string}. Rebuilt from the service on every change.
-    NSArray<NSDictionary *> *_rows;
-    /// key -> LCSourceStatus with name / app count / icon, from the
-    /// latest snapshot when present, else filled from the disk cache
-    /// in the background (disabled sources are not in the snapshot).
-    NSMutableDictionary<NSString *, LCSourceStatus *> *_infoByKey;
-    NSMutableSet<NSString *> *_infoAttempted;
 }
-
-// vaeann fork's seeded built-in source; it lives in the shared
-// LCAltStoreSourceURLs list, so it shows up here too and gets the
-// 内置 badge, exactly like on the host page.
-static NSString * const LCUpdaterBuiltInSourceURLString =
-    @"https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json";
-
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = LCLocalized(@"添加源");
-    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"关闭") style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"添加") style:UIBarButtonItemStyleDone target:self action:@selector(confirm)];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"c"];
-    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"srcrow"];
-    self.tableView.rowHeight = UITableViewAutomaticDimension;
-    self.tableView.estimatedRowHeight = 76;
-    _infoByKey = [NSMutableDictionary dictionary];
-    _infoAttempted = [NSMutableSet set];
-    [self rebuildRows];
-    [[NSNotificationCenter defaultCenter] addObserver:self
-                                             selector:@selector(snapshotArrived:)
-                                                 name:LCUpdaterSnapshotDidRefreshNotification
-                                               object:nil];
 }
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [_field becomeFirstResponder];
 }
 - (void)cancel {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
-- (void)snapshotArrived:(NSNotification *)note {
-    if ([note.object isKindOfClass:[LCUpdaterSnapshot class]]) {
-        [self rebuildRows];
-        [self.tableView reloadData];
-    }
-}
-- (NSString *)keyForJSONURL:(NSURL *)url {
-    return [@"json:" stringByAppendingString:url.absoluteString ?: @""];
-}
-- (NSString *)keyForRepo:(LCGitHubRepo *)repo {
-    return [@"gh:" stringByAppendingString:repo.fullName.lowercaseString ?: @""];
-}
-- (void)rebuildRows {
-    NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
-    LCUpdaterSnapshot *snapshot = [LCUpdaterService sharedService].latestSnapshot;
-    for (LCSourceStatus *status in snapshot.jsonStatuses ?: @[]) {
-        if (status.url) {
-            _infoByKey[[self keyForJSONURL:status.url]] = status;
-        }
-    }
-    for (LCSourceStatus *status in snapshot.gitHubStatuses ?: @[]) {
-        if (status.gitHubFullName.length) {
-            _infoByKey[[@"gh:" stringByAppendingString:status.gitHubFullName.lowercaseString]] = status;
-        }
-    }
-    for (NSURL *url in [[LCUpdaterService sharedService] jsonSourceURLs]) {
-        [rows addObject:@{@"kind": @"json", @"url": url, @"key": [self keyForJSONURL:url]}];
-    }
-    for (LCGitHubRepo *repo in [[LCUpdaterService sharedService] gitHubRepos]) {
-        [rows addObject:@{@"kind": @"github", @"repo": repo, @"key": [self keyForRepo:repo]}];
-    }
-    _rows = rows;
-    [self loadMissingInfo];
-}
-/// Name/count/icon for rows the snapshot does not cover (disabled or
-/// never refreshed): read the disk cache once, off the main thread —
-/// a cached aggregated source can hold tens of thousands of apps.
-- (void)loadMissingInfo {
-    for (NSDictionary *row in _rows) {
-        NSString *key = row[@"key"];
-        if (_infoByKey[key] || [_infoAttempted containsObject:key]) {
-            continue;
-        }
-        [_infoAttempted addObject:key];
-        NSURL *url = row[@"url"];
-        LCGitHubRepo *repo = row[@"repo"];
-        __weak typeof(self) weakSelf = self;
-        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            LCSourceStatus *status = url
-                ? [[LCUpdaterService sharedService] cachedDisplayStatusForJSONSourceURL:url]
-                : [[LCUpdaterService sharedService] cachedDisplayStatusForGitHubRepo:repo];
-            if (!status) {
-                return;
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                LCUpdaterAddSourceViewController *controller = weakSelf;
-                if (!controller) {
-                    return;
-                }
-                controller->_infoByKey[key] = status;
-                [controller.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
-                                    withRowAnimation:UITableViewRowAnimationNone];
-            });
-        });
-    }
-}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
-    return 2;
-}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    if (section == 0) {
-        return _rows.count ? (NSInteger)_rows.count : 1;
-    }
-    return 2;
+    return 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) {
-        return LCLocalizedFormat(@"已添加源 (%lu)", (unsigned long)_rows.count);
-    }
-    return LCLocalized(@"手动添加");
+    return LCLocalized(@"JSON 源或 GitHub 仓库");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    if (section == 1) {
-        return LCLocalized(@"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
-    }
-    return nil;
+    return LCLocalized(@"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section == 0) {
-        return [self sourceCellForRowAtIndexPath:indexPath];
-    }
-    if (indexPath.row == 1) {
-        return [self addButtonCell];
-    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (!_field) {
         _field = [[UITextField alloc] initWithFrame:CGRectZero];
         _field.translatesAutoresizingMaskIntoConstraints = NO;
-        _field.placeholder = LCLocalized(@"https://example.com/source.json");
+        _field.placeholder = LCLocalized(@"https://example.com/apps.json 或 owner/repo");
         _field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         _field.autocorrectionType = UITextAutocorrectionTypeNo;
         _field.keyboardType = UIKeyboardTypeURL;
@@ -4510,266 +4803,12 @@ static NSString * const LCUpdaterBuiltInSourceURLString =
             [_field.heightAnchor constraintGreaterThanOrEqualToConstant:28]
         ]];
         objc_setAssociatedObject(self, "lc_add_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (_field.superview.superview != cell.contentView) {
-        UIStackView *stack = (UIStackView *)_field.superview;
-        [stack removeFromSuperview];
-        [cell.contentView addSubview:stack];
-        [NSLayoutConstraint activateConstraints:@[
-            [stack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-            [stack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
-            [stack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12],
-            [stack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-12]
-        ]];
-        objc_setAssociatedObject(self, "lc_add_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    } else if (_field.superview.superview != cell.contentView && _field.superview) {
+        // Keep the existing input view if the table reloads this single row.
     }
     return cell;
-}
-- (UITableViewCell *)addButtonCell {
-    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"addbtn"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"addbtn"];
-        cell.selectionStyle = UITableViewCellSelectionStyleNone;
-        _addButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        _addButton.translatesAutoresizingMaskIntoConstraints = NO;
-        _addButton.titleLabel.font = LCScaledFont(16, UIFontWeightSemibold);
-        _addButton.layer.cornerRadius = 12;
-        _addButton.layer.cornerCurve = kCACornerCurveContinuous;
-        [_addButton setTitle:LCLocalized(@"添加源") forState:UIControlStateNormal];
-        [_addButton addTarget:self action:@selector(confirm) forControlEvents:UIControlEventTouchUpInside];
-        [cell.contentView addSubview:_addButton];
-        [NSLayoutConstraint activateConstraints:@[
-            [_addButton.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-            [_addButton.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
-            [_addButton.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
-            [_addButton.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
-            [_addButton.heightAnchor constraintEqualToConstant:44]
-        ]];
-        objc_setAssociatedObject(self, "lc_add_btn_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    }
-    [self refreshAddButton];
-    return cell;
-}
-- (void)refreshAddButton {
-    BOOL hasText = [_field.text stringByTrimmingCharactersInSet:
-        [NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0;
-    _addButton.enabled = hasText && !_previewing;
-    _addButton.backgroundColor = _addButton.enabled
-        ? [UIColor systemBlueColor] : [UIColor tertiarySystemFillColor];
-    [_addButton setTitleColor:_addButton.enabled
-        ? [UIColor whiteColor] : [UIColor tertiaryLabelColor]
-                     forState:UIControlStateNormal];
-}
-- (UITableViewCell *)sourceCellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"srcrow" forIndexPath:indexPath];
-    cell.selectionStyle = UITableViewCellSelectionStyleNone;
-    if (_rows.count == 0) {
-        for (NSInteger tag = 1; tag <= 6; tag++) {
-            [cell.contentView viewWithTag:tag].hidden = YES;
-        }
-        cell.textLabel.text = LCLocalized(@"还没有添加源");
-        cell.textLabel.textColor = [UIColor secondaryLabelColor];
-        cell.textLabel.font = LCScaledFont(15, UIFontWeightRegular);
-        return cell;
-    }
-    cell.textLabel.text = nil;
-    for (NSInteger tag = 1; tag <= 6; tag++) {
-        [cell.contentView viewWithTag:tag].hidden = NO;
-    }
-    NSDictionary *row = _rows[indexPath.row];
-    NSURL *url = row[@"url"];
-    LCGitHubRepo *repo = row[@"repo"];
-    LCSourceStatus *info = _infoByKey[row[@"key"]];
-    BOOL enabled = url ? [[LCUpdaterService sharedService] isJSONSourceEnabled:url]
-                       : [[LCUpdaterService sharedService] isGitHubRepoEnabled:repo];
-
-    UIImageView *icon = [cell.contentView viewWithTag:1];
-    UILabel *name = [cell.contentView viewWithTag:2];
-    UILabel *badge = [cell.contentView viewWithTag:3];
-    UILabel *link = [cell.contentView viewWithTag:4];
-    UILabel *count = [cell.contentView viewWithTag:5];
-    UISwitch *toggle = [cell.contentView viewWithTag:6];
-    if (!icon) {
-        icon = LCMakeAppIconView();
-        icon.tag = 1;
-        icon.layer.cornerRadius = 10;
-        name = [[UILabel alloc] init];
-        name.tag = 2;
-        name.translatesAutoresizingMaskIntoConstraints = NO;
-        name.font = LCScaledFont(16, UIFontWeightBold);
-        name.textColor = [UIColor labelColor];
-        name.lineBreakMode = NSLineBreakByTruncatingTail;
-        badge = [[UILabel alloc] init];
-        badge.tag = 3;
-        badge.translatesAutoresizingMaskIntoConstraints = NO;
-        badge.font = LCScaledFont(10, UIFontWeightSemibold);
-        badge.textColor = [UIColor systemPurpleColor];
-        badge.backgroundColor = [[UIColor systemPurpleColor] colorWithAlphaComponent:0.15];
-        badge.layer.cornerRadius = 8;
-        badge.layer.cornerCurve = kCACornerCurveContinuous;
-        badge.clipsToBounds = YES;
-        badge.textAlignment = NSTextAlignmentCenter;
-        badge.text = [NSString stringWithFormat:@"  %@  ", LCLocalized(@"内置")];
-        link = [[UILabel alloc] init];
-        link.tag = 4;
-        link.translatesAutoresizingMaskIntoConstraints = NO;
-        link.font = LCScaledFont(12, UIFontWeightRegular);
-        link.textColor = [UIColor secondaryLabelColor];
-        link.lineBreakMode = NSLineBreakByTruncatingTail;
-        count = [[UILabel alloc] init];
-        count.tag = 5;
-        count.translatesAutoresizingMaskIntoConstraints = NO;
-        count.font = LCScaledFont(12, UIFontWeightRegular);
-        count.textColor = [UIColor secondaryLabelColor];
-        toggle = [[UISwitch alloc] init];
-        toggle.tag = 6;
-        toggle.translatesAutoresizingMaskIntoConstraints = NO;
-        [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
-        UIStackView *nameRow = [[UIStackView alloc] initWithArrangedSubviews:@[name, badge]];
-        nameRow.axis = UILayoutConstraintAxisHorizontal;
-        nameRow.spacing = 6;
-        nameRow.alignment = UIStackViewAlignmentCenter;
-        UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, link, count]];
-        textStack.axis = UILayoutConstraintAxisVertical;
-        textStack.spacing = 3;
-        textStack.translatesAutoresizingMaskIntoConstraints = NO;
-        [cell.contentView addSubview:icon];
-        [cell.contentView addSubview:textStack];
-        [cell.contentView addSubview:toggle];
-        [NSLayoutConstraint activateConstraints:@[
-            [icon.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
-            [icon.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
-            [icon.widthAnchor constraintEqualToConstant:48],
-            [icon.heightAnchor constraintEqualToConstant:48],
-            [textStack.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:12],
-            [textStack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
-            [textStack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
-            [toggle.leadingAnchor constraintGreaterThanOrEqualToAnchor:textStack.trailingAnchor constant:8],
-            [toggle.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
-            [toggle.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor]
-        ]];
-        [name setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
-                                              forAxis:UILayoutConstraintAxisHorizontal];
-        [badge setContentHuggingPriority:UILayoutPriorityRequired
-                                 forAxis:UILayoutConstraintAxisHorizontal];
-    }
-    name.text = info.name.length ? info.name
-        : (repo ? (repo.displayName.length ? repo.displayName : repo.fullName)
-                : (url.host.length ? url.host : url.absoluteString));
-    badge.hidden = !(url && [url.absoluteString isEqualToString:LCUpdaterBuiltInSourceURLString]);
-    link.text = repo ? repo.pageURL.absoluteString : url.absoluteString;
-    count.text = info ? LCLocalizedFormat(@"%lu 个应用",
-                        (unsigned long)(info.apps.count ?: info.appCount))
-                      : @"—";
-    name.textColor = enabled ? [UIColor labelColor] : [UIColor secondaryLabelColor];
-    [toggle setOn:enabled animated:NO];
-    LCApplyIcon(icon, nil);
-    if (info.iconURL.absoluteString.length) {
-        NSString *key = row[@"key"];
-        objc_setAssociatedObject(cell, "lc_src_key", key, OBJC_ASSOCIATION_COPY_NONATOMIC);
-        __weak UIImageView *weakIcon = icon;
-        __weak UITableViewCell *weakCell = cell;
-        [[LCUpdaterIconLoader sharedLoader] loadIconURL:info.iconURL completion:^(UIImage *image) {
-            if (image && [objc_getAssociatedObject(weakCell, "lc_src_key") isEqual:key]) {
-                LCApplyIcon(weakIcon, image);
-            }
-        }];
-    }
-    return cell;
-}
-- (void)toggleChanged:(UISwitch *)toggle {
-    UIView *view = toggle;
-    while (view && ![view isKindOfClass:[UITableViewCell class]]) {
-        view = view.superview;
-    }
-    NSIndexPath *indexPath = view ? [self.tableView indexPathForCell:(UITableViewCell *)view] : nil;
-    NSInteger index = indexPath ? indexPath.row : -1;
-    if (!indexPath || indexPath.section != 0 || index >= (NSInteger)_rows.count) {
-        return;
-    }
-    NSDictionary *row = _rows[index];
-    LCUpdaterLightHaptic();
-    if (row[@"url"]) {
-        [[LCUpdaterService sharedService] setJSONSource:row[@"url"] enabled:toggle.isOn];
-    } else {
-        [[LCUpdaterService sharedService] setGitHubRepo:row[@"repo"] enabled:toggle.isOn];
-    }
-    // Rebuilds the snapshot without (or back with) this source, so the
-    // source page and update checks follow the switch immediately.
-    LCUpdaterRefreshAfterSourceChange();
-    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
-                  withRowAnimation:UITableViewRowAnimationNone];
-}
-- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
-    return indexPath.section == 0 && _rows.count > 0;
-}
-- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
-    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
-    if (indexPath.section != 0 || indexPath.row >= (NSInteger)_rows.count) {
-        return nil;
-    }
-    NSDictionary *row = _rows[indexPath.row];
-    __weak typeof(self) weakSelf = self;
-    UIContextualAction *deleteAction =
-        [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
-                                                title:LCLocalized(@"删除源")
-                                              handler:^(__unused UIContextualAction *action,
-                                                        __unused UIView *sourceView,
-                                                        void (^completionHandler)(BOOL)) {
-        LCUpdaterAddSourceViewController *controller = weakSelf;
-        if (!controller) {
-            completionHandler(NO);
-            return;
-        }
-        [controller confirmDeleteRow:row];
-        completionHandler(YES);
-    }];
-    deleteAction.image = [UIImage systemImageNamed:@"trash"];
-    UISwipeActionsConfiguration *config =
-        [UISwipeActionsConfiguration configurationWithActions:@[deleteAction]];
-    config.performsFirstActionWithFullSwipe = NO;
-    return config;
-}
-- (void)confirmDeleteRow:(NSDictionary *)row {
-    NSURL *url = row[@"url"];
-    LCGitHubRepo *repo = row[@"repo"];
-    LCSourceStatus *info = _infoByKey[row[@"key"]];
-    NSString *name = info.name.length ? info.name
-        : (repo ? repo.fullName : (url.host.length ? url.host : url.absoluteString));
-    NSString *message = repo
-        ? LCLocalizedFormat(@"确定删除源「%@」？删除后不再参与更新检查。", name)
-        : LCLocalizedFormat(@"确定删除源「%@」？这个地址会同时从 LiveContainer 的源列表中移除。", name);
-    LCATGlassAlertController *alert =
-        [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"删除源")
-                                                   message:message
-                                            preferredStyle:LCATGlassAlertStyleAlert];
-    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
-                                                      style:LCATGlassAlertActionStyleCancel
-                                                    handler:nil]];
-    __weak typeof(self) weakSelf = self;
-    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除")
-                                                      style:LCATGlassAlertActionStyleDestructive
-                                                    handler:^(__unused LCATGlassAlertAction *action) {
-        LCUpdaterAddSourceViewController *controller = weakSelf;
-        if (!controller) {
-            return;
-        }
-        // Existing removal path: drops the stored entry, the raw cache,
-        // the parsed-model cache and the HTTP validators.
-        if (url) {
-            [[LCUpdaterService sharedService] removeJSONSourceURL:url];
-        } else {
-            [[LCUpdaterService sharedService] removeGitHubRepo:repo];
-        }
-        [controller->_infoByKey removeObjectForKey:row[@"key"]];
-        [controller->_infoAttempted removeObject:row[@"key"]];
-        [controller rebuildRows];
-        [controller.tableView reloadData];
-        LCUpdaterRefreshAfterSourceChange();
-    }]];
-    [self presentViewController:alert animated:YES completion:nil];
 }
 - (void)textChanged {
-    [self refreshAddButton];
     if (_previewing) { return; }
     NSString *text = _field.text;
     if ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
@@ -4796,12 +4835,7 @@ static NSString * const LCUpdaterBuiltInSourceURLString =
 - (void)confirm {
     if (_previewing) { return; }
     NSString *text = _field.text;
-    if ([text stringByTrimmingCharactersInSet:
-            [NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
-        return;
-    }
     _previewing = YES;
-    [self refreshAddButton];
     _hint.text = LCLocalized(@"正在预览来源…");
     _hint.textColor = [UIColor secondaryLabelColor];
     __weak typeof(self) weakSelf = self;
@@ -4809,7 +4843,6 @@ static NSString * const LCUpdaterBuiltInSourceURLString =
         LCUpdaterAddSourceViewController *controller = weakSelf;
         if (!controller) { return; }
         controller->_previewing = NO;
-        [controller refreshAddButton];
         if (error || !title.length) {
             [controller showInlineError:error.localizedDescription];
             return;
@@ -4829,13 +4862,9 @@ static NSString * const LCUpdaterBuiltInSourceURLString =
                 return;
             }
             LCUpdaterNotifyHaptic(YES);
-            // Stay on the page like the host sheet: the new source
-            // appears in the list above with its switch.
-            inner->_field.text = @"";
-            [inner textChanged];
-            [inner rebuildRows];
-            [inner.tableView reloadData];
-            LCUpdaterRefreshAfterSourceChange();
+            [inner dismissViewControllerAnimated:YES completion:^{
+                LCUpdaterRefreshAfterSourceChange();
+            }];
         }]];
         [controller presentViewController:alert animated:YES completion:nil];
     }];
@@ -4848,7 +4877,6 @@ static void LCUpdaterPresentAddSource(UIViewController *host) {
     }
     LCUpdaterAddSourceViewController *page = [[LCUpdaterAddSourceViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
-    nav.navigationBar.prefersLargeTitles = YES;
     [host presentViewController:nav animated:YES completion:nil];
 }
 
@@ -6266,7 +6294,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
     LCSourceApp *app = _status.apps[indexPath.row];
     cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    LCUpdaterConfigureSourceAppCell(cell, app, _snapshot, self);
+    LCUpdaterConfigureLegacySourceAppCell(cell, app, _snapshot, self);
     return cell;
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
