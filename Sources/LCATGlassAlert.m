@@ -92,7 +92,7 @@ static UIColor *LCATGlassTitleColor(NSInteger s) {
         case 1: return UIColor.whiteColor;
         case 2: return [UIColor colorWithWhite:0.07 alpha:1.0];
         case 3: return LCATGlassRGB(231, 84, 128, 1.0);
-        default: return LCATGlassRGB(0xE0, 0x31, 0x31, 1.0);
+        default: return UIColor.systemBlueColor;
     }
 }
 static UIColor *LCATGlassBodyColor(NSInteger s, CGFloat alpha) {
@@ -191,12 +191,272 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOO
         [result addAttribute:change[0] value:change[1]
                        range:[change[2] rangeValue]];
     }
+    // 调用方已排好的段落样式（缩进/段距）保留，只给没样式的范围补默认。
     NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
     paragraph.lineSpacing = 4.0;
     paragraph.paragraphSpacing = 5.0;
-    [result addAttribute:NSParagraphStyleAttributeName value:paragraph range:full];
+    NSMutableArray<NSValue *> *plainRanges = [NSMutableArray array];
+    [result enumerateAttribute:NSParagraphStyleAttributeName inRange:full options:0
+        usingBlock:^(id value, NSRange range, BOOL *stop) {
+        if (!value) { [plainRanges addObject:[NSValue valueWithRange:range]]; }
+    }];
+    for (NSValue *range in plainRanges) {
+        [result addAttribute:NSParagraphStyleAttributeName value:paragraph
+                       range:range.rangeValue];
+    }
     return result;
 }
+
+// 说明/简介类弹窗统一模板（同首次弹窗）：主标题蓝（标题色规则），
+// 主要小标题红加粗加冒号，正文统一 • 小圆点条目。普通确认弹窗
+// 不走这里，只保留蓝标题，不强加小标题。
+static UIColor *LCATGlassTemplateRed(void) {
+    return [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+}
+static BOOL LCATGlassIsExplanatoryTitle(NSString *title) {
+    if (!title.length) { return NO; }
+    NSArray<NSString *> *keys = @[@"说明", @"简介", @"诊断信息", @"更新内容",
+        @"发现插件更新", @"源视图设置", @"Release Notes", @"Diagnostic",
+        @"Update Available"];
+    for (NSString *key in keys) {
+        if ([title containsString:key]) { return YES; }
+    }
+    return NO;
+}
+static NSMutableParagraphStyle *LCATGlassTemplateHeadingStyle(BOOL first) {
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineSpacing = 3.0;
+    style.paragraphSpacing = 8.0;
+    style.paragraphSpacingBefore = first ? 0.0 : 14.0;
+    return style;
+}
+static NSMutableParagraphStyle *LCATGlassTemplateBulletStyle(void) {
+    NSMutableParagraphStyle *style = [[NSMutableParagraphStyle alloc] init];
+    style.lineSpacing = 3.0;
+    style.paragraphSpacing = 7.0;
+    style.firstLineHeadIndent = 0.0;
+    style.headIndent = 15.0;
+    return style;
+}
+static BOOL LCATGlassLineIsHeading(NSString *line) {
+    NSString *t = [line stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceCharacterSet]];
+    if (!t.length || t.length > 28) { return NO; }
+    if ([t hasPrefix:@"#"]) { return YES; }
+    NSArray<NSString *> *known = @[@"本版更新", @"悬浮按钮使用说明", @"使用说明",
+        @"更新说明", @"诊断结果", @"说明", @"简介", @"What's Changed",
+        @"What’s Changed", @"Changes", @"Features", @"Fixes"];
+    for (NSString *k in known) {
+        if ([t isEqualToString:k] || [t isEqualToString:[k stringByAppendingString:@"："]] ||
+            [t isEqualToString:[k stringByAppendingString:@":"]]) { return YES; }
+    }
+    // 短行以冒号结尾且不含句号，视为小标题（如「新增：」）。
+    return ([t hasSuffix:@"："] || [t hasSuffix:@":"]) &&
+           ![t containsString:@"。"] && ![t containsString:@"http"];
+}
+static NSString *LCATGlassHeadingText(NSString *line) {
+    NSString *t = [line stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceCharacterSet]];
+    while ([t hasPrefix:@"#"]) { t = [t substringFromIndex:1]; }
+    t = [t stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    while ([t hasSuffix:@"："] || [t hasSuffix:@":"]) {
+        t = [t substringToIndex:t.length - 1];
+    }
+    return [t stringByAppendingString:
+        [t canBeConvertedToEncoding:NSASCIIStringEncoding] ? @":" : @"："];
+}
+static NSString *LCATGlassBulletText(NSString *line) {
+    NSString *t = [line stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceCharacterSet]];
+    for (NSString *prefix in @[@"• ", @"•", @"- ", @"* ", @"· "]) {
+        if ([t hasPrefix:prefix]) {
+            t = [[t substringFromIndex:prefix.length]
+                stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+            break;
+        }
+    }
+    // 有序列表统一改小圆点。
+    NSUInteger i = 0;
+    while (i < t.length && [t characterAtIndex:i] >= '0' &&
+           [t characterAtIndex:i] <= '9') { i++; }
+    if (i > 0 && i + 1 < t.length &&
+        ([t characterAtIndex:i] == '.' || [t characterAtIndex:i] == '、') &&
+        [t characterAtIndex:i + 1] == ' ') {
+        t = [[t substringFromIndex:i + 2]
+            stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+    }
+    return [@"• " stringByAppendingString:t];
+}
+static void LCATGlassAppendTemplateLine(NSMutableAttributedString *out,
+                                        NSString *text, BOOL heading,
+                                        BOOL first, NSInteger style) {
+    if (out.length) {
+        [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
+    }
+    UIFont *font = LCATGlassRoundedFont(heading ? 16.0 : 15.0,
+        heading ? UIFontWeightBold : UIFontWeightRegular);
+    UIColor *color = heading ? LCATGlassTemplateRed()
+                             : LCATGlassBodyColor(style, 0.88);
+    NSParagraphStyle *para = heading ? LCATGlassTemplateHeadingStyle(first)
+                                     : LCATGlassTemplateBulletStyle();
+    [out appendAttributedString:[[NSAttributedString alloc] initWithString:text
+        attributes:@{NSFontAttributeName: font,
+                     NSForegroundColorAttributeName: color,
+                     NSParagraphStyleAttributeName: para}]];
+}
+static NSAttributedString *LCATGlassTemplateText(NSString *text,
+                                                 NSString *defaultHeading,
+                                                 NSInteger style) {
+    NSString *trimmed = [text stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!trimmed.length) { return nil; }
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *raw in [trimmed componentsSeparatedByString:@"\n"]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceCharacterSet]];
+        if (line.length) { [lines addObject:line]; }
+    }
+    BOOL hasHeading = NO;
+    for (NSString *line in lines) {
+        if (LCATGlassLineIsHeading(line)) { hasHeading = YES; break; }
+    }
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
+    if (!hasHeading && defaultHeading.length) {
+        LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
+                                    YES, YES, style);
+    }
+    for (NSString *line in lines) {
+        BOOL heading = LCATGlassLineIsHeading(line);
+        LCATGlassAppendTemplateLine(out,
+            heading ? LCATGlassHeadingText(line) : LCATGlassBulletText(line),
+            heading, out.length == 0, style);
+    }
+    return out;
+}
+// 富文本说明（Markdown 更新说明等）：逐行套模板，保留行内加粗/链接；
+// 大字号行或短冒号行识别为小标题。preserveFirstLine 用于
+// 「发现插件更新」的版本行，版本行后补「更新说明：」小标题。
+static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
+                                                       NSString *defaultHeading,
+                                                       BOOL preserveFirstLine,
+                                                       NSInteger style) {
+    if (!text.length) { return text; }
+    // 首次弹窗已是模板排版，不重复套。
+    if ([text.string containsString:@"本版更新："] ||
+        [text.string containsString:@"悬浮按钮使用说明："]) {
+        return LCATGlassNormalizedText(text, style == 1);
+    }
+    NSMutableArray<NSAttributedString *> *lines = [NSMutableArray array];
+    NSUInteger start = 0;
+    for (NSUInteger i = 0; i <= text.length; i++) {
+        if (i == text.length || [text.string characterAtIndex:i] == '\n') {
+            NSAttributedString *line = [text attributedSubstringFromRange:
+                NSMakeRange(start, i - start)];
+            NSString *plain = [line.string stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceCharacterSet]];
+            if (plain.length) { [lines addObject:line]; }
+            start = i + 1;
+        }
+    }
+    if (!lines.count) { return text; }
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
+    NSUInteger index = 0;
+    if (preserveFirstLine) {
+        NSMutableAttributedString *first = [lines[0] mutableCopy];
+        [first addAttribute:NSParagraphStyleAttributeName
+                      value:LCATGlassTemplateBulletStyle()
+                      range:NSMakeRange(0, first.length)];
+        [out appendAttributedString:first];
+        index = 1;
+        if (lines.count > 1 && defaultHeading.length) {
+            LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
+                                        YES, NO, style);
+        }
+    } else {
+        BOOL hasHeading = NO;
+        for (NSAttributedString *line in lines) {
+            UIFont *font = [line attribute:NSFontAttributeName atIndex:0
+                             effectiveRange:nil];
+            if (LCATGlassLineIsHeading(line.string) ||
+                (font && font.pointSize >= 17.0)) { hasHeading = YES; break; }
+        }
+        if (!hasHeading && defaultHeading.length) {
+            LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
+                                        YES, YES, style);
+        }
+    }
+    for (; index < lines.count; index++) {
+        NSAttributedString *line = lines[index];
+        NSString *plain = [line.string stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceCharacterSet]];
+        UIFont *font = [line attribute:NSFontAttributeName atIndex:0
+                         effectiveRange:nil];
+        BOOL heading = LCATGlassLineIsHeading(plain) ||
+                       (font && font.pointSize >= 17.0 && plain.length <= 40);
+        if (heading) {
+            LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(plain),
+                                        YES, out.length == 0, style);
+        } else {
+            if (out.length) {
+                [out appendAttributedString:[[NSAttributedString alloc]
+                    initWithString:@"\n"]];
+            }
+            NSString *bullet = LCATGlassBulletText(plain);
+            NSMutableAttributedString *body = [[NSMutableAttributedString alloc]
+                initWithString:bullet attributes:@{
+                    NSFontAttributeName: LCATGlassRoundedFont(15.0, UIFontWeightRegular),
+                    NSForegroundColorAttributeName: LCATGlassBodyColor(style, 0.88),
+                    NSParagraphStyleAttributeName: LCATGlassTemplateBulletStyle(),
+                }];
+            // 保留原行内链接/加粗：把原属性按去前缀后的偏移叠回正文。
+            NSString *core = [bullet substringFromIndex:2];
+            NSRange coreRange = [plain rangeOfString:core];
+            if (coreRange.location != NSNotFound && core.length) {
+                [line enumerateAttributesInRange:coreRange options:0
+                    usingBlock:^(NSDictionary *attrs, NSRange range, BOOL *stop) {
+                    for (NSAttributedStringKey key in attrs) {
+                        if ([key isEqualToString:NSParagraphStyleAttributeName]) continue;
+                        if ([key isEqualToString:NSForegroundColorAttributeName]) {
+                            UIColor *c = attrs[key];
+                            CGFloat r=0,g=0,b=0,a=1;
+                            // 近白灰阶是旧深色卡字色，浅色卡上换正文色。
+                            if ([c getRed:&r green:&g blue:&b alpha:&a] &&
+                                MAX(r,MAX(g,b)) - MIN(r,MIN(g,b)) < 0.12) continue;
+                        }
+                        if ([key isEqualToString:NSFontAttributeName]) {
+                            UIFont *f = attrs[key];
+                            BOOL bold = (f.fontDescriptor.symbolicTraits &
+                                         UIFontDescriptorTraitBold) != 0;
+                            if (!bold) continue;
+                            [body addAttribute:key
+                                value:LCATGlassRoundedFont(15.0, UIFontWeightBold)
+                                range:NSMakeRange(range.location - coreRange.location + 2,
+                                                  range.length)];
+                            continue;
+                        }
+                        [body addAttribute:key value:attrs[key]
+                            range:NSMakeRange(range.location - coreRange.location + 2,
+                                              range.length)];
+                    }
+                }];
+            }
+            [out appendAttributedString:body];
+        }
+    }
+    return out;
+}
+static NSString *LCATGlassDefaultHeading(NSString *title) {
+    if ([title containsString:@"Diagnostic"]) { return @"Diagnostic Results"; }
+    if ([title containsString:@"Update Available"] ||
+        [title containsString:@"Release Notes"]) { return @"Release Notes"; }
+    if ([title containsString:@"诊断"]) { return @"诊断结果"; }
+    if ([title containsString:@"发现插件更新"] ||
+        [title containsString:@"更新说明"] ||
+        [title containsString:@"Release Notes"]) { return @"更新说明"; }
+    if ([title containsString:@"简介"]) { return @"简介"; }
+    return @"说明";
+}
+
 // 统一正文排版：长正文自动分段，短提示不动。按句（。！？与英文
 // ". "）空行分段，分号后换行，短冒号引出长说明时冒号后换行，
 // " · " 列表逐行（版本行含 → 的不拆），路径/链接单独一行。
@@ -431,16 +691,24 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 - (void)setMessage:(NSString *)message {
     _message = [message copy];
     if (self.messageLabel && !self.attributedMessage) {
-        self.messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(message),
-            LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-            LCATGlassBodyColor([self resolvedPopupStyle], 0.72), 0.2);
+        NSInteger style = [self resolvedPopupStyle];
+        self.messageLabel.attributedText = LCATGlassIsExplanatoryTitle(self.title)
+            ? LCATGlassTemplateText(message, LCATGlassDefaultHeading(self.title), style)
+            : LCATGlassStyledText(LCATGlassReflowedMessage(message),
+                LCATGlassRoundedFont(15.0, UIFontWeightRegular),
+                LCATGlassBodyColor(style, 0.72), 0.2);
     }
 }
 - (void)setAttributedMessage:(NSAttributedString *)attributedMessage {
     _attributedMessage = [attributedMessage copy];
     if (self.messageLabel && attributedMessage) {
-        self.messageLabel.attributedText = LCATGlassNormalizedText(attributedMessage,
-            [self resolvedPopupStyle] == 1);
+        NSInteger style = [self resolvedPopupStyle];
+        self.messageLabel.attributedText = LCATGlassIsExplanatoryTitle(self.title)
+            ? LCATGlassTemplateAttributed(attributedMessage,
+                LCATGlassDefaultHeading(self.title),
+                ([self.title containsString:@"发现插件更新"] ||
+                    [self.title containsString:@"Update Available"]), style)
+            : LCATGlassNormalizedText(attributedMessage, style == 1);
     }
 }
 
@@ -496,7 +764,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
 
     if (self.title.length) {
         UILabel *titleLabel = [[UILabel alloc] init];
-        // 标题色随弹窗样式：液态玻璃红 #E03131、深色磨砂白、
+        // 标题色随弹窗样式：液态玻璃系统蓝、深色磨砂白、
         // 浅色清透黑、二次元星框粉。
         titleLabel.attributedText = LCATGlassStyledText(self.title,
             LCATGlassRoundedFont(20.0, UIFontWeightBold),
@@ -518,11 +786,12 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         textView.textContainerInset = UIEdgeInsetsZero;
         textView.textContainer.lineFragmentPadding = 0;
         if (self.notesAttributedText.length) {
-            textView.attributedText = LCATGlassNormalizedText(self.notesAttributedText, dark);
+            textView.attributedText = LCATGlassTemplateAttributed(
+                self.notesAttributedText, LCATGlassDefaultHeading(self.title),
+                NO, style);
         } else {
-            textView.attributedText = LCATGlassStyledText(self.notesPlainText,
-                LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                LCATGlassBodyColor(style, 0.82), 0.2);
+            textView.attributedText = LCATGlassTemplateText(
+                self.notesPlainText, LCATGlassDefaultHeading(self.title), style);
         }
         [textView.heightAnchor constraintLessThanOrEqualToConstant:420.0].active = YES;
         [textView.heightAnchor constraintGreaterThanOrEqualToConstant:60.0].active = YES;
@@ -532,7 +801,15 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         messageLabel.numberOfLines = 0;
         messageLabel.textAlignment = NSTextAlignmentLeft;
         if (self.attributedMessage.length) {
-            messageLabel.attributedText = LCATGlassNormalizedText(self.attributedMessage, dark);
+            messageLabel.attributedText = LCATGlassIsExplanatoryTitle(self.title)
+                ? LCATGlassTemplateAttributed(self.attributedMessage,
+                    LCATGlassDefaultHeading(self.title),
+                    ([self.title containsString:@"发现插件更新"] ||
+                    [self.title containsString:@"Update Available"]), style)
+                : LCATGlassNormalizedText(self.attributedMessage, dark);
+        } else if (LCATGlassIsExplanatoryTitle(self.title)) {
+            messageLabel.attributedText = LCATGlassTemplateText(
+                self.message, LCATGlassDefaultHeading(self.title), style);
         } else {
             messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(self.message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),

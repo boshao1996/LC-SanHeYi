@@ -2184,6 +2184,65 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     }];
 }
 
+// 首次弹窗正文排版：主要标题标红加粗并带冒号；本版更新与使用说明
+// 两部分正文统一用 • 小圆点条目，正文不标红。弹窗标题仍为蓝色。
+static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
+    UIColor *red=[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+    UIColor *body=[UIColor colorWithWhite:0.12 alpha:1.0];
+    UIFont *heading=[UIFont systemFontOfSize:16 weight:UIFontWeightBold];
+    UIFont *text=[UIFont systemFontOfSize:15 weight:UIFontWeightRegular];
+    NSMutableParagraphStyle *headingStyle=[[NSMutableParagraphStyle alloc] init];
+    headingStyle.lineSpacing=3.0;
+    headingStyle.paragraphSpacing=8.0;
+    NSMutableParagraphStyle *bulletStyle=[[NSMutableParagraphStyle alloc] init];
+    bulletStyle.lineSpacing=3.0;
+    bulletStyle.paragraphSpacing=7.0;
+    bulletStyle.firstLineHeadIndent=0.0;
+    bulletStyle.headIndent=15.0;
+    NSMutableParagraphStyle *usageHeadingStyle=[[NSMutableParagraphStyle alloc] init];
+    usageHeadingStyle.lineSpacing=3.0;
+    usageHeadingStyle.paragraphSpacingBefore=14.0;
+    usageHeadingStyle.paragraphSpacing=8.0;
+    NSMutableAttributedString *result=[[NSMutableAttributedString alloc] init];
+    void (^append)(NSString *,UIFont *,UIColor *,NSParagraphStyle *)=
+        ^(NSString *string,UIFont *font,UIColor *color,NSParagraphStyle *style){
+            [result appendAttributedString:[[NSAttributedString alloc]
+                initWithString:string attributes:@{
+                    NSFontAttributeName:font,
+                    NSForegroundColorAttributeName:color,
+                    NSParagraphStyleAttributeName:style,
+                }]];
+        };
+    if(includeUpdates) {
+        append(@"本版更新：\n",heading,red,headingStyle);
+        NSArray<NSString *> *bullets=@[
+            @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n",
+            @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n",
+            @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%。\n",
+            @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 5 秒（选项 1–6 秒）。\n",
+            @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n",
+            @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n",
+            @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n",
+            @"• 软件源新增全能签（LCSign）格式支持，源地址直接添加即可自动转换。\n",
+            @"• 悬浮球手势防冲突：轻点开坞，直接拖动或淡化后长按拖动松手不再误开坞。\n",
+            @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n",
+            @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n",
+        ];
+        for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
+    }
+    append(includeUpdates?@"悬浮按钮使用说明：\n":@"使用说明：\n",
+           heading,red,includeUpdates?usageHeadingStyle:headingStyle);
+    NSArray<NSString *> *usage=@[
+        @"• 默认单任务：单击打开坞列表，双击或长按进入设置页面。\n",
+        @"• 开启多任务：单击为 iPhone 效果展示，双击为 iPad 效果显示，长按进入设置页面。\n",
+        @"• 闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。\n",
+        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。\n",
+        @"• 配合应用栏开启使用更佳。",
+    ];
+    for(NSString *bullet in usage) append(bullet,text,body,bulletStyle);
+    return result;
+}
+
 @implementation FMManager {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
@@ -2621,33 +2680,17 @@ static BOOL FMFirstUseGuideShownCached=NO;
     presenting=YES;
 #if (LC_BATCH_MASK & 1)
     // 正文较长时统一弹窗卡内滚动（上限 300pt），标题与按钮固定。
-    NSString *guide=[NSString stringWithFormat:
-        @"本版更新：\n"
-        @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n"
-        @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n"
-        @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%%。\n"
-        @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 5 秒（选项 1–6 秒）。\n"
-        @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n"
-        @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n"
-        @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n"
-        @"• 软件源新增全能签（LCSign）格式支持，源地址直接添加即可自动转换。\n"
-        @"• 悬浮球手势防冲突：轻点开坞，直接拖动或淡化后长按拖动松手不再误开坞。\n"
-        @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n"
-        @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n\n"
-        @"悬浮按钮使用说明：\n"
-        @"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n"
-        @"开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n"
-        @"闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n"
-        @"配合应用栏开启使用更佳。"];
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新内容",FM_MENU_VERSION]
-        message:guide
+        message:nil
         preferredStyle:LCATGlassAlertStyleAlert];
+    alert.attributedMessage=FMFirstUseGuideText(YES);
 #else
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n配合应用栏开启使用更佳。"
+        message:nil
         preferredStyle:LCATGlassAlertStyleAlert];
+    alert.attributedMessage=FMFirstUseGuideText(NO);
 #endif
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];

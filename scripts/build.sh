@@ -101,8 +101,8 @@ main() {
   # F1 confirmed normal on device, F2 (download progress) crashes and
   # WU said do not change download progress: ship mask 61 only
   # (popup + capsule blink + source logic, no download progress),
-  # plus Update All fix and accumulated settings. Formal v2.6 first,
-  # then test v2.7, versions kept.
+  # plus Update All fix and accumulated settings. Formal v2.7 first,
+  # then test v2.8.
   build_one 61 "${NAME}"
   ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
