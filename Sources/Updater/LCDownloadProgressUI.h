@@ -1,15 +1,30 @@
-// LC-SanHeYi — download progress (card ring + bottom capsule)
-// transplanted from vaeann/LiveContainer pre-release (the build
-// WU runs): LCDownloadView.swift DownloadHelper/DownloadCapsule
-// and LCSourceInstallButton.swift. The host owns the transfer and
-// shows both on its own tabs; plugin pages cover the host capsule
-// and their cards never changed, so the same UI is reproduced
-// there driven by the host helper's own delegate state (exact
-// byte counts via its URLSessionDownloadDelegate methods), not by
-// scraping the host capsule's text. Pause/cancel forward to the
-// host capsule's buttons so the host's Swift-only
-// pauseDownload()/cancel() run unchanged.
+// LC-SanHeYi — download progress (card ring + bottom capsule).
+// NOT a transplant: no host class is hooked. The host owns the
+// transfer and shows ring + capsule on its own tabs; plugin pages
+// cover the host capsule and their cards never changed, so the
+// same visual effect is reproduced there using this plugin's own
+// original download-bar watch approach (the LCDownloadBar* watch
+// in LCUpdaterService): poll the host bar's status line and parse
+// percent / size / paused / installing from its text. The earlier
+// earlier transplant build (hooking the host helper's
+// URLSessionDownloadDelegate IMPs) crashed on download tap on
+// device, so that route is abandoned. Pause/cancel forward to
+// the host capsule's buttons so the host's own pause/cancel run
+// unchanged.
+//
+// Crash-isolation variants (compile-time, build.sh batch):
+//   LC_DL_VARIANT 0 = A: no progress UI at all (manager inert)
+//                 1 = B: card ring only, no bottom capsule
+//                 2 = C: bottom capsule only, no card ring
+//                 3 = both (default, normal build)
 #import <UIKit/UIKit.h>
+
+#ifndef LC_DL_VARIANT
+#define LC_DL_VARIANT 3
+#endif
+#define LC_DL_ENABLED        (LC_DL_VARIANT != 0)
+#define LC_DL_RING_ENABLED   (LC_DL_VARIANT == 1 || LC_DL_VARIANT == 3)
+#define LC_DL_CAPSULE_ENABLED (LC_DL_VARIANT == 2 || LC_DL_VARIANT == 3)
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -43,8 +58,7 @@ FOUNDATION_EXPORT NSString * const LCDownloadProgressDidChangeNotification;
 - (void)cancel;       // forwards to the host capsule cancel button
 @end
 
-/// App Store-style progress ring, vaeann LCSourceInstallButton
-/// metrics: 30pt, 2.5pt stroke, secondary 25% track, round-cap
+/// App Store-style progress ring matching the host effect: 30pt, 2.5pt stroke, secondary 25% track, round-cap
 /// tinted arc from the top, 9pt bold centre glyph.
 @interface LCDownloadRingView : UIControl
 @property (nonatomic, assign) LCDownloadPhase phase;

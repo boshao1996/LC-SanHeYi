@@ -2606,7 +2606,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     NSString *versionString = matchedVersion.version.length
         ? matchedVersion.version : matched.latestVersion.version;
     if (versionString.length) { payload[@"version"] = versionString; }
-    // Mirror vaeann progress ring/capsule inside plugin pages.
+    // Progress ring/capsule inside plugin pages (own watch).
     [[LCDownloadProgressManager sharedManager]
         noteInstallStartedBundleID:matched.bundleIdentifier
                               name:matched.name
