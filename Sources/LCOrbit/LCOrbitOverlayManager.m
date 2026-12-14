@@ -38,10 +38,12 @@
     // 微珠在旋转中间帧重建。只发目标尺寸的 will-transition 通知，
     // 让微珠在目标横屏且自动隐藏开时提前藏好，不等落定才消失闪
     // 一下。completion 落定后只发重绘通知一次。
+    // 提前隐藏通知在动画开始前同步发：放 alongside 里会晚一帧，
+    // 横屏视频先闪一下悬浮球才藏。alongside 只跟随 frame。
+    [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayWillTransitionNotification"
+        object:nil userInfo:@{@"size":[NSValue valueWithCGSize:size]}];
     [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
         [weakSelf.manager updateFrame];
-        [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayWillTransitionNotification"
-            object:nil userInfo:@{@"size":[NSValue valueWithCGSize:size]}];
     } completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
         [weakSelf.manager updateFrame];
         [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitOverlayLayoutDidChangeNotification" object:nil];
