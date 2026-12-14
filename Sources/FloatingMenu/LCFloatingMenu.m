@@ -2,6 +2,7 @@
 // UIKit UI is rendered in the current Guest or developer-enabled LC host UI.
 // The host can opt into LC's existing LiveProcess multitasking backend.
 #import <UIKit/UIKit.h>
+#import <UIKit/UIGestureRecognizerSubclass.h>
 #import "LCATGlassAlert.h"
 #import "../LCOrbit/LCOrbitCore.h"
 #import "../LCOrbit/LCOrbitHost.h"
@@ -387,14 +388,23 @@ static CGFloat HapticStrength(void) {
     return BoolPref(@"haptic",YES)?1:0;
 }
 static CGFloat FloatPref(NSString *key,CGFloat def);
-// 长按时长点击选秒：0.3 及 0.5-5.0 秒每 0.5 一档，默认 3 秒；旧存值就近归档。
+// 长按时长点击选秒：0.3 及 0.5-5.0 秒每 0.5 一档，默认 1 秒；旧存值就近归档。
+// 旧默认 3 秒与当时闲置淡化 3 秒撞车（淡化后长按变拖动、像没反应），
+// 一次性迁移：存值恰为旧默认 3 秒且未迁移过则改 1 秒并记 revision，
+// 之后手动选回 3 秒不再动。存值无法区分手动选与旧默认写入，统一迁一次。
 static NSArray<NSNumber *> *FMLongPressOptions(void) {
     return @[@.3,@.5,@1,@1.5,@2,@2.5,@3,@3.5,@4,@4.5,@5];
 }
 static CGFloat FMLongPressDuration(void) {
-    CGFloat value=FloatPref(@"fmLongPressDuration",3);
-    if(!isfinite(value)) value=3;
-    CGFloat best=3,bestDiff=CGFLOAT_MAX;
+    if(![HostDefaults() objectForKey:Pref(@"fmLongPressDefaultRevision")]) {
+        id stored=[HostDefaults() objectForKey:Pref(@"fmLongPressDuration")];
+        if(stored && fabs([stored doubleValue]-3)<.001)
+            [HostDefaults() setObject:@1 forKey:Pref(@"fmLongPressDuration")];
+        [HostDefaults() setObject:@1 forKey:Pref(@"fmLongPressDefaultRevision")];
+    }
+    CGFloat value=FloatPref(@"fmLongPressDuration",1);
+    if(!isfinite(value)) value=1;
+    CGFloat best=1,bestDiff=CGFLOAT_MAX;
     for(NSNumber *option in FMLongPressOptions()) {
         CGFloat diff=fabs(value-option.doubleValue);
         if(diff<bestDiff) { bestDiff=diff;best=option.doubleValue; }
@@ -946,7 +956,7 @@ static UIColor *FMDockBreathColor(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(6),@"default":@(3),@"unit":@"秒",@"step":@(1)},
+        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(6),@"default":@(5),@"unit":@"秒",@"step":@(1)},
         @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
     ]; });
     return options;
@@ -969,6 +979,16 @@ static CGFloat FMMenuStyleValue(NSString *key) {
     return 0;
 }
 static CGFloat FMOrbStyleValue(NSString *key) {
+    // 闲置淡化旧默认 3 秒改 5 秒：存值恰为旧默认且未迁移过则一次性
+    // 迁移并记 revision，之后手动选回 3 秒不再动；其他档位不动。
+    // 存值无法区分手动选与旧默认写入，统一迁一次（同长按 revision 机制）。
+    if([key isEqualToString:@"fadeDelay"] &&
+       ![HostDefaults() objectForKey:Pref(@"fmFadeDelayDefaultRevision")]) {
+        id stored=[HostDefaults() objectForKey:Pref(@"fadeDelay")];
+        if(stored && fabs([stored doubleValue]-3)<.001)
+            [HostDefaults() setObject:@5 forKey:Pref(@"fadeDelay")];
+        [HostDefaults() setObject:@1 forKey:Pref(@"fmFadeDelayDefaultRevision")];
+    }
     for(NSDictionary *option in FMOrbStyleOptions()) if([option[@"key"] isEqualToString:key]) {
         CGFloat fallback=[option[@"default"] doubleValue];
         CGFloat value=FloatPref(key,fallback);
@@ -1716,12 +1736,46 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
 @interface FMHitButton : UIButton
 @end
 @implementation FMHitButton
+// 整个圆圈都能按：热区是按钮 bounds 外扩 6pt 的方形（最小 48pt），
+// 圆圈内任意位置（含边缘）都命中，吸附露出半颗时露出部分照样可按。
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
     CGFloat width=MAX(48.,CGRectGetWidth(self.bounds)+12.);
     CGFloat height=MAX(48.,CGRectGetHeight(self.bounds)+12.);
     CGRect hit=CGRectMake((CGRectGetWidth(self.bounds)-width)*.5,
                           (CGRectGetHeight(self.bounds)-height)*.5,width,height);
     return CGRectContainsPoint(hit,p);
+}
+@end
+
+// 悬浮球拖动：移动超过 8pt 才真正开始 pan。门槛必须在这里拦，
+// 不能用 gestureRecognizerShouldBegin: 返回 NO——那只在 pan 试图
+// 开始时问一次，手指刚动一两 pt 时 translation 还没到 8，返回 NO
+// 会让 pan 在本次触摸里永久失败，之后拖多远都不动（真机拖不动
+// 就是这个）。这里在门槛内吞掉 touchesMoved、保持 Possible，
+// 轻点松手时 pan 正常失败、单击照常成立；拖过 8pt 才把事件
+// 交给 super 开始拖动，单击/双击随之失败、松手不开坞。
+@interface FMOrbPanGestureRecognizer : UIPanGestureRecognizer
+@end
+@implementation FMOrbPanGestureRecognizer {
+    CGPoint _touchStart;
+    BOOL _tracking;
+}
+- (void)touchesBegan:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    [super touchesBegan:touches withEvent:event];
+    UITouch *touch=touches.anyObject;
+    _touchStart=[touch locationInView:self.view];
+    _tracking=touches.count==1;
+}
+- (void)touchesMoved:(NSSet<UITouch *> *)touches withEvent:(UIEvent *)event {
+    if(self.state==UIGestureRecognizerStatePossible && _tracking) {
+        CGPoint p=[touches.anyObject locationInView:self.view];
+        if(hypot(p.x-_touchStart.x,p.y-_touchStart.y)<=8) return;
+    }
+    [super touchesMoved:touches withEvent:event];
+}
+- (void)reset {
+    [super reset];
+    _tracking=NO;
 }
 @end
 
@@ -2572,7 +2626,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n"
         @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n"
         @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%%。\n"
-        @"• 长按时长、闲置多久后淡化移入悬浮球管理，默认均为 3 秒，闲置选项 1–6 秒。\n"
+        @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 5 秒（选项 1–6 秒）。\n"
         @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n"
         @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n"
         @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n"
@@ -2853,16 +2907,15 @@ static BOOL FMFirstUseGuideShownCached=NO;
     hold.minimumPressDuration=FMLongPressDuration();
     hold.allowableMovement=10; // 淡化后由 syncOrbHoldMovement 放宽，长按武装拖动
     hold.delegate=self;
-    UIPanGestureRecognizer *pan=[[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
-    pan.delegate=self; // orb pan needs a real drag (see gestureRecognizerShouldBegin:)
+    FMOrbPanGestureRecognizer *pan=[[FMOrbPanGestureRecognizer alloc] initWithTarget:self action:@selector(pan:)];
+    pan.delegate=self; // 8pt 拖动门槛在 FMOrbPanGestureRecognizer 内
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
     // 手势防冲突：单击/双击必须等长按与拖动都失败才成立。轻点且
-    // 移动不超过拖动门槛（8pt，见 gestureRecognizerShouldBegin:）
-    // 时两者在松手时失败、单击照常开坞；按住到长按时长（未淡化
-    // 进设置、淡化后震一下武装拖动）或直接拖过门槛时，点按随之
-    // 失败，松手不再误触发单击/双击。
+    // 移动不超过拖动门槛（8pt）时两者在松手时失败、单击照常开坞；
+    // 按住到长按时长（未淡化进设置、淡化后震一下武装拖动）或
+    // 直接拖过门槛时，点按随之失败，松手不再误触发单击/双击。
     for(UITapGestureRecognizer *tap in singleTap?@[doubleTap,singleTap]:@[doubleTap]) {
         [tap requireGestureRecognizerToFail:hold];
         [tap requireGestureRecognizerToFail:pan];
@@ -3523,12 +3576,11 @@ static BOOL FMFirstUseGuideShownCached=NO;
         return !overRow;
     }
     if(![gestureRecognizer isKindOfClass:UIPanGestureRecognizer.class]) return YES;
-    // Orb drag (tag 9200): require a deliberate drag so a plain tap is
-    // never swallowed by the pan recognizer cancelling touches.
-    if(gestureRecognizer.view.tag==9200) {
-        CGPoint move=[(UIPanGestureRecognizer *)gestureRecognizer translationInView:self.overlayView];
-        return hypot(move.x,move.y)>8;
-    }
+    // 悬浮球拖动（tag 9200）：8pt 门槛已在 FMOrbPanGestureRecognizer
+    // 的 touchesMoved 里拦，这里必须放行——shouldBegin 只问一次，
+    // 刚动时 translation 没到 8 就返回 NO 会让 pan 本次触摸永久
+    // 失败、整颗球拖不动。
+    if(gestureRecognizer.view.tag==9200) return YES;
     if(!self.isOpen || _morphActive || UIAccessibilityIsReduceMotionEnabled()) return NO;
     CGPoint move=[(UIPanGestureRecognizer *)gestureRecognizer translationInView:self.overlayView];
     // Only a deliberate horizontal drag toward the edge belongs to the drawer;
@@ -4535,8 +4587,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(compact) {
         // The house tile returns to LC's APP interface. No restart tile:
         // 从坞点进应用后多出的刷新按钮就是它，已去掉。
-        // 收坞按钮在房子上面（底部区第一行），图标照 LC 原生坞
-        // CollapseButtonView：灰底圆角方块 + 白色 chevron.down。
+        // 收坞按钮在房子上面（底部区第一行），样式与房子按钮完全
+        // 一样，只把小房子图标换成 chevron.down 箭头。
         [items addObject:@[@"chevron.down",
             NSStringFromSelector(@selector(closeDockFromBlank)),@"收缩悬浮坞"]];
         [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
@@ -4594,37 +4646,31 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             button.frame=CGRectOffset(tile.frame,hit.origin.x,hit.origin.y);
             tile.frame=button.bounds;
         }
-        // LC 原生坞收缩按钮原样：圆角 8、灰 0.8、白描边 0.2。
-        BOOL nativeCollapse=compact && [spec[1] isEqualToString:
-            NSStringFromSelector(@selector(closeDockFromBlank))];
-        tile.layer.cornerRadius=nativeCollapse?8:tileSize*.26;
+        tile.layer.cornerRadius=tileSize*.26;
         tile.layer.cornerCurve=kCACornerCurveContinuous;
-        tile.backgroundColor=nativeCollapse?[UIColor.grayColor colorWithAlphaComponent:.8]:
-            compact?[UIColor.whiteColor colorWithAlphaComponent:FMMenuDark()?.10:.18]:FMClearGlassEnabled()?
+        tile.backgroundColor=compact?[UIColor.whiteColor colorWithAlphaComponent:FMMenuDark()?.10:.18]:FMClearGlassEnabled()?
             [FMThemeColor(FMColorTool) colorWithAlphaComponent:
                  UIAccessibilityIsReduceTransparencyEnabled()?.94:.48]:
             FMThemeColor(FMColorTool);
         tile.userInteractionEnabled=NO;
-        tile.layer.borderWidth=nativeCollapse?1:.8;
+        tile.layer.borderWidth=.8;
         tile.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:
-                                  nativeCollapse?.2:(FMMenuDark()?.55:.28)].CGColor;
+                                  FMMenuDark()?.55:.28].CGColor;
         // The exact same optical tile size/radius rhythm as the Guest icons.
         tile.layer.shadowColor=UIColor.blackColor.CGColor;
         tile.layer.shadowOpacity=FMMenuDark()?.20:.09;
         tile.layer.shadowRadius=3;
         [button addSubview:tile];
         UIImageSymbolConfiguration *conf=[UIImageSymbolConfiguration
-           configurationWithPointSize:nativeCollapse?tileSize*.4:(compact?tileSize*.44:22)
+           configurationWithPointSize:compact?tileSize*.44:22
            weight:UIImageSymbolWeightSemibold];
         UIImageView *glyph=[[UIImageView alloc] initWithImage:
                                      [UIImage systemImageNamed:spec[0] withConfiguration:conf]];
-        glyph.frame=nativeCollapse?tile.bounds:
-            CGRectInset(tile.bounds,compact?tileSize*.22:7,compact?tileSize*.22:7);
+        glyph.frame=CGRectInset(tile.bounds,compact?tileSize*.22:7,compact?tileSize*.22:7);
         glyph.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
         glyph.contentMode=UIViewContentModeScaleAspectFit;
         BOOL easterEgg=BoolPref(@"easterEggIOSTheme",NO);
-        glyph.tintColor=nativeCollapse?UIColor.whiteColor:
-            compact?FMThemeColor(FMColorText):(FMClearGlassEnabled()||easterEgg)?FMThemeColor(FMColorText):FMAccent();
+        glyph.tintColor=compact?FMThemeColor(FMColorText):(FMClearGlassEnabled()||easterEgg)?FMThemeColor(FMColorText):FMAccent();
         glyph.userInteractionEnabled=NO;
         [tile addSubview:glyph];
         [button addTarget:self action:NSSelectorFromString(spec[1])
@@ -5209,7 +5255,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return col;
 }
-// 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，默认均 3 秒。
+// 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，长按默认 1 秒、闲置默认 5 秒。
 // 返回闲置列，闲置时淡出化关闭时只置灰该列。
 - (UIView *)secondsPairRowWithFadeColumn:(UIView **)fadeColumn {
     UIView *longPress=[self secondsColumnWithTitle:@"长按时长"
@@ -5755,6 +5801,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 // Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
+    SetPref(@"fmFadeDelayDefaultRevision",@1); // 恢复默认写 5 秒，迁移标记一并落盘
     SetPref(@"orbScale",@(72.0/54.0));
     SetPref(@"fmOrbBlinkInterval",@1.5);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
@@ -6390,7 +6437,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
     SetPref(@"haptic",@YES);
-    SetPref(@"fmLongPressDuration",@3);
+    SetPref(@"fmLongPressDuration",@1);
+    SetPref(@"fmLongPressDefaultRevision",@1);
     SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
     SetPref(@"fmKeepAliveEnabled",@YES);

@@ -25,11 +25,16 @@
 - (void)prepareStatusForDisplay:(LCSourceStatus *)status;
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot;
 - (BOOL)loadParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
+- (NSURL *)parsedCacheFileURLForKey:(NSString *)key suffix:(NSString *)suffix;
 - (void)saveParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
 - (NSDictionary<NSString *, NSString *> *)validatorsForKey:(NSString *)key;
 - (void)saveValidatorsFromResponse:(NSHTTPURLResponse *)response key:(NSString *)key;
 - (void)runBuildForced:(BOOL)forced;
 - (NSArray<LCInstalledApp *> *)scanInstalledApps;
+- (LCSourceStatus *)cachedStatusForJSONSource:(NSURL *)url;
+- (LCSourceStatus *)cachedStatusForGitHubRepo:(LCGitHubRepo *)repo
+                                    installed:(NSArray<LCInstalledApp *> *)installed;
+- (NSURL *)cacheFileURLForGitHubRepo:(LCGitHubRepo *)repo;
 @end
 
 NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
@@ -41,6 +46,12 @@ static const NSTimeInterval kRequestTimeout = 25.0;
 /// LiveContainer's own Sources page (same directory, same file name), so a
 /// refresh done on either side counts for both.
 static const NSTimeInterval kSourceCacheTTL = 15 * 60;
+/// Bump whenever source parsing learns a new format. Parsed caches written
+/// by an older parser (e.g. a 全能签/LCSign source previewed before that
+/// format was supported, which parsed to a correct name and zero apps)
+/// must miss and re-parse the raw bytes instead of pinning the empty
+/// result for the whole TTL window. Version 1 was implicit (no key).
+static const NSInteger kParsedCacheVersion = 2;
 
 /// Latest = first non-prerelease version (versions arrive newest-first).
 /// A GitHub pre-release is never promoted to "latest" — same rule as the
@@ -448,6 +459,77 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
 }
 
+#pragma mark - Source enable/disable
+
+- (NSMutableSet<NSString *> *)disabledKeysForDefaultsKey:(NSString *)defaultsKey {
+    NSMutableSet<NSString *> *keys = [NSMutableSet set];
+    for (id item in LCSafeArray([[self defaults] arrayForKey:defaultsKey]) ?: @[]) {
+        NSString *text = LCSafeString(item);
+        if (text.length) {
+            [keys addObject:text];
+        }
+    }
+    return keys;
+}
+
+- (void)setDisabled:(BOOL)disabled key:(NSString *)key defaultsKey:(NSString *)defaultsKey {
+    if (!key.length) {
+        return;
+    }
+    @synchronized (_persistLock) {
+        NSMutableSet<NSString *> *keys = [self disabledKeysForDefaultsKey:defaultsKey];
+        if (disabled) {
+            [keys addObject:key];
+        } else {
+            [keys removeObject:key];
+        }
+        [[self defaults] setObject:keys.allObjects forKey:defaultsKey];
+        [[self defaults] synchronize];
+    }
+}
+
+- (BOOL)isJSONSourceEnabled:(NSURL *)url {
+    if (!url.absoluteString.length) {
+        return NO;
+    }
+    return ![[self disabledKeysForDefaultsKey:LCUpdaterDisabledJSONSourcesDefaultsKey]
+        containsObject:url.absoluteString];
+}
+
+- (void)setJSONSource:(NSURL *)url enabled:(BOOL)enabled {
+    [self setDisabled:!enabled
+                  key:url.absoluteString
+          defaultsKey:LCUpdaterDisabledJSONSourcesDefaultsKey];
+}
+
+- (BOOL)isGitHubRepoEnabled:(LCGitHubRepo *)repo {
+    if (!repo.fullName.length) {
+        return NO;
+    }
+    return ![[self disabledKeysForDefaultsKey:LCUpdaterDisabledGitHubReposDefaultsKey]
+        containsObject:repo.fullName.lowercaseString];
+}
+
+- (void)setGitHubRepo:(LCGitHubRepo *)repo enabled:(BOOL)enabled {
+    [self setDisabled:!enabled
+                  key:repo.fullName.lowercaseString
+          defaultsKey:LCUpdaterDisabledGitHubReposDefaultsKey];
+}
+
+- (LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url {
+    return url ? [self cachedStatusForJSONSource:url] : nil;
+}
+
+- (LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo {
+    if (!repo) {
+        return nil;
+    }
+    NSArray<LCInstalledApp *> *installed =
+        self.latestSnapshot.installedApps.count ? self.latestSnapshot.installedApps
+                                               : [self scanInstalledApps];
+    return [self cachedStatusForGitHubRepo:repo installed:installed];
+}
+
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input {
     NSString *owner = nil;
     NSString *repo = nil;
@@ -496,9 +578,20 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
     }
     [self persistJSONSourceURLs:next];
+    [self setJSONSource:url enabled:YES];
     NSURL *cache = [self cacheFileURLForJSONSource:url];
     if (cache) {
         [[NSFileManager defaultManager] removeItemAtURL:cache error:nil];
+    }
+    // The parsed-model cache and HTTP validators are keyed by the same URL;
+    // leaving them behind resurrects the old (possibly empty) parse and a
+    // 304 revalidation when the source is re-added.
+    NSString *parsedKey = [@"json:" stringByAppendingString:url.absoluteString ?: @""];
+    for (NSString *suffix in @[@"plist", @"meta"]) {
+        NSURL *file = [self parsedCacheFileURLForKey:parsedKey suffix:suffix];
+        if (file) {
+            [[NSFileManager defaultManager] removeItemAtURL:file error:nil];
+        }
     }
 }
 
@@ -534,6 +627,20 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
     }
     [self persistGitHubRepos:next];
+    [self setGitHubRepo:repo enabled:YES];
+    // Drop the repo's raw + parsed caches and validators as well, same as
+    // JSON source removal, so re-adding starts clean.
+    NSURL *cache = [self cacheFileURLForGitHubRepo:repo];
+    if (cache) {
+        [[NSFileManager defaultManager] removeItemAtURL:cache error:nil];
+    }
+    NSString *parsedKey = [@"gh:" stringByAppendingString:repo.fullName.lowercaseString ?: @""];
+    for (NSString *suffix in @[@"plist", @"meta"]) {
+        NSURL *file = [self parsedCacheFileURLForKey:parsedKey suffix:suffix];
+        if (file) {
+            [[NSFileManager defaultManager] removeItemAtURL:file error:nil];
+        }
+    }
 }
 
 - (void)saveGitHubRepo:(LCGitHubRepo *)repo {
@@ -738,6 +845,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     NSMutableArray<LCSourceApp *> *library = [NSMutableArray array];
     NSDate *latest = nil;
     for (NSURL *url in [self jsonSourceURLs]) {
+        if (![self isJSONSourceEnabled:url]) {
+            continue;
+        }
         LCSourceStatus *status = [self cachedStatusForJSONSource:url];
         if (!status) {
             continue;
@@ -749,6 +859,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
     }
     for (LCGitHubRepo *repo in [self gitHubRepos]) {
+        if (![self isGitHubRepoEnabled:repo]) {
+            continue;
+        }
         LCSourceStatus *status = [self cachedStatusForGitHubRepo:repo installed:installed];
         if (!status) {
             continue;
@@ -955,7 +1068,11 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 
 - (void)saveParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData {
     NSURL *file = [self parsedCacheFileURLForKey:key suffix:@"plist"];
-    if (!file || !rawData.length || !status) {
+    // Never cache an empty parse: it is indistinguishable from "this parser
+    // does not understand the format yet", and caching it pins zero apps
+    // until the raw bytes change. A genuinely empty source simply
+    // re-parses its (small) raw cache on cold start.
+    if (!file || !rawData.length || !status || status.apps.count == 0) {
         return;
     }
     NSMutableArray *apps = [NSMutableArray array];
@@ -963,10 +1080,12 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         [apps addObject:LCParsedDictFromApp(app)];
     }
     NSMutableDictionary *root = [@{@"rawHash": LCSHA256HexOfData(rawData),
+                                   @"parserVersion": @(kParsedCacheVersion),
                                    @"name": status.name ?: @"",
                                    @"apps": apps} mutableCopy];
     if (status.boundBundleIdentifier) root[@"boundBundleIdentifier"] = status.boundBundleIdentifier;
     if (status.gitHubFullName) root[@"gitHubFullName"] = status.gitHubFullName;
+    if (status.iconURL.absoluteString) root[@"iconURL"] = status.iconURL.absoluteString;
     NSData *data = [NSPropertyListSerialization dataWithPropertyList:root
                                                                 format:NSPropertyListBinaryFormat_v1_0
                                                                options:0
@@ -989,7 +1108,8 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     }
     id plist = [NSPropertyListSerialization propertyListWithData:data options:0 format:nil error:nil];
     NSDictionary *root = LCSafeDictionary(plist);
-    if (!root || ![LCSafeString(root[@"rawHash"]) isEqualToString:LCSHA256HexOfData(rawData)]) {
+    if (!root || ![LCSafeString(root[@"rawHash"]) isEqualToString:LCSHA256HexOfData(rawData)] ||
+        [root[@"parserVersion"] integerValue] != kParsedCacheVersion) {
         return NO;
     }
     NSMutableArray<LCSourceApp *> *apps = [NSMutableArray array];
@@ -1000,11 +1120,18 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             [apps addObject:app];
         }
     }
+    if (apps.count == 0) {
+        // Empty parsed cache (written before the empty-save guard, or by a
+        // parser that did not know this format): miss, so the caller
+        // re-parses the raw bytes with the current parser.
+        return NO;
+    }
     NSString *name = LCSafeString(root[@"name"]);
     if (name.length) {
         status.name = name;
     }
     status.boundBundleIdentifier = LCSafeString(root[@"boundBundleIdentifier"]) ?: status.boundBundleIdentifier;
+    status.iconURL = LCSafeURL(root[@"iconURL"], nil) ?: status.iconURL;
     status.apps = apps;
     status.appCount = apps.count;
     return YES;
@@ -1151,6 +1278,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         name = baseURL.host.length ? baseURL.host : (baseURL.absoluteString ?: LCLocalized(@"未命名源"));
     }
     status.name = name;
+    // AltStore sources use iconURL; 全能签/LCSign uses sourceicon.
+    status.iconURL = LCSafeURL(json[@"iconURL"], baseURL)
+        ?: LCSafeURL(json[@"sourceicon"], baseURL);
     NSArray *rawApps = LCSafeArray(json[@"apps"]);
     // Aggregated sources run to tens of thousands of entries; size once.
     NSMutableArray<LCSourceApp *> *apps =
@@ -1862,8 +1992,23 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 /// fetched. 1.5.17.
 - (LCUpdaterSnapshot *)buildSnapshotForced:(BOOL)forced {
     NSArray<LCInstalledApp *> *installed = [self scanInstalledApps];
-    NSArray<NSURL *> *jsonURLs = [self jsonSourceURLs];
-    NSArray<LCGitHubRepo *> *repos = [self gitHubRepos];
+    // Disabled sources are excluded wholesale: no fetch, no library
+    // entries, no update matches. They stay in the stored lists so the
+    // manage-sources page can show and re-enable them.
+    NSMutableArray<NSURL *> *enabledJSON = [NSMutableArray array];
+    for (NSURL *url in [self jsonSourceURLs]) {
+        if ([self isJSONSourceEnabled:url]) {
+            [enabledJSON addObject:url];
+        }
+    }
+    NSArray<NSURL *> *jsonURLs = enabledJSON;
+    NSMutableArray<LCGitHubRepo *> *enabledRepos = [NSMutableArray array];
+    for (LCGitHubRepo *repo in [self gitHubRepos]) {
+        if ([self isGitHubRepoEnabled:repo]) {
+            [enabledRepos addObject:repo];
+        }
+    }
+    NSArray<LCGitHubRepo *> *repos = enabledRepos;
     NSDictionary<NSString *, LCSourceStatus *> *previous = [self statusMapForSnapshot:self.latestSnapshot];
 
     // Statuses keyed by source identity. Seeded with the previous snapshot
@@ -1943,6 +2088,12 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             if (![self statusIsFresh:cached]) {
                 NSURL *cacheURL = [self cacheFileURLForJSONSource:url];
                 cached = [self cacheIsFresh:cacheURL] ? [self cachedStatusForJSONSource:url] : nil;
+            }
+            if (cached && cached.apps.count == 0 && !cached.errorMessage.length) {
+                // A fresh-but-empty cached status must not satisfy the TTL:
+                // it is how a source previewed before its format was
+                // supported stayed at zero apps after being added. Fetch.
+                cached = nil;
             }
             if (cached) {
                 @synchronized (lock) { jsonByKey[url.absoluteString] = cached; }
@@ -2035,6 +2186,16 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 - (void)refreshSingleSourceWithStatus:(LCSourceStatus *)status
                            completion:(void (^)(LCUpdaterSnapshot *snapshot))completion {
     if (!status) {
+        [self refreshAllWithCompletion:completion];
+        return;
+    }
+    BOOL disabled = status.isGitHub
+        ? [[self disabledKeysForDefaultsKey:LCUpdaterDisabledGitHubReposDefaultsKey]
+              containsObject:status.gitHubFullName.lowercaseString ?: @""]
+        : ![self isJSONSourceEnabled:status.url];
+    if (disabled) {
+        // Disabled since the row was rendered: a full refresh rebuilds
+        // the snapshot without it instead of merging it back in.
         [self refreshAllWithCompletion:completion];
         return;
     }
@@ -2157,8 +2318,20 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             }
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
             NSArray<LCSourceApp *> *apps = [self loadJSONSource:url status:status forceNetwork:NO];
+            if (apps.count == 0 && !status.errorMessage.length) {
+                // Zero apps with a readable name means the bytes came from
+                // cache (304 / TTL) and parsed empty, or the cached copy
+                // predates an unlock. One forced network retry decides
+                // whether the live source really has no usable apps.
+                status = [[LCSourceStatus alloc] init];
+                apps = [self loadJSONSource:url status:status forceNetwork:YES];
+            }
             if (status.errorMessage.length && apps.count == 0) {
                 done(nil, nil, [self errorWithCode:6 message:status.errorMessage]);
+                return;
+            }
+            if (apps.count == 0) {
+                done(nil, nil, [self errorWithCode:7 message:LCLocalized(@"源里没有可识别的应用，请确认源地址完整（带参数的链接不要截断）。")]);
                 return;
             }
             done(status.name.length ? status.name : url.host,

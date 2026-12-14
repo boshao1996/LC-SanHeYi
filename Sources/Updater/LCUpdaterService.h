@@ -33,6 +33,22 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 - (nullable NSError *)addJSONSourceURLString:(NSString *)raw;
 - (void)removeJSONSourceURL:(NSURL *)url;
 
+/// Per-source on/off switch (manage-sources page). A disabled source is
+/// skipped by snapshot builds entirely: it does not appear on the source
+/// page and does not participate in update checks. JSON state shares the
+/// host fork's LCDisabledSourceURLs defaults key.
+- (BOOL)isJSONSourceEnabled:(NSURL *)url;
+- (void)setJSONSource:(NSURL *)url enabled:(BOOL)enabled;
+- (BOOL)isGitHubRepoEnabled:(LCGitHubRepo *)repo;
+- (void)setGitHubRepo:(LCGitHubRepo *)repo enabled:(BOOL)enabled;
+
+/// Disk-cache status (name / app count / icon) for display rows of
+/// sources that are not in the latest snapshot (e.g. disabled ones).
+/// No network; may parse a large cached source, so call off the main
+/// thread. Nil when nothing usable is cached.
+- (nullable LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url;
+- (nullable LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo;
+
 - (NSArray<LCGitHubRepo *> *)gitHubRepos;
 - (nullable NSError *)addGitHubRepoFromInput:(NSString *)input;
 - (void)removeGitHubRepo:(LCGitHubRepo *)repo;

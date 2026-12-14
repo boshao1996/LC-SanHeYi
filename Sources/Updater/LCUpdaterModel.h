@@ -10,6 +10,14 @@ FOUNDATION_EXPORT NSString * const LCUpdaterVersion;
 FOUNDATION_EXPORT NSString * const LCUpdaterJSONSourceDefaultsKey;   // LCAltStoreSourceURLs
 FOUNDATION_EXPORT NSString * const LCUpdaterGitHubReposDefaultsKey;  // LCAppUpdaterGitHubRepos
 FOUNDATION_EXPORT NSString * const LCUpdaterAppBindingsDefaultsKey;  // LCAppUpdaterAppBindings
+/// Disabled JSON sources, stored as plain URL strings. Same defaults key
+/// the vaeann LiveContainer fork uses for its manage-sources toggles, so
+/// switching a source off here also switches it off on the host page
+/// (the JSON source list itself is already shared via
+/// LCAltStoreSourceURLs).
+FOUNDATION_EXPORT NSString * const LCUpdaterDisabledJSONSourcesDefaultsKey; // LCDisabledSourceURLs
+/// Disabled GitHub repos (plugin-only sources), lowercase full names.
+FOUNDATION_EXPORT NSString * const LCUpdaterDisabledGitHubReposDefaultsKey; // LCAppUpdaterDisabledGitHubRepos
 FOUNDATION_EXPORT NSString * const LCUpdaterInstallNotificationName; // InstallAppNotification
 FOUNDATION_EXPORT NSString * const LCUpdaterJSONCacheDirectoryName;  // AltStoreSourceCache
 
@@ -125,6 +133,8 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, assign) BOOL isGitHub;
 @property (nonatomic, copy, nullable) NSString *gitHubFullName;
 @property (nonatomic, copy, nullable) NSString *boundBundleIdentifier;
+/// Source-level icon (top-level iconURL / sourceicon), for source rows.
+@property (nonatomic, strong, nullable) NSURL *iconURL;
 @end
 
 @interface LCGitHubRepo : NSObject

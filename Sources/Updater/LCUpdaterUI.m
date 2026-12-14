@@ -4342,38 +4342,148 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 @implementation LCUpdaterAddSourceViewController {
     UITextField *_field;
     UILabel *_hint;
+    UIButton *_addButton;
     BOOL _previewing;
+    /// One entry per added source, JSON and GitHub merged in stored
+    /// order: {kind: json|github, url: NSURL, repo: LCGitHubRepo,
+    /// key: identity string}. Rebuilt from the service on every change.
+    NSArray<NSDictionary *> *_rows;
+    /// key -> LCSourceStatus with name / app count / icon, from the
+    /// latest snapshot when present, else filled from the disk cache
+    /// in the background (disabled sources are not in the snapshot).
+    NSMutableDictionary<NSString *, LCSourceStatus *> *_infoByKey;
+    NSMutableSet<NSString *> *_infoAttempted;
 }
+
+// vaeann fork's seeded built-in source; it lives in the shared
+// LCAltStoreSourceURLs list, so it shows up here too and gets the
+// 内置 badge, exactly like on the host page.
+static NSString * const LCUpdaterBuiltInSourceURLString =
+    @"https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json";
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = LCLocalized(@"添加源");
-    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemCancel target:self action:@selector(cancel)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"添加") style:UIBarButtonItemStyleDone target:self action:@selector(confirm)];
+    self.navigationItem.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAlways;
+    self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"关闭") style:UIBarButtonItemStylePlain target:self action:@selector(cancel)];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"c"];
+    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"srcrow"];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 76;
+    _infoByKey = [NSMutableDictionary dictionary];
+    _infoAttempted = [NSMutableSet set];
+    [self rebuildRows];
+    [[NSNotificationCenter defaultCenter] addObserver:self
+                                             selector:@selector(snapshotArrived:)
+                                                 name:LCUpdaterSnapshotDidRefreshNotification
+                                               object:nil];
 }
-- (void)viewDidAppear:(BOOL)animated {
-    [super viewDidAppear:animated];
-    [_field becomeFirstResponder];
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self];
 }
 - (void)cancel {
     [self dismissViewControllerAnimated:YES completion:nil];
 }
+- (void)snapshotArrived:(NSNotification *)note {
+    if ([note.object isKindOfClass:[LCUpdaterSnapshot class]]) {
+        [self rebuildRows];
+        [self.tableView reloadData];
+    }
+}
+- (NSString *)keyForJSONURL:(NSURL *)url {
+    return [@"json:" stringByAppendingString:url.absoluteString ?: @""];
+}
+- (NSString *)keyForRepo:(LCGitHubRepo *)repo {
+    return [@"gh:" stringByAppendingString:repo.fullName.lowercaseString ?: @""];
+}
+- (void)rebuildRows {
+    NSMutableArray<NSDictionary *> *rows = [NSMutableArray array];
+    LCUpdaterSnapshot *snapshot = [LCUpdaterService sharedService].latestSnapshot;
+    for (LCSourceStatus *status in snapshot.jsonStatuses ?: @[]) {
+        if (status.url) {
+            _infoByKey[[self keyForJSONURL:status.url]] = status;
+        }
+    }
+    for (LCSourceStatus *status in snapshot.gitHubStatuses ?: @[]) {
+        if (status.gitHubFullName.length) {
+            _infoByKey[[@"gh:" stringByAppendingString:status.gitHubFullName.lowercaseString]] = status;
+        }
+    }
+    for (NSURL *url in [[LCUpdaterService sharedService] jsonSourceURLs]) {
+        [rows addObject:@{@"kind": @"json", @"url": url, @"key": [self keyForJSONURL:url]}];
+    }
+    for (LCGitHubRepo *repo in [[LCUpdaterService sharedService] gitHubRepos]) {
+        [rows addObject:@{@"kind": @"github", @"repo": repo, @"key": [self keyForRepo:repo]}];
+    }
+    _rows = rows;
+    [self loadMissingInfo];
+}
+/// Name/count/icon for rows the snapshot does not cover (disabled or
+/// never refreshed): read the disk cache once, off the main thread —
+/// a cached aggregated source can hold tens of thousands of apps.
+- (void)loadMissingInfo {
+    for (NSDictionary *row in _rows) {
+        NSString *key = row[@"key"];
+        if (_infoByKey[key] || [_infoAttempted containsObject:key]) {
+            continue;
+        }
+        [_infoAttempted addObject:key];
+        NSURL *url = row[@"url"];
+        LCGitHubRepo *repo = row[@"repo"];
+        __weak typeof(self) weakSelf = self;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            LCSourceStatus *status = url
+                ? [[LCUpdaterService sharedService] cachedDisplayStatusForJSONSourceURL:url]
+                : [[LCUpdaterService sharedService] cachedDisplayStatusForGitHubRepo:repo];
+            if (!status) {
+                return;
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                LCUpdaterAddSourceViewController *controller = weakSelf;
+                if (!controller) {
+                    return;
+                }
+                controller->_infoByKey[key] = status;
+                [controller.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
+                                    withRowAnimation:UITableViewRowAnimationNone];
+            });
+        });
+    }
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
+    return 2;
+}
 - (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
-    return 1;
+    if (section == 0) {
+        return _rows.count ? (NSInteger)_rows.count : 1;
+    }
+    return 2;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-    return LCLocalized(@"JSON 源或 GitHub 仓库");
+    if (section == 0) {
+        return LCLocalizedFormat(@"已添加源 (%lu)", (unsigned long)_rows.count);
+    }
+    return LCLocalized(@"手动添加");
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return LCLocalized(@"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
+    if (section == 1) {
+        return LCLocalized(@"支持 AltStore / SideStore / 全能签（LCSign）风格的 JSON 源地址，以及 GitHub 仓库链接（https://github.com/owner/repo 或 owner/repo）。系统会自动识别类型。");
+    }
+    return nil;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) {
+        return [self sourceCellForRowAtIndexPath:indexPath];
+    }
+    if (indexPath.row == 1) {
+        return [self addButtonCell];
+    }
     UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"c" forIndexPath:indexPath];
     cell.selectionStyle = UITableViewCellSelectionStyleNone;
     if (!_field) {
         _field = [[UITextField alloc] initWithFrame:CGRectZero];
         _field.translatesAutoresizingMaskIntoConstraints = NO;
-        _field.placeholder = LCLocalized(@"https://example.com/apps.json 或 owner/repo");
+        _field.placeholder = LCLocalized(@"https://example.com/source.json");
         _field.autocapitalizationType = UITextAutocapitalizationTypeNone;
         _field.autocorrectionType = UITextAutocorrectionTypeNo;
         _field.keyboardType = UIKeyboardTypeURL;
@@ -4400,12 +4510,266 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
             [_field.heightAnchor constraintGreaterThanOrEqualToConstant:28]
         ]];
         objc_setAssociatedObject(self, "lc_add_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    } else if (_field.superview.superview != cell.contentView && _field.superview) {
-        // Keep the existing input view if the table reloads this single row.
+    } else if (_field.superview.superview != cell.contentView) {
+        UIStackView *stack = (UIStackView *)_field.superview;
+        [stack removeFromSuperview];
+        [cell.contentView addSubview:stack];
+        [NSLayoutConstraint activateConstraints:@[
+            [stack.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [stack.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [stack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:12],
+            [stack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-12]
+        ]];
+        objc_setAssociatedObject(self, "lc_add_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     }
     return cell;
 }
+- (UITableViewCell *)addButtonCell {
+    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"addbtn"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:@"addbtn"];
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        _addButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        _addButton.translatesAutoresizingMaskIntoConstraints = NO;
+        _addButton.titleLabel.font = LCScaledFont(16, UIFontWeightSemibold);
+        _addButton.layer.cornerRadius = 12;
+        _addButton.layer.cornerCurve = kCACornerCurveContinuous;
+        [_addButton setTitle:LCLocalized(@"添加源") forState:UIControlStateNormal];
+        [_addButton addTarget:self action:@selector(confirm) forControlEvents:UIControlEventTouchUpInside];
+        [cell.contentView addSubview:_addButton];
+        [NSLayoutConstraint activateConstraints:@[
+            [_addButton.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [_addButton.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [_addButton.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
+            [_addButton.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
+            [_addButton.heightAnchor constraintEqualToConstant:44]
+        ]];
+        objc_setAssociatedObject(self, "lc_add_btn_cell", cell, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
+    [self refreshAddButton];
+    return cell;
+}
+- (void)refreshAddButton {
+    BOOL hasText = [_field.text stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]].length > 0;
+    _addButton.enabled = hasText && !_previewing;
+    _addButton.backgroundColor = _addButton.enabled
+        ? [UIColor systemBlueColor] : [UIColor tertiarySystemFillColor];
+    [_addButton setTitleColor:_addButton.enabled
+        ? [UIColor whiteColor] : [UIColor tertiaryLabelColor]
+                     forState:UIControlStateNormal];
+}
+- (UITableViewCell *)sourceCellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [self.tableView dequeueReusableCellWithIdentifier:@"srcrow" forIndexPath:indexPath];
+    cell.selectionStyle = UITableViewCellSelectionStyleNone;
+    if (_rows.count == 0) {
+        for (NSInteger tag = 1; tag <= 6; tag++) {
+            [cell.contentView viewWithTag:tag].hidden = YES;
+        }
+        cell.textLabel.text = LCLocalized(@"还没有添加源");
+        cell.textLabel.textColor = [UIColor secondaryLabelColor];
+        cell.textLabel.font = LCScaledFont(15, UIFontWeightRegular);
+        return cell;
+    }
+    cell.textLabel.text = nil;
+    for (NSInteger tag = 1; tag <= 6; tag++) {
+        [cell.contentView viewWithTag:tag].hidden = NO;
+    }
+    NSDictionary *row = _rows[indexPath.row];
+    NSURL *url = row[@"url"];
+    LCGitHubRepo *repo = row[@"repo"];
+    LCSourceStatus *info = _infoByKey[row[@"key"]];
+    BOOL enabled = url ? [[LCUpdaterService sharedService] isJSONSourceEnabled:url]
+                       : [[LCUpdaterService sharedService] isGitHubRepoEnabled:repo];
+
+    UIImageView *icon = [cell.contentView viewWithTag:1];
+    UILabel *name = [cell.contentView viewWithTag:2];
+    UILabel *badge = [cell.contentView viewWithTag:3];
+    UILabel *link = [cell.contentView viewWithTag:4];
+    UILabel *count = [cell.contentView viewWithTag:5];
+    UISwitch *toggle = [cell.contentView viewWithTag:6];
+    if (!icon) {
+        icon = LCMakeAppIconView();
+        icon.tag = 1;
+        icon.layer.cornerRadius = 10;
+        name = [[UILabel alloc] init];
+        name.tag = 2;
+        name.translatesAutoresizingMaskIntoConstraints = NO;
+        name.font = LCScaledFont(16, UIFontWeightBold);
+        name.textColor = [UIColor labelColor];
+        name.lineBreakMode = NSLineBreakByTruncatingTail;
+        badge = [[UILabel alloc] init];
+        badge.tag = 3;
+        badge.translatesAutoresizingMaskIntoConstraints = NO;
+        badge.font = LCScaledFont(10, UIFontWeightSemibold);
+        badge.textColor = [UIColor systemPurpleColor];
+        badge.backgroundColor = [[UIColor systemPurpleColor] colorWithAlphaComponent:0.15];
+        badge.layer.cornerRadius = 8;
+        badge.layer.cornerCurve = kCACornerCurveContinuous;
+        badge.clipsToBounds = YES;
+        badge.textAlignment = NSTextAlignmentCenter;
+        badge.text = [NSString stringWithFormat:@"  %@  ", LCLocalized(@"内置")];
+        link = [[UILabel alloc] init];
+        link.tag = 4;
+        link.translatesAutoresizingMaskIntoConstraints = NO;
+        link.font = LCScaledFont(12, UIFontWeightRegular);
+        link.textColor = [UIColor secondaryLabelColor];
+        link.lineBreakMode = NSLineBreakByTruncatingTail;
+        count = [[UILabel alloc] init];
+        count.tag = 5;
+        count.translatesAutoresizingMaskIntoConstraints = NO;
+        count.font = LCScaledFont(12, UIFontWeightRegular);
+        count.textColor = [UIColor secondaryLabelColor];
+        toggle = [[UISwitch alloc] init];
+        toggle.tag = 6;
+        toggle.translatesAutoresizingMaskIntoConstraints = NO;
+        [toggle addTarget:self action:@selector(toggleChanged:) forControlEvents:UIControlEventValueChanged];
+        UIStackView *nameRow = [[UIStackView alloc] initWithArrangedSubviews:@[name, badge]];
+        nameRow.axis = UILayoutConstraintAxisHorizontal;
+        nameRow.spacing = 6;
+        nameRow.alignment = UIStackViewAlignmentCenter;
+        UIStackView *textStack = [[UIStackView alloc] initWithArrangedSubviews:@[nameRow, link, count]];
+        textStack.axis = UILayoutConstraintAxisVertical;
+        textStack.spacing = 3;
+        textStack.translatesAutoresizingMaskIntoConstraints = NO;
+        [cell.contentView addSubview:icon];
+        [cell.contentView addSubview:textStack];
+        [cell.contentView addSubview:toggle];
+        [NSLayoutConstraint activateConstraints:@[
+            [icon.leadingAnchor constraintEqualToAnchor:cell.contentView.leadingAnchor constant:16],
+            [icon.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor],
+            [icon.widthAnchor constraintEqualToConstant:48],
+            [icon.heightAnchor constraintEqualToConstant:48],
+            [textStack.leadingAnchor constraintEqualToAnchor:icon.trailingAnchor constant:12],
+            [textStack.topAnchor constraintEqualToAnchor:cell.contentView.topAnchor constant:10],
+            [textStack.bottomAnchor constraintEqualToAnchor:cell.contentView.bottomAnchor constant:-10],
+            [toggle.leadingAnchor constraintGreaterThanOrEqualToAnchor:textStack.trailingAnchor constant:8],
+            [toggle.trailingAnchor constraintEqualToAnchor:cell.contentView.trailingAnchor constant:-16],
+            [toggle.centerYAnchor constraintEqualToAnchor:cell.contentView.centerYAnchor]
+        ]];
+        [name setContentCompressionResistancePriority:UILayoutPriorityDefaultLow
+                                              forAxis:UILayoutConstraintAxisHorizontal];
+        [badge setContentHuggingPriority:UILayoutPriorityRequired
+                                 forAxis:UILayoutConstraintAxisHorizontal];
+    }
+    name.text = info.name.length ? info.name
+        : (repo ? (repo.displayName.length ? repo.displayName : repo.fullName)
+                : (url.host.length ? url.host : url.absoluteString));
+    badge.hidden = !(url && [url.absoluteString isEqualToString:LCUpdaterBuiltInSourceURLString]);
+    link.text = repo ? repo.pageURL.absoluteString : url.absoluteString;
+    count.text = info ? LCLocalizedFormat(@"%lu 个应用",
+                        (unsigned long)(info.apps.count ?: info.appCount))
+                      : @"—";
+    name.textColor = enabled ? [UIColor labelColor] : [UIColor secondaryLabelColor];
+    [toggle setOn:enabled animated:NO];
+    LCApplyIcon(icon, nil);
+    if (info.iconURL.absoluteString.length) {
+        NSString *key = row[@"key"];
+        objc_setAssociatedObject(cell, "lc_src_key", key, OBJC_ASSOCIATION_COPY_NONATOMIC);
+        __weak UIImageView *weakIcon = icon;
+        __weak UITableViewCell *weakCell = cell;
+        [[LCUpdaterIconLoader sharedLoader] loadIconURL:info.iconURL completion:^(UIImage *image) {
+            if (image && [objc_getAssociatedObject(weakCell, "lc_src_key") isEqual:key]) {
+                LCApplyIcon(weakIcon, image);
+            }
+        }];
+    }
+    return cell;
+}
+- (void)toggleChanged:(UISwitch *)toggle {
+    UIView *view = toggle;
+    while (view && ![view isKindOfClass:[UITableViewCell class]]) {
+        view = view.superview;
+    }
+    NSIndexPath *indexPath = view ? [self.tableView indexPathForCell:(UITableViewCell *)view] : nil;
+    NSInteger index = indexPath ? indexPath.row : -1;
+    if (!indexPath || indexPath.section != 0 || index >= (NSInteger)_rows.count) {
+        return;
+    }
+    NSDictionary *row = _rows[index];
+    LCUpdaterLightHaptic();
+    if (row[@"url"]) {
+        [[LCUpdaterService sharedService] setJSONSource:row[@"url"] enabled:toggle.isOn];
+    } else {
+        [[LCUpdaterService sharedService] setGitHubRepo:row[@"repo"] enabled:toggle.isOn];
+    }
+    // Rebuilds the snapshot without (or back with) this source, so the
+    // source page and update checks follow the switch immediately.
+    LCUpdaterRefreshAfterSourceChange();
+    [self.tableView reloadSections:[NSIndexSet indexSetWithIndex:0]
+                  withRowAnimation:UITableViewRowAnimationNone];
+}
+- (BOOL)tableView:(UITableView *)tableView canEditRowAtIndexPath:(NSIndexPath *)indexPath {
+    return indexPath.section == 0 && _rows.count > 0;
+}
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tableView
+    trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section != 0 || indexPath.row >= (NSInteger)_rows.count) {
+        return nil;
+    }
+    NSDictionary *row = _rows[indexPath.row];
+    __weak typeof(self) weakSelf = self;
+    UIContextualAction *deleteAction =
+        [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive
+                                                title:LCLocalized(@"删除源")
+                                              handler:^(__unused UIContextualAction *action,
+                                                        __unused UIView *sourceView,
+                                                        void (^completionHandler)(BOOL)) {
+        LCUpdaterAddSourceViewController *controller = weakSelf;
+        if (!controller) {
+            completionHandler(NO);
+            return;
+        }
+        [controller confirmDeleteRow:row];
+        completionHandler(YES);
+    }];
+    deleteAction.image = [UIImage systemImageNamed:@"trash"];
+    UISwipeActionsConfiguration *config =
+        [UISwipeActionsConfiguration configurationWithActions:@[deleteAction]];
+    config.performsFirstActionWithFullSwipe = NO;
+    return config;
+}
+- (void)confirmDeleteRow:(NSDictionary *)row {
+    NSURL *url = row[@"url"];
+    LCGitHubRepo *repo = row[@"repo"];
+    LCSourceStatus *info = _infoByKey[row[@"key"]];
+    NSString *name = info.name.length ? info.name
+        : (repo ? repo.fullName : (url.host.length ? url.host : url.absoluteString));
+    NSString *message = repo
+        ? LCLocalizedFormat(@"确定删除源「%@」？删除后不再参与更新检查。", name)
+        : LCLocalizedFormat(@"确定删除源「%@」？这个地址会同时从 LiveContainer 的源列表中移除。", name);
+    LCATGlassAlertController *alert =
+        [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"删除源")
+                                                   message:message
+                                            preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                                                      style:LCATGlassAlertActionStyleCancel
+                                                    handler:nil]];
+    __weak typeof(self) weakSelf = self;
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"删除")
+                                                      style:LCATGlassAlertActionStyleDestructive
+                                                    handler:^(__unused LCATGlassAlertAction *action) {
+        LCUpdaterAddSourceViewController *controller = weakSelf;
+        if (!controller) {
+            return;
+        }
+        // Existing removal path: drops the stored entry, the raw cache,
+        // the parsed-model cache and the HTTP validators.
+        if (url) {
+            [[LCUpdaterService sharedService] removeJSONSourceURL:url];
+        } else {
+            [[LCUpdaterService sharedService] removeGitHubRepo:repo];
+        }
+        [controller->_infoByKey removeObjectForKey:row[@"key"]];
+        [controller->_infoAttempted removeObject:row[@"key"]];
+        [controller rebuildRows];
+        [controller.tableView reloadData];
+        LCUpdaterRefreshAfterSourceChange();
+    }]];
+    [self presentViewController:alert animated:YES completion:nil];
+}
 - (void)textChanged {
+    [self refreshAddButton];
     if (_previewing) { return; }
     NSString *text = _field.text;
     if ([text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
@@ -4432,7 +4796,12 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 - (void)confirm {
     if (_previewing) { return; }
     NSString *text = _field.text;
+    if ([text stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]].length == 0) {
+        return;
+    }
     _previewing = YES;
+    [self refreshAddButton];
     _hint.text = LCLocalized(@"正在预览来源…");
     _hint.textColor = [UIColor secondaryLabelColor];
     __weak typeof(self) weakSelf = self;
@@ -4440,6 +4809,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         LCUpdaterAddSourceViewController *controller = weakSelf;
         if (!controller) { return; }
         controller->_previewing = NO;
+        [controller refreshAddButton];
         if (error || !title.length) {
             [controller showInlineError:error.localizedDescription];
             return;
@@ -4459,9 +4829,13 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                 return;
             }
             LCUpdaterNotifyHaptic(YES);
-            [inner dismissViewControllerAnimated:YES completion:^{
-                LCUpdaterRefreshAfterSourceChange();
-            }];
+            // Stay on the page like the host sheet: the new source
+            // appears in the list above with its switch.
+            inner->_field.text = @"";
+            [inner textChanged];
+            [inner rebuildRows];
+            [inner.tableView reloadData];
+            LCUpdaterRefreshAfterSourceChange();
         }]];
         [controller presentViewController:alert animated:YES completion:nil];
     }];
@@ -4474,6 +4848,7 @@ static void LCUpdaterPresentAddSource(UIViewController *host) {
     }
     LCUpdaterAddSourceViewController *page = [[LCUpdaterAddSourceViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:page];
+    nav.navigationBar.prefersLargeTitles = YES;
     [host presentViewController:nav animated:YES completion:nil];
 }
 

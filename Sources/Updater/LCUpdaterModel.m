@@ -15,6 +15,8 @@ NSString * const LCUpdaterVersion = @LCSTRENGTHEN_VERSION;
 NSString * const LCUpdaterJSONSourceDefaultsKey = @"LCAltStoreSourceURLs";
 NSString * const LCUpdaterGitHubReposDefaultsKey = @"LCAppUpdaterGitHubRepos";
 NSString * const LCUpdaterAppBindingsDefaultsKey = @"LCAppUpdaterAppBindings";
+NSString * const LCUpdaterDisabledJSONSourcesDefaultsKey = @"LCDisabledSourceURLs";
+NSString * const LCUpdaterDisabledGitHubReposDefaultsKey = @"LCAppUpdaterDisabledGitHubRepos";
 NSString * const LCUpdaterInstallNotificationName = @"InstallAppNotification";
 NSString * const LCUpdaterJSONCacheDirectoryName = @"AltStoreSourceCache";
 
