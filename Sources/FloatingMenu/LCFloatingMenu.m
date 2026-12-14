@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.6"
+#define LCSTRENGTHEN_VERSION "2.7"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -1508,13 +1508,6 @@ static void FMEnsureWindowOrientationLayout(void) {
         for(UIWindow *w in windows) {
             if(w.windowLevel >= UIWindowLevelAlert) continue;
             if([w isKindOfClass:NSClassFromString(@"LCOrbitOverlayWindow")]) continue;
-            // 旋转动画进行中不强写 frame/bounds：与 UIKit 过渡打架会让
-            // 视频窗口闪黑/瞬间缩小。等动画结束后的布局再纠正。
-            if(w.layer.animationKeys.count || !CGAffineTransformIsIdentity(w.transform)) {
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),
-                               dispatch_get_main_queue(),^{ FMEnsureWindowOrientationLayout(); });
-                continue;
-            }
             if(fabs(w.bounds.size.width - targetW) > 1.0 || fabs(w.bounds.size.height - targetH) > 1.0) {
                 w.frame = targetBounds;
                 w.bounds = targetBounds;
@@ -3088,9 +3081,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // Read the style once per transition; the preference store is a file.
     _morphDrawer=FMDrawerNotchParams(pw,ph,_morphCompact);
     _morphShadow=panel.layer.shadowOpacity;
-    // morph 期间关阴影：shadowPath 每帧跟着轮廓变，阴影离屏
-    // 渲染与玻璃模糊叠加最卡；落定 finish 时恢复。
-    panel.layer.shadowOpacity=0;
     // The inner edge moves linearly between these two screen positions, so a
     // finger that travels this far has taken the drawer from bead to fully open.
     _morphTravel=MAX(1,self.left?CGRectGetMaxX(rest)-CGRectGetMaxX(bead):CGRectGetMinX(bead)-CGRectGetMinX(rest));
@@ -3099,10 +3089,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     _morphShownT=-1;
     // One outline rebuild per display frame is all a drag can show; faster input than the
     // screen would only be thrown away.
-    // 轮廓/mask 每帧重建是 morph 最贵的部分：120Hz 屏也只按
-    // 60Hz 重建，中间帧靠已有 transform 补缩放（applyMorphProgress
-    // 的 along 补偿），视觉不变、主线程少一半几何与模糊重采样。
-    _morphFrameTick=1./60.+.0005;
+    CGFloat maximum=UIScreen.mainScreen.maximumFramesPerSecond;
+    _morphFrameTick=maximum>90?1./maximum+.0005:1./60.+.0005;
     return YES;
 }
 // One frame of the morph. Everything that changes with progress is set here,
@@ -3275,7 +3263,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // a close from the open drawer rebuilds the docked bead.
 - (void)finishDrawerMorph {
     BOOL open=_morphOpening,fromBead=_morphFromBead;
-    if(self.panel) self.panel.layer.shadowOpacity=_morphShadow;
     [self endDrawerMorph];
     if(open) {
         self.panel.userInteractionEnabled=YES;
@@ -3307,7 +3294,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // Drops a drawer that was growing out of the bead without any ceremony.
 - (void)abortDrawerMorph {
     if(!_morphActive) return;
-    if(self.panel) self.panel.layer.shadowOpacity=_morphShadow;
     [self removePanel];
     self.orbFaded=NO;
     self.orb.alpha=1;

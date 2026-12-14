@@ -23,7 +23,6 @@
 static NSHashTable<AVPlayer *> *TrackedPlayers;
 static NSMapTable<AVPlayer *, NSDictionary *> *AutoPausedPlayers;
 static BOOL HomePaused;
-static BOOL BackgroundPaused;
 static BOOL Started;
 
 static BOOL PlayerIsVideo(AVPlayer *player) {
@@ -42,11 +41,9 @@ static void TrackPlayer(AVPlayer *player) {
         [TrackedPlayers addObject:player];
     }
 }
-// Only resume once every pause reason has cleared: returning to the LC
-// list while the app is backgrounded (or vice versa) must not restart
-// playback behind the user's back.
+// Resume only when the host says this Guest is playing again.
 static void ResumeIfClear(void) {
-    if(HomePaused || BackgroundPaused) return;
+    if(HomePaused) return;
     NSMutableArray<NSArray *> *paused=[NSMutableArray array];
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
         // AVPlayer is not NSCopying, so snapshot as pairs, not a dict.
@@ -194,21 +191,9 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
                 }
             }
         }
-        // Whole-app background/foreground: the Guest sees these itself
-        // even when the host never hides its window.
-        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
-        [center addObserverForName:UIApplicationDidEnterBackgroundNotification
-                            object:nil queue:NSOperationQueue.mainQueue
-                        usingBlock:^(NSNotification *note) {
-            BackgroundPaused=YES;
-            PausePlayingVideo();
-        }];
-        [center addObserverForName:UIApplicationDidBecomeActiveNotification
-                            object:nil queue:NSOperationQueue.mainQueue
-                        usingBlock:^(NSNotification *note) {
-            BackgroundPaused=NO;
-            ResumeIfClear();
-        }];
+        // No guest-side background self-trigger: rotation in LC can fire
+        // background notifications in the Guest and paused playing video.
+        // Only host home/switch signals pause; host activation resumes.
     });
 }
 @end
