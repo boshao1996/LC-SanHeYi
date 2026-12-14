@@ -23,7 +23,9 @@
 // 不等 1 秒扫描，避免打开软件时原版坞闪现约 1 秒。坞面身份靠
 // 管理器 KVC hostingController 取得；取不到时用 keyWindow 内窄条
 // hosting 视图兜底识别（插件覆盖层在自有窗口、主题 hosting 是
-// root 视图，均不在此列）。1 秒定时复查只作兜底。
+// root 视图，均不在此列）。1 秒定时复查只作兜底。全局 hook
+// 零磁盘读：开关/fork 状态静态缓存、仅复查刷新，hook 先做
+// 便宜身份/几何判断再做候选字符串识别。
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -36,14 +38,20 @@ static BOOL LCNDSuppressed;
 static BOOL LCNDWasVisible;
 static BOOL LCNDBailedForFork;
 
-static BOOL LCNDModuleOn(void) {
-    return [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-}
+// 全局 UIView hook 零磁盘读：模块开关（读存储）与 fork 检测
+// （类查找）只在安装时与 1 秒复查时刷新进静态缓存，hook 内
+// 只读缓存。开关切换最迟 1 秒内由复查恢复/压制，与原定时
+// 复查节奏一致。
+static BOOL LCNDCachedModuleOn = YES;
+static BOOL LCNDCachedFork;
 
-// 增强 fork（二合一）标志：官方版没有这个把手类。
-static BOOL LCNDIsEnhancedFork(void) {
-    return NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView") != nil ||
-           NSClassFromString(@"LCHiddenDockHandleView") != nil;
+static void LCNDRefreshCache(void) {
+    LCNDCachedModuleOn =
+        [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
+    // 增强 fork（二合一）标志：官方版没有这个把手类。
+    LCNDCachedFork =
+        NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView") != nil ||
+        NSClassFromString(@"LCHiddenDockHandleView") != nil;
 }
 
 static Class LCNDManagerClass(void) {
@@ -109,7 +117,7 @@ static UIView *LCNDFallbackSurface(void) {
 }
 
 static BOOL LCNDActive(void) {
-    return !LCNDBailedForFork && LCNDModuleOn();
+    return !LCNDBailedForFork && !LCNDCachedFork && LCNDCachedModuleOn;
 }
 
 #pragma mark - UIView hook（身份门控，其余视图放行）
@@ -130,16 +138,12 @@ static BOOL LCNDIsSurface(id view) {
 // 设好（先 addSubview 再设 frame/alpha 动画），故尺寸放宽到零，
 // 只认 keyWindow 直属、非 root、非虚拟窗口容器的窄条 hosting。
 static BOOL LCNDIsCandidate(UIView *view) {
-    if (!view || LCNDBailedForFork || LCNDIsEnhancedFork() || !LCNDModuleOn())
-        return NO;
+    if (!view || !LCNDActive()) return NO;
+    // 先便宜身份/几何判断（指针与 frame），绝大多数视图在此
+    // 放行；字符串类名/标识识别只对几何像坞面的极少数视图做。
     UIWindow *window = view.window;
     if (!window || window.windowLevel != UIWindowLevelNormal ||
         view.superview != window || view == window.rootViewController.view)
-        return NO;
-    NSString *aid = view.accessibilityIdentifier ?: @"";
-    if ([aid hasPrefix:@"orbit."] || [aid hasPrefix:@"LCOrbit"] ||
-        [aid hasPrefix:@"FM"]) return NO;
-    if (![NSStringFromClass(view.class) containsString:@"HostingView"])
         return NO;
     CGRect f = view.frame;
     CGFloat width = window.bounds.size.width;
@@ -147,7 +151,11 @@ static BOOL LCNDIsCandidate(UIView *view) {
     BOOL tall = f.size.height == 0 || f.size.height > 80;
     BOOL atEdge = f.size.width == 0 || f.origin.x <= 4 ||
                   CGRectGetMaxX(f) >= width - 4 || f.origin.x >= width - 130;
-    return narrow && tall && atEdge;
+    if (!narrow || !tall || !atEdge) return NO;
+    NSString *aid = view.accessibilityIdentifier ?: @"";
+    if ([aid hasPrefix:@"orbit."] || [aid hasPrefix:@"LCOrbit"] ||
+        [aid hasPrefix:@"FM"]) return NO;
+    return [NSStringFromClass(view.class) containsString:@"HostingView"];
 }
 static void LCNDRestore(void);
 static void LCNDApplySuppress(UIView *surface);
@@ -193,11 +201,13 @@ static void LCNDRestore(void) {
 }
 
 static void LCNDHookSetHidden(id self, SEL _cmd, BOOL hidden) {
-    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) hidden = YES;
+    if (!hidden && !LCNDApplying && LCNDActive() &&
+        LCNDAdoptIfCandidate(self)) hidden = YES;
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(self, _cmd, hidden);
 }
 static void LCNDHookSetAlpha(id self, SEL _cmd, CGFloat alpha) {
-    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) alpha = 0;
+    if (alpha > 0 && !LCNDApplying && LCNDActive() &&
+        LCNDAdoptIfCandidate(self)) alpha = 0;
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(self, _cmd, alpha);
 }
 static void LCNDHookDidMoveToWindow(id self, SEL _cmd) {
@@ -233,17 +243,18 @@ static void LCNDInstallHooks(void) {
 
 #pragma mark - 复查
 
-static void LCNDCheck(void) {
+static void LCNDCheck(BOOL refreshCache) {
     if (!NSThread.isMainThread) return;
     if (LCNDBailedForFork) return;
-    if (LCNDIsEnhancedFork()) {
+    if (refreshCache) LCNDRefreshCache();
+    if (LCNDCachedFork) {
         // 二合一：恢复后永久停手，微珠接管照旧。
         LCNDRestore();
         LCNDSurface = nil;
         LCNDBailedForFork = YES;
         return;
     }
-    if (!LCNDModuleOn()) {
+    if (!LCNDCachedModuleOn) {
         LCNDRestore();
         return;
     }
@@ -261,21 +272,22 @@ static void LCNDInstall(void) {
     // 构造器期只排主队列；宿主判定与 hook 安装都等界面起来后。
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![LCOrbitHost isHostUI]) return;
+        LCNDRefreshCache();
         LCNDInstallHooks();
-        LCNDCheck();
+        LCNDCheck(NO);
         [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
                                           block:^(__unused NSTimer *timer) {
-            LCNDCheck();
+            LCNDCheck(YES);
         }];
         [NSNotificationCenter.defaultCenter
             addObserverForName:UIWindowDidBecomeKeyNotification object:nil
                          queue:NSOperationQueue.mainQueue
-                    usingBlock:^(__unused NSNotification *note) { LCNDCheck(); }];
+                    usingBlock:^(__unused NSNotification *note) { LCNDCheck(NO); }];
         // 冷启动/首开软件的头一秒加密复查，候选认领之外的兜底。
         for (NSNumber *delay in @[@0.1, @0.3, @0.6]) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                 (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
-                dispatch_get_main_queue(), ^{ LCNDCheck(); });
+                dispatch_get_main_queue(), ^{ LCNDCheck(NO); });
         }
     });
 }
