@@ -809,10 +809,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     if (!status) {
         return;
     }
-    // A reused status can be prepared from two snapshot assemblies at
-    // once (disk-cache snapshot vs network refresh); serialize the
-    // check-then-set on sortedApps/searchIndexText per status.
+#if (LC_BATCH_MASK & 64)
     @synchronized (status) {
+#endif
         if (status.sortedApps) {
             return;
         }
@@ -828,7 +827,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         status.sortedApps = [apps sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
             return [a.name localizedStandardCompare:b.name];
         }];
+#if (LC_BATCH_MASK & 64)
     }
+#endif
 }
 
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot {

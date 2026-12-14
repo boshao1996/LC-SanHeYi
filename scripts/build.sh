@@ -7,11 +7,13 @@
 #
 # Batch mask LC_BATCH_MASK (undefined defaults to 0): bit 1 = first-use
 # popup update notes, 2 = download progress, 4 = source capsule blink,
-# Source logic split for device isolation: 8 = manual refresh bypasses
-# ETag/304, 16 = version-first latest selection, 32 = no intermediate
-# snapshot publish. Four packages: _S0=7 (no source logic change,
-# control), then each mask 7 plus exactly one source logic:
-# _S1=15 (refresh), _S2=23 (version), _S3=39 (snapshot).
+# Source logic: 8 = refresh bypass, 16 = version-first, 32 = no
+# intermediate snapshot. Bit 64 = common guards added after V3
+# (thread formatters, prepare lock, grid generation, tab/header/
+# bounds/copy/main-thread guards) -- present in ALL S0-S3 packages,
+# which all failed on device, so they are now isolated too.
+# Packages: _C0=0 true baseline, _C1=64 guards only, _C2=7 popup+
+# download+capsule (V3), _C3=71 V3+guards (=S0).
 # Sources/Updater/*.m (incl. LCDownloadProgressUI.m) is compiled via the
 # wildcard in every build; when mask lacks bit 2 its code stays inert via
 # the LC_BATCH_MASK guard in that module.
@@ -76,13 +78,13 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 S0 对照版）。
-  build_one 7 "${NAME}"
-  build_one 7 "${NAME}_S0"
-  build_one 15 "${NAME}_S1"
-  build_one 23 "${NAME}_S2"
-  build_one 39 "${NAME}_S3"
-  ln -sfn "${NAME}_S0.dylib" dist/LC-SanHeYi.dylib
+  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 C0 基线）。
+  build_one 0 "${NAME}"
+  build_one 0 "${NAME}_C0"
+  build_one 64 "${NAME}_C1"
+  build_one 7 "${NAME}_C2"
+  build_one 71 "${NAME}_C3"
+  ln -sfn "${NAME}_C0.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
 

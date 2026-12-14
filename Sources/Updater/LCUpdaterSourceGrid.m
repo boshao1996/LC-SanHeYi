@@ -353,8 +353,7 @@ static NSString *LCSGISO8601(NSDate *date) {
     if (!date) {
         return @"";
     }
-    // Not thread-safe and called from concurrent snapshot rebuilds;
-    // one formatter per thread (see LCSafeDate).
+#if (LC_BATCH_MASK & 64)
     NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
     NSISO8601DateFormatter *formatter = threadCache[@"LCSGISO8601Formatter"];
     if (!formatter) {
@@ -362,6 +361,14 @@ static NSString *LCSGISO8601(NSDate *date) {
         formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
         threadCache[@"LCSGISO8601Formatter"] = formatter;
     }
+#else
+    static NSISO8601DateFormatter *formatter;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        formatter = [[NSISO8601DateFormatter alloc] init];
+        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+    });
+#endif
     return [formatter stringFromDate:date] ?: @"";
 }
 
@@ -482,8 +489,10 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 /// Builds into locals, then swaps on the main queue, so the grid never
 /// reads a half-rebuilt repo list. Safe to call from any queue.
 - (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot {
+#if (LC_BATCH_MASK & 64)
     NSUInteger generation;
     @synchronized (self) { generation = ++_rebuildGeneration; }
+#endif
     NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary];
     for (LCInstalledApp *app in snapshot.installedApps) {
         if (app.bundleIdentifier.length && app.version.length) installed[app.bundleIdentifier] = app.version;
@@ -518,12 +527,13 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
                                        LCSGISO8601(snapshot.refreshedAt)]
                                atIndex:0];
     void (^apply)(void) = ^{
-        // A slower older rebuild must not overwrite a newer one.
+#if (LC_BATCH_MASK & 64)
         @synchronized (self) {
             if (generation != self->_rebuildGeneration) {
                 return;
             }
         }
+#endif
         self.installedVersionByBundleID = installed;
         self.repos = repos;
         self.diagnosticNotes = notes;

@@ -5,6 +5,9 @@
 #import "LCUpdaterLocalization.h"
 #import <CommonCrypto/CommonDigest.h>
 
+#ifndef LC_BATCH_MASK
+#define LC_BATCH_MASK 0
+#endif
 #ifndef LCSTRENGTHEN_VERSION
 #define LCSTRENGTHEN_VERSION "2.7"
 #endif
@@ -55,10 +58,7 @@ NSDate *LCSafeDate(id value) {
     if (text.length == 0) {
         return nil;
     }
-    // Formatters are not thread-safe, and a forced source refresh now
-    // re-downloads and re-parses every source in parallel (no ETag/304
-    // shortcut), so each thread gets its own formatter set. Sharing
-    // one static set across the parallel parsers crashed on refresh.
+#if (LC_BATCH_MASK & 64)
     NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
     NSISO8601DateFormatter *iso = threadCache[@"LCSafeDateISO"];
     NSDateFormatter *shortFmt = threadCache[@"LCSafeDateShort"];
@@ -76,6 +76,21 @@ NSDate *LCSafeDate(id value) {
         isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
         threadCache[@"LCSafeDateISOFrac"] = isoFrac;
     }
+#else
+    static NSISO8601DateFormatter *iso;
+    static NSDateFormatter *shortFmt;
+    static NSISO8601DateFormatter *isoFrac;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        iso = [[NSISO8601DateFormatter alloc] init];
+        iso.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+        shortFmt = [[NSDateFormatter alloc] init];
+        shortFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
+        shortFmt.dateFormat = @"yyyy-MM-dd";
+        isoFrac = [[NSISO8601DateFormatter alloc] init];
+        isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+    });
+#endif
     NSDate *date = [iso dateFromString:text];
     if (date) {
         return date;
