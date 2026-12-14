@@ -3088,6 +3088,9 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // Read the style once per transition; the preference store is a file.
     _morphDrawer=FMDrawerNotchParams(pw,ph,_morphCompact);
     _morphShadow=panel.layer.shadowOpacity;
+    // morph 期间关阴影：shadowPath 每帧跟着轮廓变，阴影离屏
+    // 渲染与玻璃模糊叠加最卡；落定 finish 时恢复。
+    panel.layer.shadowOpacity=0;
     // The inner edge moves linearly between these two screen positions, so a
     // finger that travels this far has taken the drawer from bead to fully open.
     _morphTravel=MAX(1,self.left?CGRectGetMaxX(rest)-CGRectGetMaxX(bead):CGRectGetMinX(bead)-CGRectGetMinX(rest));
@@ -3096,8 +3099,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
     _morphShownT=-1;
     // One outline rebuild per display frame is all a drag can show; faster input than the
     // screen would only be thrown away.
-    CGFloat maximum=UIScreen.mainScreen.maximumFramesPerSecond;
-    _morphFrameTick=maximum>90?1./maximum+.0005:1./60.+.0005;
+    // 轮廓/mask 每帧重建是 morph 最贵的部分：120Hz 屏也只按
+    // 60Hz 重建，中间帧靠已有 transform 补缩放（applyMorphProgress
+    // 的 along 补偿），视觉不变、主线程少一半几何与模糊重采样。
+    _morphFrameTick=1./60.+.0005;
     return YES;
 }
 // One frame of the morph. Everything that changes with progress is set here,
@@ -3270,6 +3275,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // a close from the open drawer rebuilds the docked bead.
 - (void)finishDrawerMorph {
     BOOL open=_morphOpening,fromBead=_morphFromBead;
+    if(self.panel) self.panel.layer.shadowOpacity=_morphShadow;
     [self endDrawerMorph];
     if(open) {
         self.panel.userInteractionEnabled=YES;
@@ -3301,6 +3307,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // Drops a drawer that was growing out of the bead without any ceremony.
 - (void)abortDrawerMorph {
     if(!_morphActive) return;
+    if(self.panel) self.panel.layer.shadowOpacity=_morphShadow;
     [self removePanel];
     self.orbFaded=NO;
     self.orb.alpha=1;

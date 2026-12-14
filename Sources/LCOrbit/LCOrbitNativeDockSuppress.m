@@ -17,11 +17,13 @@
 // - 只在宿主进程跑，guest 不装；类名/偏好不新增设置项。
 //
 // 实现：UIView setHidden:/setAlpha:/didMoveToWindow 三处全局 hook，
-// 但仅当 self 与已跟踪坞面同一对象时才改写，其余视图原样放行，
-// 不影响应用隐藏、单击/双击与微珠自身视图。坞面身份靠管理器
-// KVC hostingController 取得；取不到时用 keyWindow 内窄条 hosting
-// 视图兜底识别（插件覆盖层在自有窗口、主题 hosting 是 root 视图，
-// 均不在此列）。1 秒定时复查，覆盖坞面晚创建/模块开关变化。
+// 仅当 self 是已跟踪坞面、或刚进 keyWindow 的官方坞面候选时才
+// 改写，其余视图原样放行，不影响应用隐藏、单击/双击与微珠自身
+// 视图。坞面一进窗口（showDock 首帧 alpha=0 时）就认领压掉，
+// 不等 1 秒扫描，避免打开软件时原版坞闪现约 1 秒。坞面身份靠
+// 管理器 KVC hostingController 取得；取不到时用 keyWindow 内窄条
+// hosting 视图兜底识别（插件覆盖层在自有窗口、主题 hosting 是
+// root 视图，均不在此列）。1 秒定时复查只作兜底。
 
 #import <UIKit/UIKit.h>
 #import <objc/runtime.h>
@@ -124,6 +126,41 @@ static BOOL LCNDIsSurface(id view) {
     return view != nil && view == LCNDSurface;
 }
 
+// 首帧认领：官方坞面被 showDock 加到 keyWindow 时 frame 可能还没
+// 设好（先 addSubview 再设 frame/alpha 动画），故尺寸放宽到零，
+// 只认 keyWindow 直属、非 root、非虚拟窗口容器的窄条 hosting。
+static BOOL LCNDIsCandidate(UIView *view) {
+    if (!view || LCNDBailedForFork || LCNDIsEnhancedFork() || !LCNDModuleOn())
+        return NO;
+    UIWindow *window = view.window;
+    if (!window || window.windowLevel != UIWindowLevelNormal ||
+        view.superview != window || view == window.rootViewController.view)
+        return NO;
+    NSString *aid = view.accessibilityIdentifier ?: @"";
+    if ([aid hasPrefix:@"orbit."] || [aid hasPrefix:@"LCOrbit"] ||
+        [aid hasPrefix:@"FM"]) return NO;
+    if (![NSStringFromClass(view.class) containsString:@"HostingView"])
+        return NO;
+    CGRect f = view.frame;
+    CGFloat width = window.bounds.size.width;
+    BOOL narrow = f.size.width <= 130;
+    BOOL tall = f.size.height == 0 || f.size.height > 80;
+    BOOL atEdge = f.size.width == 0 || f.origin.x <= 4 ||
+                  CGRectGetMaxX(f) >= width - 4 || f.origin.x >= width - 130;
+    return narrow && tall && atEdge;
+}
+static void LCNDRestore(void);
+static void LCNDApplySuppress(UIView *surface);
+static BOOL LCNDAdoptIfCandidate(UIView *view) {
+    if (LCNDIsSurface(view)) return YES;
+    if (!LCNDIsCandidate(view)) return NO;
+    // 不在这里取管理器 shared 对照：那会主动创建管理器；
+    // 几何+官方版门控已足够，1 秒复查会用 KVC 纠正身份。
+    if (LCNDSurface && LCNDSurface != view) LCNDRestore();
+    LCNDSurface = view;
+    return YES;
+}
+
 static void LCNDApplySuppress(UIView *surface) {
     if (!surface || LCNDApplying) return;
     LCNDApplying = YES;
@@ -156,16 +193,16 @@ static void LCNDRestore(void) {
 }
 
 static void LCNDHookSetHidden(id self, SEL _cmd, BOOL hidden) {
-    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self)) hidden = YES;
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) hidden = YES;
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(self, _cmd, hidden);
 }
 static void LCNDHookSetAlpha(id self, SEL _cmd, CGFloat alpha) {
-    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self)) alpha = 0;
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) alpha = 0;
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(self, _cmd, alpha);
 }
 static void LCNDHookDidMoveToWindow(id self, SEL _cmd) {
     if (LCNDOrigDidMoveToWindow) LCNDOrigDidMoveToWindow(self, _cmd);
-    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self))
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self))
         LCNDApplySuppress(self);
 }
 
@@ -234,5 +271,11 @@ static void LCNDInstall(void) {
             addObserverForName:UIWindowDidBecomeKeyNotification object:nil
                          queue:NSOperationQueue.mainQueue
                     usingBlock:^(__unused NSNotification *note) { LCNDCheck(); }];
+        // 冷启动/首开软件的头一秒加密复查，候选认领之外的兜底。
+        for (NSNumber *delay in @[@0.1, @0.3, @0.6]) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(delay.doubleValue * NSEC_PER_SEC)),
+                dispatch_get_main_queue(), ^{ LCNDCheck(); });
+        }
     });
 }

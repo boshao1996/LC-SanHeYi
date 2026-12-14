@@ -366,11 +366,25 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         bg.frame = vc.view.bounds;
         if (bg.superview != vc.view) [vc.view insertSubview:bg atIndex:0];
         else [vc.view sendSubviewToBack:bg];
-        [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        // 切页 viewWillAppear 反复进来：同版本同壁纸已套好就跳过，
+        // 不在底部胶囊 morph 动画同帧重套背景/模糊/装饰。
+        LCATBeautifyState *state = objc_getAssociatedObject(vc, kLCATBeautifyStateKey);
+        if (!state) {
+            state = [LCATBeautifyState new];
+            objc_setAssociatedObject(vc, kLCATBeautifyStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        }
+        if (!(state.appliedEnabled && state.appliedRevision == self.styleRevision &&
+              bg.wallpaperView.image == self.sharedWallpaperImage)) {
+            [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+            state.appliedEnabled = YES;
+            state.appliedRevision = self.styleRevision;
+        }
         vc.view.backgroundColor = UIColor.clearColor;
     } else {
         [bg removeFromSuperview];
         objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+        LCATBeautifyState *state = objc_getAssociatedObject(vc, kLCATBeautifyStateKey);
+        state.appliedEnabled = NO;
         vc.view.backgroundColor = UIColor.systemBackgroundColor;
     }
     // Track even while disabled so flipping the switch on re-applies live.
