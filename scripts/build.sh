@@ -76,6 +76,8 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
+  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 S0 对照版）。
+  build_one 7 "${NAME}"
   build_one 7 "${NAME}_S0"
   build_one 15 "${NAME}_S1"
   build_one 23 "${NAME}_S2"
