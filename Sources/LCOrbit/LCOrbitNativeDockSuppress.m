@@ -1,0 +1,238 @@
+// LCOrbitNativeDockSuppress — 单 LC（官方版）原生坞与微珠重叠修复。
+//
+// 背景：官方 LiveContainer 没有独立把手类，右侧展开坞（含折叠态）
+// 就是 MultitaskDockManager.hostingController.view 这张 SwiftUI 坞面；
+// 虚拟窗口模式下 showDock 把它加到 keyWindow，微珠悬浮球同时在屏，
+// 两只坞重叠。关掉插件多任务也一样（坞面由 LC 自己 showDock）。
+//
+// 范围（参考独立插件 LC-HideNativeDock 的 A 变体，但只针对官方版）：
+// - 只压管理器 hostingController.view 这一张坞面本体（身份比对），
+//   不拦 MultitaskDockManager 任何入口（showDock/hideDock/注册表
+//   全部放行），不碰 windowHostingView（虚拟窗口容器）。
+// - 二合一（vaeann 等增强 fork）有 LCHiddenDockHandleView 把手类，
+//   其坞由微珠接管、真机本就不重叠：检测到该类直接不介入；
+//   若晚加载才出现，恢复坞面原状后停手，绝不误伤二合一微珠。
+// - 微珠模块关闭时恢复坞面（防锁死：关模块后原生坞回来可用）；
+//   只恢复压制前本就可见的状态，原本就隐藏的不替它取消隐藏。
+// - 只在宿主进程跑，guest 不装；类名/偏好不新增设置项。
+//
+// 实现：UIView setHidden:/setAlpha:/didMoveToWindow 三处全局 hook，
+// 但仅当 self 与已跟踪坞面同一对象时才改写，其余视图原样放行，
+// 不影响应用隐藏、单击/双击与微珠自身视图。坞面身份靠管理器
+// KVC hostingController 取得；取不到时用 keyWindow 内窄条 hosting
+// 视图兜底识别（插件覆盖层在自有窗口、主题 hosting 是 root 视图，
+// 均不在此列）。1 秒定时复查，覆盖坞面晚创建/模块开关变化。
+
+#import <UIKit/UIKit.h>
+#import <objc/runtime.h>
+#import <objc/message.h>
+#import "LCOrbitCore.h"
+#import "LCOrbitHost.h"
+
+static __weak UIView *LCNDSurface;
+static BOOL LCNDSuppressed;
+static BOOL LCNDWasVisible;
+static BOOL LCNDBailedForFork;
+
+static BOOL LCNDModuleOn(void) {
+    return [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
+}
+
+// 增强 fork（二合一）标志：官方版没有这个把手类。
+static BOOL LCNDIsEnhancedFork(void) {
+    return NSClassFromString(@"LiveContainerSwiftUI.LCHiddenDockHandleView") != nil ||
+           NSClassFromString(@"LCHiddenDockHandleView") != nil;
+}
+
+static Class LCNDManagerClass(void) {
+    return NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager") ?:
+           NSClassFromString(@"MultitaskDockManager");
+}
+
+static UIWindow *LCNDKeyWindow(void) {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:UIWindowScene.class]) continue;
+        for (UIWindow *window in ((UIWindowScene *)scene).windows) {
+            if (window.windowLevel == UIWindowLevelNormal && window.rootViewController)
+                return window;
+        }
+    }
+    return nil;
+}
+
+// 取管理器坞面。管理器 init 会强解 keyWindow/rootViewController，
+// 界面未就绪时绝不主动创建 shared，等 LC 自己建好后再取。
+static UIView *LCNDManagerSurface(void) {
+    Class cls = LCNDManagerClass();
+    if (!cls || !LCNDKeyWindow()) return nil;
+    SEL sharedSel = NSSelectorFromString(@"shared");
+    if (![cls respondsToSelector:sharedSel]) return nil;
+    id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, sharedSel);
+    if (!mgr) return nil;
+    UIViewController *hosting = nil;
+    @try { hosting = [mgr valueForKey:@"hostingController"]; }
+    @catch (__unused NSException *e) {}
+    if ([hosting isKindOfClass:UIViewController.class] && hosting.isViewLoaded)
+        return hosting.view;
+    return nil;
+}
+
+// KVC 取不到时的兜底：keyWindow 直属子视图里的窄条 hosting 视图。
+// 官方坞面宽 50–120、贴左右边缘、高 >80；root 视图与虚拟窗口
+// 容器（windowHostingView）明确排除。
+static UIView *LCNDFallbackSurface(void) {
+    UIWindow *window = LCNDKeyWindow();
+    if (!window) return nil;
+    Class cls = LCNDManagerClass();
+    UIView *windowHosting = nil;
+    SEL sharedSel = NSSelectorFromString(@"shared");
+    if (cls && [cls respondsToSelector:sharedSel]) {
+        id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, sharedSel);
+        SEL hostingSel = NSSelectorFromString(@"windowHostingView");
+        if ([mgr respondsToSelector:hostingSel])
+            windowHosting = ((id (*)(id, SEL))objc_msgSend)(mgr, hostingSel);
+    }
+    CGFloat width = window.bounds.size.width;
+    for (UIView *sub in window.subviews) {
+        if (sub == window.rootViewController.view || sub == windowHosting) continue;
+        NSString *name = NSStringFromClass(sub.class);
+        if (![name containsString:@"HostingView"]) continue;
+        CGRect f = sub.frame;
+        BOOL narrow = f.size.width >= 40 && f.size.width <= 130 && f.size.height > 80;
+        BOOL atEdge = f.origin.x <= 4 || CGRectGetMaxX(f) >= width - 4 ||
+                      f.origin.x >= width - 130;
+        if (narrow && atEdge) return sub;
+    }
+    return nil;
+}
+
+static BOOL LCNDActive(void) {
+    return !LCNDBailedForFork && LCNDModuleOn();
+}
+
+#pragma mark - UIView hook（身份门控，其余视图放行）
+
+typedef void (*LCNDSetHiddenIMP)(id, SEL, BOOL);
+typedef void (*LCNDSetAlphaIMP)(id, SEL, CGFloat);
+typedef void (*LCNDVoidIMP)(id, SEL);
+static LCNDSetHiddenIMP LCNDOrigSetHidden;
+static LCNDSetAlphaIMP LCNDOrigSetAlpha;
+static LCNDVoidIMP LCNDOrigDidMoveToWindow;
+static BOOL LCNDApplying;
+
+static BOOL LCNDIsSurface(id view) {
+    return view != nil && view == LCNDSurface;
+}
+
+static void LCNDApplySuppress(UIView *surface) {
+    if (!surface || LCNDApplying) return;
+    LCNDApplying = YES;
+    if (!LCNDSuppressed) {
+        LCNDWasVisible = !surface.hidden && surface.alpha > 0.5 &&
+                         surface.window != nil &&
+                         CGRectIntersectsRect(surface.frame, surface.window.bounds);
+        LCNDSuppressed = YES;
+    }
+    if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), YES);
+    if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), 0);
+    surface.userInteractionEnabled = NO;
+    LCNDApplying = NO;
+}
+
+static void LCNDRestore(void) {
+    UIView *surface = LCNDSurface;
+    if (!surface || !LCNDSuppressed) { LCNDSuppressed = NO; return; }
+    LCNDApplying = YES;
+    // 只恢复压制前本就可见的坞面；原本隐藏的保持原样，
+    // LC 下次 showDock 时 hook 已放行、动画照常。
+    if (LCNDWasVisible) {
+        if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), NO);
+        if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), 1);
+        surface.userInteractionEnabled = YES;
+    }
+    LCNDApplying = NO;
+    LCNDSuppressed = NO;
+    LCNDWasVisible = NO;
+}
+
+static void LCNDHookSetHidden(id self, SEL _cmd, BOOL hidden) {
+    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self)) hidden = YES;
+    if (LCNDOrigSetHidden) LCNDOrigSetHidden(self, _cmd, hidden);
+}
+static void LCNDHookSetAlpha(id self, SEL _cmd, CGFloat alpha) {
+    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self)) alpha = 0;
+    if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(self, _cmd, alpha);
+}
+static void LCNDHookDidMoveToWindow(id self, SEL _cmd) {
+    if (LCNDOrigDidMoveToWindow) LCNDOrigDidMoveToWindow(self, _cmd);
+    if (!LCNDApplying && LCNDActive() && LCNDIsSurface(self))
+        LCNDApplySuppress(self);
+}
+
+static BOOL LCNDHooksInstalled;
+static void LCNDInstallHooks(void) {
+    if (LCNDHooksInstalled) return;
+    LCNDHooksInstalled = YES;
+    Method m;
+    m = class_getInstanceMethod(UIView.class, @selector(setHidden:));
+    if (m) {
+        LCNDOrigSetHidden = (LCNDSetHiddenIMP)method_getImplementation(m);
+        if ((IMP)LCNDOrigSetHidden != (IMP)LCNDHookSetHidden)
+            method_setImplementation(m, (IMP)LCNDHookSetHidden);
+    }
+    m = class_getInstanceMethod(UIView.class, @selector(setAlpha:));
+    if (m) {
+        LCNDOrigSetAlpha = (LCNDSetAlphaIMP)method_getImplementation(m);
+        if ((IMP)LCNDOrigSetAlpha != (IMP)LCNDHookSetAlpha)
+            method_setImplementation(m, (IMP)LCNDHookSetAlpha);
+    }
+    m = class_getInstanceMethod(UIView.class, @selector(didMoveToWindow));
+    if (m) {
+        LCNDOrigDidMoveToWindow = (LCNDVoidIMP)method_getImplementation(m);
+        if ((IMP)LCNDOrigDidMoveToWindow != (IMP)LCNDHookDidMoveToWindow)
+            method_setImplementation(m, (IMP)LCNDHookDidMoveToWindow);
+    }
+}
+
+#pragma mark - 复查
+
+static void LCNDCheck(void) {
+    if (!NSThread.isMainThread) return;
+    if (LCNDBailedForFork) return;
+    if (LCNDIsEnhancedFork()) {
+        // 二合一：恢复后永久停手，微珠接管照旧。
+        LCNDRestore();
+        LCNDSurface = nil;
+        LCNDBailedForFork = YES;
+        return;
+    }
+    if (!LCNDModuleOn()) {
+        LCNDRestore();
+        return;
+    }
+    UIView *surface = LCNDManagerSurface() ?: LCNDFallbackSurface();
+    if (!surface) return;
+    if (surface != LCNDSurface) {
+        LCNDRestore();
+        LCNDSurface = surface;
+    }
+    LCNDApplySuppress(surface);
+}
+
+__attribute__((constructor))
+static void LCNDInstall(void) {
+    // 构造器期只排主队列；宿主判定与 hook 安装都等界面起来后。
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (![LCOrbitHost isHostUI]) return;
+        LCNDInstallHooks();
+        LCNDCheck();
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
+                                          block:^(__unused NSTimer *timer) {
+            LCNDCheck();
+        }];
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIWindowDidBecomeKeyNotification object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) { LCNDCheck(); }];
+    });
+}
