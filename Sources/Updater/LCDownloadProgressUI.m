@@ -1,6 +1,6 @@
-// LC-SanHeYi — see LCDownloadProgressUI.h. Metrics copied from
-// vaeann/LiveContainer LCSourceInstallButton.swift (ring) and
-// LCDownloadView.swift DownloadCapsule (bottom bar): capsule
+// LC-SanHeYi — see LCDownloadProgressUI.h. Transplanted from
+// vaeann/LiveContainer pre-release LCSourceInstallButton.swift
+// (ring) and LCDownloadView.swift DownloadCapsule (bottom bar): capsule
 // HStack spacing 10, 34pt icon radius 8, 4pt progress bar,
 // subheadline semibold name, caption status, 26pt tertiary-fill
 // circle pause/cancel buttons.
@@ -249,7 +249,41 @@ NSString * const LCDownloadProgressDidChangeNotification =
 }
 @end
 
-#pragma mark - Manager (mirror host capsule state)
+#pragma mark - Manager (vaeann DownloadHelper state, transplanted)
+
+// Transplanted from vaeann/LiveContainer (pre-release / nightly,
+// the build WU runs) instead of mirroring its capsule:
+//   LCDownloadView.swift      DownloadHelper + DownloadCapsule
+//   LCSourceInstallButton.swift  ring + lcSourceInstallStatusText
+// The host owns the transfer; its DownloadHelper is a Swift
+// ObservableObject with no @objc surface, but its
+// URLSessionDownloadDelegate methods are ObjC-visible, so the
+// exact byte counts / finish / error the helper itself publishes
+// are read by hooking those three delegate methods on the host
+// class. Phase model matches LCSourceInstallPhase
+// (queued/downloading/installing) plus isPaused; status text is
+// lcSourceInstallStatusText with the host's own localized strings.
+// Pause/cancel still go through the host capsule's buttons so the
+// host's own pauseDownload()/cancel() (and its cancel
+// confirmation) run unchanged — those two are Swift-only and
+// cannot be called from ObjC.
+
+#import <objc/runtime.h>
+#import "LCUpdaterCore.h"
+
+static NSString *LCHostLoc(NSString *key, NSString *fallback) {
+    NSString *value = NSLocalizedStringFromTableInBundle(
+        key, nil, [NSBundle mainBundle], nil);
+    return [value isEqualToString:key] ? fallback : value;
+}
+static NSString *LCFormatBytes(int64_t bytes) {
+    // vaeann formatBytes: KB/MB/GB, file count style.
+    NSByteCountFormatter *formatter = [[NSByteCountFormatter alloc] init];
+    formatter.allowedUnits = NSByteCountFormatterUseKB |
+        NSByteCountFormatterUseMB | NSByteCountFormatterUseGB;
+    formatter.countStyle = NSByteCountFormatterCountStyleFile;
+    return [formatter stringFromByteCount:bytes];
+}
 
 @interface LCDownloadProgressManager ()
 @property (nonatomic, copy, nullable) NSString *activeBundleID;
@@ -259,7 +293,90 @@ NSString * const LCDownloadProgressDidChangeNotification =
 @property (nonatomic, assign) BOOL paused;
 @property (nonatomic, copy) NSString *statusText;
 @property (nonatomic, copy) NSString *sizeText;
+- (void)hostDidWriteBytes:(int64_t)written total:(int64_t)total
+                     task:(NSURLSessionDownloadTask *)task;
+- (void)hostDidFinishTask:(NSURLSessionDownloadTask *)task;
+- (void)hostDidCompleteTask:(NSURLSessionTask *)task error:(NSError *)error;
 @end
+
+// Original DownloadHelper delegate IMPs, called through after
+// recording the same values the helper publishes.
+static void (*LCOrigDidWrite)(id, SEL, NSURLSession *,
+    NSURLSessionDownloadTask *, int64_t, int64_t, int64_t);
+static void (*LCOrigDidFinish)(id, SEL, NSURLSession *,
+    NSURLSessionDownloadTask *, NSURL *);
+static void (*LCOrigDidComplete)(id, SEL, NSURLSession *,
+    NSURLSessionTask *, NSError *);
+
+static void LCDidWrite(id self, SEL _cmd, NSURLSession *session,
+        NSURLSessionDownloadTask *task, int64_t bytesWritten,
+        int64_t totalWritten, int64_t totalExpected) {
+    [[LCDownloadProgressManager sharedManager]
+        hostDidWriteBytes:totalWritten total:totalExpected task:task];
+    if (LCOrigDidWrite) LCOrigDidWrite(self, _cmd, session, task,
+                                       bytesWritten, totalWritten,
+                                       totalExpected);
+}
+static void LCDidFinish(id self, SEL _cmd, NSURLSession *session,
+        NSURLSessionDownloadTask *task, NSURL *location) {
+    [[LCDownloadProgressManager sharedManager] hostDidFinishTask:task];
+    if (LCOrigDidFinish) LCOrigDidFinish(self, _cmd, session, task, location);
+}
+static void LCDidComplete(id self, SEL _cmd, NSURLSession *session,
+        NSURLSessionTask *task, NSError *error) {
+    [[LCDownloadProgressManager sharedManager]
+        hostDidCompleteTask:task error:error];
+    if (LCOrigDidComplete) LCOrigDidComplete(self, _cmd, session, task, error);
+}
+
+static BOOL LCHooksInstalled = NO;
+static void LCInstallDownloadHooks(void) {
+    if (LCHooksInstalled) return;
+    Class cls = NSClassFromString(@"LiveContainerSwiftUI.DownloadHelper");
+    if (!cls) cls = NSClassFromString(
+        @"_TtC18LiveContainerSwiftUI14DownloadHelper");
+    SEL writeSel = @selector(URLSession:downloadTask:didWriteData:
+        totalBytesWritten:totalBytesExpectedToWrite:);
+    if (!cls || ![cls instancesRespondToSelector:writeSel]) {
+        // Fallback: any loaded *DownloadHelper with the delegate
+        // surface (module name differs across host builds).
+        int count = objc_getClassList(NULL, 0);
+        Class *classes = malloc(sizeof(Class) * MAX(count, 1));
+        count = objc_getClassList(classes, count);
+        for (int i = 0; i < count && !cls; i++) {
+            NSString *name = NSStringFromClass(classes[i]);
+            if ([name hasSuffix:@"DownloadHelper"] &&
+                [classes[i] instancesRespondToSelector:writeSel]) {
+                cls = classes[i];
+            }
+        }
+        free(classes);
+    }
+    if (!cls) return; // official LC: no helper, plugin UI stays idle
+    struct { SEL sel; IMP imp; IMP *orig; } hooks[] = {
+        { writeSel, (IMP)LCDidWrite, (IMP *)&LCOrigDidWrite },
+        { @selector(URLSession:downloadTask:didFinishDownloadingToURL:),
+          (IMP)LCDidFinish, (IMP *)&LCOrigDidFinish },
+        { @selector(URLSession:task:didCompleteWithError:),
+          (IMP)LCDidComplete, (IMP *)&LCOrigDidComplete },
+    };
+    for (int i = 0; i < 3; i++) {
+        Method m = class_getInstanceMethod(cls, hooks[i].sel);
+        if (m) *hooks[i].orig = method_setImplementation(m, hooks[i].imp);
+    }
+    LCHooksInstalled = LCOrigDidWrite != NULL;
+}
+
+__attribute__((constructor))
+static void LCDownloadProgressEntry(void) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (!LCUpdaterIsHostUI()) return;
+        LCInstallDownloadHooks();
+        // Touch the manager so its notification observers exist
+        // before the first download starts.
+        [LCDownloadProgressManager sharedManager];
+    });
+}
 
 @implementation LCDownloadProgressManager {
     NSMutableArray<NSString *> *_queuedBundleIDs;
@@ -268,7 +385,11 @@ NSString * const LCDownloadProgressDidChangeNotification =
     UIImage *_activeIcon;
     NSTimer *_timer;
     NSDate *_deadline;
-    NSDate *_lastSeen;
+    NSDate *_foreignSince;    // active job adopted from host, no bundle
+    NSDate *_installingSince;
+    NSDate *_pauseVerifyAt;   // cancelled error: pause or cancel?
+    int _capsuleAbsentPolls;
+    __weak NSURLSessionTask *_activeTask;
     LCDownloadCapsuleView *_capsule;
     __weak UIView *_hostBar;
     NSString *_lastBroadcast;
@@ -287,42 +408,62 @@ NSString * const LCDownloadProgressDidChangeNotification =
         _progress = -1;
         _statusText = @"";
         _sizeText = @"";
+        NSNotificationCenter *nc = [NSNotificationCenter defaultCenter];
+        // vaeann: capsule cancel drains the whole queue.
+        [nc addObserver:self selector:@selector(hostCancelAll)
+                   name:@"InstallCancelAllNotification" object:nil];
+        // vaeann: source-row cancel of a waiting job.
+        [nc addObserver:self selector:@selector(hostCancelJob:)
+                   name:@"InstallCancelJobNotification" object:nil];
     }
     return self;
 }
+- (void)hostCancelAll {
+    [_queuedBundleIDs removeAllObjects];
+    [self finishActive];
+}
+- (void)hostCancelJob:(NSNotification *)note {
+    NSString *bid = [note.object isKindOfClass:[NSString class]]
+        ? note.object : nil;
+    if (bid) [_queuedBundleIDs removeObject:bid];
+    [self refreshStatusText];
+    [self broadcastIfChanged];
+}
+
+#pragma mark Job bookkeeping (vaeann sourceInstallStates model)
+
 - (void)noteInstallStartedBundleID:(NSString *)bundleID
                               name:(NSString *)name
                            iconURL:(NSURL *)iconURL {
-    [self noteInstallStartedDeferredBundleID:bundleID name:name iconURL:iconURL];
-}
-- (void)noteInstallStartedDeferredBundleID:(NSString *)bundleID
-                                      name:(NSString *)name
-                                   iconURL:(NSURL *)iconURL {
-    // Always defer to the next main-runloop turn: the caller posts the
-    // host install notification right after this returns, and doing the
-    // window traversal + capsule insertion synchronously inside the tap
-    // handler (mid presentation/dismissal) crashed on download tap.
-    {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self noteInstallStartedNowBundleID:bundleID name:name iconURL:iconURL];
-        });
-        return;
-    }
+    // Deferred one runloop turn: the caller posts the host install
+    // notification right after this returns; touching the window
+    // synchronously inside the tap handler crashed on download tap.
+    dispatch_async(dispatch_get_main_queue(), ^{
+        LCInstallDownloadHooks();
+        [self noteInstallStartedNowBundleID:bundleID name:name
+                                    iconURL:iconURL];
+    });
 }
 - (void)noteInstallStartedNowBundleID:(NSString *)bundleID
                                  name:(NSString *)name
                               iconURL:(NSURL *)iconURL {
     if (bundleID.length && name.length) _namesByBundleID[bundleID] = name;
-    if (!_activeBundleID.length && _activePhase == LCDownloadPhaseNone) {
+    BOOL adoptForeign = _activePhase != LCDownloadPhaseNone &&
+        !_activeBundleID.length && _foreignSince &&
+        [[NSDate date] timeIntervalSinceDate:_foreignSince] < 15;
+    if (_activePhase == LCDownloadPhaseNone || adoptForeign) {
+        // vaeann: queued ring first; downloading when the queue
+        // processor starts the job (first delegate write here).
+        if (!adoptForeign) {
+            _activePhase = LCDownloadPhaseQueued;
+            _progress = -1;
+            _paused = NO;
+        }
         _activeBundleID = [bundleID copy];
         _activeName = [name copy];
         _activeIconURL = iconURL;
         _activeIcon = nil;
-        _activePhase = LCDownloadPhaseDownloading;
-        _progress = -1;
-        _paused = NO;
-        _statusText = @"正在下载";
-        _sizeText = @"";
+        _foreignSince = nil;
         [self loadActiveIcon];
     } else if (bundleID.length &&
                ![bundleID isEqualToString:_activeBundleID] &&
@@ -330,8 +471,8 @@ NSString * const LCDownloadProgressDidChangeNotification =
         [_queuedBundleIDs addObject:bundleID];
     }
     _deadline = [NSDate dateWithTimeIntervalSinceNow:15 * 60];
-    _lastSeen = nil;
     [self startTimer];
+    [self refreshStatusText];
     [self broadcastIfChanged];
 }
 - (void)loadActiveIcon {
@@ -359,32 +500,60 @@ NSString * const LCDownloadProgressDidChangeNotification =
 }
 - (void)startTimer {
     if (_timer) return;
-    _timer = [NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES
+    _timer = [NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES
         block:^(__unused NSTimer *t) { [self poll]; }];
     _timer.tolerance = 0.1;
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
-    [self poll];
 }
 - (void)finishActive {
-    // Next queued job becomes active; its real phase arrives via
-    // the host capsule title/status on the next polls.
+    // Next queued job becomes active in queued phase until its
+    // first delegate write (vaeann setSourceInstallState order).
     NSString *next = _queuedBundleIDs.firstObject;
     if (next) [_queuedBundleIDs removeObjectAtIndex:0];
     _activeBundleID = [next copy];
     _activeName = next ? _namesByBundleID[next] : nil;
     _activeIcon = nil;
     _activeIconURL = nil;
-    _activePhase = next ? LCDownloadPhaseDownloading : LCDownloadPhaseNone;
+    _activeTask = nil;
+    _foreignSince = nil;
+    _installingSince = nil;
+    _pauseVerifyAt = nil;
+    _capsuleAbsentPolls = 0;
+    _activePhase = next ? LCDownloadPhaseQueued : LCDownloadPhaseNone;
     _progress = -1;
     _paused = NO;
-    _statusText = next ? @"正在下载" : @"";
-    _sizeText = @"";
-    _lastSeen = nil;
     if (!next) {
         [_timer invalidate]; _timer = nil;
         [_capsule removeFromSuperview]; _capsule = nil;
     }
+    [self refreshStatusText];
     [self broadcastIfChanged];
+}
+/// lcSourceInstallStatusText + capsule sizeText, host strings.
+- (void)refreshStatusText {
+    switch (_activePhase) {
+        case LCDownloadPhaseQueued:
+            _statusText = LCHostLoc(@"lc.sources.status.queued", @"等待下载");
+            _sizeText = @"";
+            break;
+        case LCDownloadPhaseInstalling:
+            _statusText = LCHostLoc(@"lc.sources.status.installing", @"正在安装");
+            _sizeText = @"";
+            break;
+        case LCDownloadPhaseDownloading: {
+            NSString *base = _paused
+                ? LCHostLoc(@"lc.sources.status.paused", @"已暂停")
+                : LCHostLoc(@"lc.sources.status.downloading", @"正在下载");
+            _statusText = _sizeText.length
+                ? [NSString stringWithFormat:@"%@ · %@", base, _sizeText]
+                : base;
+            break;
+        }
+        default:
+            _statusText = @"";
+            _sizeText = @"";
+            break;
+    }
 }
 - (void)broadcastIfChanged {
     NSString *key = [NSString stringWithFormat:@"%@|%ld|%.3f|%d|%@|%@|%@",
@@ -399,25 +568,98 @@ NSString * const LCDownloadProgressDidChangeNotification =
     [self updateCapsule];
 }
 
-#pragma mark Host capsule reading
+#pragma mark Host DownloadHelper delegate state
 
-static void LCCollectTextViews(UIView *view, NSMutableArray<UIView *> *out) {
-    // Iterative with a cap: recursive traversal of the whole SwiftUI
-    // window every poll risks deep-stack crashes.
-    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:view];
-    while (stack.count && out.count < 600) {
-        UIView *v = stack.lastObject; [stack removeLastObject];
-        NSString *text = nil;
-        if ([v isKindOfClass:[UILabel class]]) text = ((UILabel *)v).text;
-        if (!text.length) text = v.accessibilityLabel;
-        if (text.length) [out addObject:v];
-        [stack addObjectsFromArray:v.subviews];
+- (void)hostDidWriteBytes:(int64_t)written total:(int64_t)total
+                     task:(NSURLSessionDownloadTask *)task {
+    // Delegate queue is .main in vaeann; stay safe anyway.
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self hostDidWriteBytes:written total:total task:task];
+        });
+        return;
     }
+    if (_activePhase == LCDownloadPhaseInstalling ||
+        (_activeTask && task != _activeTask &&
+         _activePhase == LCDownloadPhaseDownloading && !_paused)) {
+        // A new transfer while the previous job installs (or was
+        // replaced): the queue processor moved on.
+        [self finishActive];
+    }
+    if (_activePhase == LCDownloadPhaseNone) {
+        // Download started from the host's own source page:
+        // adopt it so plugin pages still show the capsule.
+        _activeName = [task.originalRequest.URL.lastPathComponent
+            stringByDeletingPathExtension];
+        _foreignSince = [NSDate date];
+        _deadline = [NSDate dateWithTimeIntervalSinceNow:15 * 60];
+        [self startTimer];
+    }
+    _activeTask = task;
+    _activePhase = LCDownloadPhaseDownloading;
+    _paused = NO;
+    _pauseVerifyAt = nil;
+    _installingSince = nil;
+    // vaeann: downloadProgress = written/expected, 0 if unknown;
+    // capsule goes indeterminate when totalSize == 0.
+    _progress = total > 0 ? MIN(MAX((double)written / total, 0), 1) : -1;
+    _sizeText = total > 0
+        ? [NSString stringWithFormat:@"%@ / %@",
+              LCFormatBytes(written), LCFormatBytes(total)]
+        : LCFormatBytes(written);
+    [self refreshStatusText];
+    [self broadcastIfChanged];
 }
-static NSString *LCTextOf(UIView *view) {
-    if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length)
-        return ((UILabel *)view).text;
-    return view.accessibilityLabel ?: @"";
+- (void)hostDidFinishTask:(NSURLSessionDownloadTask *)task {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self hostDidFinishTask:task];
+        });
+        return;
+    }
+    if (_activePhase != LCDownloadPhaseDownloading) return;
+    // vaeann: isInstallingPhase + .installing ring until the
+    // queue processor clears the job.
+    _activePhase = LCDownloadPhaseInstalling;
+    _progress = -1; // install % lives on the helper, not delegate
+    _installingSince = [NSDate date];
+    _capsuleAbsentPolls = 0;
+    [self refreshStatusText];
+    [self broadcastIfChanged];
+}
+- (void)hostDidCompleteTask:(NSURLSessionTask *)task error:(NSError *)error {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self hostDidCompleteTask:task error:error];
+        });
+        return;
+    }
+    if (!error) return; // finish already moved us to installing
+    if (_activePhase == LCDownloadPhaseNone) return;
+    if (error.code == NSURLErrorCancelled &&
+        _activePhase == LCDownloadPhaseDownloading) {
+        // Pause and cancel both surface as a cancelled task
+        // (pauseDownload cancels producing resume data). Our own
+        // pause tap already flipped _paused; a host-capsule pause
+        // is verified one-shot in poll, not by mirroring text.
+        if (_paused) return;
+        _pauseVerifyAt = [NSDate date];
+        [self startTimer];
+        return;
+    }
+    [self finishActive];
+}
+
+#pragma mark Poll (deadline + installing end + pause verify only)
+
+- (UIWindow *)keyWindow {
+    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
+        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
+            if (w.isKeyWindow && !w.hidden) return w;
+        }
+    }
+    return nil;
 }
 static BOOL LCIsStatusText(NSString *text) {
     return [text containsString:@"下载中"] || [text containsString:@"下載中"] ||
@@ -429,156 +671,105 @@ static BOOL LCIsStatusText(NSString *text) {
         [text localizedCaseInsensitiveContainsString:@"installing"] ||
         [text localizedCaseInsensitiveContainsString:@"paused"];
 }
-static BOOL LCInControl(UIView *view, UIView *window) {
-    for (UIView *v = view; v && v != window; v = v.superview) {
-        if ([v isKindOfClass:[UIControl class]]) return YES;
-    }
-    return NO;
-}
-- (UIWindow *)keyWindow {
-    for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
-        if (![scene isKindOfClass:[UIWindowScene class]]) continue;
-        for (UIWindow *w in ((UIWindowScene *)scene).windows) {
-            if (w.isKeyWindow && !w.hidden) return w;
-        }
-    }
-    return nil;
-}
-/// The host capsule: bottom-anchored wide bar holding a status
-/// label, never our own capsule or a source card.
+/// Host capsule presence/status, used only to resolve the two
+/// states the delegate cannot report: pause-vs-cancel and
+/// installing-finished. Never used for progress numbers.
 - (UIView *)findHostBarInWindow:(UIWindow *)window
-                     statusText:(NSString **)statusOut
-                          title:(NSString **)titleOut
-                       sizeText:(NSString **)sizeOut {
-    NSMutableArray<UIView *> *labels = [NSMutableArray array];
-    LCCollectTextViews(window, labels);
-    for (UIView *label in labels) {
-        if (_capsule && [label isDescendantOfView:_capsule]) continue;
-        NSString *text = LCTextOf(label);
-        if (!LCIsStatusText(text) || LCInControl(label, window)) continue;
-        BOOL inCell = NO;
-        for (UIView *v = label; v && v != window; v = v.superview) {
-            if ([v isKindOfClass:[UICollectionViewCell class]] ||
-                [v isKindOfClass:[UITableViewCell class]]) { inCell = YES; break; }
-        }
-        if (inCell) continue;
-        UIView *best = nil;
-        for (UIView *v = label.superview; v && v != window; v = v.superview) {
-            if ([v isKindOfClass:[UIScrollView class]] ||
-                [v isKindOfClass:[UICollectionViewCell class]] ||
-                [v isKindOfClass:[UITableViewCell class]]) continue;
-            CGRect r = [v convertRect:v.bounds toView:window];
-            if (r.size.width >= window.bounds.size.width * 0.8 &&
-                r.size.height >= 48 && r.size.height <= 110 &&
-                CGRectGetMinY(r) > window.bounds.size.height * 0.55) {
-                best = v;
+                     statusText:(NSString **)statusOut {
+    NSMutableArray<UIView *> *stack =
+        [NSMutableArray arrayWithObject:window];
+    int seen = 0;
+    while (stack.count && seen < 600) {
+        UIView *v = stack.lastObject; [stack removeLastObject]; seen++;
+        if (_capsule && [v isDescendantOfView:_capsule]) continue;
+        NSString *text = [v isKindOfClass:[UILabel class]]
+            ? ((UILabel *)v).text : v.accessibilityLabel;
+        if (text.length && LCIsStatusText(text)) {
+            BOOL bad = NO;
+            for (UIView *a = v; a && a != window; a = a.superview) {
+                if ([a isKindOfClass:[UIControl class]] ||
+                    [a isKindOfClass:[UICollectionViewCell class]] ||
+                    [a isKindOfClass:[UITableViewCell class]]) {
+                    bad = YES; break;
+                }
+            }
+            if (!bad) {
+                for (UIView *a = v.superview; a && a != window;
+                     a = a.superview) {
+                    if ([a isKindOfClass:[UIScrollView class]]) continue;
+                    CGRect r = [a convertRect:a.bounds toView:window];
+                    if (r.size.width >= window.bounds.size.width * 0.8 &&
+                        r.size.height >= 48 && r.size.height <= 110 &&
+                        CGRectGetMinY(r) > window.bounds.size.height * 0.55) {
+                        if (statusOut) *statusOut = text;
+                        return a;
+                    }
+                }
             }
         }
-        if (!best) continue;
-        // Title = topmost non-status label; size = "x / y" label.
-        NSString *title = nil, *size = nil;
-        CGFloat bestY = CGFLOAT_MAX;
-        NSMutableArray<UIView *> *barLabels = [NSMutableArray array];
-        LCCollectTextViews(best, barLabels);
-        for (UIView *l in barLabels) {
-            if (LCInControl(l, window)) continue;
-            NSString *t = [LCTextOf(l) stringByTrimmingCharactersInSet:
-                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (!t.length || LCIsStatusText(t)) continue;
-            if ([t containsString:@" / "] &&
-                ([t containsString:@"MB"] || [t containsString:@"KB"] ||
-                 [t containsString:@"GB"])) { size = t; continue; }
-            if ([t containsString:@"%"]) continue;
-            CGFloat y = [l convertRect:l.bounds toView:window].origin.y;
-            if (y < bestY) { bestY = y; title = t; }
-        }
-        if (statusOut) *statusOut = text;
-        if (titleOut) *titleOut = title;
-        if (sizeOut) *sizeOut = size;
-        return best;
+        [stack addObjectsFromArray:v.subviews];
     }
     return nil;
 }
 - (void)poll {
-    if (_deadline && [NSDate date].timeIntervalSince1970 >
-            _deadline.timeIntervalSince1970) {
+    if (_deadline && [[NSDate date] compare:_deadline] == NSOrderedDescending) {
         [self finishActive];
         return;
     }
     UIWindow *window = [self keyWindow];
-    NSString *status = nil, *title = nil, *size = nil;
-    UIView *bar = window ? [self findHostBarInWindow:window
-                                          statusText:&status
-                                               title:&title
-                                            sizeText:&size] : nil;
-    _hostBar = bar;
-    if (!bar) {
-        if (_lastSeen &&
-            [[NSDate date] timeIntervalSinceDate:_lastSeen] > 5) {
-            [self finishActive]; // bar shown then gone: done/cancelled
+    if (_pauseVerifyAt &&
+        [[NSDate date] timeIntervalSinceDate:_pauseVerifyAt] > 0.6) {
+        _pauseVerifyAt = nil;
+        NSString *status = nil;
+        UIView *bar = window ? [self findHostBarInWindow:window
+                                              statusText:&status] : nil;
+        _hostBar = bar;
+        BOOL hostPaused = [status containsString:@"暂停"] ||
+            [status containsString:@"暫停"] ||
+            [status localizedCaseInsensitiveContainsString:@"paused"];
+        if (bar && hostPaused) {
+            _paused = YES;
+            [self refreshStatusText];
+            [self broadcastIfChanged];
+        } else if (!bar) {
+            [self finishActive]; // cancelled, capsule gone
         }
-        [self updateCapsule];
-        return;
+        // Bar present but not paused: next job already owns it;
+        // its first delegate write drives the state.
     }
-    _lastSeen = [NSDate date];
-    // Title switch = next queued job owns the bar now.
-    if (title.length && _activeName.length &&
-        ![title isEqualToString:_activeName]) {
-        NSString *nextBid = nil;
-        for (NSString *bid in _queuedBundleIDs) {
-            if ([_namesByBundleID[bid] isEqualToString:title]) {
-                nextBid = bid; break;
-            }
+    if (_activePhase == LCDownloadPhaseInstalling && _installingSince &&
+        [[NSDate date] timeIntervalSinceDate:_installingSince] > 3) {
+        // Installing ends when the host capsule leaves (success
+        // card / session end) — two absent polls to avoid churn.
+        // Only judge absence on the host window itself; a guest
+        // app window legitimately has no host capsule.
+        UIViewController *top = window.rootViewController;
+        while (top.presentedViewController) top = top.presentedViewController;
+        NSString *topCls = NSStringFromClass([top class]);
+        BOOL hostWindow = [topCls containsString:@"HostingController"] ||
+            [self pluginPageOnTopInWindow:window];
+        UIView *bar = (window && hostWindow)
+            ? [self findHostBarInWindow:window statusText:nil] : nil;
+        _hostBar = bar;
+        if (!hostWindow) {
+            _capsuleAbsentPolls = 0;
+        } else if (bar) {
+            _capsuleAbsentPolls = 0;
+        } else if (++_capsuleAbsentPolls >= 2) {
+            [self finishActive];
+            return;
         }
-        if (nextBid) {
-            [_queuedBundleIDs removeObject:nextBid];
-            _activeBundleID = [nextBid copy];
-            _activeName = [title copy];
-            _activeIcon = nil;
-        } else if (!_queuedBundleIDs.count) {
-            _activeName = [title copy]; // foreign task: mirror as-is
-        }
     }
-    BOOL installing = [status containsString:@"安装"] ||
-        [status localizedCaseInsensitiveContainsString:@"installing"];
-    _activePhase = installing ? LCDownloadPhaseInstalling
-                              : LCDownloadPhaseDownloading;
-    _paused = [status containsString:@"暂停"] || [status containsString:@"暫停"] ||
-        [status localizedCaseInsensitiveContainsString:@"paused"];
-    // Percent anywhere in the status line ("下载中 13% · 还剩…").
-    double pct = -1;
-    NSRegularExpression *re = [NSRegularExpression
-        regularExpressionWithPattern:@"([0-9]+(?:\\.[0-9]+)?)\\s*%"
-                             options:0 error:nil];
-    NSTextCheckingResult *m = [re firstMatchInString:status options:0
-        range:NSMakeRange(0, status.length)];
-    if (m) pct = [[status substringWithRange:[m rangeAtIndex:1]] doubleValue] / 100.0;
-    _progress = pct;
-    _sizeText = size ?: @"";
-    // Card status line, vaeann lcSourceInstallStatusText shape.
-    if (installing) {
-        _statusText = @"正在安装";
-    } else if (_sizeText.length) {
-        _statusText = [NSString stringWithFormat:@"%@ · %@",
-            _paused ? @"已暂停" : @"正在下载", _sizeText];
-    } else {
-        _statusText = _paused ? @"已暂停" : @"正在下载";
-    }
-    [self broadcastIfChanged];
     [self updateCapsule];
 }
 
-#pragma mark Pause / cancel forwarding
+#pragma mark Pause / cancel (host capsule buttons run host code)
 
-/// Host capsule buttons, left-to-right: pause (downloading only)
-/// then cancel. SwiftUI buttons surface as UIControls; fall back
-/// to accessibility activation when no control is found.
 - (NSArray<UIControl *> *)hostButtons {
     UIView *bar = _hostBar;
-    if (!bar) {
+    if (!bar || !bar.window) {
         UIWindow *window = [self keyWindow];
-        bar = window ? [self findHostBarInWindow:window statusText:nil
-                                           title:nil sizeText:nil] : nil;
+        bar = window ? [self findHostBarInWindow:window statusText:nil] : nil;
         _hostBar = bar;
     }
     if (!bar) return @[];
@@ -597,57 +788,56 @@ static BOOL LCInControl(UIView *view, UIView *window) {
     [buttons sortUsingComparator:^NSComparisonResult(UIControl *a, UIControl *b) {
         CGFloat ax = [a convertRect:a.bounds toView:window].origin.x;
         CGFloat bx = [b convertRect:b.bounds toView:window].origin.x;
-        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
+        return ax < bx ? NSOrderedAscending
+            : (ax > bx ? NSOrderedDescending : NSOrderedSame);
     }];
     return buttons;
 }
-- (void)tapHostButtonAtIndex:(NSInteger)index fromEnd:(BOOL)fromEnd {
-    NSArray<UIControl *> *buttons = [self hostButtons];
-    if (!buttons.count) return;
-    NSInteger i = fromEnd ? (NSInteger)buttons.count - 1 - index : index;
-    if (i < 0 || i >= (NSInteger)buttons.count) return;
-    UIControl *button = buttons[i];
-    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
-    // SwiftUI plain buttons often ignore sendActions; activation
-    // is the reliable path when the state does not flip.
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-        (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self poll];
-    });
-}
 - (void)togglePause {
     if (_activePhase != LCDownloadPhaseDownloading) return;
-    // Pause is the first (left) button while downloading.
     NSArray<UIControl *> *buttons = [self hostButtons];
     if (!buttons.count) return;
-    UIControl *pause = buttons.firstObject;
-    BOOL wasPaused = _paused;
-    [pause sendActionsForControlEvents:UIControlEventTouchUpInside];
-    // SwiftUI plain buttons may ignore sendActions: if the
-    // paused state has not flipped shortly after, activate.
+    BOOL targetPaused = !_paused;
+    [buttons.firstObject sendActionsForControlEvents:UIControlEventTouchUpInside];
+    // Optimistic, vaeann ring flips on isPaused; delegate writes
+    // (resume) or the cancelled-task path (pause) confirm it.
+    _paused = targetPaused;
+    _pauseVerifyAt = nil;
+    [self refreshStatusText];
+    [self broadcastIfChanged];
+    // SwiftUI plain buttons may ignore sendActions: if no
+    // delegate activity confirms the flip, activate directly.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        [self poll];
-        if (self->_paused == wasPaused &&
+        if (self->_paused == targetPaused &&
             self->_activePhase == LCDownloadPhaseDownloading) {
             UIControl *fresh = [self hostButtons].firstObject;
             if (fresh && fresh.window) [fresh accessibilityActivate];
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                [self poll];
-            });
         }
     });
 }
 - (void)cancel {
-    // Cancel is always the last (right) button; the host asks
-    // for confirmation itself, exactly like its own capsule.
-    [self tapHostButtonAtIndex:0 fromEnd:YES];
+    // Last (right) button; host asks its own confirmation, then
+    // InstallCancelAllNotification / cancelled task ends the job.
+    UIControl *button = [self hostButtons].lastObject;
+    if (!button) return;
+    [button sendActionsForControlEvents:UIControlEventTouchUpInside];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+        (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        UIControl *fresh = [self hostButtons].lastObject;
+        if (fresh && fresh.window &&
+            self->_activePhase != LCDownloadPhaseNone) {
+            // Only re-activate if the first tap clearly did
+            // nothing (no confirmation sheet presented).
+            UIViewController *top = [self keyWindow].rootViewController;
+            if (!top.presentedViewController) [fresh accessibilityActivate];
+        }
+    });
 }
 
 #pragma mark Capsule presentation
 
-/// Only mirror the capsule while a plugin page is on top; on the
+/// Only show our capsule while a plugin page is on top; on the
 /// host's own tabs its capsule is already visible (no doubling).
 - (BOOL)pluginPageOnTopInWindow:(UIWindow *)window {
     UIViewController *top = window.rootViewController;
@@ -665,11 +855,7 @@ static BOOL LCInControl(UIView *view, UIView *window) {
 }
 - (void)updateCapsuleNow {
     UIWindow *window = [self keyWindow];
-    // Only mirror once the host bar has been seen: inserting our
-    // capsule into the window during the tap / presentation churn
-    // (before the host even starts) is the crash path being avoided.
     BOOL show = window && _activePhase != LCDownloadPhaseNone &&
-        _lastSeen != nil &&
         [self pluginPageOnTopInWindow:window];
     if (!show) {
         [_capsule removeFromSuperview];
@@ -694,24 +880,34 @@ static BOOL LCInControl(UIView *view, UIView *window) {
     }
     [window bringSubviewToFront:_capsule];
     _capsule.nameLabel.text = _activeName ?: @"";
-    _capsule.sizeLabel.text = _sizeText;
-    _capsule.sizeLabel.hidden = _sizeText.length == 0;
+    BOOL downloading = _activePhase == LCDownloadPhaseDownloading;
+    _capsule.sizeLabel.text = downloading ? _sizeText : @"";
+    _capsule.sizeLabel.hidden = !downloading || _sizeText.length == 0;
+    // vaeann DownloadCapsule status line + remaining suffix.
     NSMutableString *status = [NSMutableString string];
     if (_activePhase == LCDownloadPhaseInstalling) {
-        [status appendString:@"安装中"];
+        [status appendString:LCHostLoc(@"lc.download.installing", @"安装中")];
+    } else if (_activePhase == LCDownloadPhaseQueued) {
+        [status appendString:LCHostLoc(@"lc.sources.status.queued", @"等待下载")];
     } else if (_progress >= 0) {
-        [status appendFormat:@"%@ %ld%%", _paused ? @"已暂停" : @"下载中",
+        [status appendFormat:@"%@ %ld%%",
+            _paused ? LCHostLoc(@"lc.download.paused", @"已暂停")
+                    : LCHostLoc(@"lc.download.downloading", @"下载中"),
             (long)lround(_progress * 100)];
     } else {
-        [status appendString:_paused ? @"已暂停" : @"下载中"];
+        [status appendString:_paused
+            ? LCHostLoc(@"lc.download.paused", @"已暂停")
+            : LCHostLoc(@"lc.download.downloading", @"下载中")];
     }
     if (_queuedBundleIDs.count) {
-        [status appendFormat:@" · 还剩 %lu 个",
-            (unsigned long)_queuedBundleIDs.count];
+        NSString *fmt = LCHostLoc(@"lc.download.queuedRemaining %lld",
+                                  @"还剩 %lld 个");
+        [status appendFormat:@" · %@",
+            [NSString stringWithFormat:fmt,
+                (long long)_queuedBundleIDs.count]];
     }
     _capsule.statusLabel.text = status;
-    _capsule.pauseButton.hidden =
-        _activePhase != LCDownloadPhaseDownloading;
+    _capsule.pauseButton.hidden = !downloading;
     UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration
         configurationWithPointSize:11 weight:UIImageSymbolWeightBold];
     [_capsule.pauseButton setImage:[UIImage
@@ -725,6 +921,6 @@ static BOOL LCInControl(UIView *view, UIView *window) {
         _capsule.iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     }
     [_capsule layoutIfNeeded];
-    [_capsule setBarProgress:_progress];
+    [_capsule setBarProgress:downloading ? _progress : -1];
 }
 @end

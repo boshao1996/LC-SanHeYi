@@ -1,10 +1,14 @@
-// LC-SanHeYi — vaeann-style download progress (card ring + bottom
-// capsule), mirrored inside plugin pages. The host (vaeann
-// LiveContainer) owns the transfer and already shows both on its
-// own tabs; plugin pages cover the host capsule and their cards
-// never changed, so this mirrors the host state: progress/paused
-// are read from the host capsule's status text and pause/cancel
-// taps are forwarded to the host capsule's own buttons.
+// LC-SanHeYi — download progress (card ring + bottom capsule)
+// transplanted from vaeann/LiveContainer pre-release (the build
+// WU runs): LCDownloadView.swift DownloadHelper/DownloadCapsule
+// and LCSourceInstallButton.swift. The host owns the transfer and
+// shows both on its own tabs; plugin pages cover the host capsule
+// and their cards never changed, so the same UI is reproduced
+// there driven by the host helper's own delegate state (exact
+// byte counts via its URLSessionDownloadDelegate methods), not by
+// scraping the host capsule's text. Pause/cancel forward to the
+// host capsule's buttons so the host's Swift-only
+// pauseDownload()/cancel() run unchanged.
 #import <UIKit/UIKit.h>
 
 NS_ASSUME_NONNULL_BEGIN
@@ -16,7 +20,7 @@ typedef NS_ENUM(NSInteger, LCDownloadPhase) {
     LCDownloadPhaseInstalling,  // full ring + spinner
 };
 
-/// Posted on the main queue whenever the mirrored state changes.
+/// Posted on the main queue whenever the download state changes.
 /// Cells re-read +sharedManager instead of trusting userInfo.
 FOUNDATION_EXPORT NSString * const LCDownloadProgressDidChangeNotification;
 
