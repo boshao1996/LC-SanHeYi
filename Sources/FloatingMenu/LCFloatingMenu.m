@@ -40,7 +40,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.6"
+#define LCSTRENGTHEN_VERSION "2.7"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 #ifndef FM_BUILD_COMMIT
@@ -2547,9 +2547,23 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(!presenter.view.window || presenter.isBeingPresented ||
        presenter.isBeingDismissed) return;
     presenting=YES;
+    // 正文较长时统一弹窗卡内滚动（上限 300pt），标题与按钮固定。
+    NSString *guide=[NSString stringWithFormat:
+        @"本版更新：\n"
+        @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n"
+        @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n"
+        @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%%。\n"
+        @"• 小圆点闪烁、长按时长、闲置多久后淡化改为点选秒数，当前值带 ✓。\n"
+        @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n"
+        @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n\n"
+        @"悬浮按钮使用说明：\n"
+        @"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n"
+        @"开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n"
+        @"闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n"
+        @"配合应用栏开启使用更佳。"];
     LCATGlassAlertController *alert=[LCATGlassAlertController
-        alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:@"默认单任务：\n单击打开坞列表，双击或长按进入设置页面。\n\n开启多任务：\n单击为iPhone效果展示，双击为iPad效果显示，长按进入设置页面。\n\n闲置5秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。\n\n配合应用栏开启使用更佳。"
+        alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新内容",FM_MENU_VERSION]
+        message:guide
         preferredStyle:LCATGlassAlertStyleAlert];
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];

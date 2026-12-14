@@ -6,6 +6,7 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterService.h"
+#import "LCDownloadProgressUI.h"
 #import "LCUpdaterSelfUpdate.h"
 #import "LCOrbitStorage.h"
 #import "LCATGlassAndDecor.h"
@@ -1567,6 +1568,10 @@ static UIView *LCMakeTabHeader(CGFloat width,
 @property (nonatomic, copy) void (^actionHandler)(void);
 @property (nonatomic, copy) NSString *iconToken;
 @property (nonatomic, strong) UILabel *metaLabel; // size · date · notes first line
+@property (nonatomic, strong) LCDownloadRingView *ringView;
+@property (nonatomic, copy) NSString *downloadBundleID;
+@property (nonatomic, copy) NSString *metaText;
+- (void)refreshDownloadState;
 - (void)applyIcon:(UIImage *)icon;
 - (void)applyIconURL:(NSURL *)iconURL;
 - (void)setActionTitle:(NSString *)title style:(LCPillStyle)style;
@@ -1635,9 +1640,18 @@ static UIView *LCMakeTabHeader(CGFloat width,
         text.translatesAutoresizingMaskIntoConstraints = NO;
         [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+        _ringView = [[LCDownloadRingView alloc] init];
+        _ringView.hidden = YES;
+        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
+        [_ringView addTarget:self action:@selector(handleRingTap)
+            forControlEvents:UIControlEventTouchUpInside];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(refreshDownloadState)
+                name:LCDownloadProgressDidChangeNotification object:nil];
         [self.contentView addSubview:_iconView];
         [self.contentView addSubview:text];
         [self.contentView addSubview:_actionButton];
+        [self.contentView addSubview:_ringView];
         [NSLayoutConstraint activateConstraints:@[
             [_iconView.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:kCellMargin],
             [_iconView.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
@@ -1650,7 +1664,11 @@ static UIView *LCMakeTabHeader(CGFloat width,
             [text.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-kAppCellPaddingY],
             [text.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-kTextButtonGap],
             [_actionButton.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-kCellMargin],
-            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor]
+            [_actionButton.centerYAnchor constraintEqualToAnchor:self.contentView.centerYAnchor],
+            [_ringView.centerXAnchor constraintEqualToAnchor:_actionButton.centerXAnchor],
+            [_ringView.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
+            [_ringView.widthAnchor constraintEqualToConstant:44],
+            [_ringView.heightAnchor constraintEqualToConstant:44]
         ]];
     }
     return self;
@@ -1665,9 +1683,40 @@ static UIView *LCMakeTabHeader(CGFloat width,
         self.actionHandler();
     }
 }
+- (void)handleRingTap {
+    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
+    if ([mgr phaseForBundleID:self.downloadBundleID] ==
+            LCDownloadPhaseDownloading) {
+        [mgr togglePause];
+    }
+}
+- (void)refreshDownloadState {
+    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
+    LCDownloadPhase phase = [mgr phaseForBundleID:self.downloadBundleID];
+    BOOL active = phase != LCDownloadPhaseNone;
+    self.ringView.hidden = !active;
+    if (active) self.actionButton.hidden = YES;
+    else if (self.actionButton.alpha > 0) self.actionButton.hidden = NO;
+    if (!active) {
+        if (self.metaText) [self setMetaText:self.metaText];
+        return;
+    }
+    self.ringView.phase = phase;
+    self.ringView.progress = mgr.progress;
+    self.ringView.paused = mgr.paused;
+    [self setMetaText:phase == LCDownloadPhaseQueued
+        ? @"等待下载" : mgr.statusText];
+}
 - (void)setMetaText:(NSString *)text {
     self.metaLabel.text = text.length ? text : nil;
     self.metaLabel.hidden = text.length == 0;
+    // Remember the resting meta line so the download status
+    // line can hand it back when the job finishes.
+    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
+    if ([mgr phaseForBundleID:self.downloadBundleID] ==
+            LCDownloadPhaseNone) {
+        self.metaText = text;
+    }
 }
 - (void)setActionAccessibilityLabel:(NSString *)label {
     // e.g. "更新 WeChat 到 3.8.0" — distinct from the row, which opens history.
@@ -1728,6 +1777,9 @@ static UIView *LCMakeTabHeader(CGFloat width,
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.actionHandler = nil;
+    self.downloadBundleID = nil;
+    self.metaText = nil;
+    self.ringView.hidden = YES;
     self.iconToken = nil;
     self.iconView.image = nil;
     self.iconView.tintColor = nil;
@@ -2542,7 +2594,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     if (size.length) { [meta addObject:size]; }
     NSString *date = LCFormatDate(match.sourceApp.latestVersion.releaseDate);
     if (date.length) { [meta addObject:date]; }
+    cell.downloadBundleID = match.installed.bundleIdentifier;
     [cell setMetaText:[meta componentsJoinedByString:@" · "]];
+    [cell refreshDownloadState];
     [cell setActionAccessibilityLabel:LCLocalizedFormat(@"%@ %@ 到 %@",
         match.hasUpdate ? LCLocalized(@"更新") : LCLocalized(@"重装"),
         match.installed.displayName,

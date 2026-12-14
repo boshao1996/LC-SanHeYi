@@ -18,6 +18,7 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
+#import "LCDownloadProgressUI.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATPageBeautifier.h"
@@ -579,6 +580,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 // 1. Top Source Filter Pill Cell (Mode A)
 @interface LCSGPillCell : UICollectionViewCell
 @property (nonatomic, strong) UILabel *titleLabel;
+@property (nonatomic, assign) BOOL pillSelected;
 - (void)configureWithTitle:(NSString *)title selected:(BOOL)selected;
 @end
 
@@ -604,6 +606,9 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 }
 
 - (void)configureWithTitle:(NSString *)title selected:(BOOL)selected {
+    if ([_titleLabel.text isEqualToString:title] && _pillSelected == selected &&
+        self.contentView.backgroundColor != nil) return;
+    _pillSelected = selected;
     _titleLabel.text = title;
     if (selected) {
         self.contentView.backgroundColor = [UIColor systemBlueColor];
@@ -812,6 +817,10 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 @property (nonatomic, copy) NSString *currentIconURL;
 @property (nonatomic, copy) NSString *duplicateText;
 @property (nonatomic, copy) void (^onInstallTap)(void);
+@property (nonatomic, strong) LCDownloadRingView *ringView;
+@property (nonatomic, copy) NSString *bundleID;
+@property (nonatomic, copy) NSString *metaText;
+@property (nonatomic, strong) UIColor *ringTint;
 - (void)configureWithApp:(LCSGAppItem *)app installedVersion:(NSString *)installedVersion;
 @end
 
@@ -890,8 +899,18 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
         _versionLabel.numberOfLines = 1;
         _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
 
+        // vaeann progress ring replaces 获取/更新 while downloading.
+        _ringView = [[LCDownloadRingView alloc] init];
+        _ringView.hidden = YES;
+        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
+        [_ringView addTarget:self action:@selector(handleRingTap)
+            forControlEvents:UIControlEventTouchUpInside];
+        [[NSNotificationCenter defaultCenter] addObserver:self
+            selector:@selector(refreshDownloadState)
+                name:LCDownloadProgressDidChangeNotification object:nil];
+
         for (UIView *v in @[_iconView, _nameLabel, _sourcePillLabel, _metaLabel, _descLabel,
-                            _duplicateButton, _installButton, _versionLabel]) {
+                            _duplicateButton, _installButton, _versionLabel, _ringView]) {
             [self.contentView addSubview:v];
         }
 
@@ -909,6 +928,11 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             [_versionLabel.topAnchor constraintEqualToAnchor:_installButton.bottomAnchor constant:3],
             [_versionLabel.leadingAnchor constraintEqualToAnchor:_installButton.leadingAnchor],
             [_versionLabel.trailingAnchor constraintEqualToAnchor:_installButton.trailingAnchor],
+
+            [_ringView.centerXAnchor constraintEqualToAnchor:_installButton.centerXAnchor],
+            [_ringView.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
+            [_ringView.widthAnchor constraintEqualToConstant:44],
+            [_ringView.heightAnchor constraintEqualToConstant:44],
 
             [_duplicateButton.trailingAnchor constraintEqualToAnchor:_installButton.leadingAnchor constant:-10],
             [_duplicateButton.centerYAnchor constraintEqualToAnchor:_installButton.centerYAnchor],
@@ -938,6 +962,33 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 - (void)handleInstallTap {
     if (self.onInstallTap) self.onInstallTap();
+}
+
+- (void)handleRingTap {
+    // Only the active download's ring pauses/resumes (vaeann).
+    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
+    if ([mgr phaseForBundleID:self.bundleID] == LCDownloadPhaseDownloading) {
+        [mgr togglePause];
+    }
+}
+
+- (void)refreshDownloadState {
+    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
+    LCDownloadPhase phase = [mgr phaseForBundleID:self.bundleID];
+    BOOL active = phase != LCDownloadPhaseNone;
+    self.ringView.hidden = !active;
+    self.installButton.hidden = active;
+    if (!active) {
+        if (self.metaText) self.metaLabel.text = self.metaText;
+        return;
+    }
+    self.ringView.phase = phase;
+    self.ringView.progress = mgr.progress;
+    self.ringView.paused = mgr.paused;
+    if (self.ringTint) self.ringView.ringTint = self.ringTint;
+    // Status line replaces the version/date line while in pipeline.
+    self.metaLabel.text = phase == LCDownloadPhaseQueued
+        ? @"等待下载" : mgr.statusText;
 }
 
 - (void)handleCopyTap {
@@ -971,6 +1022,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     if (app.versionDate.length >= 10) [parts addObject:[app.versionDate substringToIndex:10]];
     if (app.size > 0) [parts addObject:LCSGFormatByteSize(app.size)];
     _metaLabel.text = [parts componentsJoinedByString:@" · "];
+    self.metaText = _metaLabel.text;
+    self.bundleID = app.bundleIdentifier;
     // 简介优先源的 subtitle，其次版本说明，最后开发者名降级
     _descLabel.text = app.subtitle.length ? app.subtitle
         : (app.localizedDescription.length ? app.localizedDescription : app.developerName);
@@ -1002,6 +1055,8 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.15];
     _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.85];
     _iconView.tintColor = btn;
+    self.ringTint = btn;
+    [self refreshDownloadState];
 
     self.currentIconURL = app.iconURL;
     _iconView.image = [UIImage systemImageNamed:@"app.fill"];
@@ -1414,6 +1469,7 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 @property (nonatomic, strong) NSArray<LCSGAppItem *> *displayedApps;
 @property (nonatomic, assign) NSUInteger rebuildGeneration;
+@property (nonatomic, copy) NSString *pillSignature;
 @property (nonatomic, strong, nullable) NSTimer *searchDebounceTimer;
 @end
 
@@ -1761,10 +1817,47 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
             } else {
                 controller.emptyLabel.hidden = YES;
             }
-            [controller.pillCollectionView reloadData];
+            [controller refreshPillsIfNeeded];
             [controller.mainCollectionView reloadData];
         });
     });
+}
+
+// 胶囊排只在源名/计数变化时重载；切换源时选中态原地更新。
+// 以前每次 rebuild 都整排 reloadData，与居中滚动动画叠加，按钮闪烁。
+- (void)refreshPillsIfNeeded {
+    NSMutableString *sig = [NSMutableString string];
+    for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) {
+        [sig appendFormat:@"%@:%lu|", r.name ?: @"", (unsigned long)r.apps.count];
+    }
+    if ([sig isEqualToString:self.pillSignature ?: @""]) {
+        [self refreshPillSelectionInPlace];
+        return;
+    }
+    self.pillSignature = sig;
+    CGPoint offset = _pillCollectionView.contentOffset;
+    [UIView performWithoutAnimation:^{
+        [_pillCollectionView reloadData];
+        [_pillCollectionView layoutIfNeeded];
+        _pillCollectionView.contentOffset = offset;
+    }];
+}
+
+- (void)refreshPillSelectionInPlace {
+    for (NSIndexPath *ip in _pillCollectionView.indexPathsForVisibleItems) {
+        LCSGPillCell *cell = (LCSGPillCell *)[_pillCollectionView cellForItemAtIndexPath:ip];
+        if (![cell isKindOfClass:[LCSGPillCell class]]) continue;
+        NSString *title;
+        if (ip.item == 0) {
+            NSUInteger total = 0;
+            for (LCSGSourceRepo *r in [LCSGSourceManager shared].repos) total += r.apps.count;
+            title = [NSString stringWithFormat:@"全部 (%lu)", (unsigned long)total];
+        } else if ((NSUInteger)(ip.item - 1) < [LCSGSourceManager shared].repos.count) {
+            LCSGSourceRepo *repo = [LCSGSourceManager shared].repos[(NSUInteger)(ip.item - 1)];
+            title = [NSString stringWithFormat:@"%@ (%lu)", repo.name, (unsigned long)repo.apps.count];
+        } else continue;
+        [cell configureWithTitle:title selected:(self.selectedPillIndex == ip.item)];
+    }
 }
 
 - (void)reloadSourcesForce:(BOOL)force {
@@ -1998,9 +2091,21 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
 
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     if (collectionView == _pillCollectionView) {
+        if (self.selectedPillIndex == indexPath.item) return;
         self.selectedPillIndex = indexPath.item;
+        [self refreshPillSelectionInPlace];
         [self rebuildDisplayedApps];
-        [collectionView scrollToItemAtIndexPath:indexPath atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally animated:YES];
+        // 已完整可见就不滚动，避免每次点选整排跳动；半露时才滚入。
+        UICollectionViewLayoutAttributes *attrs =
+            [collectionView layoutAttributesForItemAtIndexPath:indexPath];
+        CGRect visible = CGRectMake(collectionView.contentOffset.x, 0,
+                                    collectionView.bounds.size.width,
+                                    collectionView.bounds.size.height);
+        if (attrs && !CGRectContainsRect(visible, attrs.frame)) {
+            [collectionView scrollToItemAtIndexPath:indexPath
+                                   atScrollPosition:UICollectionViewScrollPositionCenteredHorizontally
+                                           animated:YES];
+        }
         return;
     }
 

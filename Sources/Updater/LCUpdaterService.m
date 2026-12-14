@@ -4,6 +4,7 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
+#import "LCDownloadProgressUI.h"
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
 
@@ -47,12 +48,24 @@ static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 /// pre-release stays in the version history, labelled as such. A source
 /// with only pre-releases has no latest (nil), so nothing is pushed.
 static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versions) {
+    // Highest stable version wins, not the newest-dated entry: sources do
+    // not always list versions in version order, and a re-dated older
+    // build must not hide a real update.
+    LCSourceVersion *best = nil;
     for (LCSourceVersion *version in versions ?: @[]) {
-        if (!version.prerelease) {
-            return version;
+        if (version.prerelease) continue;
+        if (!best) { best = version; continue; }
+        if (LCVersionsAreComparable(version.version, best.version)) {
+            if (LCCompareVersions(version.version, version.buildVersion,
+                                  best.version, best.buildVersion) == NSOrderedDescending) {
+                best = version;
+            }
+        } else if (version.releaseDate && best.releaseDate &&
+                   [version.releaseDate compare:best.releaseDate] == NSOrderedDescending) {
+            best = version;
         }
     }
-    return nil;
+    return best;
 }
 
 @implementation LCUpdaterService {
@@ -1150,7 +1163,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     return apps;
 }
 
-- (NSArray<LCSourceApp *> *)loadJSONSource:(NSURL *)url status:(LCSourceStatus *)status {
+- (NSArray<LCSourceApp *> *)loadJSONSource:(NSURL *)url status:(LCSourceStatus *)status forceNetwork:(BOOL)forceNetwork {
     status.url = url;
     status.name = url.host.length ? url.host : (url.absoluteString ?: LCLocalized(@"JSON 源"));
     status.isGitHub = NO;
@@ -1161,13 +1174,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     NSHTTPURLResponse *response = nil;
     NSError *error = nil;
     NSData *data = [self fetchURL:url
-                          headers:haveCache ? [self validatorsForKey:parsedKey] : nil
+                          headers:(haveCache && !forceNetwork) ? [self validatorsForKey:parsedKey] : nil
                          response:&response error:&error];
     BOOL fromCache = NO;
+    BOOL revalidated = NO;
     BOOL notModified = response && response.statusCode == 304 && haveCache;
     if (notModified) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
+        revalidated = fromCache;
         error = nil;
         if (fromCache) {
             // Revalidated: restart the TTL clock without re-downloading.
@@ -1190,7 +1205,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         }
     }
     if (fromCache && [self loadParsedStatus:status key:parsedKey rawData:data]) {
-        status.usedCache = YES;
+        status.usedCache = !revalidated;
         status.lastRefresh = [NSDate date];
         if (error) {
             status.errorMessage = LCLocalizedFormat(@"网络失败，已使用缓存。%@", error.localizedDescription ?: @"");
@@ -1218,7 +1233,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         [data writeToURL:cacheURL atomically:YES];
         [self saveValidatorsFromResponse:response key:parsedKey];
     }
-    status.usedCache = fromCache;
+    status.usedCache = fromCache && !revalidated;
     status.lastRefresh = [NSDate date];
     if (fromCache && error) {
         status.errorMessage = LCLocalizedFormat(@"网络失败，已使用缓存。%@", error.localizedDescription ?: @"");
@@ -1263,7 +1278,8 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 
 - (NSArray<LCSourceApp *> *)loadGitHubRepo:(LCGitHubRepo *)repo
                                   installed:(NSArray<LCInstalledApp *> *)installed
-                                    status:(LCSourceStatus *)status {
+                                    status:(LCSourceStatus *)status
+                              forceNetwork:(BOOL)forceNetwork {
     [self prepareStatus:status forGitHubRepo:repo];
     NSURL *api = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/%@/releases?per_page=20",
                                        [repo.owner stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]],
@@ -1275,16 +1291,18 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // Anonymous access: never carry an Authorization header.
     NSURL *cacheURL = [self cacheFileURLForGitHubRepo:repo];
     NSString *parsedKey = [@"gh:" stringByAppendingString:repo.fullName.lowercaseString ?: @""];
-    if (cacheURL && [[NSFileManager defaultManager] fileExistsAtPath:cacheURL.path]) {
+    if (!forceNetwork && cacheURL && [[NSFileManager defaultManager] fileExistsAtPath:cacheURL.path]) {
         [headers addEntriesFromDictionary:[self validatorsForKey:parsedKey]];
     }
     NSHTTPURLResponse *response = nil;
     NSError *error = nil;
     NSData *data = api ? [self fetchURL:api headers:headers response:&response error:&error] : nil;
     BOOL fromCache = NO;
+    BOOL revalidated = NO;
     if (response && response.statusCode == 304 && cacheURL) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
+        revalidated = fromCache;
         error = nil;
         if (fromCache) {
             [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
@@ -1319,7 +1337,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                     : [self suggestedBundleIdentifierForRepo:repo installed:installed];
             }
         }
-        status.usedCache = YES;
+        status.usedCache = !revalidated;
         status.lastRefresh = [NSDate date];
         if (error) {
             status.errorMessage = LCLocalizedFormat(@"网络失败，已使用缓存。%@", error.localizedDescription ?: @"");
@@ -1336,7 +1354,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         [data writeToURL:cacheURL atomically:YES];
         [self saveValidatorsFromResponse:response key:parsedKey];
     }
-    status.usedCache = fromCache;
+    status.usedCache = fromCache && !revalidated;
     status.lastRefresh = [NSDate date];
     if (fromCache && error) {
         status.errorMessage = LCLocalizedFormat(@"网络失败，已使用缓存。%@", error.localizedDescription ?: @"");
@@ -1685,13 +1703,17 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 primary = sourceApp;
                 continue;
             }
-            if (sourceApp.latestVersion.releaseDate && bestLatest.releaseDate &&
-                [sourceApp.latestVersion.releaseDate compare:bestLatest.releaseDate] == NSOrderedDescending) {
-                bestLatest = sourceApp.latestVersion;
-                primary = sourceApp;
-            } else if (LCVersionsAreComparable(sourceApp.latestVersion.version, bestLatest.version) &&
-                       LCCompareVersions(sourceApp.latestVersion.version, sourceApp.latestVersion.buildVersion,
-                                         bestLatest.version, bestLatest.buildVersion) == NSOrderedDescending) {
+            // Version first across sources: a newer-dated older build in
+            // one source must not override a higher version in another
+            // (that made updates appear/disappear between refreshes).
+            if (LCVersionsAreComparable(sourceApp.latestVersion.version, bestLatest.version)) {
+                if (LCCompareVersions(sourceApp.latestVersion.version, sourceApp.latestVersion.buildVersion,
+                                      bestLatest.version, bestLatest.buildVersion) == NSOrderedDescending) {
+                    bestLatest = sourceApp.latestVersion;
+                    primary = sourceApp;
+                }
+            } else if (sourceApp.latestVersion.releaseDate && bestLatest.releaseDate &&
+                       [sourceApp.latestVersion.releaseDate compare:bestLatest.releaseDate] == NSOrderedDescending) {
                 bestLatest = sourceApp.latestVersion;
                 primary = sourceApp;
             }
@@ -1809,7 +1831,10 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             jsonNow = jsonByKey.allValues;
             githubNow = gitHubByKey.allValues;
         }
-        if (jsonNow.count == 0 && githubNow.count == 0) {
+        // Never publish a partial set: with no previous snapshot a source
+        // that has not landed yet would make its updates vanish, then
+        // reappear when it lands (update count jumping 0/1/2).
+        if (jsonNow.count < jsonURLs.count || githubNow.count < repos.count) {
             return;
         }
         NSMutableArray<LCSourceApp *> *libraryNow = [NSMutableArray array];
@@ -1845,7 +1870,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
-            [self loadJSONSource:url status:status];
+            [self loadJSONSource:url status:status forceNetwork:forced];
             @synchronized (lock) { jsonByKey[url.absoluteString] = status; }
             publishIntermediate();
         });
@@ -1866,7 +1891,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
-            [self loadGitHubRepo:repo installed:installed status:status];
+            [self loadGitHubRepo:repo installed:installed status:status forceNetwork:forced];
             @synchronized (lock) { gitHubByKey[key] = status; }
             publishIntermediate();
         });
@@ -1947,9 +1972,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 if ([item.fullName caseInsensitiveCompare:status.gitHubFullName ?: @""] == NSOrderedSame) { repo = item; break; }
             }
             if (!repo) { [self refreshAllWithCompletion:completion]; return; }
-            apps = [self loadGitHubRepo:repo installed:installed status:fresh];
+            apps = [self loadGitHubRepo:repo installed:installed status:fresh forceNetwork:YES];
         } else if (status.url) {
-            apps = [self loadJSONSource:status.url status:fresh];
+            apps = [self loadJSONSource:status.url status:fresh forceNetwork:YES];
         } else {
             [self refreshAllWithCompletion:completion];
             return;
@@ -2030,7 +2055,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             [LCGitHubRepo parseInput:text owner:&owner repo:&repoName];
             repo.owner = owner; repo.repo = repoName;
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
-            NSArray<LCSourceApp *> *apps = [self loadGitHubRepo:repo installed:[self scanInstalledApps] status:status];
+            NSArray<LCSourceApp *> *apps = [self loadGitHubRepo:repo installed:[self scanInstalledApps] status:status forceNetwork:NO];
             if (status.errorMessage.length && apps.count == 0) {
                 done(nil, nil, [self errorWithCode:6 message:status.errorMessage]);
                 return;
@@ -2049,7 +2074,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 return;
             }
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
-            NSArray<LCSourceApp *> *apps = [self loadJSONSource:url status:status];
+            NSArray<LCSourceApp *> *apps = [self loadJSONSource:url status:status forceNetwork:NO];
             if (status.errorMessage.length && apps.count == 0) {
                 done(nil, nil, [self errorWithCode:6 message:status.errorMessage]);
                 return;
@@ -2581,6 +2606,11 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     NSString *versionString = matchedVersion.version.length
         ? matchedVersion.version : matched.latestVersion.version;
     if (versionString.length) { payload[@"version"] = versionString; }
+    // Mirror vaeann progress ring/capsule inside plugin pages.
+    [[LCDownloadProgressManager sharedManager]
+        noteInstallStartedBundleID:matched.bundleIdentifier
+                              name:matched.name
+                           iconURL:matched.iconURL];
     [[NSNotificationCenter defaultCenter]
         postNotificationName:LCUpdaterInstallNotificationName
                       object:payload
