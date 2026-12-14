@@ -364,6 +364,13 @@ static BOOL FullscreenGeometry(UIViewController *window,CGRect *frame,UIInterfac
     UIInterfaceOrientation direction=scene.interfaceOrientation;
     if(!host || !scene || !OrbitValidFrame(bounds) || direction<UIInterfaceOrientationPortrait ||
        direction>UIInterfaceOrientationLandscapeRight) return NO;
+    // Mid-rotation the host bounds and interfaceOrientation disagree for a
+    // few frames (bounds already landscape, orientation still portrait or
+    // vice versa). Applying geometry then sends the Guest a swapped frame
+    // and the video window flashes black/shrinks for a frame. Skip those
+    // transient passes; the settled layout reapplies correct geometry.
+    if(UIInterfaceOrientationIsLandscape(direction) != (bounds.size.width>bounds.size.height))
+        return NO;
     NSString *bundle=[(id)SceneController(window) bundleId];
     BOOL enhanced=UIKitTopInsetEnhanced(bundle);
     UIEdgeInsets safe=enhanced?HostUIKitSafeInsets(host):host.safeAreaInsets;

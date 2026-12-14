@@ -1508,6 +1508,13 @@ static void FMEnsureWindowOrientationLayout(void) {
         for(UIWindow *w in windows) {
             if(w.windowLevel >= UIWindowLevelAlert) continue;
             if([w isKindOfClass:NSClassFromString(@"LCOrbitOverlayWindow")]) continue;
+            // 旋转动画进行中不强写 frame/bounds：与 UIKit 过渡打架会让
+            // 视频窗口闪黑/瞬间缩小。等动画结束后的布局再纠正。
+            if(w.layer.animationKeys.count || !CGAffineTransformIsIdentity(w.transform)) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.45*NSEC_PER_SEC)),
+                               dispatch_get_main_queue(),^{ FMEnsureWindowOrientationLayout(); });
+                continue;
+            }
             if(fabs(w.bounds.size.width - targetW) > 1.0 || fabs(w.bounds.size.height - targetH) > 1.0) {
                 w.frame = targetBounds;
                 w.bounds = targetBounds;
