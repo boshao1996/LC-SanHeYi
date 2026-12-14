@@ -273,35 +273,11 @@ static UIWindow *WindowSwitchWindow;
             button.tag=index;
             button.accessibilityIdentifier=[NSString stringWithFormat:@"orbit.dock.app.%lu",(unsigned long)index];
             button.accessibilityLabel=app[@"title"]?:@"App";
-            // 图标同步解码（plist+png）只做首屏可见的几个，
-            // 其余下一帧分批补，切换首帧不被全部图标堵住。
-            button.artwork=index<9?[self dockArtworkForApp:app size:self.dockIconSize current:SameGuest(app,active)]:[UIView new];
+            button.artwork=[self dockArtworkForApp:app size:self.dockIconSize current:SameGuest(app,active)];
             button.accessibilityValue=button.artwork.accessibilityValue;
             [button addSubview:button.artwork];
             [button addTarget:self action:@selector(dockAppTapped:) forControlEvents:UIControlEventTouchUpInside];
             [self.dockScroll addSubview:button];
-        }
-        if(self.apps.count>9) {
-            __weak typeof(self) weakSelf=self;
-            dispatch_async(dispatch_get_main_queue(), ^{
-                LCOrbitTaskOverviewController *owner=weakSelf;
-                if(!owner || !owner.dockScroll) return;
-                NSDictionary *activeNow=nil;
-                for(NSDictionary *task in owner.tasks)if([task[@"active"] boolValue]){activeNow=task;break;}
-                for(NSUInteger index=9;index<owner.apps.count;index++) {
-                    for(UIView *sub in owner.dockScroll.subviews) {
-                        if(![sub isKindOfClass:LCOrbitTaskDockButton.class] || sub.tag!=(NSInteger)index) continue;
-                        LCOrbitTaskDockButton *button=(LCOrbitTaskDockButton *)sub;
-                        if(button.artwork.subviews.count) break;
-                        [button.artwork removeFromSuperview];
-                        button.artwork=[owner dockArtworkForApp:owner.apps[index] size:owner.dockIconSize current:SameGuest(owner.apps[index],activeNow)];
-                        button.accessibilityValue=button.artwork.accessibilityValue;
-                        [button addSubview:button.artwork];
-                        break;
-                    }
-                }
-                [owner.view setNeedsLayout];
-            });
         }
 }
 - (void)refreshDockVisibility {
@@ -760,10 +736,8 @@ static UIWindow *WindowSwitchWindow;
 - (void)backgroundTapped:(UITapGestureRecognizer *)tap { if(tap.state==UIGestureRecognizerStateEnded)[LCOrbitTaskSwitcher dismissAnimatedWithHome]; }
 - (void)setDockVisible:(BOOL)visible {
     visible=visible && self.dockEnabled;
-    // 胶囊玻璃 effect 常驻，只动 transform/alpha：入场动画中途
-    // nil<->blur 切换会重建模糊管线，底部胶囊那一下就卡。
     self.dock.transform=visible?CGAffineTransformIdentity:CGAffineTransformMakeTranslation(0,32);
-    self.dock.alpha=visible?1:0;
+    self.dockGlass.effect=visible?[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]:nil;
     self.dockScroll.alpha=visible?1:0;
     self.emptyLabel.alpha=(visible || !self.dockEnabled)?1:0;
 }
@@ -824,7 +798,7 @@ static UIWindow *WindowSwitchWindow;
         [LCOrbitMultitask suppressDockSwitchAnimationForBundle:task[@"path"] container:task[@"uuid"]];
     }
     [self runTransitionWithDuration:.34 damping:.92 velocity:0 animations:^{
-        self.backdrop.alpha=0;
+        self.backdrop.effect=nil;
         [self setDockVisible:NO];
         for(LCOrbitTaskCard *other in self.cards) {
             other.icon.alpha=0;
@@ -1053,7 +1027,7 @@ static UIWindow *WindowSwitchWindow;
     if(UIAccessibilityIsReduceMotionEnabled())return;
     LCOrbitTaskCard *card=self.cards.count?self.cards[self.selectedIndex]:nil;
     BOOL fromApp=card.placement&&!card.placement.hidden&&[self.tasks[self.selectedIndex][@"active"] boolValue];
-    self.backdrop.alpha=0;
+    self.backdrop.effect=nil;
     [self setDockVisible:NO];
     for(LCOrbitTaskCard *other in self.cards) {
         other.alpha=0;
@@ -1072,7 +1046,7 @@ static UIWindow *WindowSwitchWindow;
     self.entranceAnimator=[[UIViewPropertyAnimator alloc] initWithDuration:.38 timingParameters:timing];
     [self.entranceAnimator addAnimations:^{
         LCOrbitTaskOverviewController *owner=weakSelf;
-        owner.backdrop.alpha=1;
+        owner.backdrop.effect=[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterialDark];
         [owner setDockVisible:YES];
         [owner updateDeck];
         for(LCOrbitTaskPlacement *placement in owner.placements)placement.view.alpha=1;
@@ -1134,7 +1108,7 @@ static UIWindow *WindowSwitchWindow;
     [self stopRebound];
     [self stopDeckGlide];
     [self runTransitionWithDuration:.28 damping:1 velocity:0 animations:^{
-        self.backdrop.alpha=0;
+        self.backdrop.effect=nil;
         [self setDockVisible:NO];
         self.pages.alpha=0;
         for(LCOrbitTaskCard *card in self.cards) {

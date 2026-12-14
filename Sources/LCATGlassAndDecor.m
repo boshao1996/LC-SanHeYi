@@ -155,7 +155,6 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
 @property (nonatomic) BOOL glassPressed;
 @property (nonatomic, strong) UIView *innerContentView;
 @property (nonatomic) BOOL usingNativeGlass;
-@property (nonatomic, copy) NSString *lastGlassSignature;
 @end
 
 @implementation LCATGlassView
@@ -284,16 +283,6 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
               glassEnabled:(BOOL)glassEnabled
          preferNativeGlass:(BOOL)preferNativeGlass
             glassIntensity:(CGFloat)intensity {
-    // 同参数重复 apply（切页/分类胶囊/卡片刷新）直接跳过：
-    // 每次新建 UIGlassEffect/UIBlurEffect 并换 effect 会重建
-    // 背景模糊管线，正是切换变胶囊那一下卡顿的共同来源。
-    NSString *signature = [NSString stringWithFormat:@"%@|%@|%.3f|%d|%d|%d|%.3f|%d|%d|%d|%d|%.2f",
-        tintColor, borderColor, opacity, isDark, glassEnabled,
-        preferNativeGlass, intensity, self.borderless, self.enhancedRim,
-        self.preserveBorderColor, self.interactiveGlass, self.specularBoost];
-    if ([signature isEqualToString:self.lastGlassSignature] &&
-        (!glassEnabled || self.effectView.effect)) return;
-    self.lastGlassSignature = signature;
     CGFloat clampedOpacity = (CGFloat)LCATClamp(opacity, 0.08, 1.0);
     CGFloat clampedGlass = (CGFloat)LCATClamp(intensity, 0.1, 1.0);
     UIColor *baseTint = tintColor ?: (isDark ? [UIColor colorWithWhite:0.12 alpha:1.0] : UIColor.whiteColor);
