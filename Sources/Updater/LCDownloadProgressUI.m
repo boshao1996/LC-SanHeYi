@@ -49,6 +49,7 @@ NSString * const LCDownloadProgressDidChangeNotification =
 - (void)layoutSubviews {
     [super layoutSubviews];
     CGFloat side = MIN(30, MIN(self.bounds.size.width, self.bounds.size.height));
+    if (side <= 2.5) return; // zero frame during cell setup: no negative-radius arc
     CGRect box = CGRectMake((self.bounds.size.width - side) / 2,
                             (self.bounds.size.height - side) / 2, side, side);
     UIBezierPath *circle = [UIBezierPath
@@ -292,12 +293,25 @@ NSString * const LCDownloadProgressDidChangeNotification =
 - (void)noteInstallStartedBundleID:(NSString *)bundleID
                               name:(NSString *)name
                            iconURL:(NSURL *)iconURL {
-    if (![NSThread isMainThread]) {
+    [self noteInstallStartedDeferredBundleID:bundleID name:name iconURL:iconURL];
+}
+- (void)noteInstallStartedDeferredBundleID:(NSString *)bundleID
+                                      name:(NSString *)name
+                                   iconURL:(NSURL *)iconURL {
+    // Always defer to the next main-runloop turn: the caller posts the
+    // host install notification right after this returns, and doing the
+    // window traversal + capsule insertion synchronously inside the tap
+    // handler (mid presentation/dismissal) crashed on download tap.
+    {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self noteInstallStartedBundleID:bundleID name:name iconURL:iconURL];
+            [self noteInstallStartedNowBundleID:bundleID name:name iconURL:iconURL];
         });
         return;
     }
+}
+- (void)noteInstallStartedNowBundleID:(NSString *)bundleID
+                                 name:(NSString *)name
+                              iconURL:(NSURL *)iconURL {
     if (bundleID.length && name.length) _namesByBundleID[bundleID] = name;
     if (!_activeBundleID.length && _activePhase == LCDownloadPhaseNone) {
         _activeBundleID = [bundleID copy];
@@ -388,11 +402,17 @@ NSString * const LCDownloadProgressDidChangeNotification =
 #pragma mark Host capsule reading
 
 static void LCCollectTextViews(UIView *view, NSMutableArray<UIView *> *out) {
-    NSString *text = nil;
-    if ([view isKindOfClass:[UILabel class]]) text = ((UILabel *)view).text;
-    if (!text.length) text = view.accessibilityLabel;
-    if (text.length) [out addObject:view];
-    for (UIView *sub in view.subviews) LCCollectTextViews(sub, out);
+    // Iterative with a cap: recursive traversal of the whole SwiftUI
+    // window every poll risks deep-stack crashes.
+    NSMutableArray<UIView *> *stack = [NSMutableArray arrayWithObject:view];
+    while (stack.count && out.count < 600) {
+        UIView *v = stack.lastObject; [stack removeLastObject];
+        NSString *text = nil;
+        if ([v isKindOfClass:[UILabel class]]) text = ((UILabel *)v).text;
+        if (!text.length) text = v.accessibilityLabel;
+        if (text.length) [out addObject:v];
+        [stack addObjectsFromArray:v.subviews];
+    }
 }
 static NSString *LCTextOf(UIView *view) {
     if ([view isKindOfClass:[UILabel class]] && ((UILabel *)view).text.length)
@@ -436,12 +456,21 @@ static BOOL LCInControl(UIView *view, UIView *window) {
         if (_capsule && [label isDescendantOfView:_capsule]) continue;
         NSString *text = LCTextOf(label);
         if (!LCIsStatusText(text) || LCInControl(label, window)) continue;
+        BOOL inCell = NO;
+        for (UIView *v = label; v && v != window; v = v.superview) {
+            if ([v isKindOfClass:[UICollectionViewCell class]] ||
+                [v isKindOfClass:[UITableViewCell class]]) { inCell = YES; break; }
+        }
+        if (inCell) continue;
         UIView *best = nil;
         for (UIView *v = label.superview; v && v != window; v = v.superview) {
+            if ([v isKindOfClass:[UIScrollView class]] ||
+                [v isKindOfClass:[UICollectionViewCell class]] ||
+                [v isKindOfClass:[UITableViewCell class]]) continue;
             CGRect r = [v convertRect:v.bounds toView:window];
-            if (r.size.width >= window.bounds.size.width * 0.55 &&
-                r.size.height >= 40 && r.size.height <= 140 &&
-                CGRectGetMinY(r) > window.bounds.size.height * 0.5) {
+            if (r.size.width >= window.bounds.size.width * 0.8 &&
+                r.size.height >= 48 && r.size.height <= 110 &&
+                CGRectGetMinY(r) > window.bounds.size.height * 0.55) {
                 best = v;
             }
         }
@@ -568,7 +597,7 @@ static BOOL LCInControl(UIView *view, UIView *window) {
     [buttons sortUsingComparator:^NSComparisonResult(UIControl *a, UIControl *b) {
         CGFloat ax = [a convertRect:a.bounds toView:window].origin.x;
         CGFloat bx = [b convertRect:b.bounds toView:window].origin.x;
-        return ax < bx ? NSOrderedAscending : NSOrderedDescending;
+        return ax < bx ? NSOrderedAscending : (ax > bx ? NSOrderedDescending : NSOrderedSame);
     }];
     return buttons;
 }
@@ -601,7 +630,8 @@ static BOOL LCInControl(UIView *view, UIView *window) {
         [self poll];
         if (self->_paused == wasPaused &&
             self->_activePhase == LCDownloadPhaseDownloading) {
-            [pause accessibilityActivate];
+            UIControl *fresh = [self hostButtons].firstObject;
+            if (fresh && fresh.window) [fresh accessibilityActivate];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                 (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
                 [self poll];
@@ -627,8 +657,19 @@ static BOOL LCInControl(UIView *view, UIView *window) {
            [cls hasPrefix:@"LCAT"];
 }
 - (void)updateCapsule {
+    static BOOL updating = NO;
+    if (updating) return;
+    updating = YES;
+    [self updateCapsuleNow];
+    updating = NO;
+}
+- (void)updateCapsuleNow {
     UIWindow *window = [self keyWindow];
+    // Only mirror once the host bar has been seen: inserting our
+    // capsule into the window during the tap / presentation churn
+    // (before the host even starts) is the crash path being avoided.
     BOOL show = window && _activePhase != LCDownloadPhaseNone &&
+        _lastSeen != nil &&
         [self pluginPageOnTopInWindow:window];
     if (!show) {
         [_capsule removeFromSuperview];

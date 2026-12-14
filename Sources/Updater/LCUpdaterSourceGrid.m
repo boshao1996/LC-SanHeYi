@@ -960,6 +960,10 @@ static void LCSGCardPalette(LCSGAppItem *app, UIColor **bgOut, UIColor **btnOut)
     return self;
 }
 
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+        name:LCDownloadProgressDidChangeNotification object:nil];
+}
 - (void)handleInstallTap {
     if (self.onInstallTap) self.onInstallTap();
 }

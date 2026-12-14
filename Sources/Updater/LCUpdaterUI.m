@@ -1677,6 +1677,10 @@ static UIView *LCMakeTabHeader(CGFloat width,
     [super traitCollectionDidChange:previousTraitCollection];
     LCApplyIconBorder(self.iconView);
 }
+- (void)dealloc {
+    [[NSNotificationCenter defaultCenter] removeObserver:self
+        name:LCDownloadProgressDidChangeNotification object:nil];
+}
 - (void)handleAction {
     if (self.actionHandler) {
         LCUpdaterLightHaptic();
