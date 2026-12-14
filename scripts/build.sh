@@ -9,8 +9,9 @@
 # popup update notes, 2 = download progress, 4 = source capsule blink,
 # Source logic split for device isolation: 8 = manual refresh bypasses
 # ETag/304, 16 = version-first latest selection, 32 = no intermediate
-# snapshot publish. Three packages, each mask 7 plus exactly one source
-# logic: _S1=15 (refresh), _S2=23 (version), _S3=39 (snapshot).
+# snapshot publish. Four packages: _S0=7 (no source logic change,
+# control), then each mask 7 plus exactly one source logic:
+# _S1=15 (refresh), _S2=23 (version), _S3=39 (snapshot).
 # Sources/Updater/*.m (incl. LCDownloadProgressUI.m) is compiled via the
 # wildcard in every build; when mask lacks bit 2 its code stays inert via
 # the LC_BATCH_MASK guard in that module.
@@ -75,10 +76,11 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
+  build_one 7 "${NAME}_S0"
   build_one 15 "${NAME}_S1"
   build_one 23 "${NAME}_S2"
   build_one 39 "${NAME}_S3"
-  ln -sfn "${NAME}_S1.dylib" dist/LC-SanHeYi.dylib
+  ln -sfn "${NAME}_S0.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
 
