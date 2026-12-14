@@ -55,27 +55,31 @@ NSDate *LCSafeDate(id value) {
     if (text.length == 0) {
         return nil;
     }
-    static NSISO8601DateFormatter *iso;
-    static NSDateFormatter *shortFmt;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    // Formatters are not thread-safe, and a forced source refresh now
+    // re-downloads and re-parses every source in parallel (no ETag/304
+    // shortcut), so each thread gets its own formatter set. Sharing
+    // one static set across the parallel parsers crashed on refresh.
+    NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
+    NSISO8601DateFormatter *iso = threadCache[@"LCSafeDateISO"];
+    NSDateFormatter *shortFmt = threadCache[@"LCSafeDateShort"];
+    NSISO8601DateFormatter *isoFrac = threadCache[@"LCSafeDateISOFrac"];
+    if (!iso) {
         iso = [[NSISO8601DateFormatter alloc] init];
         iso.formatOptions = NSISO8601DateFormatWithInternetDateTime;
+        threadCache[@"LCSafeDateISO"] = iso;
         shortFmt = [[NSDateFormatter alloc] init];
         shortFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
         shortFmt.dateFormat = @"yyyy-MM-dd";
-    });
+        threadCache[@"LCSafeDateShort"] = shortFmt;
+        // GitHub uses fractional seconds sometimes.
+        isoFrac = [[NSISO8601DateFormatter alloc] init];
+        isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
+        threadCache[@"LCSafeDateISOFrac"] = isoFrac;
+    }
     NSDate *date = [iso dateFromString:text];
     if (date) {
         return date;
     }
-    // GitHub uses fractional seconds sometimes; try with fractional seconds.
-    static NSISO8601DateFormatter *isoFrac;
-    static dispatch_once_t onceFrac;
-    dispatch_once(&onceFrac, ^{
-        isoFrac = [[NSISO8601DateFormatter alloc] init];
-        isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
-    });
     date = [isoFrac dateFromString:text];
     if (date) {
         return date;

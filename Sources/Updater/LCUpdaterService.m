@@ -806,21 +806,29 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 /// then only reads `sortedApps` / `searchIndexText`. Reused statuses
 /// (TTL hit / previous snapshot) already carry both, so this is a no-op.
 - (void)prepareStatusForDisplay:(LCSourceStatus *)status {
-    if (!status || status.sortedApps) {
+    if (!status) {
         return;
     }
-    NSArray<LCSourceApp *> *apps = status.apps ?: @[];
-    for (LCSourceApp *app in apps) {
-        if (!app.searchIndexText) {
-            app.searchIndexText = [[@[app.name ?: @"", app.bundleIdentifier ?: @"",
-                                      app.sourceName ?: @"", app.gitHubFullName ?: @"",
-                                      app.developerName ?: @"", app.subtitle ?: @""]
-                                    componentsJoinedByString:@"\n"] lowercaseString];
+    // A reused status can be prepared from two snapshot assemblies at
+    // once (disk-cache snapshot vs network refresh); serialize the
+    // check-then-set on sortedApps/searchIndexText per status.
+    @synchronized (status) {
+        if (status.sortedApps) {
+            return;
         }
+        NSArray<LCSourceApp *> *apps = status.apps ?: @[];
+        for (LCSourceApp *app in apps) {
+            if (!app.searchIndexText) {
+                app.searchIndexText = [[@[app.name ?: @"", app.bundleIdentifier ?: @"",
+                                          app.sourceName ?: @"", app.gitHubFullName ?: @"",
+                                          app.developerName ?: @"", app.subtitle ?: @""]
+                                        componentsJoinedByString:@"\n"] lowercaseString];
+            }
+        }
+        status.sortedApps = [apps sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
+            return [a.name localizedStandardCompare:b.name];
+        }];
     }
-    status.sortedApps = [apps sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
 }
 
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot {
@@ -1869,12 +1877,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             githubNow = gitHubByKey.allValues;
         }
 #if (LC_BATCH_MASK & 8)
-        // Never publish a partial set: with no previous snapshot a source
-        // that has not landed yet would make its updates vanish, then
-        // reappear when it lands (update count jumping 0/1/2).
-        if (jsonNow.count < jsonURLs.count || githubNow.count < repos.count) {
-            return;
-        }
+        // Never publish an intermediate set at all. A partial set makes
+        // updates vanish/reappear (count jumping 0/1/2), and the first
+        // complete intermediate lands exactly when the final snapshot
+        // assembly starts on the build thread: two assemblies then
+        // prepare/fill the same status and app objects concurrently
+        // and race the grid rebuild. The final snapshot below always
+        // publishes the complete set, so intermediate is redundant.
+        (void)jsonNow; (void)githubNow;
+        return;
 #else
         // Baseline: publish as soon as any source has landed.
         if (jsonNow.count == 0 && githubNow.count == 0) {

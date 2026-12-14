@@ -353,12 +353,15 @@ static NSString *LCSGISO8601(NSDate *date) {
     if (!date) {
         return @"";
     }
-    static NSISO8601DateFormatter *formatter;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
+    // Not thread-safe and called from concurrent snapshot rebuilds;
+    // one formatter per thread (see LCSafeDate).
+    NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
+    NSISO8601DateFormatter *formatter = threadCache[@"LCSGISO8601Formatter"];
+    if (!formatter) {
         formatter = [[NSISO8601DateFormatter alloc] init];
         formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
-    });
+        threadCache[@"LCSGISO8601Formatter"] = formatter;
+    }
     return [formatter stringFromDate:date] ?: @"";
 }
 
@@ -432,6 +435,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     // snapshots (TTL hit / not yet refreshed) keeps its mapped repo, so
     // an incremental publish only re-maps the source that changed.
     NSMutableDictionary<NSValue *, LCSGSourceRepo *> *_repoByStatus;
+    NSUInteger _rebuildGeneration;
 }
 
 + (instancetype)shared {
@@ -478,6 +482,8 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 /// Builds into locals, then swaps on the main queue, so the grid never
 /// reads a half-rebuilt repo list. Safe to call from any queue.
 - (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot {
+    NSUInteger generation;
+    @synchronized (self) { generation = ++_rebuildGeneration; }
     NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary];
     for (LCInstalledApp *app in snapshot.installedApps) {
         if (app.bundleIdentifier.length && app.version.length) installed[app.bundleIdentifier] = app.version;
@@ -512,6 +518,12 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
                                        LCSGISO8601(snapshot.refreshedAt)]
                                atIndex:0];
     void (^apply)(void) = ^{
+        // A slower older rebuild must not overwrite a newer one.
+        @synchronized (self) {
+            if (generation != self->_rebuildGeneration) {
+                return;
+            }
+        }
         self.installedVersionByBundleID = installed;
         self.repos = repos;
         self.diagnosticNotes = notes;
