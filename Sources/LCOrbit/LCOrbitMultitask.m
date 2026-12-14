@@ -1,6 +1,7 @@
 #import "LCOrbitMultitask.h"
 #import "LCOrbitHost.h"
 #import "LCOrbitStorage.h"
+#import <CoreFoundation/CoreFoundation.h>
 #import <objc/message.h>
 #import <objc/runtime.h>
 #import <stdlib.h>
@@ -117,6 +118,35 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     if(!error) Fail(&error,@"LC 未返回有效的多任务进程，请从 LC 检查应用。 ");
     [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskLaunchFailedNotification
         object:LCOrbitMultitask.class userInfo:@{@"error":error}];
+}
+
+// Guest video auto-pause: the players live in the Guest process, so the
+// host only signals the exact bundle+container over Darwin notifications;
+// LCOrbitGuestVideoAutoPause in that Guest pauses/resumes its own video.
+static void SignalGuestVideo(NSString *action,NSString *bundle,NSString *container) {
+    if(!TaskPathComponent(bundle) || !TaskPathComponent(container)) return;
+    NSString *name=[NSString stringWithFormat:
+        @"com.dompling.lcorbit.guest-video-%@.%@.%@",action,bundle,container];
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        (__bridge CFStringRef)name,NULL,NULL,YES);
+}
+static void SignalWindowVideo(NSString *action,id window) {
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
+        if(entry.window==window) {
+            SignalGuestVideo(action,entry.bundle,entry.container);
+            return;
+        }
+}
+static void PauseAllGuestVideo(void) {
+    // Active PiP is deliberate floating video; never pause under it.
+    if([LCOrbitMultitask isPiPActive]) return;
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
+        if(entry.window) SignalGuestVideo(@"background",entry.bundle,entry.container);
+    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+    if([nativeTasks isKindOfClass:NSArray.class])
+        for(id task in nativeTasks)
+            if([task isKindOfClass:NSDictionary.class] && [task[@"running"] boolValue])
+                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
 }
 @implementation LCOrbitMultitask
 + (BOOL)isUserMultitaskEnabled {
@@ -362,7 +392,10 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     DismissTaskOverview();
     if([task[@"native"] boolValue]) {
         Class manager=NativeManager();SEL activate=NSSelectorFromString(@"orbitActivateTaskWithBundleId:dataUUID:");
-        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,task[@"path"],task[@"uuid"])) return YES;
+        if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,task[@"path"],task[@"uuid"])) {
+            SignalGuestVideo(@"playing",task[@"path"],task[@"uuid"]);
+            return YES;
+        }
     } else {
         id window=task[@"window"];SEL activate=NSSelectorFromString(@"orbit_activate");
         if([window respondsToSelector:activate]) { ((void(*)(id,SEL))objc_msgSend)(window,activate);return YES; }
@@ -438,6 +471,9 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
     // 活动窗口登记不带开关；隐藏其他窗口、通知收坞、单任务关
     // 其他任务在多任务或单任务窗口模式下做。
     ActiveWindow=window;
+    // Resume video we paused when this Guest went home, whatever mode
+    // brought it back; a no-op in the Guest if nothing was auto-paused.
+    SignalWindowVideo(@"playing",window);
     // Guest dock tap hands off via native link: it stamps the shared
     // config so the host knows this activation is a single-task dock
     // launch (slide in, close the previous task) even with switch off.
@@ -450,7 +486,10 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         }
     }
     if(![self isDockWindowMode]) return;
-    if([self isManagingWindows]) for(id other in [self windows]) if(other!=window) SetVisible(other,NO);
+    if([self isManagingWindows]) for(id other in [self windows]) if(other!=window) {
+        SetVisible(other,NO);
+        if(![self isPiPActive]) SignalWindowVideo(@"background",other);
+    }
     if(DockSingleWindowMode && ![self isUserMultitaskEnabled]) {
         // Strict single-task: once the target is in, close every other
         // running task window. Delayed past the slide so the previous
@@ -491,6 +530,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
 + (void)didHideWindow:(id)window {
     if(ActiveWindow!=window) return;
     ActiveWindow=nil;
+    if(![self isPiPActive]) SignalWindowVideo(@"background",window);
     RefreshAutomaticPiP();
     if([self isDockWindowMode]) [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
@@ -577,6 +617,7 @@ static void FinishLaunch(NSUUID *token,NSNumber *pid,NSError *error) {
         SEL home=NSSelectorFromString(@"orbitShowHome");
         if([manager respondsToSelector:home]) ((BOOL(*)(id,SEL))objc_msgSend)(manager,home);
     }
+    PauseAllGuestVideo();
     for(id window in [self windows]) SetVisible(window,NO);
     ActiveWindow=nil;
     DockSingleWindowMode=NO;

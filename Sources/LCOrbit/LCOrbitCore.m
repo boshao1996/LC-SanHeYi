@@ -134,6 +134,12 @@ __attribute__((constructor)) static void LCOrbitEntry(void) {
     SEL start=NSSelectorFromString(@"startInLiveProcess");
     if(diagnostics && [diagnostics respondsToSelector:start])
         ((void(*)(id,SEL))objc_msgSend)(diagnostics,start);
+    // Video auto-pause runs in every Guest (LiveProcess included); it
+    // gates itself on guestAppInfo, so the host process is untouched.
+    Class videoPause=NSClassFromString(@"LCOrbitGuestVideoAutoPause");
+    SEL startVideo=NSSelectorFromString(@"startGuestVideoAutoPause");
+    if(videoPause && [videoPause respondsToSelector:startVideo])
+        ((void(*)(id,SEL))objc_msgSend)(videoPause,startVideo);
     SEL process=NSSelectorFromString(@"isLiveProcess");
     if([NSUserDefaults respondsToSelector:process] &&
        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,process)) return;

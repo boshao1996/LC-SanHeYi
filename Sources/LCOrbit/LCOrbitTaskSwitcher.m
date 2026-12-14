@@ -292,7 +292,7 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];self.view.backgroundColor=UIColor.clearColor;self.view.accessibilityViewIsModal=YES;
-    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateNormal;self.pages.directionalLockEnabled=YES;self.pages.bounces=YES;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
+    self.pages=[UIScrollView new];self.pages.accessibilityIdentifier=@"orbit.task.pages";self.pages.delegate=self;self.pages.clipsToBounds=YES;self.pages.showsHorizontalScrollIndicator=NO;self.pages.decelerationRate=UIScrollViewDecelerationRateNormal;self.pages.directionalLockEnabled=YES;self.pages.bounces=NO;self.pages.delaysContentTouches=NO;self.pages.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;self.pages.contentInset=UIEdgeInsetsZero;self.pages.scrollIndicatorInsets=UIEdgeInsetsZero;[self.view addSubview:self.pages];
     if(!self.tasks.count) {
         UILabel *empty=[UILabel new];empty.accessibilityIdentifier=@"orbit.task.empty";empty.text=@"没有正在运行的 App";empty.textAlignment=NSTextAlignmentCenter;empty.font=[UIFont systemFontOfSize:15 weight:UIFontWeightMedium];empty.textColor=[UIColor.whiteColor colorWithAlphaComponent:.82];[self.view addSubview:empty];self.emptyLabel=empty;
     }
@@ -620,20 +620,35 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)scrollViewWillEndDragging:(UIScrollView *)scrollView withVelocity:(CGPoint)velocity targetContentOffset:(inout CGPoint *)offset {
     if(scrollView!=self.pages||!self.stride||!self.cards.count)return;
-    // velocity is pt/ms. Project the release point with momentum instead
-    // of the old one-page clamp, so a hard flick can travel several cards
-    // and a slow drag settles on the nearest card.
-    CGFloat releaseVelocity=velocity.x*1000;
-    CGFloat projected=scrollView.contentOffset.x+releaseVelocity*.22;
-    CGFloat lastPage=(self.cards.count-1)/self.cardsPerPage;
-    CGFloat page=MIN(MAX(0,round(projected/self.stride)),lastPage);
-    self.pendingGlideTarget=page*self.stride;
-    self.pendingGlideVelocity=releaseVelocity;
-    self.hasPendingGlide=YES;
-    // Hold UIKit's own deceleration: deckGlideStep drives the offset with
-    // a spring that starts at the finger's exact release velocity, so
-    // there is no velocity discontinuity at lift-off.
-    offset->x=scrollView.contentOffset.x;offset->y=0;
+    // Slide parameters aligned with the reference build: velocity is
+    // pt/ms, the release point is projected 320ms ahead, and only a
+    // medium forward flick (0.35..0.55 pt/ms, not reaching the last
+    // page) is driven by the deckGlide spring. Everything else is left
+    // to UIKit deceleration (Normal rate, no bounce) toward the target
+    // page; a hard forward flick (>=0.55) targets the last page.
+    CGFloat vel=velocity.x;
+    CGFloat currentPage=scrollView.contentOffset.x/self.stride;
+    CGFloat lastPage=(self.cards.count-1)/MAX((NSUInteger)1,self.cardsPerPage);
+    CGFloat projectedPage=(scrollView.contentOffset.x+vel*320)/self.stride;
+    CGFloat page=fabs(vel)>.05?round(projectedPage):round(currentPage);
+    if(vel>=.55&&currentPage<lastPage-.5)page=lastPage;
+    else if(vel>.35&&projectedPage>=lastPage-1)page=lastPage;
+    else if(projectedPage<=1&&vel<-.35)page=0;
+    page=MIN(MAX(0,page),lastPage);
+    CGFloat target=page*self.stride;
+    scrollView.decelerationRate=UIScrollViewDecelerationRateNormal;
+    BOOL glide=page<lastPage&&vel>.35&&currentPage<lastPage-.5&&
+        fabs(target-scrollView.contentOffset.x)>=.5&&
+        !UIAccessibilityIsReduceMotionEnabled();
+    if(glide) {
+        self.pendingGlideTarget=target;
+        self.pendingGlideVelocity=MIN(MAX(vel*1000,-3400),3400);
+        self.hasPendingGlide=YES;
+        offset->x=scrollView.contentOffset.x;
+    } else {
+        offset->x=target;
+    }
+    offset->y=0;
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
     if(scrollView!=self.pages)return;
@@ -662,6 +677,7 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)startDeckGlide {
     [self stopDeckGlide];
+    if(fabs(self.glideTarget-self.pages.contentOffset.x)<=.5){[self deckScrollSettled];return;}
     self.scrollingDeck=YES;
     self.glideLastTime=0;
     self.glideLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(deckGlideStep:)];
@@ -691,22 +707,18 @@ static UIWindow *WindowSwitchWindow;
     dt=MIN(MAX(dt,1.0/240),1.0/30);
     CGFloat x=self.pages.contentOffset.x;
     CGFloat v=self.glideVelocity;
-    // Slightly under-damped spring (zeta .92): settles in ~.45s with a
-    // barely-visible overshoot at the ends, matching native switcher feel
-    // instead of Fast-deceleration + hard page snap.
-    const CGFloat stiffness=180;
-    const CGFloat damping=2*sqrt(stiffness)*.92;
-    NSInteger substeps=2;
+    if(fabs(self.glideTarget-x)<=.5&&fabs(v)<=60){[self deckScrollSettled];return;}
+    // Reference spring: stiffness 225, damping coefficient 28.2
+    // (zeta .94), integrated in round(dt*240)+1 substeps with no
+    // offset clamp; settles within .5pt once slower than 60pt/s.
+    NSInteger substeps=MAX(1,(NSInteger)llround(dt*240));
+    if(substeps>1)substeps+=1;
+    CFTimeInterval h=dt/substeps;
     for(NSInteger i=0;i<substeps;i++) {
-        CFTimeInterval h=dt/substeps;
-        v+=(stiffness*(self.glideTarget-x)-damping*v)*h;
+        v+=(225*(self.glideTarget-x)-28.2*v)*h;
         x+=v*h;
     }
-    CGFloat maxOffset=MAX(0,(CGFloat)((self.cards.count-1)/MAX((NSUInteger)1,self.cardsPerPage))*self.stride);
-    CGFloat limit=self.stride*.35;
-    x=MIN(MAX(x,-limit),maxOffset+limit);
     self.glideVelocity=v;
-    if(fabs(self.glideTarget-x)<.5&&fabs(v)<12){[self deckScrollSettled];return;}
     self.pages.contentOffset=CGPointMake(x,0);
 }
 - (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView { if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO; }
