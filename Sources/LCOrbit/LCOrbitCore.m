@@ -19,6 +19,7 @@
     NSMutableArray<id> *_observers;
     NSMutableArray<NSString *> *_moduleOrder;
     NSMutableSet<NSString *> *_runningModules;
+    NSMutableDictionary<NSString *,NSNumber *> *_enabledCache;
     BOOL _started;
 }
 + (instancetype)sharedCore {
@@ -34,6 +35,7 @@
         _moduleOrder=[NSMutableArray array];
         _runningModules=[NSMutableSet set];
         _observers=[NSMutableArray array];
+        _enabledCache=[NSMutableDictionary dictionary];
     }
     return self;
 }
@@ -47,8 +49,16 @@
     return YES;
 }
 - (BOOL)isModuleEnabled:(NSString *)identifier {
+    // 内存缓存：原版坞压制/微珠等高频路径反复问模块开关，每次都
+    // 读存储（flock+JSON）是胶囊迟钝来源之一。setModule 写时失效。
+    @synchronized(self) {
+        NSNumber *cached=_enabledCache[identifier];
+        if(cached) return cached.boolValue;
+    }
     id value=[LCOrbitStorage objectForKey:@"enabled" module:[@"LCOrbit.module" stringByAppendingFormat:@".%@",identifier]];
-    return value?[value boolValue]:YES;
+    BOOL enabled=value?[value boolValue]:YES;
+    @synchronized(self) { _enabledCache[identifier]=@(enabled); }
+    return enabled;
 }
 - (void)setModule:(NSString *)identifier enabled:(BOOL)enabled {
     NSAssert(NSThread.isMainThread,@"Module changes must run on main thread");
@@ -56,6 +66,7 @@
     if(!module) return;
     [LCOrbitStorage setObject:@(enabled) forKey:@"enabled"
                          module:[@"LCOrbit.module" stringByAppendingFormat:@".%@",identifier]];
+    @synchronized(self) { _enabledCache[identifier]=@(enabled); }
     if(!_started) return;
     [self synchronizeModuleStates];
 }

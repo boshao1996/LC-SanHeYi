@@ -354,6 +354,32 @@ static BOOL BoolPref(NSString *key,BOOL def) {
     id v=FMStaged[Pref(key)] ?: [HostDefaults() objectForKey:Pref(key)];
     return v?[v boolValue]:def;
 }
+// 方向/常亮偏好在 supportedInterfaceOrientations、shouldAutorotate、
+// UIWindow layoutSubviews 等高频 hook 里被反复读，每次读都走存储
+// （flock+读 config+JSON 解析），切页签批量调用即迟钝约一秒。
+// 静态缓存，SetPref 写这三键时同步刷新，hook 内零磁盘读。
+static BOOL FMCachedUnlockOrientation=YES;
+static BOOL FMCachedLockBanRightLandscape=NO;
+static BOOL FMCachedKeepScreenAwake=NO;
+static BOOL FMOrientationPrefsLoaded=NO;
+static void FMRefreshOrientationPrefs(void) {
+    FMCachedUnlockOrientation=BoolPref(@"unlockOrientation",YES);
+    FMCachedLockBanRightLandscape=BoolPref(@"lockBanRightLandscape",NO);
+    FMCachedKeepScreenAwake=BoolPref(@"keepScreenAwake",NO);
+    FMOrientationPrefsLoaded=YES;
+}
+static BOOL FMUnlockOrientation(void) {
+    if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
+    return FMCachedUnlockOrientation;
+}
+static BOOL FMLockBanRightLandscape(void) {
+    if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
+    return FMCachedLockBanRightLandscape;
+}
+static BOOL FMKeepScreenAwake(void) {
+    if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
+    return FMCachedKeepScreenAwake;
+}
 BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
 // 0 关闭，1 为 100%（默认）。旧版本只存开/关布尔，缺少 hapticStrength 时
 // 回退读 haptic：没存过或开 → 1（100%），明确关过 → 0，保留用户选择。
@@ -535,6 +561,16 @@ static NSString *StringPref(NSString *key,NSString *def) {
 }
 static void SetPref(NSString *key,id value) {
     [HostDefaults() setObject:value forKey:Pref(key)];
+    if([key isEqualToString:@"unlockOrientation"] ||
+       [key isEqualToString:@"lockBanRightLandscape"] ||
+       [key isEqualToString:@"keepScreenAwake"]) {
+        if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
+        if([key isEqualToString:@"unlockOrientation"])
+            FMCachedUnlockOrientation=[value boolValue];
+        else if([key isEqualToString:@"lockBanRightLandscape"])
+            FMCachedLockBanRightLandscape=[value boolValue];
+        else FMCachedKeepScreenAwake=[value boolValue];
+    }
     NSError *error=[LCOrbitStorage lastError];
     if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
         object:nil userInfo:@{@"error":error}];
@@ -642,6 +678,8 @@ static void FMCommitStagedPreferences(void) {
     NSDictionary *pending=[FMStaged copy];
     [FMStaged removeAllObjects];
     for(NSString *key in pending) [HostDefaults() setObject:pending[key] forKey:key];
+    if(pending[Pref(@"unlockOrientation")] || pending[Pref(@"lockBanRightLandscape")] ||
+       pending[Pref(@"keepScreenAwake")]) FMRefreshOrientationPrefs();
     FMStagedRev++;
     NSError *error=[LCOrbitStorage lastError];
     if(error) [NSNotificationCenter.defaultCenter postNotificationName:@"LCOrbitConfigurationWriteFailed"
@@ -1279,7 +1317,7 @@ static void FMSwizzle(Class cls, SEL orig, SEL swiz) {
 }
 
 static BOOL FMShouldEnforceScreenAwake(void) {
-    if(!BoolPref(@"keepScreenAwake", NO)) return NO;
+    if(!FMKeepScreenAwake()) return NO;
     if(UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
     if(@available(iOS 13.0, *)) {
         for(UIScene *s in UIApplication.sharedApplication.connectedScenes) {
@@ -1316,19 +1354,19 @@ static void FMEnsureWindowOrientationLayout(void);
 // 「左横屏自适应」只放行左横屏+竖屏，不再双横屏；「锁定禁右横屏」单独开
 // （自适应关）时从 App 原支持方向里剔除右横屏，独立生效。
 static UIInterfaceOrientationMask FMCurrentSupportedOrientations(UIViewController *vc) {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         return (UIInterfaceOrientationMaskPortrait | UIInterfaceOrientationMaskLandscapeRight);
     }
     UIInterfaceOrientationMask original=vc?[vc fm_supportedInterfaceOrientations]
         :UIInterfaceOrientationMaskPortrait;
-    if(BoolPref(@"lockBanRightLandscape", NO)) {
+    if(FMLockBanRightLandscape()) {
         UIInterfaceOrientationMask banned=original & ~UIInterfaceOrientationMaskLandscapeLeft;
         return banned?banned:UIInterfaceOrientationMaskPortrait;
     }
     return original;
 }
 static BOOL FMOrientationAdaptationActive(void) {
-    return BoolPref(@"unlockOrientation", YES) || BoolPref(@"lockBanRightLandscape", NO);
+    return FMUnlockOrientation() || FMLockBanRightLandscape();
 }
 
 @interface UIViewController (FMOrientationUnlock)
@@ -1352,29 +1390,29 @@ static BOOL FMOrientationAdaptationActive(void) {
     return FMCurrentSupportedOrientations(self);
 }
 - (UIInterfaceOrientation)fm_preferredInterfaceOrientationForPresentation {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         // 只放行左横屏：设备右转时回竖屏，不进右横屏。
         return UIDevice.currentDevice.orientation == UIDeviceOrientationLandscapeLeft
             ? UIInterfaceOrientationLandscapeRight : UIInterfaceOrientationPortrait;
     }
     UIInterfaceOrientation original=[self fm_preferredInterfaceOrientationForPresentation];
-    if(BoolPref(@"lockBanRightLandscape", NO) &&
+    if(FMLockBanRightLandscape() &&
        original==UIInterfaceOrientationLandscapeLeft)
         return UIInterfaceOrientationPortrait;
     return original;
 }
 - (BOOL)fm_shouldAutorotate {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         return YES;
     }
     return [self fm_shouldAutorotate];
 }
 - (BOOL)fm_shouldAutorotateToInterfaceOrientation:(NSInteger)orientation {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         return orientation == UIInterfaceOrientationPortrait ||
                orientation == UIInterfaceOrientationLandscapeRight;
     }
-    if(BoolPref(@"lockBanRightLandscape", NO) &&
+    if(FMLockBanRightLandscape() &&
        orientation == UIInterfaceOrientationLandscapeLeft) return NO;
     return [self fm_shouldAutorotateToInterfaceOrientation:orientation];
 }
@@ -1382,9 +1420,11 @@ static BOOL FMOrientationAdaptationActive(void) {
     [self fm_viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
     if(FMOrientationAdaptationActive()) {
         if(coordinator) {
-            [coordinator animateAlongsideTransition:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
-                FMEnsureWindowOrientationLayout();
-            } completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
+            // 只在 completion 落定写一次权威几何：animateAlongside 期间
+            // bounds 还是中间值，强写与落定写互相打架就是横屏闪烁。
+            // completion 保证写上，不跳帧、不留黑边。
+            [coordinator animateAlongsideTransition:nil
+                completion:^(id<UIViewControllerTransitionCoordinatorContext> _Nonnull context) {
                 FMEnsureWindowOrientationLayout();
             }];
         } else {
@@ -1395,7 +1435,7 @@ static BOOL FMOrientationAdaptationActive(void) {
 @end
 
 static UIInterfaceOrientationMask FMHooked_appDelegate_supportedInterfaceOrientations(id self, SEL _cmd, UIApplication *application, UIWindow *window) {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         return FMCurrentSupportedOrientations(nil);
     }
     SEL origSel = NSSelectorFromString(@"fm_orig_supportedInterfaceOrientationsForWindow:");
@@ -1403,7 +1443,7 @@ static UIInterfaceOrientationMask FMHooked_appDelegate_supportedInterfaceOrienta
     if([self respondsToSelector:origSel]) {
         original=((UIInterfaceOrientationMask(*)(id, SEL, id, id))objc_msgSend)(self, origSel, application, window);
     }
-    if(BoolPref(@"lockBanRightLandscape", NO)) {
+    if(FMLockBanRightLandscape()) {
         UIInterfaceOrientationMask banned=original & ~UIInterfaceOrientationMaskLandscapeLeft;
         return banned?banned:UIInterfaceOrientationMaskPortrait;
     }
@@ -1436,11 +1476,11 @@ static void FMHookAppDelegate(id<UIApplicationDelegate> delegate) {
     [self fm_setDelegate:delegate];
 }
 - (UIInterfaceOrientationMask)fm_supportedInterfaceOrientationsForWindow:(UIWindow *)window {
-    if(BoolPref(@"unlockOrientation", YES)) {
+    if(FMUnlockOrientation()) {
         return FMCurrentSupportedOrientations(nil);
     }
     UIInterfaceOrientationMask original=[self fm_supportedInterfaceOrientationsForWindow:window];
-    if(BoolPref(@"lockBanRightLandscape", NO)) {
+    if(FMLockBanRightLandscape()) {
         UIInterfaceOrientationMask banned=original & ~UIInterfaceOrientationMaskLandscapeLeft;
         return banned?banned:UIInterfaceOrientationMaskPortrait;
     }
@@ -1448,6 +1488,15 @@ static void FMHookAppDelegate(id<UIApplicationDelegate> delegate) {
 }
 @end
 
+static Class FMOverlayWindowClass(void) {
+    static Class cls; if(!cls) cls=NSClassFromString(@"LCOrbitOverlayWindow"); return cls;
+}
+static Class FMOverlayControllerClass(void) {
+    static Class cls; if(!cls) cls=NSClassFromString(@"LCOrbitOverlayController"); return cls;
+}
+static Class FMSettingsRootClass(void) {
+    static Class cls; if(!cls) cls=NSClassFromString(@"FMSettingsRootController"); return cls;
+}
 static void FMEnsureWindowOrientationLayout(void) {
     if(!FMOrientationAdaptationActive()) return;
     static BOOL isEnsuring = NO;
@@ -1505,22 +1554,38 @@ static void FMEnsureWindowOrientationLayout(void) {
 #pragma clang diagnostic pop
         }
         
+        // 签名去重：目标几何+各窗口当前 bounds/root bounds 全同则
+        // 上次已写到位，重复触发（通知/可见/layout 排队）直接放行，
+        // 不再重复强写 frame/bounds 引发闪烁。窗口被外部改动时
+        // bounds 进签名，必然重新写。
+        NSMutableString *signature=[NSMutableString stringWithFormat:@"%@|",NSStringFromCGRect(targetBounds)];
+        for(UIWindow *w in windows)
+            [signature appendFormat:@"%p:%@:%@;",w,NSStringFromCGRect(w.bounds),
+                NSStringFromCGRect(w.rootViewController.isViewLoaded?w.rootViewController.view.bounds:CGRectZero)];
+        static NSString *lastSignature=nil;
+        if([signature isEqualToString:lastSignature]) { isEnsuring=NO; return; }
         for(UIWindow *w in windows) {
             if(w.windowLevel >= UIWindowLevelAlert) continue;
-            if([w isKindOfClass:NSClassFromString(@"LCOrbitOverlayWindow")]) continue;
+            if([w isKindOfClass:FMOverlayWindowClass()]) continue;
             if(fabs(w.bounds.size.width - targetW) > 1.0 || fabs(w.bounds.size.height - targetH) > 1.0) {
                 w.frame = targetBounds;
                 w.bounds = targetBounds;
                 UIViewController *root = w.rootViewController;
                 if(root && root.isViewLoaded) {
-                    if([root isKindOfClass:NSClassFromString(@"LCOrbitOverlayController")]) continue;
-                    if([root isKindOfClass:NSClassFromString(@"FMSettingsRootController")]) continue;
+                    if([root isKindOfClass:FMOverlayControllerClass()]) continue;
+                    if([root isKindOfClass:FMSettingsRootClass()]) continue;
                     root.view.frame = targetBounds;
                     root.view.bounds = targetBounds;
                     [root.view setNeedsLayout];
                 }
             }
         }
+        // 记录写后签名，下一次同状态触发去重。
+        NSMutableString *written=[NSMutableString stringWithFormat:@"%@|",NSStringFromCGRect(targetBounds)];
+        for(UIWindow *w in windows)
+            [written appendFormat:@"%p:%@:%@;",w,NSStringFromCGRect(w.bounds),
+                NSStringFromCGRect(w.rootViewController.isViewLoaded?w.rootViewController.view.bounds:CGRectZero)];
+        lastSignature=[written copy];
     } @catch(NSException *e) {
     }
     
@@ -1534,28 +1599,34 @@ static void FMEnsureWindowOrientationLayout(void) {
 @implementation UIWindow (FMOrientationLayout)
 - (void)fm_layoutSubviews {
     [self fm_layoutSubviews];
-    if(!FMOrientationAdaptationActive() || self.windowLevel >= UIWindowLevelAlert) return;
-    if([self isKindOfClass:NSClassFromString(@"LCOrbitOverlayWindow")]) return;
-    
-    BOOL isLandscape = NO;
-    if(@available(iOS 13.0, *)) {
-        UIWindowScene *scene = self.windowScene;
-        if(scene) {
-            UIInterfaceOrientation orient = scene.interfaceOrientation;
-            if(orient == UIInterfaceOrientationLandscapeRight) {
-                isLandscape = YES;
-            }
-        }
+    // 先便宜判断：缓存偏好+windowLevel，绝大多数 layout 直接放行，
+    // 零磁盘读、零类查找（类已缓存）。
+    if(self.windowLevel >= UIWindowLevelAlert) return;
+    if(!FMOrientationAdaptationActive()) return;
+    if([self isKindOfClass:FMOverlayWindowClass()]) return;
+    BOOL isLandscape=NO;
+    if(@available(iOS 13.0,*)) {
+        UIWindowScene *scene=self.windowScene;
+        if(scene && scene.interfaceOrientation==UIInterfaceOrientationLandscapeRight)
+            isLandscape=YES;
     }
-    if(!isLandscape) {
-        UIDeviceOrientation dev = UIDevice.currentDevice.orientation;
-        if(dev == UIDeviceOrientationLandscapeLeft) {
-            isLandscape = YES;
-        }
-    }
-    if(!isLandscape) return; // 竖屏下完全不触发重排
-    
-    FMEnsureWindowOrientationLayout();
+    if(!isLandscape && UIDevice.currentDevice.orientation==UIDeviceOrientationLandscapeLeft)
+        isLandscape=YES;
+    if(!isLandscape) return;
+    // 只比对不强写：bounds 已是目标横屏尺寸就放行；不一致只排
+    // 主队列合并一次落定写，避免 layout 递归里同步改 frame 闪烁。
+    CGSize screenSize=UIScreen.mainScreen.bounds.size;
+    CGFloat targetW=MAX(screenSize.width,screenSize.height);
+    CGFloat targetH=MIN(screenSize.width,screenSize.height);
+    if(fabs(self.bounds.size.width-targetW)<=1.0 &&
+       fabs(self.bounds.size.height-targetH)<=1.0) return;
+    static BOOL ensurePending=NO;
+    if(ensurePending) return;
+    ensurePending=YES;
+    dispatch_async(dispatch_get_main_queue(),^{
+        ensurePending=NO;
+        FMEnsureWindowOrientationLayout();
+    });
 }
 @end
 
@@ -1591,10 +1662,9 @@ static void FMInstallOrientationHooks(void) {
         }
         
         [NSNotificationCenter.defaultCenter addObserverForName:UIDeviceOrientationDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            // 单次触发：落定由 transition completion 与 layout
+            // 比对排队保证，不再 0.15 秒后重复强写。
             FMEnsureWindowOrientationLayout();
-            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                FMEnsureWindowOrientationLayout();
-            });
         }];
         [NSNotificationCenter.defaultCenter addObserverForName:UIWindowDidBecomeVisibleNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             FMEnsureWindowOrientationLayout();
@@ -2054,6 +2124,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL left;
 @property(nonatomic,assign) BOOL isOpen;
 @property(nonatomic,strong) NSTimer *orbFadeTimer;
+@property(nonatomic,strong) NSTimer *orbSnapTimer;
+@property(nonatomic,assign) BOOL orbSnapped;
 @property(nonatomic,assign) BOOL orbFaded;
 @property(nonatomic,assign) CGFloat orbNormalAlpha;
 @property(nonatomic,strong) id screenTouchObserver;
@@ -2141,6 +2213,7 @@ static UIImage *FMLogoBadgeImage(CGFloat diameter) {
     CGPoint _panStartPoint;
     CGPoint _panOriginalCenter;
     BOOL _isPanning;
+    BOOL _panWasSnapped,_panSnapRestored;
     NSDictionary *_panPreferences;
     __weak UIButton *_panOrb;
     // Bead <-> drawer morph. Progress 0 is the docked bead, 1 the open drawer;
@@ -2666,7 +2739,58 @@ static BOOL FMFirstUseGuideShownCached=NO;
     });
 }
 
+// 闲置 3 秒自动吸附：原来圆圈整体缩进边缘一半，不重画、不偏移
+// 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮，上下
+// 滑动跟手移动；单击/双击/长按仍走原手势，动作前先无动画恢复位置。
+- (void)scheduleOrbSnap {
+    [self.orbSnapTimer invalidate];
+    self.orbSnapTimer=nil;
+    if(self.isOpen || !self.orb || self.orbSnapped || _isPanning || _morphActive) return;
+    __weak typeof(self) weakSelf=self;
+    self.orbSnapTimer=[NSTimer scheduledTimerWithTimeInterval:3.0 repeats:NO block:^(NSTimer * _Nonnull timer) {
+        [weakSelf snapOrb];
+    }];
+}
+- (void)cancelOrbSnap {
+    [self.orbSnapTimer invalidate];
+    self.orbSnapTimer=nil;
+}
+- (CGFloat)orbSnappedCenterX {
+    return self.left?0:self.window.bounds.size.width;
+}
+- (void)snapOrb {
+    if(_morphActive || _isPanning || self.isOpen || !self.orb || !self.window ||
+       self.settingsWindow || self.orbSnapped) return;
+    self.orbSnapped=YES;
+    CGPoint destination=CGPointMake([self orbSnappedCenterX],self.orb.center.y);
+    if(UIAccessibilityIsReduceMotionEnabled()) {
+        self.orb.center=destination;
+    } else {
+        [UIView animateWithDuration:0.38 delay:0 usingSpringWithDamping:0.85
+            initialSpringVelocity:.2
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+            animations:^{ self.orb.center=destination; } completion:nil];
+    }
+}
+- (void)unsnapOrbAnimated:(BOOL)animated {
+    if(!self.orbSnapped) return;
+    self.orbSnapped=NO;
+    [self cancelOrbSnap];
+    if(!self.orb || !self.window) return;
+    self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
+    CGPoint destination=CGPointMake(CGRectGetMidX([self orbFrame]),self.orb.center.y);
+    if(animated && !UIAccessibilityIsReduceMotionEnabled()) {
+        [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.78
+            initialSpringVelocity:.25
+            options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+            animations:^{ self.orb.center=destination; } completion:nil];
+    } else {
+        [self.orb.layer removeAllAnimations];
+        self.orb.center=destination;
+    }
+}
 - (void)scheduleOrbFade {
+    [self scheduleOrbSnap];
     [self.orbFadeTimer invalidate];
     if(!BoolPref(@"idleFade",YES)) return;
     if(self.isOpen || !self.orb) return;
@@ -2676,6 +2800,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     }];
 }
 - (void)cancelOrbFade {
+    [self cancelOrbSnap];
     [self.orbFadeTimer invalidate];
     self.orbFadeTimer=nil;
 }
@@ -2728,6 +2853,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
     self.orbNormalAlpha=Clamp(alpha,.20,1);
+    self.orbSnapped=NO;
     self.orbFaded=NO;
     button.alpha=self.isOpen?0:self.orbNormalAlpha;
     button.userInteractionEnabled=!self.isOpen;
@@ -2799,10 +2925,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self orbDoubleTapAction];
 }
 - (void)orbSingleTapAction {
+    [self unsnapOrbAnimated:NO];
     [self applyTaskSwitcherPresentation:0];
     [self toggle];
 }
 - (void)orbDoubleTapAction {
+    [self unsnapOrbAnimated:NO];
     if([self orbAntiMistouchEnabled]) {
         [self orbSingleTapAction];
         return;
@@ -2818,6 +2946,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateBegan) return;
+    [self unsnapOrbAnimated:NO];
     FMHaptic(UIImpactFeedbackStyleMedium,.55);
     FMLog(@"settings-gesture",@"orb-long-press");
     [self openSettings];
@@ -2876,6 +3005,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(!visible) {
         self.isOpen=NO;
         [self removePanel];
+        [self cancelOrbFade];self.orbSnapped=NO;
         [self.orb removeFromSuperview];self.orb=nil;
         return;
     }
@@ -2928,6 +3058,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(g.state==UIGestureRecognizerStateBegan) {
         if(_morphActive) [self completeDrawerMorphNow];
         _isPanning=YES;
+        _panWasSnapped=self.orbSnapped;
+        _panSnapRestored=NO;
         _panOrb=self.orb;
         _panPreferences=FMSnapshot.values;
         CGPoint translation=[g translationInView:self.overlayView];
@@ -2942,6 +3074,28 @@ static BOOL FMFirstUseGuideShownCached=NO;
     } else if(g.state==UIGestureRecognizerStateChanged) {
         _isPanning=YES;
         CGFloat w=self.window.bounds.size.width,h=self.window.bounds.size.height;
+        if(_panWasSnapped && !_panSnapRestored) {
+            CGPoint move=CGPointMake(p.x-_panStartPoint.x,p.y-_panStartPoint.y);
+            CGFloat inward=self.left?move.x:-move.x;
+            if(inward>14 && fabs(move.x)>fabs(move.y)) {
+                // 左滑恢复（左贴边为右滑）：弹回完整按钮后继续正常拖动。
+                _panSnapRestored=YES;
+                [self unsnapOrbAnimated:YES];
+                _panStartPoint=p;
+                _panOriginalCenter=self.orb.center;
+            } else {
+                // 上下滑动跟手移动，横向保持吸附在边缘。
+                CGFloat half=self.orbWidth*.5;
+                UIEdgeInsets safe=self.window.safeAreaInsets;
+                CGFloat minY=MAX(60,safe.top+6)+half;
+                CGFloat maxY=MAX(minY,h-MAX(36,safe.bottom+8)-half);
+                [CATransaction begin];
+                [CATransaction setDisableActions:YES];
+                self.orb.center=CGPointMake([self orbSnappedCenterX],
+                    Clamp(_panOriginalCenter.y+move.y,minY,maxY));
+                [CATransaction commit];
+            }
+        } else {
         CGFloat half=self.orbWidth*.5;
         UIEdgeInsets safe=self.window.safeAreaInsets;
         CGFloat minX=half+2,maxX=MAX(minX,w-half-2);
@@ -2952,10 +3106,34 @@ static BOOL FMFirstUseGuideShownCached=NO;
         self.orb.center=CGPointMake(Clamp(_panOriginalCenter.x+(p.x-_panStartPoint.x),minX,maxX),
                                     Clamp(_panOriginalCenter.y+(p.y-_panStartPoint.y),minY,maxY));
         [CATransaction commit];
+        }
     } else if(g.state==UIGestureRecognizerStateEnded ||
               g.state==UIGestureRecognizerStateCancelled ||
               g.state==UIGestureRecognizerStateFailed) {
         _isPanning=NO;
+        if(_panWasSnapped && !_panSnapRestored) {
+            if(g.state==UIGestureRecognizerStateEnded) {
+                self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
+                SetPref(@"orbY",@(self.orbY));
+            }
+            UIButton *snapped=self.orb;
+            CGPoint destination=CGPointMake([self orbSnappedCenterX],
+                                            CGRectGetMidY([self orbFrame]));
+            if(UIAccessibilityIsReduceMotionEnabled()) {
+                snapped.transform=CGAffineTransformIdentity;
+                snapped.center=destination;
+                [self scheduleOrbFade];
+            } else {
+                [UIView animateWithDuration:0.34 delay:0 usingSpringWithDamping:0.78
+                    initialSpringVelocity:.25
+                    options:UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction
+                    animations:^{ snapped.center=destination;
+                                  snapped.transform=CGAffineTransformIdentity; }
+                    completion:^(BOOL finished){
+                        if(finished && self.orb==snapped) [self scheduleOrbFade];
+                    }];
+            }
+        } else {
         if(g.state==UIGestureRecognizerStateEnded) {
             self.left=self.orb.center.x<self.window.bounds.size.width*.5;
             self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
@@ -2978,6 +3156,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
                 completion:^(BOOL finished){
                     if(finished && self.orb==dragged) [self scheduleOrbFade];
                 }];
+        }
         }
     }
     } @finally {
@@ -3297,6 +3476,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self removePanel];
     self.orbFaded=NO;
     self.orb.alpha=1;
+    [self scheduleOrbFade];
 }
 // Dragging the open drawer toward its docking edge shrinks it back into the
 // bead under the finger, and a flick or a long enough drag closes it.

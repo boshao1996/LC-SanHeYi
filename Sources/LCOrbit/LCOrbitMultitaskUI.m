@@ -76,6 +76,7 @@ BOOL OrbitMethodMatches(Class cls, NSString *name, const char *result, NSArray<N
 static char SnapshotKey, ConstraintsKey, HostingPlacementKey, GeometryLogKey, ViewportReadyKey;
 static char BarArrangedIndexKey, BarRecomputePendingKey;
 static char UIKitSyncSignatureKey, UIKitSyncPendingKey;
+static char LayoutSignatureKey, ApplySignatureKey;
 static char DockSwitchKey;
 static char DockSwitchDimKey;
 static NSUInteger DockSwitchGeneration;
@@ -356,7 +357,7 @@ static BOOL HostedSafeArea(UIViewController *window,CGRect frame,
     CGRect physicalSafe=[hosting convertRect:windowSafe fromView:host];
     return OrbitInsetsInViewport(physicalSafe,viewport,insets);
 }
-static BOOL FullscreenGeometry(UIViewController *window,CGRect *frame,UIInterfaceOrientation *orientation,UIEdgeInsets *insets) {
+static BOOL FullscreenGeometryEx(UIViewController *window,CGRect *frame,UIInterfaceOrientation *orientation,UIEdgeInsets *insets,CGRect *viewportOut) {
     if(!NSThread.isMainThread) return NO;
     UIWindow *host=window.view.window ?: window.parentViewController.view.window;
     UIWindowScene *scene=host.windowScene;
@@ -386,7 +387,11 @@ static BOOL FullscreenGeometry(UIViewController *window,CGRect *frame,UIInterfac
     }
     if(LC_TOP_VARIANT==1) safe.top=0;
     *orientation=direction;*insets=safe;
+    if(viewportOut) *viewportOut=viewport;
     return YES;
+}
+static BOOL FullscreenGeometry(UIViewController *window,CGRect *frame,UIInterfaceOrientation *orientation,UIEdgeInsets *insets) {
+    return FullscreenGeometryEx(window,frame,orientation,insets,NULL);
 }
 static void RecordGeometry(NSString *stage,UIViewController *window,id settings) {
     if(!NSThread.isMainThread || !window) return;
@@ -472,32 +477,19 @@ static void RecordGeometry(NSString *stage,UIViewController *window,id settings)
     [LCOrbitLog appendEvent:@"multitask-geometry-v2" details:details kind:@"runtime"];
 }
 static void ApplyGeometry(UIViewController *window,id settings,CGRect frame,UIInterfaceOrientation orientation,UIEdgeInsets insets) {
-    [settings setInterfaceOrientation:orientation];
-    if([settings respondsToSelector:@selector(setDeviceOrientation:)]) {
-        NSInteger dev = UIDevice.currentDevice.orientation;
-        if(dev == 0) {
-            if(orientation == UIInterfaceOrientationLandscapeLeft) dev = 4;
-            else if(orientation == UIInterfaceOrientationLandscapeRight) dev = 3;
-            else if(orientation == UIInterfaceOrientationPortraitUpsideDown) dev = 2;
-            else dev = 1;
-        }
-        [settings setDeviceOrientation:dev];
-    }
-    // Decorated LC windows disable the Guest status bar. Fullscreen Guests
-    // need normal status-bar layout as well as safe-area insets and host metrics.
-    // Landscape is the exception: iOS draws no status bar there, so a portrait-
-    // shaped bar copied from the host would land on the right edge as stray
-    // battery/signal/time glyphs inside the Guest window.
     BOOL landscape=UIInterfaceOrientationIsLandscape(orientation);
-    if([settings respondsToSelector:@selector(setStatusBarDisabled:)]) [settings setStatusBarDisabled:landscape];
-    if(landscape) {
-        if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:0];
-        if([settings respondsToSelector:@selector(setStatusBarAvoidanceFrame:)]) [settings setStatusBarAvoidanceFrame:CGRectZero];
+    NSInteger dev=UIDevice.currentDevice.orientation;
+    if(dev==0) {
+        if(orientation==UIInterfaceOrientationLandscapeLeft) dev=4;
+        else if(orientation==UIInterfaceOrientationLandscapeRight) dev=3;
+        else if(orientation==UIInterfaceOrientationPortraitUpsideDown) dev=2;
+        else dev=1;
     }
     UIWindow *host=window.view.window ?: window.parentViewController.view.window;
     UIStatusBarManager *manager=host.windowScene.statusBarManager;
+    CGRect avoidance=CGRectZero;
+    BOOL hasManager=manager!=nil;
     if(manager) {
-        CGRect avoidance=CGRectZero;
         CGRect bar=manager.statusBarFrame;
         if(!manager.statusBarHidden && !landscape && OrbitValidFrame(bar)) {
             avoidance=[host convertRect:bar fromCoordinateSpace:host.windowScene.coordinateSpace];
@@ -509,6 +501,29 @@ static void ApplyGeometry(UIViewController *window,id settings,CGRect frame,UIIn
             avoidance=CGRectIntersection(avoidance,viewport);
             if(!OrbitValidFrame(avoidance)) avoidance=CGRectZero;
         }
+    }
+    // 签名去重（按 settings 事务对象）：同一事务内 ConfigureSafeArea/
+    // SceneSettings/Final 等多路重复写同一几何只写一次，重复强写
+    // 是横屏闪烁来源之一。新事务对象无签名，必然完整写，不留黑边。
+    NSString *signature=[NSString stringWithFormat:@"%@|%ld|%@|%ld|%@|%d",
+        NSStringFromCGRect(frame),(long)orientation,NSStringFromUIEdgeInsets(insets),
+        (long)dev,NSStringFromCGRect(avoidance),hasManager];
+    if([objc_getAssociatedObject(settings,&ApplySignatureKey) isEqualToString:signature])
+        return;
+    [settings setInterfaceOrientation:orientation];
+    if([settings respondsToSelector:@selector(setDeviceOrientation:)])
+        [settings setDeviceOrientation:dev];
+    // Decorated LC windows disable the Guest status bar. Fullscreen Guests
+    // need normal status-bar layout as well as safe-area insets and host metrics.
+    // Landscape is the exception: iOS draws no status bar there, so a portrait-
+    // shaped bar copied from the host would land on the right edge as stray
+    // battery/signal/time glyphs inside the Guest window.
+    if([settings respondsToSelector:@selector(setStatusBarDisabled:)]) [settings setStatusBarDisabled:landscape];
+    if(landscape) {
+        if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:0];
+        if([settings respondsToSelector:@selector(setStatusBarAvoidanceFrame:)]) [settings setStatusBarAvoidanceFrame:CGRectZero];
+    }
+    if(manager) {
         // Enabling the flag alone leaves LC's zero statusbar geometry intact.
         // Copy real host metrics at the same final boundary as safe-area data.
         if([settings respondsToSelector:@selector(setStatusBarHeight:)]) [settings setStatusBarHeight:CGRectGetHeight(avoidance)];
@@ -518,6 +533,8 @@ static void ApplyGeometry(UIViewController *window,id settings,CGRect frame,UIIn
     [settings setPeripheryInsets:insets];
     [settings setSafeAreaInsetsPortrait:PortraitInsets(insets,orientation)];
     if([settings respondsToSelector:@selector(setSafeAreaEdgeInsets:)]) [settings setSafeAreaEdgeInsets:insets];
+    objc_setAssociatedObject(settings,&ApplySignatureKey,signature,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 static void ConfigureSafeArea(UIViewController *window,id settings) {
     CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
@@ -614,17 +631,32 @@ static void LayoutFullscreen(UIViewController *window) {
     if(objc_getAssociatedObject(window,&DockSwitchKey)) return;
     UIViewController *scene=SceneController(window);
     if(!window.isViewLoaded || !scene || ![(id)window navigationBar]) return;
-    CGRect frame;UIInterfaceOrientation orientation;UIEdgeInsets insets;
-    if(!FullscreenGeometry(window,&frame,&orientation,&insets)) return;
-    RememberAppearance(window);
-    PositionHostingView(window,YES);
+    // 单次权威几何：frame/insets/viewport 同一次 FullscreenGeometry
+    // 算出，不再用另一套 insets 重算 viewport，两套几何打架闪烁。
+    CGRect frame,viewport;UIInterfaceOrientation orientation;UIEdgeInsets insets;
+    if(!FullscreenGeometryEx(window,&frame,&orientation,&insets,&viewport)) return;
     UIView *view=window.view;
     UIWindow *host=view.window ?: window.parentViewController.view.window;
+    // 签名去重：几何+宿主+挂载位置全同且不变量（栏/把手隐藏、
+    // 约束仍是我们那套、内容无变换）都成立时，重复 layout 触发
+    // 直接放行，不再重复强写 frame/约束。任一被外部改动即重排。
+    NSString *layoutSignature=[NSString stringWithFormat:@"%@|%ld|%@|%@|%p:%@|%p",
+        NSStringFromCGRect(frame),(long)orientation,NSStringFromUIEdgeInsets(insets),
+        NSStringFromCGRect(viewport),view.superview,NSStringFromCGRect(view.frame),host];
+    NSArray *storedConstraints=objc_getAssociatedObject(window,&ConstraintsKey);
+    UIView *contentCheck=[(id)scene contentView];
+    if([objc_getAssociatedObject(window,&LayoutSignatureKey) isEqualToString:layoutSignature] &&
+       storedConstraints &&
+       [(id)window activatedVerticalConstraints]==storedConstraints &&
+       [(id)window navigationBar].hidden && [(id)window resizeHandle].hidden &&
+       CGAffineTransformIsIdentity(contentCheck.transform) &&
+       view.layer.cornerRadius==0 && view.layer.borderWidth==0)
+        return;
+    RememberAppearance(window);
+    PositionHostingView(window,YES);
     UIView *mounted=[(id)scene contentView];
     if(mounted.window==host && host && InitialSceneWindow!=window)
         objc_setAssociatedObject(window,&ViewportReadyKey,@YES,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-    CGRect viewport=GuestViewport(host.bounds,host.safeAreaInsets,
-        [objc_getAssociatedObject(window,&ViewportReadyKey) boolValue] && !GuestOwnsTopInset([(id)scene bundleId]));
     if(!OrbitValidFrame(viewport)) return;
     if(view.superview) {
         CGRect physical=[view.superview convertRect:viewport fromView:host];
@@ -663,6 +695,12 @@ static void LayoutFullscreen(UIViewController *window) {
     [(id)window setActivatedVerticalConstraints:constraints];
     [NSLayoutConstraint activateConstraints:constraints];
     if(WindowBarVariantC()) PinGuestContent(window);
+    // 记录写后签名（view.frame/superview 可能已被本次排版改动）。
+    NSString *writtenSignature=[NSString stringWithFormat:@"%@|%ld|%@|%@|%p:%@|%p",
+        NSStringFromCGRect(frame),(long)orientation,NSStringFromUIEdgeInsets(insets),
+        NSStringFromCGRect(viewport),view.superview,NSStringFromCGRect(view.frame),host];
+    objc_setAssociatedObject(window,&LayoutSignatureKey,writtenSignature,
+                             OBJC_ASSOCIATION_COPY_NONATOMIC);
 }
 static NSString *UIKitGeometrySignature(UIViewController *window) {
     if(!NSThread.isMainThread || !Fullscreen() || OrbitPiPProtectedWindow(window)) return nil;
@@ -842,6 +880,7 @@ static void RestoreAppearance(UIViewController *window) {
     objc_setAssociatedObject(window,&ViewportReadyKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(window,&UIKitSyncSignatureKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     objc_setAssociatedObject(window,&UIKitSyncPendingKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    objc_setAssociatedObject(window,&LayoutSignatureKey,nil,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     PositionHostingView(window,NO);
     [NSLayoutConstraint deactivateConstraints:[(id)window activatedVerticalConstraints]?:@[]];
     [(id)window setActivatedVerticalConstraints:@[]];
