@@ -387,14 +387,14 @@ static CGFloat HapticStrength(void) {
     return BoolPref(@"haptic",YES)?1:0;
 }
 static CGFloat FloatPref(NSString *key,CGFloat def);
-// 长按时长点击选秒：0.3（默认）及 0.5-5.0 秒每 0.5 一档；旧存值就近归档。
+// 长按时长点击选秒：0.3 及 0.5-5.0 秒每 0.5 一档，默认 3 秒；旧存值就近归档。
 static NSArray<NSNumber *> *FMLongPressOptions(void) {
     return @[@.3,@.5,@1,@1.5,@2,@2.5,@3,@3.5,@4,@4.5,@5];
 }
 static CGFloat FMLongPressDuration(void) {
-    CGFloat value=FloatPref(@"fmLongPressDuration",.3);
-    if(!isfinite(value)) value=.3;
-    CGFloat best=.3,bestDiff=CGFLOAT_MAX;
+    CGFloat value=FloatPref(@"fmLongPressDuration",3);
+    if(!isfinite(value)) value=3;
+    CGFloat best=3,bestDiff=CGFLOAT_MAX;
     for(NSNumber *option in FMLongPressOptions()) {
         CGFloat diff=fabs(value-option.doubleValue);
         if(diff<bestDiff) { bestDiff=diff;best=option.doubleValue; }
@@ -901,10 +901,12 @@ static UIColor *FMSwitchGreen(void) {
     return [UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0];
 }
 static CGFloat FMOrbScale(void) {
-    return Clamp(FloatPref(@"orbScale",1.0),.70,1.90);
+    // 悬浮球大小三档 36/48/72，默认 72（orbScale=72/54）；旧滑杆存值就近归档。
+    return Clamp(FloatPref(@"orbScale",72.0/54.0),36.0/54.0,72.0/54.0);
 }
-// Ball appearance (managed in the floating-button settings): size reuses orbScale
-// (54pt at 1.0), blink interval 0.5-5.0s, colour is an index into the palette.
+static CGFloat FMOrbDiameter(void);
+// Ball appearance (managed in 悬浮球管理): size options 36/48/72 (default 72),
+// blink interval 0.5-3.0s (default 1.5), colour is an index into the palette.
 static NSArray<UIColor *> *FMOrbColors(void) {
     return @[UIColor.whiteColor,
              [UIColor colorWithRed:.10 green:.10 blue:.12 alpha:1],
@@ -917,14 +919,14 @@ static NSArray<UIColor *> *FMOrbColors(void) {
 static NSInteger FMOrbColorIndex(void) {
     return (NSInteger)Clamp(FloatPref(@"fmOrbColor",5),0,6);
 }
-// 小圆点闪烁点击选秒：0.5-5.0 秒，每 0.5 一档，默认 0.5；旧存值就近归档。
+// 小圆点闪烁选项：0.5-3.0 秒，每 0.5 一档，默认 1.5；旧存值就近归档。
 static CGFloat FMOrbBlinkInterval(void) {
-    CGFloat value=FloatPref(@"fmOrbBlinkInterval",0.5);
-    if(!isfinite(value)) value=0.5;
-    return round(Clamp(value,.5,5.0)*2)/2;
+    CGFloat value=FloatPref(@"fmOrbBlinkInterval",1.5);
+    if(!isfinite(value)) value=1.5;
+    return round(Clamp(value,.5,3.0)*2)/2;
 }
 static NSString *FMOrbBlinkText(CGFloat value) {
-    NSString *text=[NSString stringWithFormat:@"%.1f",Clamp(value,.5,5.0)];
+    NSString *text=[NSString stringWithFormat:@"%.1f",Clamp(value,.5,3.0)];
     while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
     if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
     return [text stringByAppendingString:@" 秒"];
@@ -944,7 +946,7 @@ static UIColor *FMDockBreathColor(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(10),@"default":@(5),@"unit":@"秒",@"step":@(1)},
+        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(10),@"default":@(3),@"unit":@"秒",@"step":@(1)},
         @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
     ]; });
     return options;
@@ -1248,7 +1250,14 @@ static CGFloat FMReadableRowAlpha(void) {
 // keeps its original size (~40% of the ball diameter) but becomes a
 // transparent ring with a white outline; a smaller solid dot nested in
 // its centre is the only part that takes the colour/blink settings.
-static CGFloat FMOrbDiameter(void) { return Clamp(54*FMOrbScale(),40,72); }
+static CGFloat FMOrbDiameter(void) {
+    CGFloat raw=54*FMOrbScale(),best=72,bestDiff=CGFLOAT_MAX;
+    for(NSNumber *option in @[@36,@48,@72]) {
+        CGFloat diff=fabs(raw-option.doubleValue);
+        if(diff<bestDiff) { bestDiff=diff;best=option.doubleValue; }
+    }
+    return best;
+}
 static void FMAddOrbBall(UIView *glass) {
     CGFloat d=MIN(glass.bounds.size.width,glass.bounds.size.height);
     if(d<=0) return;
@@ -2560,7 +2569,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n"
         @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n"
         @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%%。\n"
-        @"• 小圆点闪烁、长按时长、闲置多久后淡化改为点选秒数，当前值带 ✓。\n"
+        @"• 长按时长、闲置多久后淡化移入悬浮球管理，默认均为 3 秒。\n"
+        @"• 小圆点闪烁改为 0.5–3.0 秒选项，默认 1.5 秒；悬浮球大小改为 36 / 48 / 72 选项，默认 72。\n"
         @"• 闲置淡化后长按可拖动移动；未淡化时长按进入设置。\n"
         @"• 打开多任务切换器时暂停当前视频，点进任务后恢复播放；取消切换不恢复。\n\n"
         @"悬浮按钮使用说明：\n"
@@ -4901,6 +4911,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *swHaptic=[self switchColumnWithTitle:@"触觉震动化" key:@"haptic" defaultValue:YES tag:1];
         BOOL appDark=FMMenuDark();
         UIColor *appSepColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
+        UIView *fadeDelayColumn=nil;
+        UIView *secondsPair=[self secondsPairRowWithFadeColumn:&fadeDelayColumn];
         NSMutableArray<UIView *> *appRows=[NSMutableArray array];
         for(NSArray<UIView *> *pair in @[@[sw4,sw7],@[swShake,swLandscape],@[swIdle,swHaptic]]) {
             UIStackView *appRow=[UIStackView new];
@@ -4924,6 +4936,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             ]];
             [appRows addObject:appRow];
         }
+        [appRows addObject:secondsPair];
         // Horizontal hairlines between the rows.
         NSMutableArray<UIView *> *cardRows=[NSMutableArray array];
         for(NSUInteger i=0;i<appRows.count;i++) {
@@ -4939,7 +4952,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         UIView *appCard=FMCreateGroupedCard(cardRows,16);
         if(appCard) [s addArrangedSubview:appCard];
         [self spacer:s size:14];
-        UIView *fadeDelayColumn=[self settingOrbAppearance:s];
+        [self settingOrbAppearance:s];
         [self settingSlider:s title:@"微珠透明度" key:@"idleAlpha" min:.20 max:1 def:.72 tag:119];
         UIView *fadedOpacityCard=[self settingSlider:s title:@"淡化后的透明度" key:@"fadedOpacity" min:.05 max:.6 def:.2 tag:121];
         if(!BoolPref(@"idleFade",YES)) {
@@ -5128,9 +5141,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(card) [s addArrangedSubview:card];
     return card;
 }
-// 小圆点闪烁 / 长按时长 / 闲置多久后淡化：一排三列，点击选秒，不用滑杆。
-// 闪烁 0.5-5.0 秒每 0.5（默认 0.5）；长按 0.3（默认）及 0.5-5.0 每 0.5；
-// 闲置 1-10 秒整数（默认 5）。返回闲置列，闲置时淡出化关闭时只置灰该列。
+// 长按时长 / 闲置多久后淡化点击选秒列（与开关列同高同式）。
 - (UIView *)secondsColumnWithTitle:(NSString *)title value:(NSString *)value tag:(NSInteger)tag {
     UIView *col=[UIView new];
     col.translatesAutoresizingMaskIntoConstraints=NO;
@@ -5166,9 +5177,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return col;
 }
-- (UIView *)secondsRowWithFadeColumn:(UIView **)fadeColumn {
-    UIView *blink=[self secondsColumnWithTitle:@"小圆点闪烁"
-        value:FMOrbBlinkText(FMOrbBlinkInterval()) tag:118];
+// 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，默认均 3 秒。
+// 返回闲置列，闲置时淡出化关闭时只置灰该列。
+- (UIView *)secondsPairRowWithFadeColumn:(UIView **)fadeColumn {
     UIView *longPress=[self secondsColumnWithTitle:@"长按时长"
         value:FMLongPressSeconds(FMLongPressDuration()) tag:115];
     NSInteger delay=(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"));
@@ -5181,34 +5192,91 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     row.alignment=UIStackViewAlignmentFill;
     row.distribution=UIStackViewDistributionFillEqually;
     row.spacing=0;
-    [row addArrangedSubview:blink];
     [row addArrangedSubview:longPress];
     [row addArrangedSubview:fadeDelay];
-    // Vertical hairlines between the three columns.
-    for(int i=1;i<3;i++) {
-        UIView *sep=[UIView new];
-        sep.translatesAutoresizingMaskIntoConstraints=NO;
-        sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12]
-                                         : [UIColor colorWithWhite:0.0 alpha:0.09];
-        [row addSubview:sep];
-        [NSLayoutConstraint activateConstraints:@[
-            [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
-            [sep.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
-            [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-12]
-        ]];
-        [NSLayoutConstraint constraintWithItem:sep
-            attribute:NSLayoutAttributeCenterX relatedBy:NSLayoutRelationEqual
-            toItem:row attribute:NSLayoutAttributeTrailing
-            multiplier:(CGFloat)i/3.0 constant:0].active=YES;
-    }
+    UIView *sep=[UIView new];
+    sep.translatesAutoresizingMaskIntoConstraints=NO;
+    sep.backgroundColor=FMMenuDark() ? [UIColor colorWithWhite:1.0 alpha:0.12]
+                                     : [UIColor colorWithWhite:0.0 alpha:0.09];
+    [row addSubview:sep];
+    [NSLayoutConstraint activateConstraints:@[
+        [sep.widthAnchor constraintEqualToConstant:1.0/[UIScreen mainScreen].scale],
+        [sep.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [sep.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-12],
+        [sep.centerXAnchor constraintEqualToAnchor:row.centerXAnchor]
+    ]];
     return row;
 }
+// 小圆点闪烁 / 悬浮球大小：各占一列（整行），标题下选项胶囊，选中蓝底白字。
+- (UIView *)optionChipsRowWithTitle:(NSString *)title texts:(NSArray<NSString *> *)texts
+                       selected:(NSInteger)selected tagBase:(NSInteger)tagBase {
+    UIView *row=[UIView new];
+    row.translatesAutoresizingMaskIntoConstraints=NO;
+    [row.heightAnchor constraintEqualToConstant:84].active=YES;
+    UILabel *name=[self label:title size:14 weight:UIFontWeightMedium];
+    name.translatesAutoresizingMaskIntoConstraints=NO;
+    [row addSubview:name];
+    UIStackView *chips=[UIStackView new];
+    chips.translatesAutoresizingMaskIntoConstraints=NO;
+    chips.axis=UILayoutConstraintAxisHorizontal;
+    chips.alignment=UIStackViewAlignmentFill;
+    chips.distribution=UIStackViewDistributionFillEqually;
+    chips.spacing=8;
+    [row addSubview:chips];
+    for(NSInteger i=0;i<(NSInteger)texts.count;i++) {
+        UIButton *chip=[UIButton buttonWithType:UIButtonTypeCustom];
+        chip.tag=tagBase+i;
+        [chip setTitle:texts[i] forState:UIControlStateNormal];
+        chip.titleLabel.font=[UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+        chip.layer.cornerRadius=18;
+        chip.layer.cornerCurve=kCACornerCurveContinuous;
+        chip.accessibilityLabel=[NSString stringWithFormat:@"%@ %@",title,texts[i]];
+        BOOL on=i==selected;
+        chip.backgroundColor=on?[UIColor colorWithRed:0 green:.478 blue:1 alpha:1]
+            :(FMMenuDark()?[UIColor colorWithWhite:1 alpha:.12]:[UIColor colorWithWhite:0 alpha:.06]);
+        [chip setTitleColor:on?UIColor.whiteColor:FMThemeColor(FMColorText)
+                   forState:UIControlStateNormal];
+        [chip addTarget:self action:@selector(orbOptionTapped:)
+            forControlEvents:UIControlEventTouchUpInside];
+        [chips addArrangedSubview:chip];
+    }
+    [NSLayoutConstraint activateConstraints:@[
+        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:12],
+        [chips.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
+        [chips.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
+        [chips.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:8],
+        [chips.heightAnchor constraintEqualToConstant:36]
+    ]];
+    return row;
+}
+- (void)orbOptionTapped:(UIButton *)chip {
+    BOOL blink=chip.tag>=3100&&chip.tag<3200;
+    BOOL size=chip.tag>=3200&&chip.tag<3300;
+    if(!blink&&!size) return;
+    if(blink) {
+        SetPref(@"fmOrbBlinkInterval",@((chip.tag-3100+1)*.5));
+        [self refreshOrbPreview];
+    } else {
+        CGFloat diameter=@[@36,@48,@72][chip.tag-3200].doubleValue;
+        SetPref(@"orbScale",@(diameter/54.0));
+        [self refreshOrbPreview];
+        [self draw];
+    }
+    for(UIView *view in chip.superview.subviews) {
+        if(![view isKindOfClass:UIButton.class]) continue;
+        BOOL on=view.tag==chip.tag;
+        view.backgroundColor=on?[UIColor colorWithRed:0 green:.478 blue:1 alpha:1]
+            :(FMMenuDark()?[UIColor colorWithWhite:1 alpha:.12]:[UIColor colorWithWhite:0 alpha:.06]);
+        [(UIButton *)view setTitleColor:on?UIColor.whiteColor:FMThemeColor(FMColorText)
+                               forState:UIControlStateNormal];
+    }
+}
 - (void)secondsPickerTapped:(UIButton *)button {
-    BOOL blink=button.tag==118;
     BOOL longPress=button.tag==115;
     UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
     if(!presenter || presenter.presentedViewController) return;
-    NSString *title=blink?@"小圆点闪烁":(longPress?@"长按时长":@"闲置多久后淡化");
+    NSString *title=longPress?@"长按时长":@"闲置多久后淡化";
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:title
         message:nil preferredStyle:LCATGlassAlertStyleActionSheet];
@@ -5216,26 +5284,20 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     __weak UIButton *weakButton=button;
     NSMutableArray<NSNumber *> *options=[NSMutableArray array];
     if(longPress) [options addObjectsFromArray:FMLongPressOptions()];
-    else if(blink) { for(NSInteger i=1;i<=10;i++) [options addObject:@(i*.5)]; }
     else { for(NSInteger i=1;i<=10;i++) [options addObject:@(i)]; }
     for(NSNumber *option in options) {
         CGFloat value=option.doubleValue;
-        NSString *text=blink?FMOrbBlinkText(value)
-                       :(longPress?FMLongPressSeconds(value)
-                                  :[NSString stringWithFormat:@"%ld 秒",(long)lround(value)]);
-        BOOL current=blink?fabs(FMOrbBlinkInterval()-value)<.001
-                     :(longPress?fabs(FMLongPressDuration()-value)<.001
-                                :(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"))==(NSInteger)lround(value));
+        NSString *text=longPress?FMLongPressSeconds(value)
+                                :[NSString stringWithFormat:@"%ld 秒",(long)lround(value)];
+        BOOL current=longPress?fabs(FMLongPressDuration()-value)<.001
+                              :(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"))==(NSInteger)lround(value);
         [alert addAction:[LCATGlassAlertAction
             actionWithTitle:current?[text stringByAppendingString:@"  ✓"]:text
             style:LCATGlassAlertActionStyleDefault
             handler:^(LCATGlassAlertAction *action) {
                 typeof(self) manager=weakSelf;
                 if(!manager) return;
-                if(blink) {
-                    SetPref(@"fmOrbBlinkInterval",@(value));
-                    [manager refreshOrbPreview];
-                } else if(longPress) {
+                if(longPress) {
                     SetPref(@"fmLongPressDuration",@(value));
                     [manager draw]; // 重建微珠使长按时长立即生效
                 } else {
@@ -5252,61 +5314,16 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     [presenter presentViewController:alert animated:YES completion:nil];
 }
 
-// 悬浮球大小 / 三项选秒（闪烁·长按·闲置）/ 小圆点颜色：在悬浮按钮设置界面管理
-// 三项共用
-// 原偏好键，改动即时刷新设置页悬浮球预览，关设置后球体按新值重绘。
-- (UIView *)orbAppearanceSliderRow:(NSString *)title value:(NSString *)value
-                               tag:(NSInteger)tag min:(float)min max:(float)max
-                           current:(float)current {
-    UIView *row=[UIView new];
-    row.translatesAutoresizingMaskIntoConstraints=NO;
-    [row.heightAnchor constraintEqualToConstant:66].active=YES;
-    UILabel *name=[self label:title size:13 weight:UIFontWeightMedium];
-    name.translatesAutoresizingMaskIntoConstraints=NO;
-    [row addSubview:name];
-    UILabel *val=[self label:value size:11 weight:UIFontWeightMedium];
-    val.tag=tag+1000;
-    val.textAlignment=NSTextAlignmentRight;
-    val.textColor=FMThemeColor(FMColorSecondary);
-    val.translatesAutoresizingMaskIntoConstraints=NO;
-    [val setContentHuggingPriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [val setContentCompressionResistancePriority:1000 forAxis:UILayoutConstraintAxisHorizontal];
-    [row addSubview:val];
-    UISlider *slider=[UISlider new];
-    slider.minimumValue=min;slider.maximumValue=max;slider.value=current;
-    slider.tag=tag;slider.continuous=YES;
-    slider.tintColor=FMAccent();
-    {   // Smaller thumb (~22pt vs system ~28) to match the compact rows.
-        UIGraphicsBeginImageContextWithOptions(CGSizeMake(22,22),NO,0);
-        UIBezierPath *thumb=[UIBezierPath bezierPathWithOvalInRect:CGRectMake(1,1,20,20)];
-        [UIColor.whiteColor setFill];[thumb fill];
-        [[UIColor.blackColor colorWithAlphaComponent:.18] setStroke];thumb.lineWidth=1;[thumb stroke];
-        [slider setThumbImage:UIGraphicsGetImageFromCurrentImageContext() forState:UIControlStateNormal];
-        UIGraphicsEndImageContext();
-    }
-    slider.accessibilityLabel=title;
-    slider.translatesAutoresizingMaskIntoConstraints=NO;
-    [slider addTarget:self action:@selector(sliderChanged:) forControlEvents:UIControlEventValueChanged];
-    [row addSubview:slider];
-    [NSLayoutConstraint activateConstraints:@[
-        [name.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
-        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
-        [val.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
-        [val.firstBaselineAnchor constraintEqualToAnchor:name.firstBaselineAnchor],
-        [val.leadingAnchor constraintGreaterThanOrEqualToAnchor:name.trailingAnchor constant:8],
-        [slider.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:13],
-        [slider.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-13],
-        [slider.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:6]
-    ]];
-    return row;
-}
+// 小圆点闪烁（0.5–3.0 秒，默认 1.5）/ 悬浮球大小（36/48/72，默认 72）/
+// 小圆点颜色：各占一列，共用原偏好键，改动即时刷新预览与球体。
 - (UIView *)settingOrbAppearance:(UIStackView *)s {
-    CGFloat diameter=FMOrbDiameter();
-    UIView *sizeRow=[self orbAppearanceSliderRow:@"悬浮球大小"
-        value:[NSString stringWithFormat:@"%d",(int)lround(diameter)]
-        tag:116 min:40 max:72 current:diameter];
-    UIView *fadeDelayColumn=nil;
-    UIView *secondsRow=[self secondsRowWithFadeColumn:&fadeDelayColumn];
+    NSInteger blinkSelected=(NSInteger)lround(FMOrbBlinkInterval()*2)-1;
+    UIView *blinkRow=[self optionChipsRowWithTitle:@"小圆点闪烁"
+        texts:@[@"0.5秒",@"1.0秒",@"1.5秒",@"2.0秒",@"2.5秒",@"3.0秒"]
+        selected:blinkSelected tagBase:3100];
+    NSInteger sizeSelected=FMOrbDiameter()<=36?0:(FMOrbDiameter()<=48?1:2);
+    UIView *sizeRow=[self optionChipsRowWithTitle:@"悬浮球大小"
+        texts:@[@"36",@"48",@"72"] selected:sizeSelected tagBase:3200];
     UIView *colorRow=[UIView new];
     colorRow.translatesAutoresizingMaskIntoConstraints=NO;
     [colorRow.heightAnchor constraintEqualToConstant:62].active=YES;
@@ -5344,9 +5361,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [dots.topAnchor constraintEqualToAnchor:colorName.bottomAnchor constant:6],
         [dots.heightAnchor constraintEqualToConstant:22]
     ]];
-    UIView *card=FMCreateGroupedCard(@[sizeRow,secondsRow,colorRow],16);
+    UIView *card=FMCreateGroupedCard(@[blinkRow,sizeRow,colorRow],16);
     if(card) [s addArrangedSubview:card];
-    return fadeDelayColumn;
+    return nil;
 }
 - (void)orbColorTapped:(UIButton *)dot {
     NSInteger index=dot.tag-2100;
@@ -5740,8 +5757,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 // Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
-    SetPref(@"orbScale",@(1.0));
-    SetPref(@"fmOrbBlinkInterval",@0.5);SetPref(@"fmOrbColor",@5);
+    SetPref(@"orbScale",@(72.0/54.0));
+    SetPref(@"fmOrbBlinkInterval",@1.5);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
     // 无入口旧样式键只清理不写回（与启动迁移同一清单）。
     for(NSString *key in @[@"compactMode",@"panelScale",@"iconFrame",
@@ -6270,15 +6287,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         }
         return;
     }
-    if(slider.tag==116) {
-        CGFloat diameter=round(Clamp(slider.value,40,72));
-        slider.value=diameter;
-        ((UILabel *)[slider.superview viewWithTag:1116]).text=
-            [NSString stringWithFormat:@"%d",(int)diameter];
-        SetPref(@"orbScale",@(diameter/54.0));
-        [self refreshOrbPreview];
-        return;
-    }
     if(slider.tag!=12) return;
     ((UILabel *)[slider.superview viewWithTag:1012]).text=
         [self sliderValueText:12 value:slider.value];
@@ -6384,7 +6392,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"lockBanRightLandscape",@NO);
     SetPref(@"keepScreenAwake",@NO);
     SetPref(@"haptic",@YES);
-    SetPref(@"fmLongPressDuration",@(.3));
+    SetPref(@"fmLongPressDuration",@3);
     SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
     SetPref(@"fmKeepAliveEnabled",@YES);

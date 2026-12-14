@@ -24,9 +24,18 @@
 # Full both-UI build (variant 3) is the known-crashing V2, omitted.
 # D1 crash = service/cell path; D2 only = ring; D3 only =
 # capsule; D2+D3 crash with D1 normal = manager polling common.
-# Sources/Updater/*.m (incl. LCDownloadProgressUI.m) is compiled via the
-# wildcard in every build; when mask lacks bit 2 its code stays inert via
-# the LC_BATCH_MASK guard in that module.
+# Device: D1-D3 all crash, D0 normal. E batch push was declined;
+# WU then asked: compile the new settings layout (long-press +
+# idle-fade moved into 悬浮球管理 as switch-style cards, both
+# default 3s; blink options 0.5-3.0s default 1.5; orb size
+# options 36/48/72 default 72; reset-defaults follows) plus the
+# remaining two items, and one more build with download progress
+# added as the contrast. Settings layout is in every package;
+# common-guards bit 64 OFF everywhere:
+#   _F0 = mask 1                 control (popup + new settings)
+#   _F1 = mask 1|4|8|16|32 = 61 F0 + capsule blink + source logic
+#   _F2 = mask 63, variant 3     F1 + download progress (ring+capsule)
+# F1 crash = capsule/source-logic; F1 normal + F2 crash = download.
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
@@ -89,13 +98,12 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 D0=V1 对照）。
+  # Workflow 复核步校验 dist/${NAME}.dylib，必须出正常名包（逻辑同 F0 对照）。
   build_one 1 "${NAME}"
-  build_one 1 "${NAME}_D0"
-  build_one 3 "${NAME}_D1" 0
-  build_one 3 "${NAME}_D2" 1
-  build_one 3 "${NAME}_D3" 2
-  ln -sfn "${NAME}_D0.dylib" dist/LC-SanHeYi.dylib
+  build_one 1 "${NAME}_F0"
+  build_one 61 "${NAME}_F1"
+  build_one 63 "${NAME}_F2" 3
+  ln -sfn "${NAME}_F0.dylib" dist/LC-SanHeYi.dylib
   ls -l dist/
 }
 
