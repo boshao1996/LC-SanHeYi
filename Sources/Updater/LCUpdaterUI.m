@@ -5779,13 +5779,14 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
 - (instancetype)initWithStatus:(LCSourceStatus *)status repo:(LCGitHubRepo * _Nullable)repo;
 @end
 
-@interface LCUpdaterSourcesViewController : UITableViewController
+@interface LCUpdaterSourcesViewController : UITableViewController <UITableViewDragDelegate, UITableViewDropDelegate>
 - (void)removeSourceFromDisplay:(LCSourceStatus *)status;
 @end
 
 @implementation LCUpdaterSourcesViewController {
     LCUpdaterSnapshot *_snapshot;
     UIRefreshControl *_refresh;
+    NSIndexPath *_dragSourceIndexPath;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -5803,6 +5804,10 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(selfUpdateChanged) name:LCUpdaterSelfUpdateDidChangeNotification object:nil];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 76;
+    // Long-press drag to reorder sources within their section.
+    self.tableView.dragInteractionEnabled = YES;
+    self.tableView.dragDelegate = self;
+    self.tableView.dropDelegate = self;
     [self refreshSelfUpdateBanner];
 }
 - (void)viewDidLayoutSubviews {
@@ -5928,7 +5933,7 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
         return _snapshot.refreshedAt ? LCLocalizedFormat(@"上次刷新：%@", LCFormatRefreshText(_snapshot.refreshedAt)) : LCLocalized(@"尚未刷新");
     }
     if (section == 1 || section == 2) {
-        return LCLocalized(@"绿点正常，橙点使用缓存，红点加载失败。点按来源进入详情，可查看应用、绑定仓库或删除来源。");
+        return LCLocalized(@"绿点正常，橙点使用缓存，红点加载失败。点按来源进入详情，可查看应用、绑定仓库或删除来源。长按拖动可调整顺序。");
     }
     return nil;
 }
@@ -6048,6 +6053,63 @@ static void LCUpdaterConfirmSourceDeletion(UIViewController *host,
         [weakSelf removeSourceFromDisplay:status];
         LCUpdaterRefreshAfterSourceChange();
     });
+}
+#pragma mark - Drag reorder
+
+- (NSArray<UIDragItem *> *)tableView:(UITableView *)tableView
+    itemsForBeginningDragSession:(id<UIDragSession>)session
+                     atIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) return @[];
+    NSArray<LCSourceStatus *> *items = indexPath.section == 1
+        ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses;
+    if (indexPath.row >= (NSInteger)items.count) return @[];
+    _dragSourceIndexPath = indexPath;
+    NSItemProvider *provider = [[NSItemProvider alloc]
+        initWithObject:items[indexPath.row].name ?: @""];
+    return @[[[UIDragItem alloc] initWithItemProvider:provider]];
+}
+- (UITableViewDropProposal *)tableView:(UITableView *)tableView
+    dropSessionDidUpdate:(id<UIDropSession>)session
+    withDestinationIndexPath:(NSIndexPath *)destinationIndexPath {
+    NSIndexPath *source = _dragSourceIndexPath;
+    BOOL ok = source && destinationIndexPath &&
+        source.section == destinationIndexPath.section &&
+        destinationIndexPath.section != 0;
+    return [[UITableViewDropProposal alloc]
+        initWithDropOperation:ok ? UIDropOperationMove : UIDropOperationForbidden
+                       intent:UITableViewDropIntentInsertAtDestinationIndexPath];
+}
+- (void)tableView:(UITableView *)tableView
+    performDropWithCoordinator:(id<UITableViewDropCoordinator>)coordinator {
+    NSIndexPath *source = coordinator.items.firstObject.sourceIndexPath;
+    NSIndexPath *destination = coordinator.destinationIndexPath;
+    if (!source || !destination || source.section != destination.section ||
+        source.section == 0 || source.row == destination.row) return;
+    NSMutableArray<LCSourceStatus *> *items = [(source.section == 1
+        ? _snapshot.jsonStatuses : _snapshot.gitHubStatuses) mutableCopy];
+    if (!items || source.row >= (NSInteger)items.count) return;
+    LCSourceStatus *moved = items[source.row];
+    [items removeObjectAtIndex:source.row];
+    NSInteger target = MIN(destination.row, (NSInteger)items.count);
+    [items insertObject:moved atIndex:target];
+    if (source.section == 1) {
+        _snapshot.jsonStatuses = items;
+        NSMutableArray<NSURL *> *urls = [NSMutableArray array];
+        for (LCSourceStatus *status in items)
+            if (status.url) [urls addObject:status.url];
+        [[LCUpdaterService sharedService] reorderJSONSourceURLs:urls];
+    } else {
+        _snapshot.gitHubStatuses = items;
+        NSMutableArray<LCGitHubRepo *> *repos = [NSMutableArray array];
+        for (LCSourceStatus *status in items) {
+            LCGitHubRepo *repo = LCUpdaterRepoForStatus(status);
+            if (repo) [repos addObject:repo];
+        }
+        [[LCUpdaterService sharedService] reorderGitHubRepos:repos];
+    }
+    _snapshot.browseStatuses = [(_snapshot.jsonStatuses ?: @[])
+        arrayByAddingObjectsFromArray:_snapshot.gitHubStatuses ?: @[]];
+    [tableView reloadData];
 }
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];

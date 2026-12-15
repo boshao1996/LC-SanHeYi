@@ -464,6 +464,35 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
 }
 
+- (void)reorderJSONSourceURLs:(NSArray<NSURL *> *)ordered {
+    NSMutableArray<NSURL *> *stored = [[self jsonSourceURLs] mutableCopy];
+    NSMutableSet<NSString *> *visible = [NSMutableSet set];
+    for (NSURL *url in ordered) [visible addObject:url.absoluteString ?: @""];
+    NSUInteger next = 0;
+    for (NSUInteger i = 0; i < stored.count; i++) {
+        if ([visible containsObject:stored[i].absoluteString] &&
+            next < ordered.count) {
+            stored[i] = ordered[next++];
+        }
+    }
+    [self persistJSONSourceURLs:stored];
+}
+
+- (void)reorderGitHubRepos:(NSArray<LCGitHubRepo *> *)ordered {
+    NSMutableArray<LCGitHubRepo *> *stored = [[self gitHubRepos] mutableCopy];
+    NSMutableSet<NSString *> *visible = [NSMutableSet set];
+    for (LCGitHubRepo *repo in ordered)
+        [visible addObject:repo.fullName.lowercaseString ?: @""];
+    NSUInteger next = 0;
+    for (NSUInteger i = 0; i < stored.count; i++) {
+        if ([visible containsObject:stored[i].fullName.lowercaseString] &&
+            next < ordered.count) {
+            stored[i] = ordered[next++];
+        }
+    }
+    [self persistGitHubRepos:stored];
+}
+
 #pragma mark - Source enable/disable
 
 - (NSMutableSet<NSString *> *)disabledKeysForDefaultsKey:(NSString *)defaultsKey {
@@ -877,12 +906,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     if (jsonStatuses.count == 0 && gitHubStatuses.count == 0) {
         return nil;
     }
-    [jsonStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
-    [gitHubStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
+    // Stored (user-arranged) order, not name order: drag-reorder in
+    // source management persists into the stored lists.
     LCUpdaterSnapshot *snapshot = [[LCUpdaterSnapshot alloc] init];
     snapshot.installedApps = installed;
     snapshot.jsonStatuses = jsonStatuses;
@@ -993,10 +1018,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     for (LCSourceStatus *status in snapshot.gitHubStatuses) {
         [self prepareStatusForDisplay:status];
     }
-    NSArray *merged = [(snapshot.jsonStatuses ?: @[]) arrayByAddingObjectsFromArray:snapshot.gitHubStatuses ?: @[]];
-    snapshot.browseStatuses = [merged sortedArrayUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
+    // Browse order follows the user-arranged stored order.
+    snapshot.browseStatuses = [(snapshot.jsonStatuses ?: @[])
+        arrayByAddingObjectsFromArray:snapshot.gitHubStatuses ?: @[]];
 }
 
 /// Name-sorted union of every source's apps. Each status already carries
@@ -2216,15 +2240,18 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     (void)pendingFetches;
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
-    NSMutableArray<LCSourceStatus *> *jsonStatuses = [jsonByKey.allValues mutableCopy];
-    NSMutableArray<LCSourceStatus *> *gitHubStatuses = [gitHubByKey.allValues mutableCopy];
-
-    [jsonStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
-    [gitHubStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
+    // Stored (user-arranged) order: drag-reorder persists there.
+    NSMutableArray<LCSourceStatus *> *jsonStatuses = [NSMutableArray array];
+    for (NSURL *url in jsonURLs) {
+        LCSourceStatus *status = jsonByKey[url.absoluteString];
+        if (status) [jsonStatuses addObject:status];
+    }
+    NSMutableArray<LCSourceStatus *> *gitHubStatuses = [NSMutableArray array];
+    for (LCGitHubRepo *repo in repos) {
+        NSString *key = [@"gh:" stringByAppendingString:repo.fullName.lowercaseString];
+        LCSourceStatus *status = gitHubByKey[key];
+        if (status) [gitHubStatuses addObject:status];
+    }
 
     // "Last refreshed" is the newest source actually fetched, not the time
     // this snapshot was assembled: with the TTL most sources are reused.

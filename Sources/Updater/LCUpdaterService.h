@@ -49,6 +49,11 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 - (nullable LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url;
 - (nullable LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo;
 
+/// Drag-reorder persistence: `ordered` is the visible (enabled) sources
+/// in their new order; disabled sources keep their stored slots.
+- (void)reorderJSONSourceURLs:(NSArray<NSURL *> *)ordered;
+- (void)reorderGitHubRepos:(NSArray<LCGitHubRepo *> *)ordered;
+
 - (NSArray<LCGitHubRepo *> *)gitHubRepos;
 - (nullable NSError *)addGitHubRepoFromInput:(NSString *)input;
 - (void)removeGitHubRepo:(LCGitHubRepo *)repo;
