@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedUI;
 - (void)installOverlay;
 - (void)updateBadgeWithSnapshot:(nullable LCUpdaterSnapshot *)snapshot;
+- (void)decrementBadgeCount;
 @property (nonatomic, assign, readonly) NSUInteger badgeCount;
 extern NSNotificationName const LCUpdaterBadgeDidChangeNotification;
 - (void)presentManager;
