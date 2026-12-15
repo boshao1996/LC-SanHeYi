@@ -1602,6 +1602,10 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
+    [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+        [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+        [self refreshPluginSourcesBadge];
+    }];
 }
 
 - (void)refreshPluginSourcesBadge {

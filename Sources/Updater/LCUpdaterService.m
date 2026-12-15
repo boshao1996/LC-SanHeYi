@@ -3031,11 +3031,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     // overlay watch above remains the icon fallback.
     (void)preferURLScheme;
     NSMutableDictionary *payload = [@{@"url": downloadURL,
-#if (LC_BATCH_MASK & 2)
                                       @"autoReplace": @(alreadyInstalled)} mutableCopy];
-#else
-                                      @"autoReplace": @NO} mutableCopy];
-#endif
     if (matched.name.length) { payload[@"name"] = matched.name; }
     if (matched.iconURL) { payload[@"iconURL"] = matched.iconURL; }
     if (matched.bundleIdentifier.length) {

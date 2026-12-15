@@ -557,6 +557,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
     [self resumeForForeground];
+    [self refreshApps];
 }
 
 - (void)viewDidAppear:(BOOL)animated {
