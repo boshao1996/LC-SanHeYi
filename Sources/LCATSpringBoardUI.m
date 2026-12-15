@@ -33,11 +33,11 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
 + (void)showCopiedInView:(UIView *)container {
     [self showInView:container
           symbolName:@"checkmark.circle.fill"
-             message:@"已复制，打开 SideStore 自动签名安装"
+             message:@"已复制"
      symbolTintColor:[UIColor systemGreenColor]
               height:52.0
             iconSize:30.0
-            fontSize:15.0
+            fontSize:18.0
        dismissDelay:1.2];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"已复制");
 }
@@ -66,9 +66,9 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
     pill.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [pill applyThemeWithTint:p.cardTintColor
                  borderColor:[s resolvedCardBorderColor]
-                     opacity:0.90
+                     opacity:0.55
                       isDark:p.isDark
-                glassEnabled:s.liquidGlassEnabled
+                glassEnabled:YES
            preferNativeGlass:s.preferNativeLiquidGlass
               glassIntensity:s.glassIntensity];
 
