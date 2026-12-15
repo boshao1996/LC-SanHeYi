@@ -571,10 +571,6 @@ static void LCUpdaterChainPoll(void) {
         if (settled) {
             LCUpdaterSaveActiveInstall(nil);
             LCUpdaterChainCompletedCount += 1;
-            [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
-                [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
-                [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
-            }];
             LCUpdaterChainFlipDate = nil;
             LCUpdaterChainBusyGoneDate = nil;
             LCUpdaterChainSawBusyUI = NO;
@@ -2516,15 +2512,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     self.title = LCLocalized(@"更新");
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.navigationItem.leftBarButtonItem = LCSymbolBarItem(@"xmark", LCLocalized(@"关闭"), self, @selector(close));
-    UIButton *updateAllButton = [UIButton buttonWithType:UIButtonTypeCustom];
-    [updateAllButton setTitle:LCLocalized(@"全部更新") forState:UIControlStateNormal];
-    [updateAllButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
-    updateAllButton.backgroundColor = UIColor.systemBlueColor;
-    updateAllButton.layer.cornerRadius = 14;
-    updateAllButton.contentEdgeInsets = UIEdgeInsetsMake(5, 12, 5, 12);
-    updateAllButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-    [updateAllButton addTarget:self action:@selector(updateAllTapped) forControlEvents:UIControlEventTouchUpInside];
-    _updateAllItem = [[UIBarButtonItem alloc] initWithCustomView:updateAllButton];
+    _updateAllItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"全部更新")
+                                                      style:UIBarButtonItemStylePlain
+                                                     target:self
+                                                     action:@selector(updateAllTapped)];
     self.navigationItem.rightBarButtonItems = @[
         LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh)),
         _updateAllItem
@@ -4249,7 +4240,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIImageView *chevronView;
 @property (nonatomic, strong) UIButton *tapButton;
-@property (nonatomic, copy, nullable) void (^longPressHandler)(void);
 - (void)configureTitle:(NSString *)title
              collapsed:(BOOL)collapsed
                 target:(id)target
@@ -4281,8 +4271,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         [self.contentView addSubview:_titleLabel];
         [self.contentView addSubview:_chevronView];
         [self.contentView addSubview:_tapButton];
-        UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
-        [_tapButton addGestureRecognizer:longPress];
         [NSLayoutConstraint activateConstraints:@[
             [_titleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20],
             [_titleLabel.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-8],
@@ -4299,11 +4287,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         ]];
     }
     return self;
-}
-- (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state == UIGestureRecognizerStateBegan && self.longPressHandler) {
-        self.longPressHandler();
-    }
 }
 - (void)configureTitle:(NSString *)title
              collapsed:(BOOL)collapsed
@@ -4600,22 +4583,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                  collapsed:collapsed
                     target:collapsible ? self : nil
                     action:collapsible ? @selector(toggleSourceSection:) : NULL];
-    header.tapButton.userInteractionEnabled = YES;
-    __weak typeof(self) weakSelf = self;
-    LCSourceStatus *copyStatus = status;
-    header.longPressHandler = ^{
-        NSString *address = copyStatus.isGitHub
-            ? [@"https://github.com/" stringByAppendingString:copyStatus.gitHubFullName ?: @""]
-            : copyStatus.url.absoluteString;
-        if (!address.length) { return; }
-        [UIPasteboard generalPasteboard].string = address;
-        LCUpdaterLightHaptic();
-        LCATGlassAlertController *done = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制软件源地址")
-                                                                                    message:address
-                                                                             preferredStyle:UIAlertControllerStyleAlert];
-        [done addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
-        [weakSelf presentViewController:done animated:YES completion:nil];
-    };
+    header.tapButton.userInteractionEnabled = collapsible;
     header.tapButton.isAccessibilityElement = collapsible;
     header.titleLabel.isAccessibilityElement = !collapsible;
     header.chevronView.hidden = !collapsible;
@@ -6465,6 +6433,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 
 #pragma mark - Manager
 
+NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeDidChangeNotification";
 @interface LCUpdaterUI ()
 @property (nonatomic, assign) NSUInteger badgeCount;
 @end
@@ -6503,20 +6472,19 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     _badgeCount = snapshot.updateCount;
-    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCUpdaterBadgeDidChangeNotification" object:nil];
-    // Bottom 「源/來源」 tab is LC's native tab item, not the grid's own:
-    // stamp the badge on the first tab item of every tab bar controller.
-    NSString *badge = _badgeCount > 0 ? (_badgeCount > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount]) : nil;
+    [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterBadgeDidChangeNotification object:nil];
+    NSString *badge = _badgeCount ? (_badgeCount > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount]) : nil;
     for (UIWindow *window in UIApplication.sharedApplication.windows) {
-        NSMutableArray<UIViewController *> *stack = [NSMutableArray arrayWithObject:window.rootViewController ?: [UIViewController new]];
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:window.rootViewController ?: [NSNull null]];
         while (stack.count) {
-            UIViewController *vc = stack.lastObject; [stack removeLastObject];
+            id vc = stack.lastObject; [stack removeLastObject];
+            if (![vc isKindOfClass:[UIViewController class]]) continue;
             if ([vc isKindOfClass:[UITabBarController class]]) {
-                UITabBarController *tabs = (UITabBarController *)vc;
-                if (tabs.tabBar.items.count) tabs.tabBar.items.firstObject.badgeValue = badge;
+                UITabBarItem *item = [(UITabBarController *)vc tabBar].items.firstObject;
+                if (item) item.badgeValue = badge;
             }
-            [stack addObjectsFromArray:vc.childViewControllers ?: @[]];
-            if (vc.presentedViewController) [stack addObject:vc.presentedViewController];
+            [stack addObjectsFromArray:[(UIViewController *)vc childViewControllers]];
+            if ([(UIViewController *)vc presentedViewController]) [stack addObject:[(UIViewController *)vc presentedViewController]];
         }
     }
 }

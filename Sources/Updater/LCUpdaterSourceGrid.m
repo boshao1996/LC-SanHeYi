@@ -1578,6 +1578,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     self.view.backgroundColor = [UIColor systemBackgroundColor];
 
     [self setupUI];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshPluginSourcesBadge) name:LCUpdaterBadgeDidChangeNotification object:nil];
+    [self refreshPluginSourcesBadge];
+    UILongPressGestureRecognizer *pillLP = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handlePillLongPress:)];
+    [self.pillCollectionView addGestureRecognizer:pillLP];
+    UILongPressGestureRecognizer *listLP = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSourceListLongPress:)];
+    [self.mainCollectionView addGestureRecognizer:listLP];
     // 美化其他页面（源/模块/设置）：源页是插件自己的覆盖层，不是 LC 原生
     // SwiftUI 页，美化器的窗口遍历够不到，必须自己接主题背景。
     [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
@@ -1596,12 +1602,34 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
-    [self refreshPluginSourcesBadge];
-    [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:^(LCUpdaterSnapshot *snapshot) {
-        [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
-    }];
 }
 
+- (void)refreshPluginSourcesBadge {
+    NSUInteger count = [LCUpdaterUI sharedUI].badgeCount;
+    self.pluginSourcesBadge.hidden = count == 0;
+    self.pluginSourcesBadge.text = count > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)count];
+    NSString *badge = count ? self.pluginSourcesBadge.text : nil;
+    self.tabBarItem.badgeValue = badge;
+    self.navigationController.tabBarItem.badgeValue = badge;
+}
+- (void)copySourceURL:(NSString *)url {
+    if (!url.length) return;
+    UIPasteboard.generalPasteboard.string = url;
+    [LCATToastBannerView showCopiedInView:self.view.window ?: self.view];
+}
+- (void)handlePillLongPress:(UILongPressGestureRecognizer *)gr {
+    if (gr.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *ip = [self.pillCollectionView indexPathForItemAtPoint:[gr locationInView:self.pillCollectionView]];
+    if (!ip || ip.item < 1) return;
+    NSArray *repos = [LCSGSourceManager shared].repos;
+    if (ip.item - 1 < (NSInteger)repos.count) [self copySourceURL:[repos[ip.item - 1] url]];
+}
+- (void)handleSourceListLongPress:(UILongPressGestureRecognizer *)gr {
+    if (gr.state != UIGestureRecognizerStateBegan) return;
+    NSIndexPath *ip = [self.mainCollectionView indexPathForItemAtPoint:[gr locationInView:self.mainCollectionView]];
+    NSArray *repos = [self displayedRepos];
+    if (ip && ip.item < (NSInteger)repos.count) [self copySourceURL:[repos[ip.item] url]];
+}
 - (void)setupUI {
     // Top Header Bar
     _topBar = [[UIView alloc] init];
@@ -1635,6 +1663,20 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     _pluginSourcesButton.accessibilityLabel = @"管理与更新";
     [_pluginSourcesButton addTarget:self action:@selector(tapPluginSources) forControlEvents:UIControlEventTouchUpInside];
     _pluginSourcesButton.translatesAutoresizingMaskIntoConstraints = NO;
+    _pluginSourcesBadge = [UILabel new];
+    _pluginSourcesBadge.backgroundColor = UIColor.systemRedColor;
+    _pluginSourcesBadge.textColor = UIColor.whiteColor;
+    _pluginSourcesBadge.font = [UIFont systemFontOfSize:11 weight:UIFontWeightBold];
+    _pluginSourcesBadge.textAlignment = NSTextAlignmentCenter;
+    _pluginSourcesBadge.layer.cornerRadius = 9;
+    _pluginSourcesBadge.clipsToBounds = YES;
+    _pluginSourcesBadge.hidden = YES;
+    _pluginSourcesBadge.translatesAutoresizingMaskIntoConstraints = NO;
+    [_pluginSourcesButton addSubview:_pluginSourcesBadge];
+    [_pluginSourcesBadge.topAnchor constraintEqualToAnchor:_pluginSourcesButton.topAnchor constant:-4].active = YES;
+    [_pluginSourcesBadge.trailingAnchor constraintEqualToAnchor:_pluginSourcesButton.trailingAnchor constant:6].active = YES;
+    [_pluginSourcesBadge.widthAnchor constraintGreaterThanOrEqualToConstant:18].active = YES;
+    [_pluginSourcesBadge.heightAnchor constraintEqualToConstant:18].active = YES;
 
     _modeButton = [UIButton buttonWithType:UIButtonTypeSystem];
     [_modeButton setImage:[UIImage systemImageNamed:@"square.grid.2x2"] forState:UIControlStateNormal];
@@ -1650,24 +1692,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [_topBar addSubview:_titleLabel];
     [_topBar addSubview:_refreshButton];
     [_topBar addSubview:_pluginSourcesButton];
-    _pluginSourcesBadge = [[UILabel alloc] init];
-    _pluginSourcesBadge.font = LCSGFont(11, UIFontWeightBold);
-    _pluginSourcesBadge.textColor = [UIColor whiteColor];
-    _pluginSourcesBadge.backgroundColor = [UIColor systemRedColor];
-    _pluginSourcesBadge.textAlignment = NSTextAlignmentCenter;
-    _pluginSourcesBadge.layer.cornerRadius = 9;
-    _pluginSourcesBadge.layer.masksToBounds = YES;
-    _pluginSourcesBadge.translatesAutoresizingMaskIntoConstraints = NO;
-    _pluginSourcesBadge.hidden = YES;
-    [_topBar addSubview:_pluginSourcesBadge];
-    [NSLayoutConstraint activateConstraints:@[
-        [_pluginSourcesBadge.centerXAnchor constraintEqualToAnchor:_pluginSourcesButton.trailingAnchor constant:-2],
-        [_pluginSourcesBadge.centerYAnchor constraintEqualToAnchor:_pluginSourcesButton.topAnchor constant:2],
-        [_pluginSourcesBadge.heightAnchor constraintEqualToConstant:18],
-        [_pluginSourcesBadge.widthAnchor constraintGreaterThanOrEqualToConstant:18],
-    ]];
-    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshPluginSourcesBadge) name:@"LCUpdaterBadgeDidChangeNotification" object:nil];
-    [self refreshPluginSourcesBadge];
     [_topBar addSubview:_modeButton];
     [_topBar addSubview:_settingsButton];
 
@@ -1691,8 +1715,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     _pillCollectionView.dataSource = self;
     _pillCollectionView.delegate = self;
     [_pillCollectionView registerClass:[LCSGPillCell class] forCellWithReuseIdentifier:@"PillCell"];
-    UILongPressGestureRecognizer *pillLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handlePillLongPress:)];
-    [_pillCollectionView addGestureRecognizer:pillLongPress];
     _pillCollectionView.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:_pillCollectionView];
 
@@ -1706,8 +1728,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     mainLayout.sectionInset = UIEdgeInsetsMake(2, 14, 110, 14);
 
     _mainCollectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:mainLayout];
-    UILongPressGestureRecognizer *listLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSourceListLongPress:)];
-    [_mainCollectionView addGestureRecognizer:listLongPress];
     _mainCollectionView.backgroundColor = [UIColor clearColor];
     _mainCollectionView.alwaysBounceVertical = YES;
     _mainCollectionView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -2032,35 +2052,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [self reloadSourcesForce:YES];
 }
 
-- (void)handlePillLongPress:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state != UIGestureRecognizerStateBegan) return;
-    NSIndexPath *indexPath = [_pillCollectionView indexPathForItemAtPoint:[recognizer locationInView:_pillCollectionView]];
-    if (!indexPath || indexPath.item < 1) return;
-    NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
-    if ((NSUInteger)(indexPath.item - 1) >= repos.count) return;
-    NSString *address = repos[(NSUInteger)(indexPath.item - 1)].url;
-    if (!address.length) return;
-    [UIPasteboard generalPasteboard].string = address;
-    [LCATToastBannerView showCopiedInView:self.view.window ?: self.view];
-}
-- (void)handleSourceListLongPress:(UILongPressGestureRecognizer *)recognizer {
-    if (recognizer.state != UIGestureRecognizerStateBegan || ![self isShowingSourceList]) return;
-    NSIndexPath *indexPath = [_mainCollectionView indexPathForItemAtPoint:[recognizer locationInView:_mainCollectionView]];
-    if (!indexPath) return;
-    NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
-    if ((NSUInteger)indexPath.item >= repos.count) return;
-    NSString *address = repos[(NSUInteger)indexPath.item].url;
-    if (!address.length) return;
-    [UIPasteboard generalPasteboard].string = address;
-    [LCATToastBannerView showCopiedInView:self.view.window ?: self.view];
-}
-- (void)refreshPluginSourcesBadge {
-    NSUInteger count = [LCUpdaterUI sharedUI].badgeCount;
-    _pluginSourcesBadge.hidden = count == 0;
-    _pluginSourcesBadge.text = count > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)count];
-    self.tabBarItem.badgeValue = count > 0 ? _pluginSourcesBadge.text : nil;
-    self.navigationController.tabBarItem.badgeValue = self.tabBarItem.badgeValue;
-}
 - (void)tapPluginSources {
     [[LCUpdaterUI sharedUI] presentManager];
 }
@@ -2534,7 +2525,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    if (!tbc) { [self hideOverlay]; self.floatingToggleButton.hidden = YES; return; }
+    if (!tbc) return;
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
