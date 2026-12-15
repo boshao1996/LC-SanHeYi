@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.8"
+#define LCSTRENGTHEN_VERSION "2.7"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -2278,6 +2278,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     CADisplayLink *_morphLink;
     BOOL _morphCompact,_morphActive,_morphDragging,_morphOpening,_morphFromBead;
     BOOL _drawDeferred,_panelDragLive;
+    BOOL _transitionToLandscape;
     BOOL _dockSawActiveGuest;
     BOOL _popRevealed,_popStarted;
     CFTimeInterval _hideToggledAt;
@@ -2395,9 +2396,14 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         // runloop 还会露一帧，提前藏就白藏了。
         FMWillTransitionObserver=[NSNotificationCenter.defaultCenter addObserverForName:@"LCOrbitOverlayWillTransitionNotification" object:nil queue:nil usingBlock:^(NSNotification * _Nonnull note) {
             __strong typeof(weakSelf) self=weakSelf;
-            if(!self || self->_isPanning || !self.orb) return;
+            if(!self || self->_isPanning) return;
             CGSize target=[note.userInfo[@"size"] CGSizeValue];
-            if(target.width>target.height && BoolPref(@"fmHideInLandscape",YES)) {
+            // 闩锁到 completion：旋转中 interfaceOrientation 还没翻，
+            // 期间任何 draw（轮询/触摸/外观）都会按竖屏把球重建露
+            // 一帧。draw 认闩锁，落定通知清闩锁后按真实方向判定。
+            self->_transitionToLandscape=
+                target.width>target.height && BoolPref(@"fmHideInLandscape",YES);
+            if(self->_transitionToLandscape) {
                 self.orb.hidden=YES;
                 self.panel.hidden=YES;
                 self.dismissLayer.hidden=YES;
@@ -2407,6 +2413,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(!FMLayoutChangeObserver) {
         __weak typeof(self) weakSelf=self;
         FMLayoutChangeObserver=[NSNotificationCenter.defaultCenter addObserverForName:@"LCOrbitOverlayLayoutDidChangeNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            __strong typeof(weakSelf) self=weakSelf;
+            if(self) self->_transitionToLandscape=NO;
             [weakSelf handleOrientationOrLayoutChange];
         }];
     }
@@ -3121,7 +3129,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // 中间帧 bounds 先变宽会误藏、落定又显，来回闪。
     UIWindowScene *drawScene=self.window.windowScene ?: [self foregroundScene];
     if(visible && BoolPref(@"fmHideInLandscape",YES) &&
-       UIInterfaceOrientationIsLandscape(drawScene.interfaceOrientation)) visible=NO;
+       (_transitionToLandscape ||
+        UIInterfaceOrientationIsLandscape(drawScene.interfaceOrientation))) visible=NO;
     [self.orbitContext.overlays setModule:@"FloatingMenu" visible:visible];
     if(!visible) {
         self.isOpen=NO;
@@ -5180,6 +5189,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     });
 }
 - (void)detachFromScene {
+    _transitionToLandscape=NO;
     _isPanning=NO;
     _panOrb=nil;
     [self.orbUpdateTimer invalidate];
