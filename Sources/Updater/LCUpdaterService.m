@@ -2892,6 +2892,51 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
         });
         return;
     }
+    if ([downloadURL.scheme.lowercaseString hasPrefix:@"http"]) {
+        NSURL *remote = downloadURL;
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSURL *local = nil;
+            NSMutableURLRequest *head = [NSMutableURLRequest requestWithURL:remote];
+            head.HTTPMethod = @"HEAD";
+            NSHTTPURLResponse *resp = nil;
+            [NSURLConnection sendSynchronousRequest:head returningResponse:&resp error:nil];
+            long long total = resp.expectedContentLength;
+            BOOL rangeOK = [resp.allHeaderFields[@"Accept-Ranges"] containsString:@"bytes"];
+            NSString *name = remote.lastPathComponent.length ? remote.lastPathComponent : @"app.ipa";
+            NSString *path = [NSTemporaryDirectory() stringByAppendingPathComponent:name];
+            if (rangeOK && total > 4*1024*1024) {
+                NSInteger parts = 4;
+                NSMutableArray *chunks = [NSMutableArray arrayWithCapacity:parts];
+                for (NSInteger i=0;i<parts;i++) [chunks addObject:[NSNull null]];
+                dispatch_group_t g = dispatch_group_create();
+                for (NSInteger i=0;i<parts;i++) {
+                    dispatch_group_enter(g);
+                    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED,0), ^{
+                        long long start = total*i/parts;
+                        long long end = (i==parts-1)? total-1 : total*(i+1)/parts-1;
+                        NSMutableURLRequest *r=[NSMutableURLRequest requestWithURL:remote];
+                        [r setValue:[NSString stringWithFormat:@"bytes=%lld-%lld",start,end] forHTTPHeaderField:@"Range"];
+                        NSData *d=[NSURLConnection sendSynchronousRequest:r returningResponse:nil error:nil];
+                        @synchronized(chunks){ if(d) chunks[i]=d; }
+                        dispatch_group_leave(g);
+                    });
+                }
+                dispatch_group_wait(g, DISPATCH_TIME_FOREVER);
+                NSMutableData *all=[NSMutableData data];
+                BOOL ok=YES;
+                for (id c in chunks){ if(![c isKindOfClass:[NSData class]]){ok=NO;break;} [all appendData:c]; }
+                if (ok && (long long)all.length==total && [all writeToFile:path atomically:YES]) local=[NSURL fileURLWithPath:path];
+            }
+            if (!local) {
+                NSData *d=[NSData dataWithContentsOfURL:remote];
+                if (d && [d writeToFile:path atomically:YES]) local=[NSURL fileURLWithPath:path];
+            }
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [self triggerInstallOfURL:(local ?: remote) preferURLScheme:preferURLScheme];
+            });
+        });
+        return;
+    }
     // Match the download URL against the library. Exact NSURL equality
     // missed real installs (percent-escaping / query differences after
     // the URL round-trips through the queue or source grid), leaving
