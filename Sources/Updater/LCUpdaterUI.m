@@ -571,6 +571,10 @@ static void LCUpdaterChainPoll(void) {
         if (settled) {
             LCUpdaterSaveActiveInstall(nil);
             LCUpdaterChainCompletedCount += 1;
+            [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+                [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+                [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:snapshot];
+            }];
             LCUpdaterChainFlipDate = nil;
             LCUpdaterChainBusyGoneDate = nil;
             LCUpdaterChainSawBusyUI = NO;
