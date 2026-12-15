@@ -2516,10 +2516,15 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     self.title = LCLocalized(@"更新");
     self.view.backgroundColor = [UIColor systemGroupedBackgroundColor];
     self.navigationItem.leftBarButtonItem = LCSymbolBarItem(@"xmark", LCLocalized(@"关闭"), self, @selector(close));
-    _updateAllItem = [[UIBarButtonItem alloc] initWithTitle:LCLocalized(@"全部更新")
-                                                      style:UIBarButtonItemStylePlain
-                                                     target:self
-                                                     action:@selector(updateAllTapped)];
+    UIButton *updateAllButton = [UIButton buttonWithType:UIButtonTypeCustom];
+    [updateAllButton setTitle:LCLocalized(@"全部更新") forState:UIControlStateNormal];
+    [updateAllButton setTitleColor:UIColor.whiteColor forState:UIControlStateNormal];
+    updateAllButton.backgroundColor = UIColor.systemBlueColor;
+    updateAllButton.layer.cornerRadius = 14;
+    updateAllButton.contentEdgeInsets = UIEdgeInsetsMake(5, 12, 5, 12);
+    updateAllButton.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [updateAllButton addTarget:self action:@selector(updateAllTapped) forControlEvents:UIControlEventTouchUpInside];
+    _updateAllItem = [[UIBarButtonItem alloc] initWithCustomView:updateAllButton];
     self.navigationItem.rightBarButtonItems = @[
         LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh)),
         _updateAllItem
