@@ -243,8 +243,21 @@ static void LCNDInstallHooks(void) {
 
 #pragma mark - 复查
 
+static void LCNDRemoveBuiltinSideStoreFromDock(void) {
+    // 内置 SS 点击进不了正确页面：直接不让它出现在坞列表。
+    Class cls = LCNDManagerClass();
+    SEL sharedSel = NSSelectorFromString(@"shared");
+    SEL removeSel = NSSelectorFromString(@"removeRunningApp:");
+    if (!cls || ![cls respondsToSelector:sharedSel]) return;
+    id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, sharedSel);
+    if (![mgr respondsToSelector:removeSel]) return;
+    for (NSString *key in @[@"builtin", @"builtinSideStore", @"builtin/SideStore"]) {
+        ((void (*)(id, SEL, id))objc_msgSend)(mgr, removeSel, key);
+    }
+}
 static void LCNDCheck(BOOL refreshCache) {
     if (!NSThread.isMainThread) return;
+    LCNDRemoveBuiltinSideStoreFromDock();
     if (LCNDBailedForFork) return;
     if (refreshCache) LCNDRefreshCache();
     if (LCNDCachedFork) {

@@ -1706,6 +1706,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     mainLayout.sectionInset = UIEdgeInsetsMake(2, 14, 110, 14);
 
     _mainCollectionView = [[UICollectionView alloc] initWithFrame:CGRectZero collectionViewLayout:mainLayout];
+    UILongPressGestureRecognizer *listLongPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleSourceListLongPress:)];
+    [_mainCollectionView addGestureRecognizer:listLongPress];
     _mainCollectionView.backgroundColor = [UIColor clearColor];
     _mainCollectionView.alwaysBounceVertical = YES;
     _mainCollectionView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
@@ -2039,9 +2041,18 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSString *address = repos[(NSUInteger)(indexPath.item - 1)].url;
     if (!address.length) return;
     [UIPasteboard generalPasteboard].string = address;
-    UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已复制软件源地址" message:address preferredStyle:UIAlertControllerStyleAlert];
-    [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-    [self presentViewController:done animated:YES completion:nil];
+    [LCATToastBannerView showCopiedInView:self.view.window ?: self.view];
+}
+- (void)handleSourceListLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state != UIGestureRecognizerStateBegan || ![self isShowingSourceList]) return;
+    NSIndexPath *indexPath = [_mainCollectionView indexPathForItemAtPoint:[recognizer locationInView:_mainCollectionView]];
+    if (!indexPath) return;
+    NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
+    if ((NSUInteger)indexPath.item >= repos.count) return;
+    NSString *address = repos[(NSUInteger)indexPath.item].url;
+    if (!address.length) return;
+    [UIPasteboard generalPasteboard].string = address;
+    [LCATToastBannerView showCopiedInView:self.view.window ?: self.view];
 }
 - (void)refreshPluginSourcesBadge {
     NSUInteger count = [LCUpdaterUI sharedUI].badgeCount;
@@ -2289,33 +2300,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     return CGSizeMake(itemW, itemH);
 }
 
-- (UIContextMenuConfiguration *)collectionView:(UICollectionView *)collectionView contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath point:(CGPoint)point {
-    LCSGSourceRepo *repo = nil;
-    if (collectionView == _pillCollectionView) {
-        if (indexPath.item < 1) return nil;
-        NSArray<LCSGSourceRepo *> *repos = [LCSGSourceManager shared].repos;
-        if ((NSUInteger)(indexPath.item - 1) >= repos.count) return nil;
-        repo = repos[(NSUInteger)(indexPath.item - 1)];
-    } else if ([self isShowingSourceList]) {
-        NSArray<LCSGSourceRepo *> *repos = [self displayedRepos];
-        if ((NSUInteger)indexPath.item >= repos.count) return nil;
-        repo = repos[(NSUInteger)indexPath.item];
-    } else {
-        return nil;
-    }
-    NSString *address = repo.url;
-    if (!address.length) return nil;
-    __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:nil previewProvider:nil actionProvider:^UIMenu *(NSArray<UIMenuElement *> *suggestedActions) {
-        UIAction *copy = [UIAction actionWithTitle:@"复制源地址" image:[UIImage systemImageNamed:@"doc.on.doc"] identifier:nil handler:^(__unused UIAction *action) {
-            [UIPasteboard generalPasteboard].string = address;
-            UIAlertController *done = [UIAlertController alertControllerWithTitle:@"已复制软件源地址" message:address preferredStyle:UIAlertControllerStyleAlert];
-            [done addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
-            [weakSelf presentViewController:done animated:YES completion:nil];
-        }];
-        return [UIMenu menuWithTitle:@"" children:@[copy]];
-    }];
-}
 - (void)collectionView:(UICollectionView *)collectionView didSelectItemAtIndexPath:(NSIndexPath *)indexPath {
     if (collectionView == _pillCollectionView) {
 #if (LC_BATCH_MASK & 4)
