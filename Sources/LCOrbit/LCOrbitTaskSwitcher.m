@@ -1290,7 +1290,6 @@ static UIWindow *WindowSwitchWindow;
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self refreshDockVisibility];});return;}
     [CurrentOverview refreshDockVisibility];
 }
-+ (BOOL)isPresented { return CurrentOverview!=nil; }
 + (void)dismiss {
     if(!NSThread.isMainThread){dispatch_async(dispatch_get_main_queue(),^{[self dismiss];});return;}
     LCOrbitTaskOverviewController *controller=CurrentOverview;if(!controller||controller.restoring)return;

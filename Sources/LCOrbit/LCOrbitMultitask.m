@@ -1,6 +1,5 @@
 #import "LCOrbitMultitask.h"
 #import "LCOrbitHost.h"
-#import "LCOrbitTaskSwitcher.h"
 #import "LCOrbitStorage.h"
 #import <CoreFoundation/CoreFoundation.h>
 #import <objc/message.h>
@@ -165,10 +164,6 @@ static void PauseAllGuestVideo(void) {
 static NSString *LastActiveNativeKey;
 static void CheckNativeActiveTransition(void) {
     if(![LCOrbitMultitask isUserMultitaskEnabled]) return;
-    // While the task switcher is open, browsing cards is not entering
-    // a task: never signal resume, and keep baselines frozen so
-    // closing the switcher does not look like a transition either.
-    if([LCOrbitTaskSwitcher isPresented]) return;
     NSString *key=nil;
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
