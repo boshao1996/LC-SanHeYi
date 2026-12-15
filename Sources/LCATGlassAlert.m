@@ -244,7 +244,7 @@ static BOOL LCATGlassLineIsHeading(NSString *line) {
     if (!t.length || t.length > 28) { return NO; }
     if ([t hasPrefix:@"#"]) { return YES; }
     NSArray<NSString *> *known = @[@"本版更新", @"悬浮按钮使用说明", @"使用说明",
-        @"更新说明", @"诊断结果", @"说明", @"简介", @"What's Changed",
+        @"更新内容", @"更新说明", @"诊断结果", @"说明", @"简介", @"What's Changed",
         @"What’s Changed", @"Changes", @"Features", @"Fixes"];
     for (NSString *k in known) {
         if ([t isEqualToString:k] || [t isEqualToString:[k stringByAppendingString:@"："]] ||
@@ -268,6 +268,8 @@ static NSString *LCATGlassHeadingText(NSString *line) {
 static NSString *LCATGlassBulletText(NSString *line) {
     NSString *t = [line stringByTrimmingCharactersInSet:
         [NSCharacterSet whitespaceCharacterSet]];
+    // 省略行（……等 N 项）不加圆点。
+    if ([t hasPrefix:@"\u2026"]) { return t; }
     for (NSString *prefix in @[@"• ", @"•", @"- ", @"* ", @"· "]) {
         if ([t hasPrefix:prefix]) {
             t = [[t substringFromIndex:prefix.length]
@@ -450,8 +452,8 @@ static NSString *LCATGlassDefaultHeading(NSString *title) {
     if ([title containsString:@"Update Available"] ||
         [title containsString:@"Release Notes"]) { return @"Release Notes"; }
     if ([title containsString:@"诊断"]) { return @"诊断结果"; }
-    if ([title containsString:@"发现插件更新"] ||
-        [title containsString:@"更新说明"] ||
+    if ([title containsString:@"发现插件更新"]) { return @"更新内容"; }
+    if ([title containsString:@"更新说明"] ||
         [title containsString:@"Release Notes"]) { return @"更新说明"; }
     if ([title containsString:@"简介"]) { return @"简介"; }
     return @"说明";
@@ -793,8 +795,19 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
             textView.attributedText = LCATGlassTemplateText(
                 self.notesPlainText, LCATGlassDefaultHeading(self.title), style);
         }
-        [textView.heightAnchor constraintLessThanOrEqualToConstant:420.0].active = YES;
-        [textView.heightAnchor constraintGreaterThanOrEqualToConstant:60.0].active = YES;
+        // 按内容定高：只给 min/max 时 stack 会把正文压到最低 60，
+        // 十条更新内容只露两行、要在小窗口里滑。量出正文实际高度
+        // 后定高（封顶 420，超长才滚动），一次看全。
+        CGFloat notesWidth = MIN(360.0, UIScreen.mainScreen.bounds.size.width - 40.0) - 44.0;
+        CGFloat fitHeight = ceil([textView.attributedText
+            boundingRectWithSize:CGSizeMake(notesWidth, CGFLOAT_MAX)
+                         options:NSStringDrawingUsesLineFragmentOrigin |
+                                 NSStringDrawingUsesFontLeading
+                         context:nil].size.height);
+        CGFloat notesHeight = MIN(420.0, MAX(60.0, fitHeight));
+        textView.scrollEnabled = fitHeight > 420.0;
+        textView.bounces = textView.scrollEnabled;
+        [textView.heightAnchor constraintEqualToConstant:notesHeight].active = YES;
         [stack addArrangedSubview:textView];
     } else if (self.message.length || self.attributedMessage.length) {
         UILabel *messageLabel = [[UILabel alloc] init];

@@ -125,21 +125,42 @@ static NSString *LCUpdaterFirstLineOfNotes(NSString *notes) {
     return text.length ? text : nil;
 }
 
-// First few non-empty lines of release notes, for alert excerpts: the
+// First few content lines of release notes, for alert excerpts: the
 // full text lives behind "View Full Notes", so the alert only needs a
-// taste — 3 lines max, 300 chars max. Returns nil when nothing remains.
+// taste — 3 items max, 300 chars max. Heading lines (更新内容 etc.)
+// don't count toward the 3, otherwise the excerpt shows only 2 items;
+// a trailing ……等N项 says how much more the full notes hold. Counting
+// stops at a 功能总览 heading so old releases don't inflate N.
 static NSString *LCUpdaterFirstLinesOfNotes(NSString *notes, NSUInteger maxLines) {
     NSString *text = [(notes ?: @"") stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (text.length == 0 || maxLines == 0) { return nil; }
     NSArray<NSString *> *lines = [text componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]];
     NSMutableArray<NSString *> *kept = [NSMutableArray array];
+    NSUInteger total = 0;
     for (NSString *line in lines) {
         NSString *trimmed = [line stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
         if (trimmed.length == 0) { continue; }
-        [kept addObject:trimmed];
-        if (kept.count >= maxLines) { break; }
+        NSString *bare = trimmed;
+        while ([bare hasPrefix:@"#"]) { bare = [bare substringFromIndex:1]; }
+        bare = [bare stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
+        while ([bare hasSuffix:@"："] || [bare hasSuffix:@":"]) {
+            bare = [bare substringToIndex:bare.length - 1];
+        }
+        if ([bare isEqualToString:@"功能总览"]) { break; }
+        BOOL heading = [trimmed hasPrefix:@"#"] ||
+            [@[@"更新内容", @"更新说明", @"本版更新", @"What's Changed",
+               @"What’s Changed", @"Changes", @"Features", @"Fixes"]
+                containsObject:bare];
+        if (heading) { continue; }
+        total++;
+        if (kept.count < maxLines) { [kept addObject:trimmed]; }
     }
+    if (kept.count == 0) { return nil; }
     NSString *out = [kept componentsJoinedByString:@"\n"];
+    if (total > kept.count) {
+        out = [out stringByAppendingFormat:@"\n\u2026\u2026等 %lu 项",
+               (unsigned long)total];
+    }
     if (out.length > 300) { out = [[out substringToIndex:300] stringByAppendingString:@"\u2026"]; }
     return out.length ? out : nil;
 }
