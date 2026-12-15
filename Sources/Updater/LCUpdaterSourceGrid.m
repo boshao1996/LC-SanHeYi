@@ -2538,6 +2538,16 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         // iOS 27 / latest LC nightly: bottom bar is custom/SwiftUI, no
         // UITabBarController to find. Fall back to spotting the sources
         // title (简/繁/英) in the window and mount on the root VC.
+        static NSTimeInterval lastFallbackScan = 0;
+        static BOOL cachedFoundSourcesTitle = NO;
+        NSTimeInterval now = CACurrentMediaTime();
+        if (now - lastFallbackScan < 2.0) {
+            [self ensureFloatingButtonInWindow:window];
+            self.floatingToggleButton.hidden = !cachedFoundSourcesTitle;
+            if (!cachedFoundSourcesTitle || !self.overlayActive) [self hideOverlay];
+            return;
+        }
+        lastFallbackScan = now;
         __block BOOL foundSourcesTitle = NO;
         void (^scan)(UIView *) = nil;
         __weak __block void (^weakScan)(UIView *) = nil;
@@ -2555,6 +2565,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         };
         weakScan = scan;
         scan(window);
+        cachedFoundSourcesTitle = foundSourcesTitle;
         [self ensureFloatingButtonInWindow:window];
         self.floatingToggleButton.hidden = !foundSourcesTitle;
         if (foundSourcesTitle && self.overlayActive && window.rootViewController) {
