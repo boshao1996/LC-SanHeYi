@@ -2505,6 +2505,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [haptic impactOccurred];
 
     [self tick];
+    if (self.overlayActive) {
+        [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+            [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+        }];
+    }
 }
 
 - (void)tick {

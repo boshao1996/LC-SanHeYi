@@ -33,11 +33,11 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
 + (void)showCopiedInView:(UIView *)container {
     [self showInView:container
           symbolName:@"checkmark.circle.fill"
-             message:@"已复制"
+             message:@"已复制，打开 SideStore 自动签名安装"
      symbolTintColor:[UIColor systemGreenColor]
               height:52.0
             iconSize:30.0
-            fontSize:18.0
+            fontSize:15.0
        dismissDelay:1.2];
     UIAccessibilityPostNotification(UIAccessibilityAnnouncementNotification, @"已复制");
 }

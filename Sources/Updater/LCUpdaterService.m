@@ -2948,8 +2948,8 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
     UIImage *installedIcon = nil;
-#if (LC_BATCH_MASK & 2)
     BOOL alreadyInstalled = NO;
+#if (LC_BATCH_MASK & 2)
     for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
         if (matched.bundleIdentifier.length &&
             [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
@@ -2968,6 +2968,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
              [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
             (matched.name.length && [app.displayName isEqualToString:matched.name])) {
             installedIcon = app.icon;
+            alreadyInstalled = YES;
             if (installedIcon) { break; }
         }
     }
