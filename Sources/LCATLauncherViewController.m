@@ -559,10 +559,10 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     [self resumeForForeground];
     [self refreshApps];
     __weak typeof(self) weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (weakSelf && !weakSelf.wasAway && weakSelf.view.window) [weakSelf refreshApps];
     });
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(15 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (weakSelf && !weakSelf.wasAway && weakSelf.view.window) [weakSelf refreshApps];
     });
 }

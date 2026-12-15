@@ -2895,7 +2895,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
     }
     if ([downloadURL.scheme.lowercaseString hasPrefix:@"http"]) {
         NSURL *remote = downloadURL;
-        UIWindow *win = UIApplication.sharedApplication.keyWindow;
+        UIWindow *win = UIApplication.sharedApplication.windows.firstObject;
         if (win) [LCATToastBannerView showInView:win symbolName:@"arrow.down.circle" message:@"下载中…"];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             NSURL *local = nil;
@@ -2924,7 +2924,7 @@ static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
                         @synchronized(chunks){ if(d) chunks[i]=d; doneParts++; }
                         NSInteger pct = doneParts*100/parts;
                         dispatch_async(dispatch_get_main_queue(), ^{
-                            UIWindow *w = UIApplication.sharedApplication.keyWindow;
+                            UIWindow *w = UIApplication.sharedApplication.windows.firstObject;
                             if (w) [LCATToastBannerView showInView:w symbolName:@"arrow.down.circle" message:[NSString stringWithFormat:@"下载中 %ld%%", (long)pct]];
                         });
                         dispatch_group_leave(g);
