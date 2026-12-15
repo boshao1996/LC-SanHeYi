@@ -66,9 +66,9 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
     pill.preserveBorderColor = s.customCardBorderColorHex.length > 0;
     [pill applyThemeWithTint:p.cardTintColor
                  borderColor:[s resolvedCardBorderColor]
-                     opacity:0.90
+                     opacity:0.55
                       isDark:p.isDark
-                glassEnabled:s.liquidGlassEnabled
+                glassEnabled:YES
            preferNativeGlass:s.preferNativeLiquidGlass
               glassIntensity:s.glassIntensity];
 
