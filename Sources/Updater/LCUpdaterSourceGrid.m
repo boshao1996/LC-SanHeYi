@@ -2534,9 +2534,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
+    NSLog(@"[LC-DIAG] tabBar=%@ selected=%ld overlay=%d", tbc ? @"found" : @"missing", (long)tbc.selectedIndex, self.overlayActive);
     if (!tbc) return;
 
     BOOL onSources = [self isOnSourcesTab:tbc];
+    NSLog(@"[LC-DIAG] onSources=%d title=%@", onSources, tbc.selectedViewController.title ?: @"");
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
 
     [self ensureFloatingButtonInWindow:window];
