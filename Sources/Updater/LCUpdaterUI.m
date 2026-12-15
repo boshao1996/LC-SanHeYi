@@ -4240,6 +4240,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIImageView *chevronView;
 @property (nonatomic, strong) UIButton *tapButton;
+@property (nonatomic, copy, nullable) void (^longPressHandler)(void);
 - (void)configureTitle:(NSString *)title
              collapsed:(BOOL)collapsed
                 target:(id)target
@@ -4271,6 +4272,8 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         [self.contentView addSubview:_titleLabel];
         [self.contentView addSubview:_chevronView];
         [self.contentView addSubview:_tapButton];
+        UILongPressGestureRecognizer *longPress = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handleLongPress:)];
+        [_tapButton addGestureRecognizer:longPress];
         [NSLayoutConstraint activateConstraints:@[
             [_titleLabel.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:20],
             [_titleLabel.trailingAnchor constraintEqualToAnchor:_chevronView.leadingAnchor constant:-8],
@@ -4287,6 +4290,11 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         ]];
     }
     return self;
+}
+- (void)handleLongPress:(UILongPressGestureRecognizer *)recognizer {
+    if (recognizer.state == UIGestureRecognizerStateBegan && self.longPressHandler) {
+        self.longPressHandler();
+    }
 }
 - (void)configureTitle:(NSString *)title
              collapsed:(BOOL)collapsed
@@ -4583,7 +4591,22 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                  collapsed:collapsed
                     target:collapsible ? self : nil
                     action:collapsible ? @selector(toggleSourceSection:) : NULL];
-    header.tapButton.userInteractionEnabled = collapsible;
+    header.tapButton.userInteractionEnabled = YES;
+    __weak typeof(self) weakSelf = self;
+    LCSourceStatus *copyStatus = status;
+    header.longPressHandler = ^{
+        NSString *address = copyStatus.isGitHub
+            ? [@"https://github.com/" stringByAppendingString:copyStatus.gitHubFullName ?: @""]
+            : copyStatus.url.absoluteString;
+        if (!address.length) { return; }
+        [UIPasteboard generalPasteboard].string = address;
+        LCUpdaterLightHaptic();
+        LCATGlassAlertController *done = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制软件源地址")
+                                                                                    message:address
+                                                                             preferredStyle:UIAlertControllerStyleAlert];
+        [done addAction:[UIAlertAction actionWithTitle:LCLocalized(@"好") style:UIAlertActionStyleDefault handler:nil]];
+        [weakSelf presentViewController:done animated:YES completion:nil];
+    };
     header.tapButton.isAccessibilityElement = collapsible;
     header.titleLabel.isAccessibilityElement = !collapsible;
     header.chevronView.hidden = !collapsible;
@@ -6471,6 +6494,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return;
     }
     _badgeCount = snapshot.updateCount;
+    [[NSNotificationCenter defaultCenter] postNotificationName:@"LCUpdaterBadgeDidChangeNotification" object:nil];
 }
 
 - (void)presentManager {

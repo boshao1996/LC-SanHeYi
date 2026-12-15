@@ -1529,6 +1529,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @property (nonatomic, strong) UILabel *titleLabel;
 @property (nonatomic, strong) UIButton *refreshButton;
 @property (nonatomic, strong) UIButton *pluginSourcesButton;
+@property (nonatomic, strong) UILabel *pluginSourcesBadge;
 @property (nonatomic, strong) UIButton *modeButton;
 @property (nonatomic, strong) UIButton *settingsButton;
 @property (nonatomic, strong) UISearchBar *searchBar;
@@ -1645,6 +1646,24 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [_topBar addSubview:_titleLabel];
     [_topBar addSubview:_refreshButton];
     [_topBar addSubview:_pluginSourcesButton];
+    _pluginSourcesBadge = [[UILabel alloc] init];
+    _pluginSourcesBadge.font = LCSGFont(11, UIFontWeightBold);
+    _pluginSourcesBadge.textColor = [UIColor whiteColor];
+    _pluginSourcesBadge.backgroundColor = [UIColor systemRedColor];
+    _pluginSourcesBadge.textAlignment = NSTextAlignmentCenter;
+    _pluginSourcesBadge.layer.cornerRadius = 9;
+    _pluginSourcesBadge.layer.masksToBounds = YES;
+    _pluginSourcesBadge.translatesAutoresizingMaskIntoConstraints = NO;
+    _pluginSourcesBadge.hidden = YES;
+    [_topBar addSubview:_pluginSourcesBadge];
+    [NSLayoutConstraint activateConstraints:@[
+        [_pluginSourcesBadge.centerXAnchor constraintEqualToAnchor:_pluginSourcesButton.trailingAnchor constant:-2],
+        [_pluginSourcesBadge.centerYAnchor constraintEqualToAnchor:_pluginSourcesButton.topAnchor constant:2],
+        [_pluginSourcesBadge.heightAnchor constraintEqualToConstant:18],
+        [_pluginSourcesBadge.widthAnchor constraintGreaterThanOrEqualToConstant:18],
+    ]];
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshPluginSourcesBadge) name:@"LCUpdaterBadgeDidChangeNotification" object:nil];
+    [self refreshPluginSourcesBadge];
     [_topBar addSubview:_modeButton];
     [_topBar addSubview:_settingsButton];
 
@@ -2005,6 +2024,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [self reloadSourcesForce:YES];
 }
 
+- (void)refreshPluginSourcesBadge {
+    NSUInteger count = [LCUpdaterUI sharedUI].badgeCount;
+    _pluginSourcesBadge.hidden = count == 0;
+    _pluginSourcesBadge.text = count > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)count];
+}
 - (void)tapPluginSources {
     [[LCUpdaterUI sharedUI] presentManager];
 }

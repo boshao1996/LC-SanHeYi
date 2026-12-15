@@ -11,6 +11,7 @@ NS_ASSUME_NONNULL_BEGIN
 + (instancetype)sharedUI;
 - (void)installOverlay;
 - (void)updateBadgeWithSnapshot:(nullable LCUpdaterSnapshot *)snapshot;
+@property (nonatomic, readonly) NSUInteger badgeCount;
 - (void)presentManager;
 
 /// 1.5.19: present just the Sources page (the "软件源" tab content) in its
