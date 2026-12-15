@@ -6957,10 +6957,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(!app)return;
     // 长按隐藏后界面重建，手指松开可能落在新行上误触切换，短暂忽略。
     if(CACurrentMediaTime()-_hideToggledAt<0.8) return;
-    // 隐藏的应用点一下直接恢复显示（它本来也启动不了），
-    // 不再只弹“已隐藏”让人无处恢复；恢复时连带解除锁定（原逻辑）。
+    // 隐藏的应用点击不解锁、不恢复显示，只提示已隐藏。
     if([app[@"hidden"] boolValue] && ![app[@"builtin"] boolValue]) {
-        [self toggleAppHide:app];
+        [self showMessage:@"已隐藏" details:@"该应用已隐藏，长按可恢复显示。"];
         return;
     }
     if([LCOrbitGuestService isCurrentGuest:app]) {

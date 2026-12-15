@@ -571,6 +571,7 @@ static void LCUpdaterChainPoll(void) {
         if (settled) {
             LCUpdaterSaveActiveInstall(nil);
             LCUpdaterChainCompletedCount += 1;
+            [[LCUpdaterUI sharedUI] decrementBadgeCount];
             LCUpdaterChainFlipDate = nil;
             LCUpdaterChainBusyGoneDate = nil;
             LCUpdaterChainSawBusyUI = NO;
@@ -6436,6 +6437,7 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeDidChangeNotification";
 @interface LCUpdaterUI ()
 @property (nonatomic, assign) NSUInteger badgeCount;
+- (void)decrementBadgeCount;
 @end
 
 @implementation LCUpdaterUI
@@ -6489,6 +6491,25 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     }
 }
 
+- (void)decrementBadgeCount {
+    if (![NSThread isMainThread]) { dispatch_async(dispatch_get_main_queue(), ^{ [self decrementBadgeCount]; }); return; }
+    if (_badgeCount > 0) _badgeCount -= 1;
+    [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterBadgeDidChangeNotification object:nil];
+    NSString *badge = _badgeCount ? (_badgeCount > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount]) : nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) {
+        NSMutableArray *stack = [NSMutableArray arrayWithObject:window.rootViewController ?: [NSNull null]];
+        while (stack.count) {
+            id vc = stack.lastObject; [stack removeLastObject];
+            if (![vc isKindOfClass:[UIViewController class]]) continue;
+            if ([vc isKindOfClass:[UITabBarController class]]) {
+                UITabBarItem *item = [(UITabBarController *)vc tabBar].items.firstObject;
+                if (item) item.badgeValue = badge;
+            }
+            [stack addObjectsFromArray:[(UIViewController *)vc childViewControllers]];
+            if ([(UIViewController *)vc presentedViewController]) [stack addObject:[(UIViewController *)vc presentedViewController]];
+        }
+    }
+}
 - (void)presentManager {
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
