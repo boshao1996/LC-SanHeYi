@@ -421,17 +421,33 @@ static NSString *LCNormalizedName(NSString *name) {
     [self broadcastIfChanged];
 }
 - (void)loadActiveIcon {
+    [self loadActiveIconAttempt:0];
+}
+// Icon hosts can be slow (the aggregated source especially): a single
+// attempt left the placeholder up for the whole download. Retry a
+// few times while this job is still the active one.
+- (void)loadActiveIconAttempt:(NSUInteger)attempt {
     NSURL *url = _activeIconURL;
-    if (!url) return;
+    if (!url || _activeIcon) return;
     NSString *bid = _activeBundleID;
-    [[[NSURLSession sharedSession] dataTaskWithURL:url
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.cachePolicy = NSURLRequestReturnCacheDataElseLoad;
+    request.timeoutInterval = 20;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request
         completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
             UIImage *img = data.length ? [UIImage imageWithData:data] : nil;
-            if (!img) return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if ([self->_activeBundleID isEqualToString:bid]) {
+                if (![self->_activeBundleID isEqualToString:bid]) return;
+                if (img) {
                     self->_activeIcon = img;
                     [self updateCapsule];
+                } else if (attempt < 4) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                        (int64_t)(3 * NSEC_PER_SEC)),
+                        dispatch_get_main_queue(), ^{
+                            if ([self->_activeBundleID isEqualToString:bid])
+                                [self loadActiveIconAttempt:attempt + 1];
+                        });
                 }
             });
         }] resume];
