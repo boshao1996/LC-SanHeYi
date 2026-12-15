@@ -4176,6 +4176,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // Visibility is not launch eligibility. Keep the current app and blocked
     // entries; controls and the guest service independently guard execution.
     NSMutableArray *found=[self.apps mutableCopy] ?: [NSMutableArray array];
+    // 内置 SS 点击进不了正确页面：坞列表直接不显示。
+    [found filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *app, NSDictionary *bindings) {
+        return ![app[@"builtin"] boolValue];
+    }]];
     NSArray *order=[HostDefaults() arrayForKey:Pref(@"menuOrder")];
     if([order isKindOfClass:NSArray.class] && order.count) {
         // indexOfObject: inside the comparator is a linear scan on an NSArray of
