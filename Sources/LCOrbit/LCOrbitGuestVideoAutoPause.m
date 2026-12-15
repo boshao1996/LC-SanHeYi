@@ -29,6 +29,10 @@ static BOOL Started;
 // the user comes back: the video stays paused until played manually.
 static NSHashTable<AVPlayer *> *BackgroundPausedPlayers;
 static BOOL BackgroundPaused;
+// While LC has just become active again, the app may call play on its
+// own; suppress those calls briefly. Manual play after the window,
+// or after genuinely entering the task, works as normal.
+static CFAbsoluteTime SuppressPlayUntil;
 
 static BOOL PlayerIsVideo(AVPlayer *player) {
     AVPlayerItem *item=player.currentItem;
@@ -86,6 +90,8 @@ static void PausePlayingVideo(void) {
         [player setRate:0];
     }
 }
+static void EnforceBackgroundPause(void);
+static void FinishBackgroundPause(void);
 static void PauseForAppBackground(void) {
     HomePaused=YES;
     PausePlayingVideo();
@@ -94,7 +100,27 @@ static void PauseForAppBackground(void) {
             BackgroundPausedPlayers=[NSHashTable weakObjectsHashTable];
         for(AVPlayer *player in AutoPausedPlayers)
             [BackgroundPausedPlayers addObject:player];
+        // Also cover video players the app paused itself (their saved
+        // entry was forgotten on the app's own pause): the app may
+        // still auto-resume them when LC returns to the foreground.
+        for(AVPlayer *player in TrackedPlayers)
+            if(PlayerIsVideo(player) && !player.isExternalPlaybackActive)
+                [BackgroundPausedPlayers addObject:player];
         BackgroundPaused=BackgroundPausedPlayers.count>0;
+    }
+}
+static void HandleAppActive(void) {
+    if(!BackgroundPaused) return;
+    SuppressPlayUntil=CFAbsoluteTimeGetCurrent()+5.0;
+    EnforceBackgroundPause();
+    for(NSNumber *delay in @[@0.3,@0.8,@1.5,@3.0,@5.0]) {
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+            (int64_t)(delay.doubleValue*NSEC_PER_SEC)),
+            dispatch_get_main_queue(), ^{
+                EnforceBackgroundPause();
+                if(delay.doubleValue>=5.0)
+                    FinishBackgroundPause();
+            });
     }
 }
 // The app (or a host "playing" signal) may auto-resume on return;
@@ -118,7 +144,10 @@ static void FinishBackgroundPause(void) {
         [BackgroundPausedPlayers removeAllObjects];
         BackgroundPaused=NO;
     }
-    HomePaused=NO;
+    // HomePaused stays as the host left it: if we are still behind the
+    // app list, only an explicit host "playing" signal (entering the
+    // task) clears it, and the saved rate is already gone by then, so
+    // nothing auto-resumes. Manual play works from there.
 }
 static void ForgetAutoPaused(AVPlayer *player) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
@@ -126,9 +155,15 @@ static void ForgetAutoPaused(AVPlayer *player) {
     }
 }
 
+static BOOL ShouldSuppressPlay(AVPlayer *player) {
+    return BackgroundPaused &&
+        CFAbsoluteTimeGetCurrent()<SuppressPlayUntil &&
+        PlayerIsVideo(player) && !player.isExternalPlaybackActive;
+}
 static void (*OriginalPlay)(id,SEL);
 static void PlayHook(AVPlayer *self,SEL selector) {
     TrackPlayer(self);
+    if(ShouldSuppressPlay(self)) return;
     // The app explicitly playing again wins over our pending resume.
     ForgetAutoPaused(self);
     OriginalPlay(self,selector);
@@ -141,12 +176,20 @@ static void PauseHook(AVPlayer *self,SEL selector) {
 }
 static void (*OriginalSetRate)(id,SEL,float);
 static void SetRateHook(AVPlayer *self,SEL selector,float rate) {
-    if(rate>0) { TrackPlayer(self); ForgetAutoPaused(self); }
+    if(rate>0) {
+        TrackPlayer(self);
+        if(ShouldSuppressPlay(self)) return;
+        ForgetAutoPaused(self);
+    }
     OriginalSetRate(self,selector,rate);
 }
 static void (*OriginalPlayImmediately)(id,SEL,float);
 static void PlayImmediatelyHook(AVPlayer *self,SEL selector,float rate) {
-    if(rate>0) { TrackPlayer(self); ForgetAutoPaused(self); }
+    if(rate>0) {
+        TrackPlayer(self);
+        if(ShouldSuppressPlay(self)) return;
+        ForgetAutoPaused(self);
+    }
     OriginalPlayImmediately(self,selector,rate);
 }
 static void Swizzle(Class cls,SEL selector,IMP hook,IMP *original) {
@@ -173,11 +216,26 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
                                 CFDictionaryRef userInfo) {
     NSString *signal=(__bridge NSString *)name;
     dispatch_async(dispatch_get_main_queue(), ^{
-        if([signal containsString:@".guest-video-background."]) {
+        if([signal containsString:@".guest-video-appbackground."]) {
+            // Host saw LC leave to the home screen / another app. The
+            // Guest's own UIApplication notifications are not guaranteed
+            // to fire in this process, so the host signal is primary.
+            PauseForAppBackground();
+        } else if([signal containsString:@".guest-video-appactive."]) {
+            HandleAppActive();
+        } else if([signal containsString:@".guest-video-background."]) {
             HomePaused=YES;
             PausePlayingVideo();
         } else if([signal containsString:@".guest-video-playing."]) {
-            if(BackgroundPaused) { EnforceBackgroundPause(); return; }
+            if(BackgroundPaused &&
+               CFAbsoluteTimeGetCurrent()<SuppressPlayUntil) {
+                // A "playing" signal racing LC's return to the
+                // foreground must not resurrect the video behind
+                // the app list.
+                EnforceBackgroundPause();
+                return;
+            }
+            if(BackgroundPaused) FinishBackgroundPause();
             HomePaused=NO;
             ResumeIfClear();
         }
@@ -220,7 +278,8 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
         if(container.length) {
             for(NSString *bundle in bundles) {
                 if(![bundle isEqualToString:bundle.lastPathComponent]) continue;
-                for(NSString *action in @[@"background",@"playing"]) {
+                for(NSString *action in @[@"background",@"playing",
+                                          @"appbackground",@"appactive"]) {
                     NSString *name=[NSString stringWithFormat:
                         @"com.dompling.lcorbit.guest-video-%@.%@.%@",
                         action,bundle,container];
@@ -245,17 +304,7 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
         [center addObserverForName:UIApplicationDidBecomeActiveNotification
             object:nil queue:NSOperationQueue.mainQueue
             usingBlock:^(__unused NSNotification *note) {
-                if(!BackgroundPaused) return;
-                EnforceBackgroundPause();
-                for(NSNumber *delay in @[@0.3,@0.8,@1.5]) {
-                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
-                        (int64_t)(delay.doubleValue*NSEC_PER_SEC)),
-                        dispatch_get_main_queue(), ^{
-                            EnforceBackgroundPause();
-                            if(delay.doubleValue>=1.5)
-                                FinishBackgroundPause();
-                        });
-                }
+                HandleAppActive();
             }];
     });
 }

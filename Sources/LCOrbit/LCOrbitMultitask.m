@@ -137,16 +137,49 @@ static void SignalWindowVideo(NSString *action,id window) {
             return;
         }
 }
-static void PauseAllGuestVideo(void) {
+static void SignalAllGuestVideo(NSString *action) {
     // Active PiP is deliberate floating video; never pause under it.
     if([LCOrbitMultitask isPiPActive]) return;
     for(LCOrbitTaskWindow *entry in [TaskWindows copy])
-        if(entry.window) SignalGuestVideo(@"background",entry.bundle,entry.container);
+        if(entry.window) SignalGuestVideo(action,entry.bundle,entry.container);
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
         for(id task in nativeTasks)
             if([task isKindOfClass:NSDictionary.class] && [task[@"running"] boolValue])
-                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
+                SignalGuestVideo(action,task[@"bundle"],task[@"container"]);
+}
+static void InstallAppLifecycleVideoSignals(void);
+static void PauseAllGuestVideo(void) {
+    InstallAppLifecycleVideoSignals();
+    SignalAllGuestVideo(@"background");
+}
+// LC leaving to the home screen / another app, and coming back: the
+// host reliably gets these notifications, the Guest process does not.
+// Signal every Guest so its video stays paused on return instead of
+// auto-resuming behind the app list.
+static void InstallAppLifecycleVideoSignals(void) {
+    static BOOL installed;
+    if(installed || ![LCOrbitHost isHostUI]) return;
+    installed=YES;
+    NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+    // WillResignActive covers swipe-up-then-cancel and other brief
+    // interruptions that never reach the background; the Guest may
+    // still auto-resume its video when LC becomes active again.
+    [center addObserverForName:UIApplicationWillResignActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(__unused NSNotification *note) {
+            SignalAllGuestVideo(@"appbackground");
+        }];
+    [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(__unused NSNotification *note) {
+            SignalAllGuestVideo(@"appbackground");
+        }];
+    [center addObserverForName:UIApplicationDidBecomeActiveNotification
+        object:nil queue:NSOperationQueue.mainQueue
+        usingBlock:^(__unused NSNotification *note) {
+            SignalAllGuestVideo(@"appactive");
+        }];
 }
 @implementation LCOrbitMultitask
 + (void)pauseActiveGuestVideoForTaskSwitcher {
@@ -502,6 +535,7 @@ static void PauseAllGuestVideo(void) {
 + (void)didActivateWindow:(id)window {
     // 活动窗口登记不带开关；隐藏其他窗口、通知收坞、单任务关
     // 其他任务在多任务或单任务窗口模式下做。
+    InstallAppLifecycleVideoSignals();
     ActiveWindow=window;
     // Resume video we paused when this Guest went home, whatever mode
     // brought it back; a no-op in the Guest if nothing was auto-paused.
