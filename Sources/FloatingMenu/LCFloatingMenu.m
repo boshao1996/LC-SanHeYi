@@ -2231,8 +2231,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         NSArray<NSString *> *bullets=@[
             @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n",
             @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n",
-            @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%。\n",
-            @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 3 秒（选项 1–6 秒），淡化后透明度默认 35%。\n",
+            @"• 悬浮球管理开关重排；触觉反馈改为「打开触觉震动感」开关，默认开启、强度 100%。\n",
+            @"• 长按时长进设置、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 3 秒（选项 1–6 秒），淡化后透明度默认 35%。\n",
             @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n",
             @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n",
             @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n",
@@ -4952,10 +4952,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             BOOL moduleOn=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。闲置淡化后长按可拖动移动，未淡化时长按进设置。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
+            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置时吸附进边缘一半，左滑恢复完整按钮。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
-            UIView *mt3=[self switchColumnWithTitle:@"微珠模块" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
+            UIView *mt3=[self switchColumnWithTitle:@"悬浮球开关" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
             UIStackView *mtRow=[UIStackView new];
             mtRow.translatesAutoresizingMaskIntoConstraints=NO;
             mtRow.axis=UILayoutConstraintAxisHorizontal;
@@ -4990,15 +4990,15 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
                 // 否则同排后会被整卡置灰锁死、无法在本页重新打开。
                 mt1.alpha=.45;mt1.userInteractionEnabled=NO;
                 mt2.alpha=.45;mt2.userInteractionEnabled=NO;
-                [self note:@"微珠模块当前已关闭：「开启多任务」即使打开也不会生效。先打开右侧「微珠模块」再调整。" in:s];
+                [self note:@"悬浮球开关当前已关闭：「开启多任务」即使打开也不会生效。先打开右侧「悬浮球开关」再调整。" in:s];
             }
             if(FMHostUI()) {
-                [self note:@"关闭微珠模块后悬浮球消失、本页会关闭；\n恢复入口：双指长按屏幕，重新打开本页再打开此开关。" in:s];
+                [self note:@"关闭悬浮球开关后悬浮球消失、本页会关闭；\n恢复入口：双指长按屏幕，重新打开本页再打开此开关。" in:s];
             } else {
                 // guest 内不给开关（与搬动前一致）：第三列置灰，只留状态说明。
                 mt3.alpha=.45;mt3.userInteractionEnabled=NO;
-                [self note:moduleOn?@"微珠模块当前已开启（在 LC 本体设置页可关闭/恢复）。"
-                                    :@"微珠模块当前已关闭，请双指长按屏幕打开本页再打开此开关。" in:s];
+                [self note:moduleOn?@"悬浮球开关当前已开启（在 LC 本体设置页可关闭/恢复）。"
+                                    :@"悬浮球开关当前已关闭，请双指长按屏幕打开本页再打开此开关。" in:s];
             }
             [self spacer:s size:14];
             if(!FMHostUI()) [self note:@"多任务需要运行在 LiveContainer 本体：在 LiveContainer 设置里连点版本号 5 次进入开发者模式，开启「Load Tweaks to LiveContainer Itself」。" in:s];
@@ -5049,9 +5049,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
-        UIView *swIdle=[self switchColumnWithTitle:@"闲置时淡出化" key:@"idleFade" defaultValue:YES tag:46];
+        UIView *swIdle=[self switchColumnWithTitle:@"闲置时渐渐淡出" key:@"idleFade" defaultValue:YES tag:46];
         UIView *swLandscape=[self switchColumnWithTitle:@"横屏自动隐藏按钮" key:@"fmHideInLandscape" defaultValue:YES tag:41];
-        UIView *swHaptic=[self switchColumnWithTitle:@"触觉震动化" key:@"haptic" defaultValue:YES tag:1];
+        UIView *swHaptic=[self switchColumnWithTitle:@"打开触觉震动感" key:@"haptic" defaultValue:YES tag:1];
         BOOL appDark=FMMenuDark();
         UIColor *appSepColor=appDark ? [UIColor colorWithWhite:1.0 alpha:0.12] : [UIColor colorWithWhite:0.0 alpha:0.09];
         UIView *fadeDelayColumn=nil;
@@ -5102,7 +5102,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if(!BoolPref(@"idleFade",YES)) {
             fadeDelayColumn.alpha=.45;fadeDelayColumn.userInteractionEnabled=NO;
             fadedOpacityCard.alpha=.45;fadedOpacityCard.userInteractionEnabled=NO;
-            [self note:@"闲置时淡出化已关闭，这两项不生效；打开后可调整。" in:s];
+            [self note:@"闲置时渐渐淡出已关闭，这两项不生效；打开后可调整。" in:s];
         }
     } else if([category isEqualToString:@"compatibility"]) {
         [self compatibilityPage:s];
@@ -5325,7 +5325,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 // 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，长按默认 1 秒、闲置默认 3 秒。
 // 返回闲置列，闲置时淡出化关闭时只置灰该列。
 - (UIView *)secondsPairRowWithFadeColumn:(UIView **)fadeColumn {
-    UIView *longPress=[self secondsColumnWithTitle:@"长按时长"
+    UIView *longPress=[self secondsColumnWithTitle:@"长按时长进设置"
         value:FMLongPressSeconds(FMLongPressDuration()) tag:115];
     NSInteger delay=(NSInteger)lround(FMOrbStyleValue(@"fadeDelay"));
     UIView *fadeDelay=[self secondsColumnWithTitle:@"闲置多久后淡化"
@@ -5356,7 +5356,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // 115 长按时长 / 120 闲置淡化 / 125 小圆点闪烁 / 126 悬浮球大小
     UIViewController *presenter=self.settingsNavigation.topViewController ?: self.window.rootViewController;
     if(!presenter || presenter.presentedViewController) return;
-    NSString *title=@{@(115):@"长按时长",@(120):@"闲置多久后淡化",
+    NSString *title=@{@(115):@"长按时长进设置",@(120):@"闲置多久后淡化",
                       @(125):@"小圆点闪烁",@(126):@"悬浮球大小"}[@(button.tag)];
     if(!title) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController
@@ -5550,7 +5550,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (void)settingsPage:(UIStackView*)s {
     [self settingSwitch:s title:@"打开的app置顶"
                  key:@"recentAppsFirst" defaultValue:NO tag:20];
-    [self settingSwitch:s title:@"触觉震动化" key:@"haptic" defaultValue:YES tag:1];
+    [self settingSwitch:s title:@"打开触觉震动感" key:@"haptic" defaultValue:YES tag:1];
     [self spacer:s size:10];
     [self managePage:s];
     [self spacer:s size:10];
@@ -6468,7 +6468,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"会恢复：微珠模块（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
+        message:@"会恢复：悬浮球开关（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
