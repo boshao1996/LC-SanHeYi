@@ -956,8 +956,8 @@ static UIColor *FMDockBreathColor(void) {
 static NSArray<NSDictionary *> *FMOrbStyleOptions(void) {
     static NSArray *options;static dispatch_once_t once;
     dispatch_once(&once, ^{ options=@[
-        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(6),@"default":@(5),@"unit":@"秒",@"step":@(1)},
-        @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.2),@"unit":@"%",@"step":@(0.05)},
+        @{@"key":@"fadeDelay",@"title":@"闲置多久后淡化",@"min":@(1),@"max":@(6),@"default":@(3),@"unit":@"秒",@"step":@(1)},
+        @{@"key":@"fadedOpacity",@"title":@"淡化后的透明度",@"min":@(0.05),@"max":@(0.6),@"default":@(0.35),@"unit":@"%",@"step":@(0.05)},
     ]; });
     return options;
 }
@@ -979,15 +979,28 @@ static CGFloat FMMenuStyleValue(NSString *key) {
     return 0;
 }
 static CGFloat FMOrbStyleValue(NSString *key) {
-    // 闲置淡化旧默认 3 秒改 5 秒：存值恰为旧默认且未迁移过则一次性
-    // 迁移并记 revision，之后手动选回 3 秒不再动；其他档位不动。
+    // 闲置淡化默认改回 3 秒（上一版默认 5 秒）：只迁上一版已迁移过的
+    // 用户（revision=1 且存值恰为旧默认 5）到 3；从未迁移过的存值 5
+    // 是更早手动选的，不动；其他档位不动。迁后记 revision=2，
+    // 之后手动选回 5 秒不再动。无存值走新默认 3。
+    if([key isEqualToString:@"fadeDelay"]) {
+        id revision=[HostDefaults() objectForKey:Pref(@"fmFadeDelayDefaultRevision")];
+        if(!revision || [revision integerValue]<2) {
+            id stored=[HostDefaults() objectForKey:Pref(@"fadeDelay")];
+            if(revision && stored && fabs([stored doubleValue]-5)<.001)
+                [HostDefaults() setObject:@3 forKey:Pref(@"fadeDelay")];
+            [HostDefaults() setObject:@2 forKey:Pref(@"fmFadeDelayDefaultRevision")];
+        }
+    }
+    // 淡化后透明度默认 20% 改 35%：存值恰为旧默认且未迁移过则一次性
+    // 迁移并记 revision，之后手动选回 20% 不再动；其他档位不动。
     // 存值无法区分手动选与旧默认写入，统一迁一次（同长按 revision 机制）。
-    if([key isEqualToString:@"fadeDelay"] &&
-       ![HostDefaults() objectForKey:Pref(@"fmFadeDelayDefaultRevision")]) {
-        id stored=[HostDefaults() objectForKey:Pref(@"fadeDelay")];
-        if(stored && fabs([stored doubleValue]-3)<.001)
-            [HostDefaults() setObject:@5 forKey:Pref(@"fadeDelay")];
-        [HostDefaults() setObject:@1 forKey:Pref(@"fmFadeDelayDefaultRevision")];
+    if([key isEqualToString:@"fadedOpacity"] &&
+       ![HostDefaults() objectForKey:Pref(@"fmFadedOpacityDefaultRevision")]) {
+        id stored=[HostDefaults() objectForKey:Pref(@"fadedOpacity")];
+        if(stored && fabs([stored doubleValue]-0.2)<.001)
+            [HostDefaults() setObject:@0.35 forKey:Pref(@"fadedOpacity")];
+        [HostDefaults() setObject:@1 forKey:Pref(@"fmFadedOpacityDefaultRevision")];
     }
     for(NSDictionary *option in FMOrbStyleOptions()) if([option[@"key"] isEqualToString:key]) {
         CGFloat fallback=[option[@"default"] doubleValue];
@@ -2219,7 +2232,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 横屏自动隐藏提前处理，减少竖屏转横屏时悬浮球闪现。\n",
             @"• 设置顺序调整为多任务、屏幕与旋转、后台保活、悬浮球管理。\n",
             @"• 悬浮球管理开关重排；触觉反馈改为「触觉震动化」开关，默认开启、强度 100%。\n",
-            @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 5 秒（选项 1–6 秒）。\n",
+            @"• 长按时长、闲置多久后淡化移入悬浮球管理，长按默认 1 秒、闲置默认 3 秒（选项 1–6 秒），淡化后透明度默认 35%。\n",
             @"• 修复全部更新确认后没反应；底部状态小胶囊默认开启。\n",
             @"• 小圆点闪烁、悬浮球大小改为点击弹出选择，与长按时长同款样式。\n",
             @"• 悬浮坞底部新增收缩按钮，点空白区域只收坞不展开。\n",
@@ -5075,7 +5088,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self spacer:s size:14];
         [self settingOrbAppearance:s];
         [self settingSlider:s title:@"微珠透明度" key:@"idleAlpha" min:.20 max:1 def:.72 tag:119];
-        UIView *fadedOpacityCard=[self settingSlider:s title:@"淡化后的透明度" key:@"fadedOpacity" min:.05 max:.6 def:.2 tag:121];
+        (void)FMOrbStyleValue(@"fadedOpacity"); // 先跑旧默认迁移，滑杆回显新默认
+        UIView *fadedOpacityCard=[self settingSlider:s title:@"淡化后的透明度" key:@"fadedOpacity" min:.05 max:.6 def:.35 tag:121];
         if(!BoolPref(@"idleFade",YES)) {
             fadeDelayColumn.alpha=.45;fadeDelayColumn.userInteractionEnabled=NO;
             fadedOpacityCard.alpha=.45;fadedOpacityCard.userInteractionEnabled=NO;
@@ -5298,7 +5312,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     ]];
     return col;
 }
-// 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，长按默认 1 秒、闲置默认 5 秒。
+// 长按时长 / 闲置多久后淡化：悬浮球管理内与开关同款两列卡片，长按默认 1 秒、闲置默认 3 秒。
 // 返回闲置列，闲置时淡出化关闭时只置灰该列。
 - (UIView *)secondsPairRowWithFadeColumn:(UIView **)fadeColumn {
     UIView *longPress=[self secondsColumnWithTitle:@"长按时长"
@@ -5844,7 +5858,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 // Style preferences back to their defaults.
 - (void)resetDockSettings {
     for(NSDictionary *option in FMOrbStyleOptions()) SetPref(option[@"key"],option[@"default"]);
-    SetPref(@"fmFadeDelayDefaultRevision",@1); // 恢复默认写 5 秒，迁移标记一并落盘
+    SetPref(@"fmFadeDelayDefaultRevision",@2); // 恢复默认写 3 秒/35%，迁移标记一并落盘
+    SetPref(@"fmFadedOpacityDefaultRevision",@1);
     SetPref(@"orbScale",@(72.0/54.0));
     SetPref(@"fmOrbBlinkInterval",@1.5);SetPref(@"fmOrbColor",@5);
     SetPref(@"idleAlpha",@(.72));SetPref(@"idleFade",@YES);
@@ -6360,6 +6375,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         ((UILabel *)[slider.superview viewWithTag:1121]).text=
             [self sliderValueText:121 value:opacity];
         SetPref(@"fadedOpacity",@(opacity));
+        SetPref(@"fmFadedOpacityDefaultRevision",@1);
         if(self.orbFaded) self.orb.alpha=opacity;
         return;
     }

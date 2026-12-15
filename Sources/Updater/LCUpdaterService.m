@@ -24,6 +24,7 @@
 - (LCUpdaterSnapshot *)buildSnapshotForced:(BOOL)forced;
 - (void)prepareStatusForDisplay:(LCSourceStatus *)status;
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot;
+- (NSArray<LCSourceApp *> *)mergedLibraryForSnapshot:(LCUpdaterSnapshot *)snapshot;
 - (BOOL)loadParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
 - (NSURL *)parsedCacheFileURLForKey:(NSString *)key suffix:(NSString *)suffix;
 - (void)saveParsedStatus:(LCSourceStatus *)status key:(NSString *)key rawData:(NSData *)rawData;
@@ -98,6 +99,9 @@ static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versio
     BOOL _refreshingForced;
     BOOL _pendingForced;
     NSMutableArray *_refreshWaiters;
+    // Coalesced disk-cache snapshot load (see loadCachedSnapshotWithCompletion).
+    BOOL _cachedSnapshotLoading;
+    NSMutableArray *_cachedSnapshotWaiters;
 }
 
 + (instancetype)sharedService {
@@ -120,6 +124,7 @@ static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versio
         _persistLock = [[NSObject alloc] init];
         _refreshStateQueue = dispatch_queue_create("com.lcappupdater.refresh", DISPATCH_QUEUE_SERIAL);
         _refreshWaiters = [NSMutableArray array];
+        _cachedSnapshotWaiters = [NSMutableArray array];
     }
     return self;
 }
@@ -842,7 +847,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     NSArray<LCInstalledApp *> *installed = [self scanInstalledApps];
     NSMutableArray<LCSourceStatus *> *jsonStatuses = [NSMutableArray array];
     NSMutableArray<LCSourceStatus *> *gitHubStatuses = [NSMutableArray array];
-    NSMutableArray<LCSourceApp *> *library = [NSMutableArray array];
     NSDate *latest = nil;
     for (NSURL *url in [self jsonSourceURLs]) {
         if (![self isJSONSourceEnabled:url]) {
@@ -853,7 +857,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             continue;
         }
         [jsonStatuses addObject:status];
-        [library addObjectsFromArray:status.apps];
         if (!latest || [status.lastRefresh compare:latest] == NSOrderedDescending) {
             latest = status.lastRefresh;
         }
@@ -867,7 +870,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             continue;
         }
         [gitHubStatuses addObject:status];
-        [library addObjectsFromArray:status.apps];
         if (!latest || [status.lastRefresh compare:latest] == NSOrderedDescending) {
             latest = status.lastRefresh;
         }
@@ -881,31 +883,69 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     [gitHubStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
         return [a.name localizedStandardCompare:b.name];
     }];
-    [library sortUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
     LCUpdaterSnapshot *snapshot = [[LCUpdaterSnapshot alloc] init];
     snapshot.installedApps = installed;
-    snapshot.library = library;
     snapshot.jsonStatuses = jsonStatuses;
     snapshot.gitHubStatuses = gitHubStatuses;
     snapshot.refreshedAt = latest ?: [NSDate date];
     [self prepareSnapshotForDisplay:snapshot];
+    NSArray<LCSourceApp *> *library = [self mergedLibraryForSnapshot:snapshot];
+    snapshot.library = library;
     [self fillMatchesForSnapshot:snapshot installed:installed library:library];
     return snapshot;
 }
 
 /// Installs the disk-cache snapshot if nothing has been loaded yet. Runs off
 /// the main thread; a network refresh that lands first wins.
+/// Perf: with a big source (~23k apps) building the disk snapshot means
+/// re-parsing the parsed-model cache + sorting + matching, so never redo
+/// it when a snapshot already exists, and coalesce concurrent callers
+/// (source overlay entry + manager entry used to each trigger a build).
 - (void)loadCachedSnapshotWithCompletion:(void (^)(LCUpdaterSnapshot * _Nullable snapshot))completion {
+    LCUpdaterSnapshot *existing = self.latestSnapshot;
+    if (existing) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(existing); });
+        }
+        return;
+    }
+    @synchronized (self) {
+        // Re-check under the lock: a build may have landed meanwhile.
+        existing = self.latestSnapshot;
+        if (!existing && self->_cachedSnapshotLoading) {
+            if (completion) {
+                [self->_cachedSnapshotWaiters addObject:[completion copy]];
+            }
+            return;
+        }
+        if (!existing) {
+            self->_cachedSnapshotLoading = YES;
+            if (completion) {
+                [self->_cachedSnapshotWaiters addObject:[completion copy]];
+            }
+        }
+    }
+    if (existing) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), ^{ completion(existing); });
+        }
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         LCUpdaterSnapshot *snapshot = [self snapshotFromDiskCaches];
         dispatch_async(dispatch_get_main_queue(), ^{
             if (snapshot && !self.latestSnapshot) {
                 self.latestSnapshot = snapshot;
             }
-            if (completion) {
-                completion(self.latestSnapshot ?: snapshot);
+            LCUpdaterSnapshot *result = self.latestSnapshot ?: snapshot;
+            NSArray *waiters;
+            @synchronized (self) {
+                waiters = [self->_cachedSnapshotWaiters copy];
+                [self->_cachedSnapshotWaiters removeAllObjects];
+                self->_cachedSnapshotLoading = NO;
+            }
+            for (void (^block)(LCUpdaterSnapshot *) in waiters) {
+                block(result);
             }
         });
     });
@@ -957,6 +997,50 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     snapshot.browseStatuses = [merged sortedArrayUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
         return [a.name localizedStandardCompare:b.name];
     }];
+}
+
+/// Name-sorted union of every source's apps. Each status already carries
+/// `sortedApps` (prepareSnapshotForDisplay), so this is a k-way merge
+/// (k = source count, usually a handful) instead of a fresh
+/// localizedStandardCompare sort over the whole library — with a ~23k-app
+/// source that sort was hundreds of thousands of localized comparisons
+/// on every snapshot build. Same resulting order as the old full sort.
+/// Must be called after prepareSnapshotForDisplay:.
+- (NSArray<LCSourceApp *> *)mergedLibraryForSnapshot:(LCUpdaterSnapshot *)snapshot {
+    NSMutableArray<NSArray<LCSourceApp *> *> *lists = [NSMutableArray array];
+    NSUInteger total = 0;
+    for (LCSourceStatus *status in snapshot.jsonStatuses) {
+        NSArray<LCSourceApp *> *apps = status.sortedApps ?: status.apps ?: @[];
+        if (apps.count) { [lists addObject:apps]; total += apps.count; }
+    }
+    for (LCSourceStatus *status in snapshot.gitHubStatuses) {
+        NSArray<LCSourceApp *> *apps = status.sortedApps ?: status.apps ?: @[];
+        if (apps.count) { [lists addObject:apps]; total += apps.count; }
+    }
+    if (lists.count == 0) return @[];
+    if (lists.count == 1) return lists.firstObject;
+    NSMutableArray<LCSourceApp *> *library = [NSMutableArray arrayWithCapacity:total];
+    NSUInteger *heads = calloc(lists.count, sizeof(NSUInteger));
+    if (!heads) {
+        for (NSArray<LCSourceApp *> *apps in lists) [library addObjectsFromArray:apps];
+        return [library sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
+            return [a.name localizedStandardCompare:b.name];
+        }];
+    }
+    while (library.count < total) {
+        NSInteger best = -1;
+        for (NSUInteger i = 0; i < lists.count; i++) {
+            if (heads[i] >= lists[i].count) continue;
+            if (best < 0 ||
+                [lists[i][heads[i]].name localizedStandardCompare:lists[(NSUInteger)best][heads[best]].name] == NSOrderedAscending) {
+                best = (NSInteger)i;
+            }
+        }
+        if (best < 0) break;
+        [library addObject:lists[(NSUInteger)best][heads[best]++]];
+    }
+    free(heads);
+    return library;
 }
 
 #pragma mark - Parsed-model cache + HTTP validators
@@ -2134,17 +2218,11 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 
     NSMutableArray<LCSourceStatus *> *jsonStatuses = [jsonByKey.allValues mutableCopy];
     NSMutableArray<LCSourceStatus *> *gitHubStatuses = [gitHubByKey.allValues mutableCopy];
-    NSMutableArray<LCSourceApp *> *library = [NSMutableArray array];
-    for (LCSourceStatus *status in jsonStatuses) [library addObjectsFromArray:status.apps ?: @[]];
-    for (LCSourceStatus *status in gitHubStatuses) [library addObjectsFromArray:status.apps ?: @[]];
 
     [jsonStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
         return [a.name localizedStandardCompare:b.name];
     }];
     [gitHubStatuses sortUsingComparator:^NSComparisonResult(LCSourceStatus *a, LCSourceStatus *b) {
-        return [a.name localizedStandardCompare:b.name];
-    }];
-    [library sortUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
         return [a.name localizedStandardCompare:b.name];
     }];
 
@@ -2163,11 +2241,12 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     }
     LCUpdaterSnapshot *snapshot = [[LCUpdaterSnapshot alloc] init];
     snapshot.installedApps = installed;
-    snapshot.library = library;
     snapshot.jsonStatuses = jsonStatuses;
     snapshot.gitHubStatuses = gitHubStatuses;
     snapshot.refreshedAt = latest ?: [NSDate date];
     [self prepareSnapshotForDisplay:snapshot];
+    NSArray<LCSourceApp *> *library = [self mergedLibraryForSnapshot:snapshot];
+    snapshot.library = library;
     [self fillMatchesForSnapshot:snapshot installed:installed library:library];
     return snapshot;
 }
@@ -2236,21 +2315,16 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             }
         }
         if (!replaced) { [self refreshAllWithCompletion:completion]; return; }
-        NSMutableArray<LCSourceApp *> *library = [NSMutableArray array];
-        for (LCSourceStatus *s in json) { [library addObjectsFromArray:s.apps ?: @[]]; }
-        for (LCSourceStatus *s in github) { [library addObjectsFromArray:s.apps ?: @[]]; }
-        [library sortUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
-            return [a.name localizedStandardCompare:b.name];
-        }];
         LCUpdaterSnapshot *snapshot = [[LCUpdaterSnapshot alloc] init];
         snapshot.installedApps = installed;
-        snapshot.library = library;
         snapshot.jsonStatuses = json;
         snapshot.gitHubStatuses = github;
         // refreshedAt = when this single source was reloaded; the other
         // statuses keep their own lastRefresh, shown per source.
         snapshot.refreshedAt = [NSDate date];
         [self prepareSnapshotForDisplay:snapshot];
+        NSArray<LCSourceApp *> *library = [self mergedLibraryForSnapshot:snapshot];
+        snapshot.library = library;
         [self fillMatchesForSnapshot:snapshot installed:installed library:library];
         self.latestSnapshot = snapshot;
         if (completion) {

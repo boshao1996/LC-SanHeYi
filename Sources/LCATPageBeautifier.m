@@ -358,20 +358,38 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     BOOL enable = [self shouldBeautifyNow];
     if (enable) [self ensureSharedWallpaperLoaded];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
+    // Same revision guard as the native-page path: viewWillAppear calls
+    // this on every tab switch, and re-applying the whole theme (gradient,
+    // wallpaper, decor preset) each time is wasted main-thread work.
+    // Settings changes bump styleRevision via reloadAllActiveBackdrops;
+    // Light/Dark flips are handled by the backdrop's own
+    // traitCollectionDidChange.
+    LCATBeautifyState *state = objc_getAssociatedObject(vc, kLCATBeautifyStateKey);
+    if (!state) {
+        state = [LCATBeautifyState new];
+        objc_setAssociatedObject(vc, kLCATBeautifyStateKey, state, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    }
     if (enable) {
+        BOOL freshBackdrop = (bg == nil);
         if (!bg) {
             bg = [[LCATSecondaryBackdropView alloc] initWithFrame:vc.view.bounds];
             objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, bg, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         }
         bg.frame = vc.view.bounds;
         if (bg.superview != vc.view) [vc.view insertSubview:bg atIndex:0];
-        else [vc.view sendSubviewToBack:bg];
-        [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        else if (vc.view.subviews.firstObject != bg) [vc.view sendSubviewToBack:bg];
+        if (freshBackdrop || state.appliedRevision != self.styleRevision || !state.appliedEnabled) {
+            [bg applyThemeWithCachedImage:self.sharedWallpaperImage];
+        }
         vc.view.backgroundColor = UIColor.clearColor;
+        state.appliedRevision = self.styleRevision;
+        state.appliedEnabled = YES;
     } else {
         [bg removeFromSuperview];
         objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
         vc.view.backgroundColor = UIColor.systemBackgroundColor;
+        state.appliedRevision = self.styleRevision;
+        state.appliedEnabled = NO;
     }
     // Track even while disabled so flipping the switch on re-applies live.
     [self.trackedControllers addObject:vc];

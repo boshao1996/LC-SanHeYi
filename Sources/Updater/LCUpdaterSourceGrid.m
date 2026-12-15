@@ -18,6 +18,7 @@
 #endif
 
 #import <Foundation/Foundation.h>
+#import <time.h>
 #import "LCATGlassAlert.h"
 #import <UIKit/UIKit.h>
 #import "LCUpdaterCore.h"
@@ -353,23 +354,22 @@ static NSString *LCSGISO8601(NSDate *date) {
     if (!date) {
         return @"";
     }
-#if (LC_BATCH_MASK & 64)
-    NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
-    NSISO8601DateFormatter *formatter = threadCache[@"LCSGISO8601Formatter"];
-    if (!formatter) {
-        formatter = [[NSISO8601DateFormatter alloc] init];
-        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
-        threadCache[@"LCSGISO8601Formatter"] = formatter;
+    // Perf: this runs once per app while mapping a snapshot (a big source
+    // is ~23k apps) and NSISO8601DateFormatter stringFromDate: is slow
+    // enough to dominate that mapping. Same output as
+    // NSISO8601DateFormatWithInternetDateTime in UTC
+    // ("yyyy-MM-dd'T'HH:mm:ssZ"), formatted directly; callers only take
+    // the yyyy-MM-dd prefix and compare the strings for date sorting.
+    time_t t = (time_t)[date timeIntervalSince1970];
+    struct tm tmv;
+    if (!gmtime_r(&t, &tmv)) {
+        return @"";
     }
-#else
-    static NSISO8601DateFormatter *formatter;
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        formatter = [[NSISO8601DateFormatter alloc] init];
-        formatter.formatOptions = NSISO8601DateFormatWithInternetDateTime;
-    });
-#endif
-    return [formatter stringFromDate:date] ?: @"";
+    char buf[32];
+    if (strftime(buf, sizeof(buf), "%Y-%m-%dT%H:%M:%SZ", &tmv) == 0) {
+        return @"";
+    }
+    return [NSString stringWithUTF8String:buf] ?: @"";
 }
 
 /// GitHub tags are usually "v1.2.3"; the grid prefixes versions with "v"
@@ -443,6 +443,10 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     // an incremental publish only re-maps the source that changed.
     NSMutableDictionary<NSValue *, LCSGSourceRepo *> *_repoByStatus;
     NSUInteger _rebuildGeneration;
+    // Last snapshot actually mapped; entry paths hand the same snapshot
+    // in twice (cached first paint + refresh completion), and re-mapping
+    // a ~23k-app source for the identical snapshot is pure waste.
+    __weak LCUpdaterSnapshot *_lastRebuiltSnapshot;
 }
 
 + (instancetype)shared {
@@ -478,6 +482,12 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 }
 
 - (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion {
+    if (snapshot && snapshot == _lastRebuiltSnapshot && self.repos.count > 0) {
+        if (completion) {
+            dispatch_async(dispatch_get_main_queue(), completion);
+        }
+        return;
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         [self rebuildFromSnapshot:snapshot];
         if (completion) {
@@ -537,6 +547,7 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
         self.installedVersionByBundleID = installed;
         self.repos = repos;
         self.diagnosticNotes = notes;
+        self->_lastRebuiltSnapshot = snapshot;
     };
     if ([NSThread isMainThread]) {
         apply();
@@ -1529,6 +1540,16 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 @property (nonatomic, strong) NSArray<LCSGAppItem *> *displayedApps;
 @property (nonatomic, assign) NSUInteger rebuildGeneration;
+// Memoized displayedRepos (keyed by repos array identity + sort mode):
+// data-source callbacks ask for it per cell, and the date sort used to
+// rescan every app of both repos inside each comparison, on main.
+@property (nonatomic, strong, nullable) NSArray<LCSGSourceRepo *> *displayedReposCache;
+@property (nonatomic, weak, nullable) NSArray<LCSGSourceRepo *> *displayedReposCacheSource;
+@property (nonatomic, assign) LCSGSortMode displayedReposCacheSortMode;
+// Signature of the inputs the current displayedApps were built from;
+// an identical rebuild (cached paint + refresh landing with the same
+// repos) skips the background flatten/sort and the 23k-item reloadData.
+@property (nonatomic, copy, nullable) NSString *lastRebuildSignature;
 #if (LC_BATCH_MASK & 4)
 @property (nonatomic, copy) NSString *pillSignature;
 #endif
@@ -1755,6 +1776,10 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     if (self.sortMode == LCSGSortModeDefault || repos.count < 2) {
         return repos;
     }
+    if (self.displayedReposCache && self.displayedReposCacheSource == repos &&
+        self.displayedReposCacheSortMode == self.sortMode) {
+        return self.displayedReposCache;
+    }
     NSMutableArray<LCSGSourceRepo *> *sorted = [repos mutableCopy];
     if (self.sortMode == LCSGSortModeNameAsc || self.sortMode == LCSGSortModeNameDesc) {
         BOOL desc = self.sortMode == LCSGSortModeNameDesc;
@@ -1763,19 +1788,31 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
             return desc ? (NSComparisonResult)(-order) : order;
         }];
     } else {
+        // Newest app date per repo, computed once per repo — the old
+        // comparator rescanned both repos' full app lists (a big source
+        // is ~23k apps) on every comparison, on the main thread, and
+        // displayedRepos is asked for per cell.
+        NSMutableDictionary<NSValue *, NSString *> *newestByRepo = [NSMutableDictionary dictionary];
+        for (LCSGSourceRepo *repo in repos) {
+            NSString *newest = @"";
+            for (LCSGAppItem *app in repo.apps) {
+                if ([(app.versionDate ?: @"") compare:newest] == NSOrderedDescending) {
+                    newest = app.versionDate;
+                }
+            }
+            newestByRepo[[NSValue valueWithPointer:(__bridge const void *)repo]] = newest;
+        }
         BOOL desc = self.sortMode == LCSGSortModeDateDesc;
         [sorted sortUsingComparator:^NSComparisonResult(LCSGSourceRepo *a, LCSGSourceRepo *b) {
-            NSString *da = @"", *db = @"";
-            for (LCSGAppItem *app in a.apps) {
-                if ([(app.versionDate ?: @"") compare:da] == NSOrderedDescending) da = app.versionDate;
-            }
-            for (LCSGAppItem *app in b.apps) {
-                if ([(app.versionDate ?: @"") compare:db] == NSOrderedDescending) db = app.versionDate;
-            }
+            NSString *da = newestByRepo[[NSValue valueWithPointer:(__bridge const void *)a]] ?: @"";
+            NSString *db = newestByRepo[[NSValue valueWithPointer:(__bridge const void *)b]] ?: @"";
             NSComparisonResult order = [da compare:db];
             return desc ? (NSComparisonResult)(-order) : order;
         }];
     }
+    self.displayedReposCache = sorted;
+    self.displayedReposCacheSource = repos;
+    self.displayedReposCacheSortMode = self.sortMode;
     return sorted;
 }
 
@@ -1807,12 +1844,32 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     // thread on entry and per search keystroke. It now runs in the
     // background over a copied repo list (apps arrive pre-sorted with a
     // search index); only the result swap + reload touches main.
-    NSArray<LCSGSourceRepo *> *repos = [[LCSGSourceManager shared].repos copy] ?: @[];
+    NSArray<LCSGSourceRepo *> *managerRepos = [LCSGSourceManager shared].repos;
+    NSArray<LCSGSourceRepo *> *repos = [managerRepos copy] ?: @[];
     LCSGNavMode navMode = self.navMode;
     LCSGSourceRepo *activeRepo = self.activeRepo;
     NSInteger pill = self.selectedPillIndex;
     NSString *query = self.searchQuery ?: @"";
     LCSGSortMode sortMode = self.sortMode;
+    // Identical inputs already produced the current list (entry runs the
+    // cached paint and the refresh completion back to back, and a TTL
+    // refresh reuses the same repo objects): skip the background
+    // flatten/sort and the full reloadData. Keyed on repo object
+    // identity + installed content, so a genuinely new source list or
+    // an install-state change never matches a stale signature.
+    NSMutableString *signature = [NSMutableString string];
+    for (LCSGSourceRepo *repo in managerRepos ?: @[]) {
+        [signature appendFormat:@"%p,", (void *)repo];
+    }
+    NSDictionary<NSString *, NSString *> *installed = [LCSGSourceManager shared].installedVersionByBundleID ?: @{};
+    for (NSString *bundleID in [installed.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        [signature appendFormat:@"%@=%@;", bundleID, installed[bundleID]];
+    }
+    [signature appendFormat:@"|%ld|%p|%ld|%@|%ld",
+     (long)navMode, (void *)activeRepo, (long)pill, query, (long)sortMode];
+    if (self.displayedApps.count > 0 && [signature isEqualToString:self.lastRebuildSignature ?: @""]) {
+        return;
+    }
     NSUInteger generation = ++self.rebuildGeneration;
     __weak typeof(self) weakSelf = self;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
@@ -1869,6 +1926,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
                 return;
             }
             controller.displayedApps = result;
+            controller.lastRebuildSignature = result.count > 0 ? signature : nil;
             [controller updateChromeState];
             if (repos.count == 0) {
                 controller.emptyLabel.hidden = NO;
@@ -2350,7 +2408,10 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
     NSString *iconName = self.overlayActive ? @"list.bullet" : @"square.grid.2x2.fill";
     [self.floatingToggleButton setImage:[UIImage systemImageNamed:iconName] forState:UIControlStateNormal];
-    [window bringSubviewToFront:self.floatingToggleButton];
+    // tick runs every 0.25s; only restack when something actually covered it.
+    if (window.subviews.lastObject != self.floatingToggleButton) {
+        [window bringSubviewToFront:self.floatingToggleButton];
+    }
 }
 
 - (void)mountOverlayOnTabBarController:(UITabBarController *)tbc {
@@ -2373,7 +2434,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [self.overlayVC didMoveToParentViewController:targetVC];
     }
     self.overlayVC.view.hidden = NO;
-    [targetVC.view bringSubviewToFront:self.overlayVC.view];
+    if (targetVC.view.subviews.lastObject != self.overlayVC.view) {
+        [targetVC.view bringSubviewToFront:self.overlayVC.view];
+    }
 }
 
 - (void)hideOverlay {
