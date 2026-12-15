@@ -2443,7 +2443,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 - (BOOL)isOnSourcesTab:(UITabBarController *)tbc {
     if (!tbc) return NO;
     NSString *title = (tbc.tabBar.selectedItem.title ?: tbc.selectedViewController.tabBarItem.title ?: @"").lowercaseString;
-    if ([title isEqualToString:@"源"] || [title isEqualToString:@"sources"] || [title isEqualToString:@"repos"]) {
+    if ([title isEqualToString:@"源"] || [title isEqualToString:@"來源"] || [title isEqualToString:@"来源"] || [title isEqualToString:@"sources"] || [title isEqualToString:@"repos"]) {
         return YES;
     }
     // LiveContainer 3.8.x has 4 tabs: 0=源, 1=App, 2=模块, 3=设置
@@ -2550,7 +2550,49 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    if (!tbc) return;
+    if (!tbc) {
+        // iOS 27 / latest LC nightly: bottom bar is custom/SwiftUI, no
+        // UITabBarController to find. Fall back to spotting the sources
+        // title (简/繁/英) in the window and mount on the root VC.
+        __block BOOL foundSourcesTitle = NO;
+        void (^scan)(UIView *) = nil;
+        __weak __block void (^weakScan)(UIView *) = nil;
+        scan = ^(UIView *view) {
+            if (foundSourcesTitle || !view || view.hidden || view.alpha < 0.01) return;
+            if ([view isKindOfClass:[UILabel class]]) {
+                NSString *text = [(UILabel *)view text];
+                if ([text isEqualToString:@"來源"] || [text isEqualToString:@"来源"] ||
+                    [text isEqualToString:@"源"] || [text.lowercaseString isEqualToString:@"sources"]) {
+                    foundSourcesTitle = YES;
+                    return;
+                }
+            }
+            for (UIView *sub in view.subviews) weakScan(sub);
+        };
+        weakScan = scan;
+        scan(window);
+        [self ensureFloatingButtonInWindow:window];
+        self.floatingToggleButton.hidden = !foundSourcesTitle;
+        if (foundSourcesTitle && self.overlayActive && window.rootViewController) {
+            if (!self.overlayVC) self.overlayVC = [[LCSGOverlayViewController alloc] init];
+            UIViewController *root = window.rootViewController;
+            if (self.overlayVC.parentViewController != root) {
+                [self.overlayVC willMoveToParentViewController:nil];
+                [self.overlayVC.view removeFromSuperview];
+                [self.overlayVC removeFromParentViewController];
+                [root addChildViewController:self.overlayVC];
+                self.overlayVC.view.frame = root.view.bounds;
+                self.overlayVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+                [root.view addSubview:self.overlayVC.view];
+                [self.overlayVC didMoveToParentViewController:root];
+            }
+            self.overlayVC.view.hidden = NO;
+            [window bringSubviewToFront:self.floatingToggleButton];
+        } else {
+            [self hideOverlay];
+        }
+        return;
+    }
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);

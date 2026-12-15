@@ -6495,6 +6495,21 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     }
     _badgeCount = snapshot.updateCount;
     [[NSNotificationCenter defaultCenter] postNotificationName:@"LCUpdaterBadgeDidChangeNotification" object:nil];
+    // Bottom 「源/來源」 tab is LC's native tab item, not the grid's own:
+    // stamp the badge on the first tab item of every tab bar controller.
+    NSString *badge = _badgeCount > 0 ? (_badgeCount > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount]) : nil;
+    for (UIWindow *window in UIApplication.sharedApplication.windows) {
+        NSMutableArray<UIViewController *> *stack = [NSMutableArray arrayWithObject:window.rootViewController ?: [UIViewController new]];
+        while (stack.count) {
+            UIViewController *vc = stack.lastObject; [stack removeLastObject];
+            if ([vc isKindOfClass:[UITabBarController class]]) {
+                UITabBarController *tabs = (UITabBarController *)vc;
+                if (tabs.tabBar.items.count) tabs.tabBar.items.firstObject.badgeValue = badge;
+            }
+            [stack addObjectsFromArray:vc.childViewControllers ?: @[]];
+            if (vc.presentedViewController) [stack addObject:vc.presentedViewController];
+        }
+    }
 }
 
 - (void)presentManager {
