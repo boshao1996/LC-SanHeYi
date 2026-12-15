@@ -33,6 +33,11 @@ static BOOL BackgroundPaused;
 // own; suppress those calls briefly. Manual play after the window,
 // or after genuinely entering the task, works as normal.
 static CFAbsoluteTime SuppressPlayUntil;
+// Set when LC left while this Guest was already behind the app list:
+// the app must not play again until the host says the user entered
+// the task, at which point the saved rate resumes playback.
+static BOOL NoAutoPlayUntilEntry;
+static BOOL BackgroundWasHomePaused;
 
 static BOOL PlayerIsVideo(AVPlayer *player) {
     AVPlayerItem *item=player.currentItem;
@@ -93,6 +98,10 @@ static void PausePlayingVideo(void) {
 static void EnforceBackgroundPause(void);
 static void FinishBackgroundPause(void);
 static void PauseForAppBackground(void) {
+    if(!BackgroundPaused) {
+        BackgroundWasHomePaused=HomePaused;
+        if(HomePaused) NoAutoPlayUntilEntry=YES;
+    }
     HomePaused=YES;
     PausePlayingVideo();
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
@@ -111,7 +120,7 @@ static void PauseForAppBackground(void) {
 }
 static void HandleAppActive(void) {
     if(!BackgroundPaused) return;
-    SuppressPlayUntil=CFAbsoluteTimeGetCurrent()+5.0;
+    SuppressPlayUntil=CFAbsoluteTimeGetCurrent()+2.5;
     EnforceBackgroundPause();
     for(NSNumber *delay in @[@0.3,@0.8,@1.5,@3.0,@5.0]) {
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
@@ -139,15 +148,15 @@ static void EnforceBackgroundPause(void) {
 }
 static void FinishBackgroundPause(void) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
-        for(AVPlayer *player in BackgroundPausedPlayers)
-            [AutoPausedPlayers removeObjectForKey:player];
         [BackgroundPausedPlayers removeAllObjects];
         BackgroundPaused=NO;
     }
-    // HomePaused stays as the host left it: if we are still behind the
-    // app list, only an explicit host "playing" signal (entering the
-    // task) clears it, and the saved rate is already gone by then, so
-    // nothing auto-resumes. Manual play works from there.
+    // The saved rate in AutoPausedPlayers is kept: entering the task
+    // (host "playing" signal) resumes playback at that rate. If the
+    // Guest was in the foreground when LC left (e.g. a brief system
+    // interruption), release the home-paused state so manual play
+    // works; behind the app list it stays until entry.
+    if(!BackgroundWasHomePaused) HomePaused=NO;
 }
 static void ForgetAutoPaused(AVPlayer *player) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
@@ -156,9 +165,11 @@ static void ForgetAutoPaused(AVPlayer *player) {
 }
 
 static BOOL ShouldSuppressPlay(AVPlayer *player) {
+    if(!PlayerIsVideo(player) || player.isExternalPlaybackActive)
+        return NO;
+    if(NoAutoPlayUntilEntry) return YES;
     return BackgroundPaused &&
-        CFAbsoluteTimeGetCurrent()<SuppressPlayUntil &&
-        PlayerIsVideo(player) && !player.isExternalPlaybackActive;
+        CFAbsoluteTimeGetCurrent()<SuppressPlayUntil;
 }
 static void (*OriginalPlay)(id,SEL);
 static void PlayHook(AVPlayer *self,SEL selector) {
@@ -171,7 +182,10 @@ static void PlayHook(AVPlayer *self,SEL selector) {
 static void (*OriginalPause)(id,SEL);
 static void PauseHook(AVPlayer *self,SEL selector) {
     // An explicit pause by the app must not be undone on return.
-    ForgetAutoPaused(self);
+    // But a pause the app issues because it was hidden behind the
+    // app list must keep the saved rate, so entering the task can
+    // resume playback.
+    if(!HomePaused) ForgetAutoPaused(self);
     OriginalPause(self,selector);
 }
 static void (*OriginalSetRate)(id,SEL,float);
@@ -235,6 +249,9 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
                 EnforceBackgroundPause();
                 return;
             }
+            // Genuine entry into the task: allow play again and
+            // resume at the saved rate.
+            NoAutoPlayUntilEntry=NO;
             if(BackgroundPaused) FinishBackgroundPause();
             HomePaused=NO;
             ResumeIfClear();

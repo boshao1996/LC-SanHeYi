@@ -929,7 +929,6 @@ static void Activate(UIViewController *window,SEL selector) {
     // 先排版再显示：旧顺序先可见、后 UpdateScene，画面先右偏/裁切，
     // 过一会儿才跳回全屏（视频点开错位）。
     if(Fullscreen()) { LayoutFullscreen(window); [window.view layoutIfNeeded]; }
-    UIViewController *previous=nil;
     BOOL suppressed=NO;
     if(DockSwitchSuppressedUntil>CACurrentMediaTime()) {
         id scene=SceneController(window);
@@ -940,15 +939,6 @@ static void Activate(UIViewController *window,SEL selector) {
     if(suppressed) {
         DockSwitchSuppressedBundle=nil;DockSwitchSuppressedContainer=nil;
         DockSwitchSuppressedUntil=0;
-    }
-    if(!suppressed && Fullscreen() && NSThread.isMainThread &&
-       !UIAccessibilityIsReduceMotionEnabled() &&
-       [LCOrbitMultitask activeWindow]!=window) {
-        for(UIViewController *other in [LCOrbitMultitask windows]) {
-            if(other==window || OrbitPiPProtectedWindow(other)) continue;
-            if(!other.view.hidden && other.view.alpha>.01 &&
-               other.view.superview==window.view.superview) previous=other;
-        }
     }
     CGFloat width=CGRectGetWidth(window.view.bounds);
     // 冷开（列表/坞点未运行应用）没有旧窗口也要滑入：旧版只在

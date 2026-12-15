@@ -935,12 +935,6 @@ static CGFloat FMOrbBlinkInterval(void) {
     if(!isfinite(value)) value=1.5;
     return round(Clamp(value,.5,3.0)*2)/2;
 }
-static NSString *FMOrbBlinkText(CGFloat value) {
-    NSString *text=[NSString stringWithFormat:@"%.1f",Clamp(value,.5,3.0)];
-    while([text hasSuffix:@"0"]) text=[text substringToIndex:text.length-1];
-    if([text hasSuffix:@"."]) text=[text substringToIndex:text.length-1];
-    return [text stringByAppendingString:@" 秒"];
-}
 // Floating dock (悬浮坞): the classic drawer is now always the edge-docked
 // vertical icon strip from LC's multitask settings screenshot -- icons only,
 // house tile at the foot returns home. The old list/compact choice is gone;

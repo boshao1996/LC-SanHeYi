@@ -1544,7 +1544,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // 关闭动画中途不替换菜单，图标覆盖层也不受影响。
     UIDeferredMenuElement *deferred =
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
-        LCATSettingsStore *s = [LCATSettingsStore shared];
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
         for (NSInteger i = startIdx; i <= 5; i++) {

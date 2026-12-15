@@ -90,6 +90,23 @@ static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versio
 #endif
 }
 
+// Rearrange the visible entries into their existing stored slots;
+// hidden/disabled entries keep their positions.
+static NSMutableArray *LCReorderedStored(NSArray *stored, NSArray *ordered,
+                                        NSString *(^key)(id)) {
+    NSMutableArray *result = [stored mutableCopy];
+    NSMutableSet<NSString *> *visible = [NSMutableSet set];
+    for (id item in ordered) [visible addObject:key(item) ?: @""];
+    NSUInteger next = 0;
+    for (NSUInteger i = 0; i < result.count; i++) {
+        if ([visible containsObject:key(result[i])] &&
+            next < ordered.count) {
+            result[i] = ordered[next++];
+        }
+    }
+    return result;
+}
+
 @implementation LCUpdaterService {
     NSURLSession *_session;
     NSObject *_persistLock;
@@ -465,32 +482,17 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 }
 
 - (void)reorderJSONSourceURLs:(NSArray<NSURL *> *)ordered {
-    NSMutableArray<NSURL *> *stored = [[self jsonSourceURLs] mutableCopy];
-    NSMutableSet<NSString *> *visible = [NSMutableSet set];
-    for (NSURL *url in ordered) [visible addObject:url.absoluteString ?: @""];
-    NSUInteger next = 0;
-    for (NSUInteger i = 0; i < stored.count; i++) {
-        if ([visible containsObject:stored[i].absoluteString] &&
-            next < ordered.count) {
-            stored[i] = ordered[next++];
-        }
-    }
-    [self persistJSONSourceURLs:stored];
+    [self persistJSONSourceURLs:LCReorderedStored(
+        [self jsonSourceURLs], ordered,
+        ^NSString *(NSURL *url) { return url.absoluteString; })];
 }
 
 - (void)reorderGitHubRepos:(NSArray<LCGitHubRepo *> *)ordered {
-    NSMutableArray<LCGitHubRepo *> *stored = [[self gitHubRepos] mutableCopy];
-    NSMutableSet<NSString *> *visible = [NSMutableSet set];
-    for (LCGitHubRepo *repo in ordered)
-        [visible addObject:repo.fullName.lowercaseString ?: @""];
-    NSUInteger next = 0;
-    for (NSUInteger i = 0; i < stored.count; i++) {
-        if ([visible containsObject:stored[i].fullName.lowercaseString] &&
-            next < ordered.count) {
-            stored[i] = ordered[next++];
-        }
-    }
-    [self persistGitHubRepos:stored];
+    [self persistGitHubRepos:LCReorderedStored(
+        [self gitHubRepos], ordered,
+        ^NSString *(LCGitHubRepo *repo) {
+            return repo.fullName.lowercaseString;
+        })];
 }
 
 #pragma mark - Source enable/disable
