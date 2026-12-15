@@ -3881,12 +3881,12 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 @property (nonatomic, strong) UILabel *sourcePillLabel;
 @property (nonatomic, strong) UILabel *metaLabel;
 @property (nonatomic, strong) UILabel *descLabel;
-@property (nonatomic, strong) UIButton *copyButton;
+@property (nonatomic, strong) UIButton *linkCopyButton;
 @property (nonatomic, strong) UIButton *actionButton;
 @property (nonatomic, strong) UILabel *versionLabel;
 @property (nonatomic, copy) void (^actionHandler)(void);
 @property (nonatomic, copy) NSString *iconToken;
-@property (nonatomic, copy) NSString *copyText;
+@property (nonatomic, copy) NSString *linkCopyText;
 @property (nonatomic, strong) UIColor *cardTint;
 @property (nonatomic, strong) UIColor *buttonTint;
 - (void)applyIcon:(UIImage *)icon;
@@ -3931,11 +3931,11 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             label.translatesAutoresizingMaskIntoConstraints = NO;
             label.adjustsFontForContentSizeCategory = YES;
         }
-        _copyButton = [UIButton buttonWithType:UIButtonTypeSystem];
-        [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-        _copyButton.accessibilityLabel = LCLocalized(@"复制 IPA 直链");
-        _copyButton.translatesAutoresizingMaskIntoConstraints = NO;
-        [_copyButton addTarget:self action:@selector(handleCopy) forControlEvents:UIControlEventTouchUpInside];
+        _linkCopyButton = [UIButton buttonWithType:UIButtonTypeSystem];
+        [_linkCopyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+        _linkCopyButton.accessibilityLabel = LCLocalized(@"复制 IPA 直链");
+        _linkCopyButton.translatesAutoresizingMaskIntoConstraints = NO;
+        [_linkCopyButton addTarget:self action:@selector(handleCopy) forControlEvents:UIControlEventTouchUpInside];
         _actionButton = [UIButton buttonWithType:UIButtonTypeSystem];
         _actionButton.titleLabel.font = LCScaledFont(14, UIFontWeightBold);
         _actionButton.layer.cornerRadius = 16;
@@ -3948,7 +3948,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         _versionLabel.numberOfLines = 1;
         _versionLabel.translatesAutoresizingMaskIntoConstraints = NO;
         for (UIView *v in @[_glassView, _iconView, _titleLabel, _sourcePillLabel,
-                            _metaLabel, _descLabel, _copyButton, _actionButton, _versionLabel]) {
+                            _metaLabel, _descLabel, _linkCopyButton, _actionButton, _versionLabel]) {
             [self.contentView addSubview:v];
         }
         [NSLayoutConstraint activateConstraints:@[
@@ -3967,22 +3967,22 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
             [_versionLabel.topAnchor constraintEqualToAnchor:_actionButton.bottomAnchor constant:3],
             [_versionLabel.leadingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor],
             [_versionLabel.trailingAnchor constraintEqualToAnchor:_actionButton.trailingAnchor],
-            [_copyButton.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-10],
-            [_copyButton.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
-            [_copyButton.widthAnchor constraintEqualToConstant:26],
-            [_copyButton.heightAnchor constraintEqualToConstant:26],
+            [_linkCopyButton.trailingAnchor constraintEqualToAnchor:_actionButton.leadingAnchor constant:-10],
+            [_linkCopyButton.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
+            [_linkCopyButton.widthAnchor constraintEqualToConstant:26],
+            [_linkCopyButton.heightAnchor constraintEqualToConstant:26],
             [_titleLabel.leadingAnchor constraintEqualToAnchor:_iconView.trailingAnchor constant:12],
-            [_titleLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_titleLabel.trailingAnchor constraintEqualToAnchor:_linkCopyButton.leadingAnchor constant:-8],
             [_titleLabel.topAnchor constraintEqualToAnchor:_glassView.topAnchor constant:10],
             [_sourcePillLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
-            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_sourcePillLabel.trailingAnchor constraintLessThanOrEqualToAnchor:_linkCopyButton.leadingAnchor constant:-8],
             [_sourcePillLabel.topAnchor constraintEqualToAnchor:_titleLabel.bottomAnchor constant:4],
             [_sourcePillLabel.heightAnchor constraintEqualToConstant:16],
             [_metaLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
-            [_metaLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_metaLabel.trailingAnchor constraintEqualToAnchor:_linkCopyButton.leadingAnchor constant:-8],
             [_metaLabel.topAnchor constraintEqualToAnchor:_sourcePillLabel.bottomAnchor constant:5],
             [_descLabel.leadingAnchor constraintEqualToAnchor:_titleLabel.leadingAnchor],
-            [_descLabel.trailingAnchor constraintEqualToAnchor:_copyButton.leadingAnchor constant:-8],
+            [_descLabel.trailingAnchor constraintEqualToAnchor:_linkCopyButton.leadingAnchor constant:-8],
             [_descLabel.topAnchor constraintEqualToAnchor:_metaLabel.bottomAnchor constant:3],
             [_descLabel.bottomAnchor constraintLessThanOrEqualToAnchor:_glassView.bottomAnchor constant:-10],
             [_glassView.heightAnchor constraintGreaterThanOrEqualToConstant:96]
@@ -3997,16 +3997,16 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     }
 }
 - (void)handleCopy {
-    if (!self.copyText.length) { return; }
-    [UIPasteboard generalPasteboard].string = self.copyText;
+    if (!self.linkCopyText.length) { return; }
+    [UIPasteboard generalPasteboard].string = self.linkCopyText;
     LCUpdaterLightHaptic();
-    [_copyButton setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
-    NSString *copied = self.copyText;
+    [_linkCopyButton setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
+    NSString *copied = self.linkCopyText;
     __weak typeof(self) weakSelf = self;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if ([weakSelf.copyText isEqualToString:copied]) {
-            [weakSelf.copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"]
+        if ([weakSelf.linkCopyText isEqualToString:copied]) {
+            [weakSelf.linkCopyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"]
                                  forState:UIControlStateNormal];
         }
     });
@@ -4049,7 +4049,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         _actionButton.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.30 : 0.18];
         [_actionButton setTitleColor:self.buttonTint forState:UIControlStateNormal];
         _sourcePillLabel.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.28 : 0.15];
-        _copyButton.tintColor = [self.buttonTint colorWithAlphaComponent:0.85];
+        _linkCopyButton.tintColor = [self.buttonTint colorWithAlphaComponent:0.85];
         _iconView.tintColor = self.buttonTint;
     }
 }
@@ -4092,9 +4092,9 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     _descLabel.text = desc.length ? desc : nil;
     _descLabel.hidden = desc.length == 0;
     _versionLabel.text = latest.displayVersion ?: LCLocalized(@"无可用版本");
-    self.copyText = latest.downloadURL.absoluteString;
-    [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
-    _copyButton.hidden = self.copyText.length == 0;
+    self.linkCopyText = latest.downloadURL.absoluteString;
+    [_linkCopyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+    _linkCopyButton.hidden = self.linkCopyText.length == 0;
     BOOL hasAction = actionTitle.length > 0;
     [_actionButton setTitle:actionTitle forState:UIControlStateNormal];
     _actionButton.hidden = !hasAction;
@@ -4113,10 +4113,10 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     [super prepareForReuse];
     self.actionHandler = nil;
     self.iconToken = nil;
-    self.copyText = nil;
+    self.linkCopyText = nil;
     self.iconView.image = nil;
     self.iconView.tintColor = nil;
-    [_copyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
+    [_linkCopyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
 }
 @end
 

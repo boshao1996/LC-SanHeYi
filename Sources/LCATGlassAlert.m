@@ -280,7 +280,7 @@ static NSString *LCATGlassBulletText(NSString *line) {
     while (i < t.length && [t characterAtIndex:i] >= '0' &&
            [t characterAtIndex:i] <= '9') { i++; }
     if (i > 0 && i + 1 < t.length &&
-        ([t characterAtIndex:i] == '.' || [t characterAtIndex:i] == '、') &&
+        ([t characterAtIndex:i] == '.' || [t characterAtIndex:i] == 0x3001) &&
         [t characterAtIndex:i + 1] == ' ') {
         t = [[t substringFromIndex:i + 2]
             stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceCharacterSet]];
