@@ -9,7 +9,7 @@
 #define LC_BATCH_MASK 0
 #endif
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.7"
+#define LCSTRENGTHEN_VERSION "2.8"
 #endif
 NSString * const LCUpdaterVersion = @LCSTRENGTHEN_VERSION;
 NSString * const LCUpdaterJSONSourceDefaultsKey = @"LCAltStoreSourceURLs";
