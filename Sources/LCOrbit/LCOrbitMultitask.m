@@ -157,10 +157,61 @@ static void PauseAllGuestVideo(void) {
 // host reliably gets these notifications, the Guest process does not.
 // Signal every Guest so its video stays paused on return instead of
 // auto-resuming behind the app list.
+// Opening a running task from the LC app list uses the native window
+// path: no didActivateWindow, no launchGuest, so no "playing" signal
+// and the video would not resume. Watch the native active-task
+// identity; a transition into a task is a genuine entry.
+static NSString *LastActiveNativeKey;
+static void CheckNativeActiveTransition(void) {
+    if(![LCOrbitMultitask isUserMultitaskEnabled]) return;
+    NSString *key=nil;
+    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+    if([nativeTasks isKindOfClass:NSArray.class])
+        for(id task in nativeTasks)
+            if([task isKindOfClass:NSDictionary.class] &&
+               [task[@"active"] boolValue]) {
+                key=[NSString stringWithFormat:@"%@/%@",
+                     task[@"bundle"],task[@"container"]];
+                if(key && ![key isEqualToString:LastActiveNativeKey])
+                    SignalGuestVideo(@"playing",task[@"bundle"],
+                                     task[@"container"]);
+                break;
+            }
+    LastActiveNativeKey=key;
+    // Same for plugin task windows: swipe-switching between tasks can
+    // bring a window forward without didActivateWindow. A change in
+    // which window is visible is a genuine entry; cancelling the
+    // switcher keeps the same visible window, so no resume there.
+    static NSString *lastVisibleKey;
+    static BOOL visibleBaselineSet;
+    NSString *visibleKey=nil;
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
+        id view=Call(entry.window,@"view");
+        SEL hidden=NSSelectorFromString(@"isHidden");
+        SEL alpha=NSSelectorFromString(@"alpha");
+        if(entry.window && view && [view respondsToSelector:hidden] &&
+           !((BOOL(*)(id,SEL))objc_msgSend)(view,hidden) &&
+           (![view respondsToSelector:alpha] ||
+            ((double(*)(id,SEL))objc_msgSend)(view,alpha)>.01)) {
+            visibleKey=[NSString stringWithFormat:@"%@/%@",
+                        entry.bundle,entry.container];
+            if(visibleBaselineSet &&
+               ![visibleKey isEqualToString:lastVisibleKey])
+                SignalGuestVideo(@"playing",entry.bundle,entry.container);
+            break;
+        }
+    }
+    visibleBaselineSet=YES;
+    lastVisibleKey=visibleKey;
+}
 static void InstallAppLifecycleVideoSignals(void) {
     static BOOL installed;
     if(installed || ![LCOrbitHost isHostUI]) return;
     installed=YES;
+    CheckNativeActiveTransition();
+    NSTimer *timer=[NSTimer timerWithTimeInterval:0.5 repeats:YES
+        block:^(__unused NSTimer *t) { CheckNativeActiveTransition(); }];
+    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     // WillResignActive covers swipe-up-then-cancel and other brief
     // interruptions that never reach the background; the Guest may
