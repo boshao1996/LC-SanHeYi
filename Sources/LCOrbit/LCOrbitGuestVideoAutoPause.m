@@ -24,6 +24,11 @@ static NSHashTable<AVPlayer *> *TrackedPlayers;
 static NSMapTable<AVPlayer *, NSDictionary *> *AutoPausedPlayers;
 static BOOL HomePaused;
 static BOOL Started;
+// Players paused because the whole app went to the iOS home screen.
+// Unlike host home/switcher pauses, these must NOT auto-resume when
+// the user comes back: the video stays paused until played manually.
+static NSHashTable<AVPlayer *> *BackgroundPausedPlayers;
+static BOOL BackgroundPaused;
 
 static BOOL PlayerIsVideo(AVPlayer *player) {
     AVPlayerItem *item=player.currentItem;
@@ -80,6 +85,40 @@ static void PausePlayingVideo(void) {
         }
         [player setRate:0];
     }
+}
+static void PauseForAppBackground(void) {
+    HomePaused=YES;
+    PausePlayingVideo();
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        if(!BackgroundPausedPlayers)
+            BackgroundPausedPlayers=[NSHashTable weakObjectsHashTable];
+        for(AVPlayer *player in AutoPausedPlayers)
+            [BackgroundPausedPlayers addObject:player];
+        BackgroundPaused=BackgroundPausedPlayers.count>0;
+    }
+}
+// The app (or a host "playing" signal) may auto-resume on return;
+// re-pause during a short window, then drop the saved state so no
+// later signal resumes it either. Manual play after the window works.
+static void EnforceBackgroundPause(void) {
+    if(!BackgroundPaused) return;
+    NSArray<AVPlayer *> *players;
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        players=BackgroundPausedPlayers.allObjects ?: @[];
+    }
+    for(AVPlayer *player in players)
+        if(player.rate>0 && PlayerIsVideo(player) &&
+           !player.isExternalPlaybackActive)
+            [player setRate:0];
+}
+static void FinishBackgroundPause(void) {
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        for(AVPlayer *player in BackgroundPausedPlayers)
+            [AutoPausedPlayers removeObjectForKey:player];
+        [BackgroundPausedPlayers removeAllObjects];
+        BackgroundPaused=NO;
+    }
+    HomePaused=NO;
 }
 static void ForgetAutoPaused(AVPlayer *player) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
@@ -138,6 +177,7 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
             HomePaused=YES;
             PausePlayingVideo();
         } else if([signal containsString:@".guest-video-playing."]) {
+            if(BackgroundPaused) { EnforceBackgroundPause(); return; }
             HomePaused=NO;
             ResumeIfClear();
         }
@@ -191,9 +231,32 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
                 }
             }
         }
-        // No guest-side background self-trigger: rotation in LC can fire
-        // background notifications in the Guest and paused playing video.
-        // Only host home/switch signals pause; host activation resumes.
+        // App-level background only (home screen / app switcher away):
+        // scene-level notifications fire on rotation in LC and must not
+        // pause. Returning keeps the video paused (user request): the
+        // app may auto-resume on becoming active, so re-pause briefly,
+        // then clear the saved state. No host signal resumes it after.
+        NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
+        [center addObserverForName:UIApplicationDidEnterBackgroundNotification
+            object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(__unused NSNotification *note) {
+                PauseForAppBackground();
+            }];
+        [center addObserverForName:UIApplicationDidBecomeActiveNotification
+            object:nil queue:NSOperationQueue.mainQueue
+            usingBlock:^(__unused NSNotification *note) {
+                if(!BackgroundPaused) return;
+                EnforceBackgroundPause();
+                for(NSNumber *delay in @[@0.3,@0.8,@1.5]) {
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                        (int64_t)(delay.doubleValue*NSEC_PER_SEC)),
+                        dispatch_get_main_queue(), ^{
+                            EnforceBackgroundPause();
+                            if(delay.doubleValue>=1.5)
+                                FinishBackgroundPause();
+                        });
+                }
+            }];
     });
 }
 @end
