@@ -301,8 +301,6 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if ([applied isEqualToNumber:token]) return;
     objc_setAssociatedObject(nav, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
     // Never force Light/Dark override on host navigation controllers — always follow iOS system appearance.
     if (nav.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
         nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
@@ -365,8 +363,6 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if ([applied isEqualToNumber:token]) return;
     objc_setAssociatedObject(tbc, kLCATBarStyleRevisionKey, token, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
     if (tbc.overrideUserInterfaceStyle != UIUserInterfaceStyleUnspecified) {
         tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
@@ -479,6 +475,8 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
     BOOL barEnable = [self shouldThemeBarsNow];
     UIUserInterfaceStyle targetStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
     if (vc.overrideUserInterfaceStyle != targetStyle) {
@@ -563,7 +561,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         [self applyThemeToTabBarController:tbc enable:enable];
         // 全部标签页都处理（不只当前选中页），切到源/模块/设置时外观已就位
         for (UIViewController *tabVC in tbc.viewControllers) {
-            [self walkAndStyleController:tabVC skipping:skipVC enable:enable];
+            [self walkAndStyleController:tabVC skipping:skipVC barEnable:barEnable leafEnable:enable];
         }
         return;
     }

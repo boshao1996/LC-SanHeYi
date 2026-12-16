@@ -936,10 +936,6 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     } else if (target == LCATPickerTargetLandscapeBg) {
         preset = LCATCropAspectPresetLandscapeScreen;
         title = @"裁剪横屏背景";
-    } else if (target == LCATPickerTargetMascotImage) {
-        preset = LCATCropAspectPresetOriginal;
-        maxPx = 1600.0;
-        title = @"裁剪看板娘立绘";
     }
     LCATImageCropViewController *crop = [[LCATImageCropViewController alloc] initWithImage:img
                                                                                        title:title
@@ -947,9 +943,8 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
                                                                              maxOutputPixels:maxPx];
     __weak typeof(self) weakSelf = self;
     crop.onCropComplete = ^(UIImage *croppedImage) {
-        BOOL keepPNG = (target == LCATPickerTargetMascotImage);
-        NSData *data = keepPNG ? UIImagePNGRepresentation(croppedImage) : UIImageJPEGRepresentation(croppedImage, 0.90);
-        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_crop_%lld.%@", (long long)NSDate.date.timeIntervalSince1970, keepPNG ? @"png" : @"jpg"]];
+        NSData *data = UIImageJPEGRepresentation(croppedImage, 0.90);
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_crop_%lld.jpg", (long long)NSDate.date.timeIntervalSince1970]];
         if (data && [data writeToFile:tmp atomically:YES]) {
             [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
             [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
@@ -1030,8 +1025,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     LCATPickerTarget target = self.pendingPickerTarget;
     NSString *ext = url.pathExtension.lowercaseString ?: @"";
     BOOL isCropStaticImage = (target == LCATPickerTargetPortraitBg ||
-                              target == LCATPickerTargetLandscapeBg ||
-                              target == LCATPickerTargetMascotImage) &&
+                              target == LCATPickerTargetLandscapeBg) &&
                              [@[@"png", @"jpg", @"jpeg", @"heic", @"webp", @"bmp"] containsObject:ext];
     if (isCropStaticImage) {
         UIImage *img = [UIImage imageWithContentsOfFile:url.path];

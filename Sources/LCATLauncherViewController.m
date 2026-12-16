@@ -14,6 +14,7 @@
 #import "LCATSettingsViewController.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATEmbeddedAssets.h"
+#import "LCATImageCropViewController.h"
 #import "LCOrbit/LCOrbitHostSettings.h"
 #import <LocalAuthentication/LocalAuthentication.h>
 #import <PhotosUI/PhotosUI.h>
@@ -2082,7 +2083,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
     if (mode == LCATLayoutModeCollectionFolders) {
         if (indexPath.item >= 0 && indexPath.item < (NSInteger)self.folderBuckets.count) {
-            LCATHapticSelection();
             [self openFolderModalWithBucket:self.folderBuckets[(NSUInteger)indexPath.item]];
         }
         return;
