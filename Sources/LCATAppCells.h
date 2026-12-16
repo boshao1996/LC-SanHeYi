@@ -4,10 +4,14 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
-// Shared base cell handling elastic press bounce, iOS SpringBoard jiggle edit mode,
+// Shared base cell handling elastic press highlight, iOS SpringBoard jiggle edit mode,
 // native UIContextMenu lifted targeted-preview geometry, and badges.
 @interface LCATBaseAppCell : UICollectionViewCell
 @property (nonatomic, copy, nullable) NSString *representedKey;
+@property (nonatomic) BOOL darkWallContext;
+@property (nonatomic) BOOL needsTextShadowContext;
+@property (nonatomic) CGFloat targetIconSizeOverride;
+
 - (void)configureWithEntry:(LCATAppEntry *)entry
                 gameConfig:(LCATGameCustomConfig *)gameConfig
                       icon:(nullable UIImage *)icon
@@ -17,7 +21,7 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)updateIconImage:(UIImage *)icon;
 - (void)updateCoverImage:(nullable UIImage *)cover;
 
-// Native iOS UIContextMenu / Drag preview target (icon squircle for Desktop/Minimal, glass card for Card/Poster/Cover).
+// Native iOS UIContextMenu / Drag preview target (iconClipView for Desktop/Minimal, glass card for Card/Poster/Cover/Banner).
 - (UIView *)contextMenuPreviewTargetView;
 - (CGFloat)contextMenuPreviewCornerRadius;
 
@@ -32,11 +36,11 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LCATDesktopGridCell : LCATBaseAppCell
 @end
 
-// Layout 2: Anime Game Card Mode (HSR / Genshin Liquid Glass Card with cover + icon + bio + badges)
+// Layout 2: Anime Game Card Mode (4:5 Liquid Glass Card with cover + icon + bio)
 @interface LCATAnimeCardCell : LCATBaseAppCell
 @end
 
-// Layout 3: Horizontal Game Cover Mode (Console-style 16:9 cover carousel)
+// Layout 3: Horizontal Game Cover Mode (Console-style 16:10 cover carousel)
 @interface LCATHorizontalCoverCell : LCATBaseAppCell
 @end
 
@@ -44,8 +48,24 @@ NS_ASSUME_NONNULL_BEGIN
 @interface LCATLargePosterCell : LCATBaseAppCell
 @end
 
-// Layout 5: Minimalist Icon Mode (Ultra-clean floating icons)
+// Layout 5: Minimalist Icon Mode (Ultra-clean floating iOS squircle icons without text)
 @interface LCATMinimalIconCell : LCATBaseAppCell
+@end
+
+// Layout 6: Banner Tile Mode (2.8:1 wide horizontal tile with left icon/info + right cover blend)
+@interface LCATBannerTileCell : LCATBaseAppCell
+@end
+
+// Layout 7: Collection Folder Cell (2x2 miniature icon grid inside a frosted iOS folder tile)
+@interface LCATFolderCell : UICollectionViewCell
+@property (nonatomic, copy, nullable) NSString *folderKey;
+- (void)configureWithTitle:(NSString *)title
+                   entries:(NSArray<LCATAppEntry *> *)entries
+                 iconImages:(NSArray<UIImage *> *)icons
+                totalCount:(NSUInteger)totalCount
+                  settings:(LCATSettingsStore *)settings
+                isDarkWall:(BOOL)isDarkWall
+           needsTextShadow:(BOOL)needsTextShadow;
 @end
 
 NS_ASSUME_NONNULL_END

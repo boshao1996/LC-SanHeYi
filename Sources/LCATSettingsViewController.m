@@ -5,6 +5,7 @@
 #import "LCATGlassAndDecor.h"
 #import "LCATHostBridge.h"
 #import "LCATEmbeddedAssets.h"
+#import "LCATImageCropViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -228,6 +229,45 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     return [super initWithStyle:UITableViewStyleInsetGrouped];
 }
 
+static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
+    if (!view) return;
+    if ([view isKindOfClass:UISwitch.class]) {
+        ((UISwitch *)view).onTintColor = primary;
+        return;
+    }
+    if ([view isKindOfClass:UISlider.class]) {
+        ((UISlider *)view).minimumTrackTintColor = primary;
+        return;
+    }
+    for (UIView *sub in view.subviews) {
+        LCATSyncVisibleControlTints(sub, primary);
+    }
+}
+
+- (void)syncThemeControlsAndAppearance {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATThemePreset *p = [s activePreset];
+    UIColor *primary = [s resolvedPrimaryColor];
+    UIUserInterfaceStyle targetStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+
+    if (self.overrideUserInterfaceStyle != targetStyle) {
+        self.overrideUserInterfaceStyle = targetStyle;
+    }
+    if (self.navigationController) {
+        if (self.navigationController.overrideUserInterfaceStyle != targetStyle) {
+            self.navigationController.overrideUserInterfaceStyle = targetStyle;
+        }
+        if (self.navigationController.navigationBar.overrideUserInterfaceStyle != targetStyle) {
+            self.navigationController.navigationBar.overrideUserInterfaceStyle = targetStyle;
+        }
+        self.navigationController.navigationBar.tintColor = primary;
+    }
+    self.view.tintColor = primary;
+    for (UITableViewCell *cell in self.tableView.visibleCells) {
+        LCATSyncVisibleControlTints(cell, primary);
+    }
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"主题美化";
@@ -241,13 +281,18 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
                                                                                 action:@selector(switchToVanillaHostUI)];
     }
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(dismissSelf)];
-    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
 
     self.previewHeader = [[LCATLivePreviewHeader alloc] initWithFrame:CGRectMake(0, 0, MAX(320.0, self.view.bounds.size.width), 114.0)];
     self.previewHeader.autoresizingMask = UIViewAutoresizingFlexibleWidth;
     self.tableView.tableHeaderView = self.previewHeader;
+    [self syncThemeControlsAndAppearance];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(onSettingsChanged) name:LCATSettingsDidChangeNotification object:nil];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self syncThemeControlsAndAppearance];
 }
 
 - (void)viewDidLayoutSubviews {
@@ -266,7 +311,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 }
 
 - (void)onSettingsChanged {
-    self.view.tintColor = [LCATSettingsStore.shared resolvedPrimaryColor];
+    [self syncThemeControlsAndAppearance];
     [self.previewHeader refreshPreview];
 }
 
@@ -553,6 +598,11 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 131: s.openDetailOnTap = on; break;
         case 132: s.showStatusPill = on; break;
         case 134: s.gameControllerEnabled = on; break;
+        case 135: s.iconNaturalShadowEnabled = on; break;
+        case 136: s.iconHighlightEnabled = on; break;
+        case 137: s.smartIconNormalizeEnabled = on; break;
+        case 138: s.minimalDotBadgeEnabled = on; break;
+        case 139: s.complexBgReadabilityEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];
@@ -570,10 +620,37 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
         case 203: s.backgroundScale = v; fmt = [NSString stringWithFormat:@"%.2fx", v]; break;
         case 204: s.backgroundOffsetX = v; fmt = [NSString stringWithFormat:@"%+d%%", (int)lround(v * 100)]; break;
         case 205: s.backgroundOffsetY = v; fmt = [NSString stringWithFormat:@"%+d%%", (int)lround(v * 100)]; break;
-        case 210: s.columnsPerRow = lround(v); sl.value = s.columnsPerRow; fmt = [NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow]; break;
-        case 211: s.iconSize = round(v); fmt = [NSString stringWithFormat:@"%d pt", (int)s.iconSize]; break;
-        case 212: s.itemSpacing = round(v); fmt = [NSString stringWithFormat:@"%d pt", (int)s.itemSpacing]; break;
-        case 213: s.iconCornerRadius = round(v); fmt = s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)s.iconCornerRadius]; break;
+        case 210: {
+            NSInteger cols = lround(v);
+            if (cols <= 1) cols = 0;
+            s.columnsPerRow = cols;
+            sl.value = (float)cols;
+            fmt = cols <= 0 ? @"自动" : [NSString stringWithFormat:@"%ld 列", (long)cols];
+            break;
+        }
+        case 211: {
+            CGFloat sz = round(v);
+            if (sz < 20.0) sz = 0.0;
+            else sz = MAX(40.0, sz);
+            s.iconSize = sz;
+            sl.value = (float)sz;
+            fmt = sz < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)sz];
+            break;
+        }
+        case 212: {
+            CGFloat sp = round(v);
+            if (sp < 2.0) sp = 0.0;
+            else sp = MAX(4.0, sp);
+            s.itemSpacing = sp;
+            sl.value = (float)sp;
+            fmt = sp < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)sp];
+            break;
+        }
+        case 213:
+            s.iconCornerRadius = round(v);
+            s.iconCornerStyle = (s.iconCornerRadius < 0.5) ? LCATCornerStyleSystemSquircle : LCATCornerStyleCustom;
+            fmt = s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)s.iconCornerRadius];
+            break;
         case 214: s.cardOpacity = v; fmt = [NSString stringWithFormat:@"%d%%", (int)lround(v * 100)]; break;
         case 215: s.fontSize = round(v * 2.0) / 2.0; fmt = [NSString stringWithFormat:@"%.1f pt", s.fontSize]; break;
         case 220: s.glassIntensity = v; fmt = [NSString stringWithFormat:@"%d%%", (int)lround(v * 100)]; break;
@@ -587,6 +664,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
 
 - (void)sliderFinished:(UISlider *)sl {
     [[LCATSettingsStore shared] saveAndNotify];
+    if (sl.tag == 213) {
+        [self.tableView reloadData];
+    }
 }
 
 #pragma mark - Row Selection
@@ -623,7 +703,9 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = startIdx; i <= 5; i++) [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
                 s.layoutMode = (LCATLayoutMode)(idx + startIdx);
                 [s saveAndNotify];
@@ -843,14 +925,57 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 }
 
+- (void)presentCropperForImage:(nullable UIImage *)img target:(LCATPickerTarget)target {
+    if (!img) return;
+    LCATCropAspectPreset preset = LCATCropAspectPresetOriginal;
+    CGFloat maxPx = 2400.0;
+    NSString *title = @"裁剪背景图片";
+    if (target == LCATPickerTargetPortraitBg) {
+        preset = LCATCropAspectPresetPortraitScreen;
+        title = @"裁剪竖屏背景";
+    } else if (target == LCATPickerTargetLandscapeBg) {
+        preset = LCATCropAspectPresetLandscapeScreen;
+        title = @"裁剪横屏背景";
+    } else if (target == LCATPickerTargetMascotImage) {
+        preset = LCATCropAspectPresetOriginal;
+        maxPx = 1600.0;
+        title = @"裁剪看板娘立绘";
+    }
+    LCATImageCropViewController *crop = [[LCATImageCropViewController alloc] initWithImage:img
+                                                                                       title:title
+                                                                                defaultRatio:preset
+                                                                             maxOutputPixels:maxPx];
+    __weak typeof(self) weakSelf = self;
+    crop.onCropComplete = ^(UIImage *croppedImage) {
+        BOOL keepPNG = (target == LCATPickerTargetMascotImage);
+        NSData *data = keepPNG ? UIImagePNGRepresentation(croppedImage) : UIImageJPEGRepresentation(croppedImage, 0.90);
+        NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_crop_%lld.%@", (long long)NSDate.date.timeIntervalSince1970, keepPNG ? @"png" : @"jpg"]];
+        if (data && [data writeToFile:tmp atomically:YES]) {
+            [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
+            [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
+        }
+    };
+    void (^presentBlock)(void) = ^{
+        [weakSelf presentViewController:crop animated:YES completion:nil];
+    };
+    if (self.presentedViewController) {
+        [self dismissViewControllerAnimated:YES completion:presentBlock];
+    } else {
+        presentBlock();
+    }
+}
+
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *prov = results.firstObject.itemProvider;
-    if (!prov) return;
+    if (!prov) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
     LCATPickerTarget target = self.pendingPickerTarget;
 
     if ((target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) &&
         [prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
         [prov loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *err) {
             if (!url) return;
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_vid_%lld.mp4", (long long)NSDate.date.timeIntervalSince1970]];
@@ -881,6 +1006,7 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
     }
 
     if ([prov canLoadObjectOfClass:UIImage.class]) {
+        __weak typeof(self) weakSelf = self;
         [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
             UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
             if (!img) return;
@@ -893,13 +1019,31 @@ typedef NS_ENUM(NSInteger, LCATColorTarget) {
                 });
             }
         }];
+    } else {
+        [picker dismissViewControllerAnimated:YES completion:nil];
     }
 }
 
 - (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
-    if (urls.firstObject) {
-        [self importFileFromURL:urls.firstObject target:self.pendingPickerTarget];
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    LCATPickerTarget target = self.pendingPickerTarget;
+    NSString *ext = url.pathExtension.lowercaseString ?: @"";
+    BOOL isCropStaticImage = (target == LCATPickerTargetPortraitBg ||
+                              target == LCATPickerTargetLandscapeBg ||
+                              target == LCATPickerTargetMascotImage) &&
+                             [@[@"png", @"jpg", @"jpeg", @"heic", @"webp", @"bmp"] containsObject:ext];
+    if (isCropStaticImage) {
+        UIImage *img = [UIImage imageWithContentsOfFile:url.path];
+        if (img) {
+            __weak typeof(self) weakSelf = self;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf presentCropperForImage:img target:target];
+            });
+            return;
+        }
     }
+    [self importFileFromURL:url target:target];
 }
 
 #pragma mark - Reset

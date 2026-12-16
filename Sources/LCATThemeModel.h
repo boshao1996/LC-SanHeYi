@@ -4,12 +4,36 @@
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, LCATLayoutMode) {
-    LCATLayoutModeNativeList = 0,       // 原版列表模式
-    LCATLayoutModeDesktopGrid = 1,      // iOS 桌面网格模式
-    LCATLayoutModeAnimeCard = 2,        // 二次元游戏卡片模式
-    LCATLayoutModeHorizontalCover = 3,  // 横向游戏封面模式 (含横屏主机风格)
-    LCATLayoutModeLargePoster = 4,      // 大型海报展示模式
-    LCATLayoutModeMinimalIcon = 5       // 极简图标模式
+    LCATLayoutModeNativeList = 0,         // 原版列表模式
+    LCATLayoutModeDesktopGrid = 1,        // iOS 桌面网格模式
+    LCATLayoutModeAnimeCard = 2,          // 二次元游戏卡片模式
+    LCATLayoutModeHorizontalCover = 3,    // 横向游戏封面模式
+    LCATLayoutModeLargePoster = 4,        // 大型海报展示模式
+    LCATLayoutModeMinimalIcon = 5,        // 极简图标模式
+    LCATLayoutModeBannerTiles = 6,        // 横幅磁贴模式
+    LCATLayoutModeCollectionFolders = 7,  // 聚合文件夹模式
+    LCATLayoutModeFeaturedGrid = 8        // 精选混合桌面模式
+};
+
+typedef NS_ENUM(NSInteger, LCATLandscapePolicy) {
+    LCATLandscapePolicyFollowMain = 0,    // 跟随当前布局（默认）
+    LCATLandscapePolicyIndependent = 1,   // 横屏独立布局
+    LCATLandscapePolicyConsole = 2        // 强制横向游戏封面
+};
+
+typedef NS_ENUM(NSInteger, LCATLayoutDensity) {
+    LCATLayoutDensityStandard = 0,        // 标准
+    LCATLayoutDensityCompact = 1,         // 紧凑
+    LCATLayoutDensitySpacious = 2         // 宽松
+};
+
+typedef NS_ENUM(NSInteger, LCATCornerStyle) {
+    LCATCornerStyleSystemSquircle = 0,    // 系统拟合 (0.2237 Continuous)
+    LCATCornerStyleLight = 1,             // 轻圆角 (0.16)
+    LCATCornerStyleSoft = 2,              // 柔和圆角 (0.26)
+    LCATCornerStyleExtraRounded = 3,      // 超圆角 (0.32)
+    LCATCornerStyleCircle = 4,            // 圆形 (0.50)
+    LCATCornerStyleCustom = 5             // 自定义滑块
 };
 
 typedef NS_ENUM(NSInteger, LCATSortMode) {
@@ -141,6 +165,15 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 // Layout & Cards. The properties below delegate to the config of the
 // currently selected layoutMode; use layoutConfigForMode: for a specific mode.
 @property (nonatomic) LCATLayoutMode layoutMode;
+@property (nonatomic) LCATLayoutMode landscapeLayoutMode;
+@property (nonatomic) LCATLandscapePolicy landscapePolicy;
+@property (nonatomic) LCATLayoutDensity layoutDensity;
+@property (nonatomic) BOOL smartIconNormalizeEnabled;
+@property (nonatomic) LCATCornerStyle iconCornerStyle;
+@property (nonatomic) BOOL iconHighlightEnabled;
+@property (nonatomic) BOOL iconNaturalShadowEnabled;
+@property (nonatomic) BOOL minimalDotBadgeEnabled;
+@property (nonatomic) BOOL complexBgReadabilityEnabled;
 - (LCATLayoutConfig *)layoutConfigForMode:(LCATLayoutMode)mode;
 - (LCATLayoutConfig *)currentLayoutConfig;
 @property (nonatomic) NSInteger columnsPerRow;        // 2..6 (default 4 for grid, 2 for cards/posters)
@@ -241,6 +274,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 + (UIColor *)colorFromHex:(nullable NSString *)hex fallback:(UIColor *)fallback;
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
++ (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy;
++ (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density;
++ (NSString *)nameForCornerStyle:(LCATCornerStyle)style;
 + (NSString *)nameForSortMode:(LCATSortMode)mode;
 
 @end

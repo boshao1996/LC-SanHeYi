@@ -2,6 +2,7 @@
 #import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
+#import "LCATImageCropViewController.h"
 #import <PhotosUI/PhotosUI.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
@@ -337,6 +338,51 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
     [self.tableView reloadData];
 }
 
+- (void)presentCropperForImage:(nullable UIImage *)image slot:(LCATGameAssetSlot)slot {
+    if (!image) return;
+    LCATCropAspectPreset preset = LCATCropAspectPresetPortraitScreen;
+    CGFloat maxPx = 1800.0;
+    NSString *title = @"裁剪图片";
+    switch (slot) {
+        case LCATGameAssetSlotIcon:
+            preset = LCATCropAspectPresetRatio1x1;
+            maxPx = 512.0;
+            title = @"裁剪应用图标";
+            break;
+        case LCATGameAssetSlotPortraitCover:
+            preset = LCATCropAspectPresetRatio3x4;
+            maxPx = 1800.0;
+            title = @"裁剪竖版封面";
+            break;
+        case LCATGameAssetSlotLandscapeCover:
+            preset = LCATCropAspectPresetRatio16x10;
+            maxPx = 1800.0;
+            title = @"裁剪横版封面";
+            break;
+        case LCATGameAssetSlotDetailBackground:
+            preset = LCATCropAspectPresetPortraitScreen;
+            maxPx = 1800.0;
+            title = @"裁剪详情背景";
+            break;
+    }
+    LCATImageCropViewController *crop = [[LCATImageCropViewController alloc] initWithImage:image
+                                                                                       title:title
+                                                                                defaultRatio:preset
+                                                                             maxOutputPixels:maxPx];
+    __weak typeof(self) weakSelf = self;
+    crop.onCropComplete = ^(UIImage *croppedImage) {
+        [weakSelf saveImage:croppedImage forSlot:slot];
+    };
+    void (^presentBlock)(void) = ^{
+        [weakSelf presentViewController:crop animated:YES completion:nil];
+    };
+    if (self.presentedViewController) {
+        [self dismissViewControllerAnimated:YES completion:presentBlock];
+    } else {
+        presentBlock();
+    }
+}
+
 - (void)saveImage:(UIImage *)image forSlot:(LCATGameAssetSlot)slot {
     if (!image) return;
     CGFloat maxSide = (slot == LCATGameAssetSlotIcon) ? 512.0 : 1800.0;
@@ -358,13 +404,24 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
 }
 
 - (void)picker:(PHPickerViewController *)picker didFinishPicking:(NSArray<PHPickerResult *> *)results {
-    [picker dismissViewControllerAnimated:YES completion:nil];
     NSItemProvider *prov = results.firstObject.itemProvider;
-    if (!prov || ![prov canLoadObjectOfClass:UIImage.class]) return;
+    if (!prov || ![prov canLoadObjectOfClass:UIImage.class]) {
+        [picker dismissViewControllerAnimated:YES completion:nil];
+        return;
+    }
     LCATGameAssetSlot slot = self.pendingSlot;
+    __weak typeof(self) weakSelf = self;
     [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
         UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
-        dispatch_async(dispatch_get_main_queue(), ^{ [self saveImage:img forSlot:slot]; });
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (picker.presentingViewController) {
+                [picker dismissViewControllerAnimated:YES completion:^{
+                    [weakSelf presentCropperForImage:img slot:slot];
+                }];
+            } else {
+                [weakSelf presentCropperForImage:img slot:slot];
+            }
+        });
     }];
 }
 
@@ -372,7 +429,11 @@ typedef NS_ENUM(NSInteger, LCATGameAssetSlot) {
     NSURL *url = urls.firstObject;
     if (!url) return;
     UIImage *img = [UIImage imageWithContentsOfFile:url.path];
-    [self saveImage:img forSlot:self.pendingSlot];
+    LCATGameAssetSlot slot = self.pendingSlot;
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf presentCropperForImage:img slot:slot];
+    });
 }
 
 @end

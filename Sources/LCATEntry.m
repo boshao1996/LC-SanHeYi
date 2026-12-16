@@ -136,6 +136,8 @@ static void LCATDiscoveryTick(BOOL forceSync) {
                 LCATLastObservedBeautifyState = builtInEnabled;
                 // Beautify secondary pages (Sources, Tweaks, Settings & pushed detail views) only when VC or state changes
                 [[LCATPageBeautifier shared] refreshWindow:window skippingViewController:host];
+            } else {
+                [[LCATPageBeautifier shared] syncBarsIfNeededInWindow:window];
             }
 
             if (builtInManaged) {

@@ -29,6 +29,11 @@ FOUNDATION_EXPORT void LCATPurgePrewarmedImages(void);
 - (void)suspendForBackgroundOrGameLaunch:(BOOL)purgeDecodedTextures;
 - (void)resumeForForeground;
 
+// Estimated wallpaper readability state (updated automatically when media or brightness changes)
+@property (nonatomic, readonly) BOOL effectiveBackgroundIsDark;
+@property (nonatomic, readonly) BOOL effectiveBackgroundNeedsTextShadow;
+@property (nonatomic, copy, nullable) void (^onVisualLuminanceDidChange)(void);
+
 @end
 
 NS_ASSUME_NONNULL_END

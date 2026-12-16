@@ -375,13 +375,17 @@
     self.customCardBorderColorHex = nil;
 
     self.layoutMode = LCATLayoutModeDesktopGrid;
+    self.smartIconNormalizeEnabled = YES;
+    self.iconNaturalShadowEnabled = YES;
+    self.iconHighlightEnabled = YES;
+    self.complexBgReadabilityEnabled = YES;
     self.layoutConfigs = [NSMutableDictionary dictionary];
     for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
         self.layoutConfigs[@(m)] = [LCATLayoutConfig defaultConfigForMode:(LCATLayoutMode)m];
     }
     self.showJITBadge = YES;
     self.autoSwitchThemePerGame = NO;
-    self.autoLandscapeConsoleMode = YES;
+    self.autoLandscapeConsoleMode = NO;
 
     self.fontStyleKey = @"rounded";
     self.customFontPath = nil;
@@ -462,7 +466,14 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.customTextColorHex = LCATOptStr(d, @"customTextColorHex", nil);
     self.customCardBorderColorHex = LCATOptStr(d, @"customCardBorderColorHex", nil);
 
-    self.layoutMode = (LCATLayoutMode)LCATOptInt(d, @"layoutMode", self.layoutMode, 0, 5);
+    self.layoutMode = (LCATLayoutMode)LCATOptInt(d, @"layoutMode", self.layoutMode, 0, 8);
+    self.landscapeLayoutMode = (LCATLayoutMode)LCATOptInt(d, @"landscapeLayoutMode", self.layoutMode, 0, 8);
+    self.landscapePolicy = (LCATLandscapePolicy)LCATOptInt(d, @"landscapePolicy", self.landscapePolicy, 0, 2);
+    self.layoutDensity = (LCATLayoutDensity)LCATOptInt(d, @"layoutDensity", self.layoutDensity, 0, 2);
+    self.smartIconNormalizeEnabled = LCATOptBool(d, @"smartIconNormalizeEnabled", self.smartIconNormalizeEnabled);
+    self.iconNaturalShadowEnabled = LCATOptBool(d, @"iconNaturalShadowEnabled", self.iconNaturalShadowEnabled);
+    self.iconHighlightEnabled = LCATOptBool(d, @"iconHighlightEnabled", self.iconHighlightEnabled);
+    self.complexBgReadabilityEnabled = LCATOptBool(d, @"complexBgReadabilityEnabled", self.complexBgReadabilityEnabled);
     if ([d[@"layoutConfigs"] isKindOfClass:NSDictionary.class]) {
         NSDictionary *all = d[@"layoutConfigs"];
         for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
@@ -590,11 +601,20 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     if (self.customCardBorderColorHex.length) d[@"customCardBorderColorHex"] = self.customCardBorderColorHex;
 
     d[@"layoutMode"] = @(self.layoutMode);
+    d[@"landscapeLayoutMode"] = @(self.landscapeLayoutMode);
+    d[@"landscapePolicy"] = @(self.landscapePolicy);
+    d[@"layoutDensity"] = @(self.layoutDensity);
     d[@"columnsPerRow"] = @(self.columnsPerRow);
     d[@"iconSize"] = @(self.iconSize);
     d[@"itemSpacing"] = @(self.itemSpacing);
+    d[@"iconCornerStyle"] = @(self.iconCornerStyle);
     d[@"iconCornerRadius"] = @(self.iconCornerRadius);
     d[@"iconBorderEnabled"] = @(self.iconBorderEnabled);
+    d[@"iconNaturalShadowEnabled"] = @(self.iconNaturalShadowEnabled);
+    d[@"iconHighlightEnabled"] = @(self.iconHighlightEnabled);
+    d[@"smartIconNormalizeEnabled"] = @(self.smartIconNormalizeEnabled);
+    d[@"minimalDotBadgeEnabled"] = @(self.minimalDotBadgeEnabled);
+    d[@"complexBgReadabilityEnabled"] = @(self.complexBgReadabilityEnabled);
     d[@"iconGlowEnabled"] = @(self.iconGlowEnabled);
     d[@"cardOpacity"] = @(self.cardOpacity);
     d[@"showAppNames"] = @(self.showAppNames);
@@ -648,7 +668,18 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return d;
 }
 
+- (void)syncHostThemeDefaults {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    LCATThemePreset *p = [self activePreset];
+    [ud setObject:[LCATSettingsStore hexFromColor:[self resolvedPrimaryColor]] forKey:@"LCATMirrorPrimaryHex"];
+    [ud setBool:p.isDark forKey:@"LCATMirrorPresetIsDark"];
+    [ud setBool:self.applyGlobalBarTheming forKey:@"LCATMirrorApplyGlobalBars"];
+    [ud setBool:self.beautifyOtherPages forKey:@"LCATMirrorBeautifyOtherPages"];
+    [ud setBool:(self.layoutMode == LCATLayoutModeNativeList) forKey:@"LCATMirrorNativeListMode"];
+}
+
 - (void)saveAndNotify {
+    [self syncHostThemeDefaults];
     NSData *data = [NSJSONSerialization dataWithJSONObject:[self serializedDictionary]
                                                    options:NSJSONWritingPrettyPrinted
                                                      error:nil];
@@ -946,8 +977,41 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         case LCATLayoutModeHorizontalCover: return @"横向游戏封面";
         case LCATLayoutModeLargePoster: return @"大型海报展示";
         case LCATLayoutModeMinimalIcon: return @"极简图标模式";
+        case LCATLayoutModeBannerTiles: return @"横幅磁贴";
+        case LCATLayoutModeCollectionFolders: return @"聚合文件夹";
+        case LCATLayoutModeFeaturedGrid: return @"精选混合桌面";
     }
-    return @"二次元游戏卡片";
+    return @"iOS 桌面网格";
+}
+
++ (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy {
+    switch (policy) {
+        case LCATLandscapePolicyFollowMain: return @"跟随当前布局";
+        case LCATLandscapePolicyIndependent: return @"横屏独立布局";
+        case LCATLandscapePolicyConsole: return @"横屏游戏主机模式";
+    }
+    return @"跟随当前布局";
+}
+
++ (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density {
+    switch (density) {
+        case LCATLayoutDensityStandard: return @"标准";
+        case LCATLayoutDensityCompact: return @"紧凑";
+        case LCATLayoutDensitySpacious: return @"宽松";
+    }
+    return @"标准";
+}
+
++ (NSString *)nameForCornerStyle:(LCATCornerStyle)style {
+    switch (style) {
+        case LCATCornerStyleSystemSquircle: return @"系统拟合 (iOS Squircle)";
+        case LCATCornerStyleLight: return @"轻圆角";
+        case LCATCornerStyleSoft: return @"柔和圆角";
+        case LCATCornerStyleExtraRounded: return @"超圆角";
+        case LCATCornerStyleCircle: return @"圆形图标";
+        case LCATCornerStyleCustom: return @"自定义滑块";
+    }
+    return @"系统拟合 (iOS Squircle)";
 }
 
 + (NSString *)nameForSortMode:(LCATSortMode)mode {

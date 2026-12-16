@@ -2556,7 +2556,7 @@ static UIView *LCDownloadBarAncestor(UIView *label, UIWindow *window) {
             r.size.height >= 40 && r.size.height <= 140 &&
             CGRectGetMinY(r) > window.bounds.size.height * 0.5 &&
             LCDownloadBarHasPlaceholder(v)) {
-            best = v; // outermost real capsule, never a card above it
+            if (!best || r.size.height < [best convertRect:best.bounds toView:window].size.height) best = v; // innermost capsule, not container incl. tab bar
         }
     }
     return best;
@@ -2584,7 +2584,7 @@ static CGRect LCDownloadBarPlaceholderFrame(UIView *bar) {
         CGRect r = [iv convertRect:iv.bounds toView:bar];
         if (r.origin.x < 80 && r.size.width >= 16 && r.size.width <= 64 &&
             r.size.height >= 16 && r.size.height <= 64 &&
-            fabs(CGRectGetMidY(r) - bar.bounds.size.height / 2) < bar.bounds.size.height / 2) {
+            fabs(CGRectGetMidY(r) - bar.bounds.size.height / 2) < bar.bounds.size.height * 0.35) {
             if (CGRectIsNull(best) || r.origin.x < best.origin.x) { best = r; }
         }
     }
@@ -2826,7 +2826,12 @@ static BOOL LCApplyDownloadBarIcon(void) {
                 [iconView removeFromSuperview];
                 continue;
             }
-            iconView.frame = [foundBar convertRect:frame toView:window];
+            CGRect windowFrame = [foundBar convertRect:frame toView:window];
+            if (CGRectGetMaxY(windowFrame) > window.bounds.size.height - window.safeAreaInsets.bottom - 56) {
+                [iconView removeFromSuperview]; // would cover tab bar: don't stamp
+                continue;
+            }
+            iconView.frame = windowFrame;
             iconView.layer.cornerRadius = MIN(iconView.frame.size.width,
                                               iconView.frame.size.height) * 0.28;
             iconView.layer.cornerCurve = kCACornerCurveContinuous;

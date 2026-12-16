@@ -13,6 +13,9 @@ NS_ASSUME_NONNULL_BEGIN
 // Called periodically on active window scenes to apply or restore styling across visible tabs.
 - (void)refreshWindow:(UIWindow *)window skippingViewController:(nullable UIViewController *)skipVC;
 
+// Lightweight pointer/enum drift check so SwiftUI tab switches never revert Liquid Glass style or tint.
+- (void)syncBarsIfNeededInWindow:(UIWindow *)window;
+
 // Refresh all currently tracked secondary backdrops immediately when user changes theme/settings.
 - (void)reloadAllActiveBackdrops;
 
