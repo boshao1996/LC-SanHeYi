@@ -658,7 +658,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 #endif
     _titleLabel.text = title;
     if (selected) {
-        self.contentView.backgroundColor = [UIColor systemBlueColor];
+        self.contentView.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
         _titleLabel.textColor = [UIColor whiteColor];
     } else {
         self.contentView.backgroundColor = [UIColor secondarySystemBackgroundColor];
@@ -705,8 +705,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
         _countBadge = [[UILabel alloc] init];
         _countBadge.font = LCSGFont(12, UIFontWeightSemibold);
-        _countBadge.textColor = [UIColor systemBlueColor];
-        _countBadge.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.12];
+        _countBadge.textColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
+        _countBadge.backgroundColor = [[[LCATSettingsStore shared] resolvedPrimaryColor] colorWithAlphaComponent:0.12];
         _countBadge.textAlignment = NSTextAlignmentCenter;
         _countBadge.layer.cornerRadius = 11;
         _countBadge.layer.masksToBounds = YES;
@@ -757,7 +757,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     self.currentIconURL = repo.iconURL;
     _iconView.image = [UIImage systemImageNamed:@"books.vertical.fill"];
-    _iconView.tintColor = [UIColor systemBlueColor];
+    _iconView.tintColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
 
     if (repo.iconURL.length > 0) {
         NSString *targetURL = repo.iconURL;
