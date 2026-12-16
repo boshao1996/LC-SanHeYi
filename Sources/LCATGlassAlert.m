@@ -574,7 +574,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (redStart.location != NSNotFound) {
         [result addAttribute:NSForegroundColorAttributeName
                        value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
-                       range:NSMakeRange(redStart.location, text.length - redStart.location)];
+                       range:NSMakeRange(redStart.location, ([text rangeOfString:@"旧版本已备份"].location==NSNotFound?text.length:[text rangeOfString:@"旧版本已备份"].location) - redStart.location)];
     }
     return result;
 }
