@@ -939,7 +939,7 @@ static CGFloat FMOrbBlinkInterval(void) {
 // vertical icon strip from LC's multitask settings screenshot -- icons only,
 // house tile at the foot returns home. The old list/compact choice is gone;
 // compactMode is kept only as a legacy stored key.
-static BOOL FMDockStyle(void) { return YES; }
+static BOOL FMDockStyle(void) { return NO; } // 坞列表样式按上游微珠列表模式
 // 悬浮坞无设置项：宽度固定 80、图标 56，运行呼吸灯固定雾霭蓝。
 static CGFloat FMDockWidth(void) { return 80; }
 static CGFloat FMDockIconSize(void) { return 56; }
@@ -4012,7 +4012,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // Keep the 63pt logical row hit region even when users choose 50% visual scale.
     UIEdgeInsets safe=self.window.safeAreaInsets;
     CGFloat usableWidth=bounds.size.width-safe.left-safe.right;
-    CGFloat pw=MIN(small?FMDockWidth():346,usableWidth-24);
+    CGFloat pw=MIN(small?(compact?FMDockWidth():240):346,usableWidth-24); // 上游列表宽240
     if(pw<=0) return;
     // A real side drawer: apps and actions share one continuous vertical
     // capsule. Heights depend on the number of visible guests and footer keys.
