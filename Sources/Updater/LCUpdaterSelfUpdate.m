@@ -1312,8 +1312,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             NSString *backupText = backupPath.length
                 ? LCLocalizedFormat(@"旧版本已备份到：\n%@\n\n", backupPath) : @"";
             completion(YES, LCLocalizedFormat(
-                @"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n%@请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 %@ 完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。",
-                backupText, destination.lastPathComponent), NO);
+                @"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 %@ 完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。\n\n%@",
+                destination.lastPathComponent, backupText), NO);
         });
     };
 
