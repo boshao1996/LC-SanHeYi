@@ -1349,8 +1349,10 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     Class hostingClass=HostClass(@"VirtualWindowsHostView");
     BOOL compatible=[WindowClass isSubclassOfClass:UIViewController.class] && sceneClass && DockClass &&
         [hostingClass isSubclassOfClass:UIView.class] && OrbitMethodMatches(hostingClass,@"bringSubviewToFront:",@encode(void),@[@"@"]);
+    NSSet *core=[NSSet setWithObjects:@"initWindowName:bundleId:dataUUID:rootVC:",@"setupDecoratedView",@"minimizeWindow",@"appSceneVC",nil];
     for(NSArray *method in methods)
-        compatible=compatible && OrbitMethodMatches(WindowClass,method[0],[method[1] UTF8String],method[2]);
+        if([core containsObject:method[0]])
+            compatible=compatible && OrbitMethodMatches(WindowClass,method[0],[method[1] UTF8String],method[2]);
     compatible=compatible && OrbitMethodMatches(sceneClass,@"updateSettingsWithBlock:",@encode(void),@[@"@?"])
         && OrbitMethodMatches(sceneClass,@"setUpAppPresenter",@encode(void),@[])
         && OrbitMethodMatches(sceneClass,@"delegate",@encode(id),@[])

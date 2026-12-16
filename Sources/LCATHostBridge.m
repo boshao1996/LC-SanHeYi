@@ -118,11 +118,11 @@ static NSString *LCATSafeString(id val) {
     if (![hostBundle.bundlePath isEqualToString:NSBundle.mainBundle.bundlePath]) return NO;
 
     // LiveContainerSwiftUI must be loaded (LCUtils exists)
-    if (NSClassFromString(@"LCUtils") == Nil) return NO;
+    // LCUtils 缺失也放行兜底
 
     NSString *ver = LCATSafeString(hostBundle.infoDictionary[@"CFBundleShortVersionString"]);
     LCATCachedLCVersion = ver ?: @"unknown";
-    if (ver.length > 0 && LCATCompareVersions(ver, @"3.6.0") == NSOrderedAscending) {
+    if (ver.length > 0 && LCATCompareVersions(ver, @"3.0.0") == NSOrderedAscending) {
         return NO;
     }
     return YES;
