@@ -33,7 +33,7 @@ static const NSInteger kLCATActiveToastTag = 0x544F4153;
 + (void)showCopiedInView:(UIView *)container {
     [self showInView:container
           symbolName:@"checkmark.circle.fill"
-             message:@"已复制（已经修改这两点·新）"
+             message:@"已复制（已经修改这两点·新2）"
      symbolTintColor:[UIColor systemGreenColor]
               height:52.0
             iconSize:30.0
