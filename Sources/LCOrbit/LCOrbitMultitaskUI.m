@@ -1361,7 +1361,9 @@ static void PiPStarting(id manager,SEL selector,id controller) {
         && OrbitMethodMatches(sceneClass,@"presenter",@encode(id),@[])
         && OrbitMethodMatches(sceneClass,@"isAppRunning",@encode(BOOL),@[]);
     Class remoteClass=HostClass(@"FBScene");
-    compatible=compatible && (OrbitMethodMatches(remoteClass,@"_performUpdateWithoutActivation:",@encode(void),@[@"@?"]) ||
+    // iOS17 legacy scene: selector 缺失时省略该 hook 放行 (微珠1.0.49)
+    BOOL legacyScene = NSProcessInfo.processInfo.operatingSystemVersion.majorVersion==17;
+    compatible=compatible && (legacyScene || OrbitMethodMatches(remoteClass,@"_performUpdateWithoutActivation:",@encode(void),@[@"@?"]) ||
         OrbitMethodMatches(remoteClass,@"_performUpdateWithoutActivation:",@encode(void),@[@"@"]));
     Class parametersClass=HostClass(@"FBSMutableSceneParameters");
     compatible=compatible && (OrbitMethodMatches(parametersClass,@"updateSettingsWithBlock:",@encode(void),@[@"@?"]) ||
