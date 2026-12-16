@@ -617,7 +617,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     BOOL barEnable = [self shouldThemeBarsNow];
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
-    UIUserInterfaceStyle winStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {
         window.overrideUserInterfaceStyle = winStyle;
     }
@@ -636,7 +636,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
 
-    UIUserInterfaceStyle winStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {
         window.overrideUserInterfaceStyle = winStyle;
     }

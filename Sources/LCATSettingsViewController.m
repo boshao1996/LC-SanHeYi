@@ -248,7 +248,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
     UIColor *primary = [s resolvedPrimaryColor];
-    UIUserInterfaceStyle targetStyle = p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight;
+    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified;
 
     if (self.overrideUserInterfaceStyle != targetStyle) {
         self.overrideUserInterfaceStyle = targetStyle;

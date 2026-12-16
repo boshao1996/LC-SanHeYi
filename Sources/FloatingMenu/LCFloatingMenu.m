@@ -2223,13 +2223,9 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 兼容兜底。\n",
-            @"• 微珠1.0.49同步。\n",
-            @"• 复制提示统一已复制。\n",
-            @"• 恢复弹窗红字。\n",
-            @"• 首次弹窗更新。\n",
-            @"• 下载图标不压源标签。\n",
-            @"• 主题1.4.4同步。\n",
+            @"• 主题色跟随。\n",
+            @"• 背景不刷黑。\n",
+            @"• 动画与体积优化。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

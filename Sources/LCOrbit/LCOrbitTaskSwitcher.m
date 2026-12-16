@@ -1256,6 +1256,7 @@ static UIWindow *WindowSwitchWindow;
     card.layer.shadowOpacity=.35;
     card.layer.shadowRadius=24;
     card.layer.shadowOffset=CGSizeMake(0,8);
+    card.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:bounds cornerRadius:card.layer.cornerRadius].CGPath; // 动画优化：预设阴影路径减掉帧
     [controller.view addSubview:card];
     UIWindow *overlay=[[UIWindow alloc] initWithWindowScene:scene];
     overlay.accessibilityIdentifier=@"orbit.window.switch";
