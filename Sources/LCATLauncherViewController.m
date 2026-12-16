@@ -91,8 +91,7 @@ static void LCATUpdateLayoutButtonIcon(UIImageView *iconView, UIButton *button, 
     LCATSettingsStore *store = [LCATSettingsStore shared];
     UIColor *iconTint = UIColor.whiteColor;
     if (store.buttonStyle == LCATButtonStyleAnimeRim) {
-        iconTint = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor]
-                                                      : UIColor.systemBlueColor;
+        iconTint = [store resolvedPrimaryColor];
     } else if (store.buttonStyle == LCATButtonStyleMinimal) {
         iconTint = [store resolvedAppInterfaceTextColor];
     }
@@ -108,8 +107,7 @@ static void LCATUpdateLayoutButtonIcon(UIImageView *iconView, UIButton *button, 
 // 系统蓝（设了全局主题主色则跟随主色）、白图标、阴影。
 static void LCATStyleCornerButton(UIButton *button) {
     LCATSettingsStore *store = [LCATSettingsStore shared];
-    UIColor *primary = store.customPrimaryColorHex.length ? [store resolvedPrimaryColor]
-                                                          : UIColor.systemBlueColor;
+    UIColor *primary = [store resolvedPrimaryColor];
     [button setTitle:nil forState:UIControlStateNormal];
     button.layer.cornerRadius = 24.0;
     button.layer.cornerCurve = kCACornerCurveContinuous;
@@ -1264,7 +1262,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     UINavigationController *nav = self.navigationController;
     UIWindow *win = self.view.window ?: tbc.view.window ?: nav.view.window;
     LCATThemePreset *preset = [s activePreset];
-    UIUserInterfaceStyle targetStyle = active ? (preset.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified;
     UIColor *primary = active ? [s resolvedPrimaryColor] : nil;
 
     if (win) {
@@ -2311,7 +2309,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [pill.heightAnchor constraintEqualToConstant:26.0].active = YES;
         // 分类胶囊随主题「按钮样式」：液态玻璃（默认）为原样——选中
         // 玻璃蓝胶囊、未选中透明；其余三式选中/未选中同风格分强弱。
-        UIColor *capsuleColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
+        UIColor *capsuleColor = [s resolvedPrimaryColor]; // 筛选导航跟主题色
         UIColor *pillText = [s resolvedAppInterfaceTextColor];
         pill.layer.shadowOpacity = 0;
         switch (s.buttonStyle) {
@@ -2388,7 +2386,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     manage.layer.cornerRadius = 13.0;
     manage.layer.cornerCurve = kCACornerCurveContinuous;
     // 「+ 分类」跟未选中分类胶囊同风格。
-    UIColor *manageColor = s.customPrimaryColorHex.length ? [s resolvedPrimaryColor] : UIColor.systemBlueColor;
+    UIColor *manageColor = [s resolvedPrimaryColor];
     switch (s.buttonStyle) {
         case LCATButtonStyleAnimeRim:
             manage.backgroundColor = preset.isDark ? [UIColor colorWithWhite:0.08 alpha:0.45]

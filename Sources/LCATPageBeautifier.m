@@ -109,7 +109,7 @@ static const NSInteger kLCATSecondaryBackdropTag = 0x4C434154;
     LCATThemePreset *p = [s activePreset];
 
     // Match the theme's Light/Dark style when global bar theming is active; otherwise follow system style.
-    BOOL effectiveDark = s.applyGlobalBarTheming ? p.isDark : (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
+    BOOL effectiveDark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark); // 次级页背景跟系统深浅，不被主题预设刷黑
     UIColor *topColor = nil;
     UIColor *bottomColor = nil;
     if (p.isDark == effectiveDark) {
@@ -283,7 +283,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     BOOL active = enable && s.applyGlobalBarTheming;
 
     // Always re-sync style & tint directly (SwiftUI tab switches can reset UINavigationBar tint asynchronously).
-    UIUserInterfaceStyle targetStyle = active ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified; // 不强制深色，避免次级页背景变黑
     if (nav.overrideUserInterfaceStyle != targetStyle) {
         nav.overrideUserInterfaceStyle = targetStyle;
     }
@@ -345,7 +345,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     BOOL active = enable && s.applyGlobalBarTheming;
 
     // Always re-sync style & tint directly (SwiftUI TabView updates can revert tabBar tintColor/style).
-    UIUserInterfaceStyle targetStyle = active ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified; // 不强制深色，避免次级页背景变黑
     if (tbc.overrideUserInterfaceStyle != targetStyle) {
         tbc.overrideUserInterfaceStyle = targetStyle;
     }
@@ -478,7 +478,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATThemePreset *p = [s activePreset];
     BOOL barEnable = [self shouldThemeBarsNow];
-    UIUserInterfaceStyle targetStyle = barEnable ? (p.isDark ? UIUserInterfaceStyleDark : UIUserInterfaceStyleLight) : UIUserInterfaceStyleUnspecified;
+    UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified;
     if (vc.overrideUserInterfaceStyle != targetStyle) {
         vc.overrideUserInterfaceStyle = targetStyle;
     }

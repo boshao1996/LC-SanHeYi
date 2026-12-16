@@ -28,6 +28,7 @@
 #import "LCDownloadProgressUI.h"
 #endif
 #import "LCATSpringBoardUI.h"
+#import "LCATThemeModel.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATPageBeautifier.h"
 #import <ImageIO/ImageIO.h>
@@ -2436,7 +2437,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     if (!window) return;
     if (!self.floatingToggleButton) {
         UIButton *btn = [UIButton buttonWithType:UIButtonTypeSystem];
-        btn.backgroundColor = [UIColor systemBlueColor];
+        btn.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor]; // 源页切换按钮跟主题色
         btn.tintColor = [UIColor whiteColor];
         btn.layer.cornerRadius = 24;
         btn.layer.shadowColor = [UIColor blackColor].CGColor;
@@ -2457,6 +2458,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
             [self.floatingToggleButton.heightAnchor constraintEqualToConstant:48]
         ]];
     }
+    self.floatingToggleButton.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
     NSString *iconName = self.overlayActive ? @"list.bullet" : @"square.grid.2x2.fill";
     [self.floatingToggleButton setImage:[UIImage systemImageNamed:iconName] forState:UIControlStateNormal];
     // tick runs every 0.25s; only restack when something actually covered it.
@@ -2543,7 +2545,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     [self ensureFloatingButtonInWindow:window];
     self.floatingToggleButton.hidden = (!onSources || hasModal);
-
     if (onSources && self.overlayActive) {
         [self mountOverlayOnTabBarController:tbc];
     } else {
