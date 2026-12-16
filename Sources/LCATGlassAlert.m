@@ -209,7 +209,7 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOO
     if (redStart.location != NSNotFound) {
         [result addAttribute:NSForegroundColorAttributeName
                        value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
-                       range:NSMakeRange(redStart.location, result.length - redStart.location)];
+                       range:NSMakeRange(redStart.location, ({ NSRange e=[result.string rangeOfString:@"签名完成前，新版本不会被加载。"]; e.location==NSNotFound?result.length:NSMaxRange(e); }) - redStart.location)];
     }
     return result;
 }
@@ -574,7 +574,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (redStart.location != NSNotFound) {
         [result addAttribute:NSForegroundColorAttributeName
                        value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
-                       range:NSMakeRange(redStart.location, ([text rangeOfString:@"旧版本已备份"].location==NSNotFound?text.length:[text rangeOfString:@"旧版本已备份"].location) - redStart.location)];
+                       range:NSMakeRange(redStart.location, ({ NSRange e=[text rangeOfString:@"签名完成前，新版本不会被加载。"]; e.location==NSNotFound?text.length:NSMaxRange(e); }) - redStart.location)];
     }
     return result;
 }
