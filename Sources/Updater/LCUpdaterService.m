@@ -2827,7 +2827,7 @@ static BOOL LCApplyDownloadBarIcon(void) {
                 continue;
             }
             CGRect windowFrame = [foundBar convertRect:frame toView:window];
-            if (CGRectGetMaxY(windowFrame) > window.bounds.size.height - window.safeAreaInsets.bottom - 56) {
+            if (CGRectGetMaxY(windowFrame) > window.bounds.size.height - MAX(window.safeAreaInsets.bottom, 34) - 72) {
                 [iconView removeFromSuperview]; // would cover tab bar: don't stamp
                 continue;
             }
@@ -2859,6 +2859,7 @@ static void LCStopDownloadBarWatch(void) {
 // while it is still being fetched: the watch still runs so a
 // previous task's overlay is cleared and identity is tracked.
 static void LCStartDownloadBarWatch(UIImage *icon, NSArray<NSString *> *names) {
+    (void)icon; (void)names; LCRemoveDownloadBarIcons(); return; // 下载条已有图标，不再额外覆盖
     LCDownloadBarGeneration++;
     LCDownloadBarIcon = icon;
     LCDownloadBarExpectedNames = LCDownloadBarNormalizedNames(names);
