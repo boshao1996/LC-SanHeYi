@@ -204,6 +204,13 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOO
         [result addAttribute:NSParagraphStyleAttributeName value:paragraph
                        range:range.rangeValue];
     }
+    // 恢复/更新弹窗：「请打开」起整段红字
+    NSRange redStart = [result.string rangeOfString:@"请打开"];
+    if (redStart.location != NSNotFound) {
+        [result addAttribute:NSForegroundColorAttributeName
+                       value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+                       range:NSMakeRange(redStart.location, result.length - redStart.location)];
+    }
     return result;
 }
 
