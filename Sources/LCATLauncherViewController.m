@@ -6,6 +6,8 @@
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
 #import "LCATAppCells.h"
+#import "LCATGridMetrics.h"
+#import "LCATIconView.h"
 #import "LCATGameDetailEditor.h"
 #import "LCATGameDetailSheet.h"
 #import "LCATGameControllerNavigator.h"
@@ -256,6 +258,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
 @property (nonatomic, strong, nullable) NSNumber *savedHostPrefersLargeTitles;
 @property (nonatomic, strong, nullable) UIView *folderModalBackdrop;
+@property (nonatomic, strong) NSArray<NSDictionary *> *folderBuckets;
 
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingQuickIconEntry;
 @property (nonatomic, strong, nullable) LCATAppEntry *pendingJITScriptEntry;
@@ -263,7 +266,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 // Saved native host navigation title (small "App"), hidden while the big
 // centered APP title is shown so the two don't duplicate.
 @property (nonatomic, weak, nullable) UINavigationItem *hostNavTitleItem;
-@property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
 @property (nonatomic) BOOL hostNavTitleHidden;
 @property (nonatomic) BOOL themeSuspended;
 @end
@@ -1178,7 +1180,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
                                       isDark:preset.isDark glassEnabled:s.liquidGlassEnabled
                            preferNativeGlass:s.preferNativeLiquidGlass glassIntensity:s.glassIntensity];
 
-    self.searchField.backgroundImage = [UIImage new];
     self.searchField.layer.borderWidth = 0.0;
     self.searchField.layer.borderColor = nil;
     self.searchField.backgroundColor = UIColor.clearColor;
@@ -1895,7 +1896,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         if ([LCATSettingsStore shared].openDetailOnTap) {
             [self openGameDetailSheetForEntry:entry];
         } else {
-            [self launchEntryWithOptionalFlash:entry containerUUID:nil forceJIT:nil];
+            [self launchEntry:entry containerUUID:nil forceJIT:nil];
         }
     }
 }
@@ -1904,7 +1905,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (lp.state != UIGestureRecognizerStateBegan) return;
     LCATAppEntry *entry = [self folderEntryForTileTag:lp.view.tag];
     if (!entry) return;
-    LCATHapticImpact(UIImpactFeedbackStyleLight, 0.7);
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleLight] impactOccurred];
     [self dismissFolderModal];
     [self openGameDetailSheetForEntry:entry];
 }

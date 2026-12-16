@@ -145,6 +145,15 @@ BOOL LCATParseHexRGB(NSString *hex, double *rOut, double *gOut, double *bOut, do
     return YES;
 }
 
+static double LCATLinearizeChannel(double c) {
+    c = LCATClamp(c, 0.0, 1.0);
+    return c <= 0.03928 ? (c / 12.92) : pow((c + 0.055) / 1.055, 2.4);
+}
+
+double LCATRelativeLuminance(double r, double g, double b) {
+    return 0.2126 * LCATLinearizeChannel(r) + 0.7152 * LCATLinearizeChannel(g) + 0.0722 * LCATLinearizeChannel(b);
+}
+
 NSString *LCATFormatHexRGB(double r, double g, double b) {
     unsigned ri = (unsigned)llround(LCATClamp(r, 0.0, 1.0) * 255.0);
     unsigned gi = (unsigned)llround(LCATClamp(g, 0.0, 1.0) * 255.0);
