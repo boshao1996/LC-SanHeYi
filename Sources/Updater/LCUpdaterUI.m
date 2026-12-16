@@ -5533,7 +5533,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
                 cell.accessoryView = nil;
                 cell.textLabel.text = LCLocalized(@"检查 LC三合一 更新");
                 cell.textLabel.textColor = [UIColor systemBlueColor];
-                cell.detailTextLabel.text = LCLocalized(@"与网格设置里的「检查更新」是同一个通道");
+                cell.detailTextLabel.text = LCLocalized(@"与悬浮按钮设置里的「检查更新」是同一个通道");
             }
             cell.selectionStyle = _checkingUpdate ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
             return cell;

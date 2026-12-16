@@ -2223,8 +2223,6 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 主题1.4.4同步。\n",
-            @"• 左下角图标修复。\n",
             @"• 筛选导航与按钮跟主题色。\n",
             @"• 背景跟系统明暗。\n",
             @"• 体积与动画优化。\n",

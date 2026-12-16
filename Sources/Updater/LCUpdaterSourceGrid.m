@@ -2387,7 +2387,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.25
+        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
                                                             target:self
                                                           selector:@selector(tick)
                                                           userInfo:nil
