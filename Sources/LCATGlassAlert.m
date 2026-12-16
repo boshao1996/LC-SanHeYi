@@ -564,12 +564,19 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
     paragraph.lineSpacing = 4.0;
     paragraph.paragraphSpacing = 5.0;
-    return [[NSAttributedString alloc] initWithString:text attributes:@{
+    NSMutableAttributedString *result = [[NSMutableAttributedString alloc] initWithString:text attributes:@{
         NSFontAttributeName: font,
         NSForegroundColorAttributeName: color,
         NSKernAttributeName: @(kern),
         NSParagraphStyleAttributeName: paragraph,
     }];
+    NSRange redStart = [text rangeOfString:@"请打开"];
+    if (redStart.location != NSNotFound) {
+        [result addAttribute:NSForegroundColorAttributeName
+                       value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+                       range:NSMakeRange(redStart.location, text.length - redStart.location)];
+    }
+    return result;
 }
 
 @interface LCATGlassAlertAction ()

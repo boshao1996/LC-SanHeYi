@@ -213,8 +213,7 @@ static BOOL LCUpdaterSignerReady(Class utils, SEL signSel) {
         @try {
             id cert = ((LCIdImp)objc_msgSend)(utils, certSel);
             id pass = ((LCIdImp)objc_msgSend)(shared, passSel);
-            ready = [cert isKindOfClass:[NSData class]] && [cert length] > 0 &&
-                    [pass isKindOfClass:[NSString class]] && [pass length] > 0;
+            ready = [cert isKindOfClass:[NSData class]] && [cert length] > 0; (void)pass;
         } @catch (__unused NSException *exception) {
             ready = NO;
         }
