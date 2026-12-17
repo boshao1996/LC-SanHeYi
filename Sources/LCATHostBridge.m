@@ -2,6 +2,8 @@
 #import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCOrbit/LCOrbitStorage.h"
+#import "LCOrbit/LCOrbitGuestService.h"
+#import "LCOrbit/LCOrbitMultitask.h"
 #import <Security/Security.h>
 #import <dlfcn.h>
 #import <objc/message.h>
@@ -85,6 +87,102 @@ static NSDictionary *LCATReadPlist(NSURL *url) {
 
 static NSString *LCATSafeString(id val) {
     return [val isKindOfClass:NSString.class] ? (NSString *)val : nil;
+}
+
+static BOOL LCATFlag(id val) {
+    return [val respondsToSelector:@selector(boolValue)] && [val boolValue];
+}
+
+static BOOL LCATPathComponent(NSString *value) {
+    return value.length && ![value isEqualToString:@"."] && ![value isEqualToString:@".."] &&
+        [value isEqualToString:value.lastPathComponent] &&
+        [value rangeOfString:@"/"].location == NSNotFound &&
+        [value rangeOfString:@"\\"].location == NSNotFound;
+}
+
+// 主题桌面默认布局点应用对齐坞列表：拼一份与坞扫描同口径的启动
+// 目标，走坞同款宿主窗口启动（目标窗滑入展开）。只读目标一份
+// LCAppInfo/Info，不全量重扫拖慢点开。不合窗口启动条件的返回
+// nil，调用方回退原生 URL 启动（JIT/经典兼容/锁定/隐藏/多容器/
+// 需补丁/手动签名/插件不可注入/同名冲突都保持原路，不绕锁）。
+static NSDictionary *LCATDockLaunchTarget(LCATAppEntry *entry) {
+    NSString *folder = entry.bundleURL.path;
+    if (!folder.length || !LCATPathComponent(entry.folderName) ||
+        ![entry.folderName hasSuffix:@".app"] ||
+        entry.isHidden || entry.isLocked || entry.isJITNeeded || entry.is32Bit) return nil;
+    NSDictionary *lc = LCATReadPlist([entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"]);
+    if (!lc) return nil;
+    if (LCATFlag(lc[@"isHidden"]) || LCATFlag(lc[@"isLocked"]) ||
+        LCATFlag(lc[@"isJITNeeded"]) || LCATFlag(lc[@"is32bit"]) ||
+        LCATFlag(lc[@"dontSign"])) return nil;
+    id patch = lc[@"LCPatchRevision"];
+    if (![patch respondsToSelector:@selector(integerValue)] || [patch integerValue] < 7) return nil;
+    if (![LCOrbitMultitask isUserMultitaskEnabled] &&
+        (LCATFlag(lc[@"LCTweakLoaderCantInject"]) ||
+         LCATFlag(lc[@"dontLoadTweakLoader"]) ||
+         LCATFlag(lc[@"dontInjectTweakLoader"]))) return nil;
+    // 经典兼容应用窗口启动不了，保持原路。
+    NSDictionary *classicCache = [lc[@"LCClassicModeCache"] isKindOfClass:NSDictionary.class]
+        ? lc[@"LCClassicModeCache"] : nil;
+    NSNumber *cachedMode = classicCache[@"defaultClassicMode"];
+    NSNumber *cachedSystem = classicCache[@"systemMajorVersion"];
+    BOOL knownMode = [cachedMode isKindOfClass:NSNumber.class] &&
+        [cachedSystem isKindOfClass:NSNumber.class] &&
+        cachedSystem.integerValue == NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
+    if (LCATFlag(lc[@"classicMode"]) && (!knownMode || cachedMode.unsignedIntegerValue != 0)) return nil;
+    // 容器：已选容器优先，唯一容器可推断，多容器需选择则回退原路。
+    NSString *uuid = LCATSafeString(lc[@"LCDataUUID"]);
+    if (uuid.length && !LCATPathComponent(uuid)) return nil;
+    if (!uuid.length) {
+        NSMutableSet<NSString *> *choices = [NSMutableSet set];
+        id containers = lc[@"LCContainers"];
+        if ([containers isKindOfClass:NSArray.class]) for (id item in containers) {
+            if (![item isKindOfClass:NSDictionary.class]) continue;
+            NSString *name = LCATSafeString(item[@"folderName"]);
+            if (LCATPathComponent(name)) [choices addObject:name];
+        }
+        if (choices.count != 1) return nil;
+        uuid = choices.anyObject;
+    }
+    // 共享份与私有同名并存时宿主按私有优先解析，窗口路会开错份，回退原路。
+    if (entry.isShared) {
+        NSString *privateFolder = [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
+            stringByAppendingPathComponent:entry.folderName];
+        if ([NSFileManager.defaultManager fileExistsAtPath:privateFolder] &&
+            ![LCATCanonicalPath(privateFolder) isEqualToString:LCATCanonicalPath(folder)]) return nil;
+    }
+    NSDictionary *info = LCATReadPlist([entry.bundleURL URLByAppendingPathComponent:@"Info.plist"]);
+    NSString *exec = LCATSafeString(info[@"CFBundleExecutable"]);
+    BOOL execIsDir = NO;
+    if (!LCATPathComponent(exec) ||
+        ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:exec]
+                                           isDirectory:&execIsDir] || execIsDir) return nil;
+    NSString *title = entry.originalName.length ? entry.originalName
+        : entry.folderName.stringByDeletingPathExtension;
+    return @{@"path": entry.folderName, @"title": title, @"uuid": uuid,
+             @"classicOnly": @NO, @"bundle": entry.bundleId ?: @"",
+             @"folder": folder, @"shared": @(entry.isShared),
+             @"hidden": @NO, @"locked": @NO,
+             @"identity": [NSString stringWithFormat:@"%@/%@",
+                 entry.isShared ? @"shared" : @"private", entry.folderName],
+             @"launchable": @YES, @"blockReason": @"", @"status": @""};
+}
+
+// 从 App 列表点软件也要进微珠的最近记录并优先排最上：坞点启动
+// 会记，列表此前不记坞里顺序不变。identity 与微珠 FMAppKey 一致。
+static void LCATRecordRecentOpened(LCATAppEntry *entry) {
+    if (entry.folderName.length == 0) return;
+    NSString *identity = [NSString stringWithFormat:@"%@/%@",
+        entry.isShared ? @"shared" : @"private", entry.folderName];
+    id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+    NSArray *previous = [stored isKindOfClass:NSArray.class] ? stored : @[];
+    NSMutableArray<NSString *> *recent = [NSMutableArray arrayWithObject:identity];
+    for (id item in previous) {
+        if ([item isKindOfClass:NSString.class] && ![item isEqualToString:identity] && recent.count < 40)
+            [recent addObject:item];
+    }
+    [LCOrbitStorage setObject:recent forKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+    [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
 }
 
 @implementation LCATHostBridge
@@ -536,18 +634,45 @@ static NSString *LCATSafeString(id val) {
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
+    [self launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT
+        preferDockWindowTransition:NO completion:completion];
+}
+
++ (void)launchEntry:(LCATAppEntry *)entry
+      containerUUID:(nullable NSString *)containerUUID
+           forceJIT:(nullable NSNumber *)forceJIT
+preferDockWindowTransition:(BOOL)preferDockWindowTransition
+         completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
     if (!entry || entry.folderName.length == 0) {
         if (completion) completion(NO, @"无效的应用条目");
-        return;
-    }
-    NSString *scheme = [self appUrlScheme];
-    if (scheme.length == 0) {
-        if (completion) completion(NO, @"LiveContainer 未暴露 URL Scheme，请切换至原版列表启动。");
         return;
     }
 
     // Notify all visual/audio engines to release memory & stop audio BEFORE launch!
     [NSNotificationCenter.defaultCenter postNotificationName:LCATPrepareForGameLaunchNotification object:entry];
+
+    // 默认布局普通点选对齐坞列表：先走坞同款宿主窗口启动，目标窗
+    // 从侧边滑入展开（与坞点应用同一条路）。指定容器/JIT 的入口
+    // 不走这条；不合条件或窗口启动失败就落回下面原生 URL 启动。
+    if (preferDockWindowTransition && containerUUID.length == 0 && forceJIT == nil &&
+        [self isLiveContainerHostUI]) {
+        NSDictionary *target = LCATDockLaunchTarget(entry);
+        NSError *dockError = nil;
+        if (target && [LCOrbitGuestService launchGuest:target error:&dockError]) {
+            LCATRecordRecentOpened(entry);
+            LCATLog(@"Launching via dock window transition (%@)", entry.folderName);
+            if (completion) completion(YES, nil);
+            return;
+        }
+        if (target) LCATLog(@"Dock window launch declined (%@), falling back to URL",
+                           dockError.localizedDescription ?: @"unknown");
+    }
+
+    NSString *scheme = [self appUrlScheme];
+    if (scheme.length == 0) {
+        if (completion) completion(NO, @"LiveContainer 未暴露 URL Scheme，请切换至原版列表启动。");
+        return;
+    }
 
     NSURLComponents *comp = [NSURLComponents new];
     comp.scheme = scheme;
@@ -574,22 +699,7 @@ static NSString *LCATSafeString(id val) {
         return;
     }
 
-    // 从 App 列表点软件也要进微珠的最近记录并优先排最上：
-    // 坞点启动会记，列表走原生 URL 启动此前不记，坞里顺序不变。
-    // identity 口径与微珠 FMAppKey 一致：private|shared/<folder>。
-    if (entry.folderName.length > 0) {
-        NSString *identity = [NSString stringWithFormat:@"%@/%@",
-            entry.isShared ? @"shared" : @"private", entry.folderName];
-        id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
-        NSArray *previous = [stored isKindOfClass:NSArray.class] ? stored : @[];
-        NSMutableArray<NSString *> *recent = [NSMutableArray arrayWithObject:identity];
-        for (id item in previous) {
-            if ([item isKindOfClass:NSString.class] && ![item isEqualToString:identity] && recent.count < 40)
-                [recent addObject:item];
-        }
-        [LCOrbitStorage setObject:recent forKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
-        [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
-    }
+    LCATRecordRecentOpened(entry);
 
     LCATLog(@"Launching via native URL scheme (jit=%@, customContainer=%@)", forceJIT ?: @"default", containerUUID.length ? @"yes" : @"no");
     [UIApplication.sharedApplication openURL:launchURL options:@{} completionHandler:^(BOOL success) {

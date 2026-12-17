@@ -2190,9 +2190,15 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     [self.view endEditing:YES];
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
 
-    // 点开直接启动：不播图标放大/展开动画，也不为动画延迟启动。
+    // 点开直接启动：不播图标放大动画，也不为动画延迟启动。默认
+    // 布局（iOS 桌面网格）普通点选对齐坞列表进入效果，走坞同款
+    // 宿主窗口滑入展开；其他布局、指定容器/JIT 入口保持原路。
+    BOOL preferDock = ([self effectiveLayoutMode] == LCATLayoutModeDesktopGrid &&
+                       containerUUID.length == 0 && forceJIT == nil);
     __weak typeof(self) weakSelf = self;
-    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT
+        preferDockWindowTransition:preferDock
+        completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
         if (!accepted && errorMessage.length) {
             [weakSelf resumeForForeground];
             [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
