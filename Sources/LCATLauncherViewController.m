@@ -937,6 +937,9 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     if (layoutModeSwitched) {
         self.lastEffectiveLayout = effLayout;
         [self configureCollectionScrollDirectionForLayout:effLayout];
+        // 文件夹模式关拖拽交互：drag/context-menu 挂在 collectionView 上
+        // 会抢触摸序列、取消点选，文件夹点不开；切回其他布局恢复。
+        self.collectionView.dragInteractionEnabled = (effLayout != LCATLayoutModeCollectionFolders);
     }
 
     self.searchGlassWrap.hidden = YES; // 插件自己的搜索框去掉
@@ -1595,12 +1598,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             UIImage *img = [self resolveCellIconForEntry:e gameConfig:cfg reloadOnAsyncLoad:YES];
             if (img) [miniIcons addObject:img];
         }
-        __weak typeof(self) weakFolderSelf = self;
-        fcell.onTap = ^{
-            if (weakFolderSelf.jiggleEditMode) return;
-            if ([LCOrbitHostSettings recoveryGestureRecentlyFired]) return;
-            [weakFolderSelf openFolderModalWithBucket:bucket];
-        };
         [fcell configureWithTitle:bucket[@"title"] ?: @"文件夹"
                           entries:bEntries
                        iconImages:miniIcons
@@ -1978,6 +1975,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)openFolderModalWithBucket:(NSDictionary *)bucket {
+    // 去重：同一文件夹弹窗已开着直接返回，防双路同开一闪就关。
+    if (self.folderModalBackdrop &&
+        [self.folderModalBackdrop.accessibilityIdentifier isEqualToString:bucket[@"key"]]) return;
     [self dismissFolderModal];
     NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
     NSString *title = bucket[@"title"] ?: @"文件夹";

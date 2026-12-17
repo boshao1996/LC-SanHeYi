@@ -2223,8 +2223,10 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 坞恢复原样。\n",
-            @"• 去掉额外左下角图标。\n",
+            @"• 聚合文件夹可点开，手机两列。\n",
+            @"• 检查更新、恢复上一版弹窗介绍红字。\n",
+            @"• 更新/恢复完成标题为更新成功/恢复成功，立即重启蓝底。\n",
+            @"• 自动签名新旧都认，布局菜单9种。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -7108,6 +7110,17 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(![self isSettingsRootVisible] || self.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title
         message:message preferredStyle:LCATGlassAlertStyleAlert];
+    // 微珠设置检测更新弹窗介绍红字 #E03131，与管理与更新里检查更新/
+    // 恢复上一版弹窗一致（那一路走 LCUpdaterSetRedAlertMessage，
+    // 本路是微珠自己的弹窗此前漏了）。本方法调用方全是更新相关：
+    // 已是最新版本 / 检查更新失败 / 已取消跳过，一并红。
+    if(message.length) alert.attributedMessage=[[NSAttributedString alloc]
+        initWithString:message
+            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:15 weight:UIFontWeightRegular],
+                         NSForegroundColorAttributeName:[UIColor colorWithRed:0xE0/255.0
+                                                                          green:0x31/255.0
+                                                                           blue:0x31/255.0
+                                                                          alpha:1.0]}];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"确定" style:LCATGlassAlertActionStyleCancel handler:nil]];
     if(showRepository) [alert addAction:[LCATGlassAlertAction actionWithTitle:@"查看 GitHub"
         style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *action) {

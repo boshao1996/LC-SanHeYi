@@ -1178,7 +1178,6 @@ static void LCATApplyIconDecoration(UIView *iconView,
 #pragma mark - 7. LCATFolderCell
 
 @interface LCATFolderCell ()
-@property (nonatomic, strong) UIButton *tapButton;
 @property (nonatomic, strong) LCATGlassView *folderGlass;
 @property (nonatomic, strong) NSArray<UIImageView *> *miniIcons;
 @property (nonatomic, strong) UILabel *moreBadge;
@@ -1226,23 +1225,14 @@ static void LCATApplyIconDecoration(UIView *iconView,
         _titleLabel.minimumScaleFactor = 0.88;
         [self.contentView addSubview:_titleLabel];
 
-        // 整格透明按钮接点击：不靠 collectionView 点选（拖拽/长按菜单
-        // 交互会吞掉文件夹点选，真机点文件夹无反应），玻璃层不吃触摸。
-        _tapButton = [UIButton buttonWithType:UIButtonTypeCustom];
-        _tapButton.backgroundColor = UIColor.clearColor;
-        [_tapButton addTarget:self action:@selector(handleFolderTap) forControlEvents:UIControlEventTouchUpInside];
-        [self.contentView addSubview:_tapButton];
+        // 文件夹点击走 collectionView didSelect（上游原路）：整格按钮会
+        // 盖住点选、自身 TouchUpInside 又被拖拽交互取消，两条路都死。
     }
     return self;
 }
 
-- (void)handleFolderTap {
-    if (self.onTap) self.onTap();
-}
-
 - (void)prepareForReuse {
     [super prepareForReuse];
-    self.onTap = nil;
     self.contentView.transform = CGAffineTransformIdentity;
 }
 
@@ -1329,8 +1319,6 @@ static void LCATApplyIconDecoration(UIView *iconView,
     }
 
     self.titleLabel.frame = CGRectMake(2.0, CGRectGetMaxY(self.folderGlass.frame) + 5.0, MAX(20.0, w - 4.0), 18.0);
-    self.tapButton.frame = self.bounds;
-    [self.contentView bringSubviewToFront:self.tapButton];
 }
 
 @end

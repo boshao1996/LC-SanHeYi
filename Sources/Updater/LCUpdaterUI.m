@@ -453,6 +453,7 @@ static BOOL LCUpdaterChainReleaseStaleActive(NSTimeInterval staleAfter) {
     }
     return YES;
 }
+static void LCUpdaterSetRedAlertMessage(LCATGlassAlertController *alert, NSString *text);
 static void LCUpdaterChainPresentAlert(NSString *title, NSString *message, BOOL offerResume) {
     UIViewController *top = LCUpdaterHostTopViewController();
     // Present on the topmost controller (plugin UI included) instead
@@ -469,6 +470,7 @@ static void LCUpdaterChainPresentAlert(NSString *title, NSString *message, BOOL 
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleCancel handler:nil]];
     if (offerResume) {
         [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"继续更新") style:LCATGlassAlertActionStyleDefault
@@ -7037,6 +7039,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"操作失败")
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         if (!completion) {
             return;
@@ -7222,6 +7225,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
                                                                    message:[lines componentsJoinedByString:@"\n"]
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, [lines componentsJoinedByString:@"\n"]);
     // #7: pin the result while the confirm dialog is up. A bulk recheck
     // finishing in the meantime may replace the cache entry, but it must
     // not delete this result's .deb extraction dir before the user decides.
@@ -8348,6 +8352,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
                                              style:LCATGlassAlertActionStyleDefault
                                            handler:nil]];
@@ -8473,6 +8478,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"更新插件")
                                                                    message:[lines componentsJoinedByString:@"\n"]
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, [lines componentsJoinedByString:@"\n"]);
     [[LCUpdaterTweakManager sharedManager] pinUpdateResult:info];
     __weak typeof(self) weakSelf = self;
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
@@ -8824,6 +8830,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"保存失败")
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterSetRedAlertMessage(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:alert animated:YES completion:nil];
 }

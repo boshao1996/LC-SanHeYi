@@ -59,7 +59,6 @@ NS_ASSUME_NONNULL_BEGIN
 // Layout 7: Collection Folder Cell (2x2 miniature icon grid inside a frosted iOS folder tile)
 @interface LCATFolderCell : UICollectionViewCell
 @property (nonatomic, copy, nullable) NSString *folderKey;
-@property (nonatomic, copy, nullable) void (^onTap)(void);
 - (void)configureWithTitle:(NSString *)title
                    entries:(NSArray<LCATAppEntry *> *)entries
                  iconImages:(NSArray<UIImage *> *)icons
