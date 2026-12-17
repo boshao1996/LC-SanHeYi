@@ -537,6 +537,18 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         if ([note.object isEqual:@"launcher"]) return;
         [weakSelf refreshApps];
     }]];
+    // 切换器点空白/房子回列表：多任务窗口只是盖着启动器，页面没
+    // 消失也没重新出现，viewWillAppear 的背景恢复不会触发，启动
+    // 应用时挂起剥掉的自定义背景就回不来。收到回列表通知直接
+    // 恢复（引擎 resume 自带防护、重复调用安全）；再延一拍补一次，
+    // 盖住页签切换落到 APP 页稍晚于通知的情况。
+    [self.notificationTokens addObject:[nc addObserverForName:@"LC-SanHeYi.ReturnedHome" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
+        [weakSelf resumeForForeground];
+        __weak typeof(weakSelf) weakerSelf = weakSelf;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (weakerSelf.view.window) [weakerSelf resumeForForeground];
+        });
+    }]];
     [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];

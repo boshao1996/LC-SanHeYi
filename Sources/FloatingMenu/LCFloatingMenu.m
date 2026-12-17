@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.2"
+#define LCSTRENGTHEN_VERSION "3.1"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -601,6 +601,10 @@ static void FMKeepAliveStart(void) {
     NSError *error=nil;
     FMKeepAlivePlayer=[[AVAudioPlayer alloc] initWithData:FMKeepAliveSilentWAV() error:&error];
     if(!FMKeepAlivePlayer) { FMLog(@"fm-keepalive-failed",error.localizedDescription?:@"unknown"); return; }
+    // Mark before play: guest media auto-pause must exempt keep-alive.
+    objc_setAssociatedObject(FMKeepAlivePlayer,
+        @selector(lcSanHeYiKeepAlivePlayer),@YES,
+        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     FMKeepAlivePlayer.numberOfLoops=-1;
     FMKeepAlivePlayer.volume=0.01;
     [FMKeepAlivePlayer prepareToPlay];
@@ -2290,6 +2294,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 在线更新备份收进 Documents 文件夹，不再散在 LiveContainer 目录。\n",
             @"• 坞列表首页按钮回 LC 列表，应用保留运行、不重启。\n",
             @"• 列表点应用对齐坞列表窗口滑入展开，多任务选否也一样。\n",
+            @"• 多任务切换预览视频、音乐保持暂停，完全进入应用后才续播。\n",
+            @"• 切换预览点空白回列表，自定义背景恢复显示。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

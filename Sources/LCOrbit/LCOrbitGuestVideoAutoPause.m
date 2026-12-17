@@ -6,11 +6,12 @@
 #import <objc/runtime.h>
 #import <stdlib.h>
 
-// Guest-side video auto-pause, mirroring the upstream Orbit behaviour:
+// Guest-side media auto-pause, mirroring the upstream Orbit behaviour:
 // when the host sends this Guest home / to the background, pause the
-// AVPlayers that are actually playing video (audio included); when the
-// Guest comes back, restore the exact rate they were playing at.
-// Audio-only players (music) are left alone, as is external playback.
+// players that are actually playing (video and music/audio alike, via
+// AVPlayer or AVAudioPlayer); when the user genuinely enters the task,
+// restore the exact rate they were playing at. External playback is
+// left alone, as is this plugin's own silent keep-alive player.
 // The host only posts Darwin notifications scoped to bundle+container
 // (see LCOrbitMultitask); all player handling stays in the Guest process
 // that owns the players. No settings entry, no host-side swizzling: the
@@ -22,12 +23,15 @@
 
 static NSHashTable<AVPlayer *> *TrackedPlayers;
 static NSMapTable<AVPlayer *, NSDictionary *> *AutoPausedPlayers;
+static NSHashTable<AVAudioPlayer *> *TrackedAudioPlayers;
+static NSMapTable<AVAudioPlayer *, NSDictionary *> *AutoPausedAudioPlayers;
 static BOOL HomePaused;
 static BOOL Started;
 // Players paused because the whole app went to the iOS home screen.
 // Unlike host home/switcher pauses, these must NOT auto-resume when
 // the user comes back: the video stays paused until played manually.
 static NSHashTable<AVPlayer *> *BackgroundPausedPlayers;
+static NSHashTable<AVAudioPlayer *> *BackgroundPausedAudioPlayers;
 static BOOL BackgroundPaused;
 // While LC has just become active again, the app may call play on its
 // own; suppress those calls briefly. Manual play after the window,
@@ -39,14 +43,12 @@ static CFAbsoluteTime SuppressPlayUntil;
 static BOOL NoAutoPlayUntilEntry;
 static BOOL BackgroundWasHomePaused;
 
-static BOOL PlayerIsVideo(AVPlayer *player) {
-    AVPlayerItem *item=player.currentItem;
-    if(!item) return NO;
-    if(!CGSizeEqualToSize(item.presentationSize,CGSizeZero)) return YES;
-    for(AVPlayerItemTrack *track in item.tracks)
-        if(track.enabled && [track.assetTrack.mediaType isEqualToString:AVMediaTypeVideo])
-            return YES;
-    return NO;
+// The plugin's silent keep-alive AVAudioPlayer (marked in
+// LCFloatingMenu) must never be paused or suppressed: it only plays
+// while the app is not active, exactly when home-pause is armed.
+static BOOL IsKeepAlivePlayer(AVAudioPlayer *player) {
+    return objc_getAssociatedObject(player,
+        @selector(lcSanHeYiKeepAlivePlayer)) != nil;
 }
 static void TrackPlayer(AVPlayer *player) {
     if(!player) return;
@@ -55,6 +57,15 @@ static void TrackPlayer(AVPlayer *player) {
         [TrackedPlayers addObject:player];
     }
 }
+static void TrackAudioPlayer(AVAudioPlayer *player) {
+    if(!player || IsKeepAlivePlayer(player)) return;
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        if(!TrackedAudioPlayers)
+            TrackedAudioPlayers=[NSHashTable weakObjectsHashTable];
+        [TrackedAudioPlayers addObject:player];
+    }
+}
+static BOOL (*OriginalAudioPlay)(id,SEL);
 // Resume only when the host says this Guest is playing again.
 static void ResumeIfClear(void) {
     if(HomePaused) return;
@@ -74,8 +85,26 @@ static void ResumeIfClear(void) {
         float rate=[state[@"rate"] floatValue];
         if(rate>0) [player setRate:rate];
     }
+    NSMutableArray<NSArray *> *pausedAudio=[NSMutableArray array];
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        for(AVAudioPlayer *player in AutoPausedAudioPlayers)
+            [pausedAudio addObject:@[player,
+                [AutoPausedAudioPlayers objectForKey:player]]];
+        [AutoPausedAudioPlayers removeAllObjects];
+    }
+    for(NSArray *entry in pausedAudio) {
+        AVAudioPlayer *player=entry[0];
+        NSDictionary *state=entry[1];
+        // Already playing again, or the app moved to another track:
+        // leave it exactly as the app left it.
+        if(player.isPlaying || IsKeepAlivePlayer(player)) continue;
+        id url=state[@"url"];
+        if((url!=NSNull.null && ![player.url isEqual:url]) ||
+           (url==NSNull.null && player.url)) continue;
+        if(OriginalAudioPlay) OriginalAudioPlay(player,@selector(play));
+    }
 }
-static void PausePlayingVideo(void) {
+static void PausePlayingMedia(void) {
     NSArray<AVPlayer *> *players;
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
         players=TrackedPlayers.allObjects ?: @[];
@@ -84,7 +113,7 @@ static void PausePlayingVideo(void) {
     }
     for(AVPlayer *player in players) {
         float rate=player.rate;
-        if(rate<=0 || player.isExternalPlaybackActive || !PlayerIsVideo(player))
+        if(rate<=0 || player.isExternalPlaybackActive)
             continue;
         @synchronized(LCOrbitGuestVideoAutoPause.class) {
             // Keep the first saved rate if pause fires twice.
@@ -93,6 +122,21 @@ static void PausePlayingVideo(void) {
                     @"item":player.currentItem ?: NSNull.null} forKey:player];
         }
         [player setRate:0];
+    }
+    NSArray<AVAudioPlayer *> *audioPlayers;
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        audioPlayers=TrackedAudioPlayers.allObjects ?: @[];
+        if(!AutoPausedAudioPlayers)
+            AutoPausedAudioPlayers=[NSMapTable weakToStrongObjectsMapTable];
+    }
+    for(AVAudioPlayer *player in audioPlayers) {
+        if(!player.isPlaying || IsKeepAlivePlayer(player)) continue;
+        @synchronized(LCOrbitGuestVideoAutoPause.class) {
+            if(![AutoPausedAudioPlayers objectForKey:player])
+                [AutoPausedAudioPlayers setObject:
+                    @{@"url":player.url ?: NSNull.null} forKey:player];
+        }
+        [player pause];
     }
 }
 static void EnforceBackgroundPause(void);
@@ -103,7 +147,7 @@ static void PauseForAppBackground(void) {
         if(HomePaused) NoAutoPlayUntilEntry=YES;
     }
     HomePaused=YES;
-    PausePlayingVideo();
+    PausePlayingMedia();
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
         if(!BackgroundPausedPlayers)
             BackgroundPausedPlayers=[NSHashTable weakObjectsHashTable];
@@ -113,9 +157,17 @@ static void PauseForAppBackground(void) {
         // entry was forgotten on the app's own pause): the app may
         // still auto-resume them when LC returns to the foreground.
         for(AVPlayer *player in TrackedPlayers)
-            if(PlayerIsVideo(player) && !player.isExternalPlaybackActive)
+            if(!player.isExternalPlaybackActive)
                 [BackgroundPausedPlayers addObject:player];
-        BackgroundPaused=BackgroundPausedPlayers.count>0;
+        if(!BackgroundPausedAudioPlayers)
+            BackgroundPausedAudioPlayers=[NSHashTable weakObjectsHashTable];
+        for(AVAudioPlayer *player in AutoPausedAudioPlayers)
+            [BackgroundPausedAudioPlayers addObject:player];
+        for(AVAudioPlayer *player in TrackedAudioPlayers)
+            if(!IsKeepAlivePlayer(player))
+                [BackgroundPausedAudioPlayers addObject:player];
+        BackgroundPaused=BackgroundPausedPlayers.count>0 ||
+            BackgroundPausedAudioPlayers.count>0;
     }
 }
 static void HandleAppActive(void) {
@@ -142,13 +194,20 @@ static void EnforceBackgroundPause(void) {
         players=BackgroundPausedPlayers.allObjects ?: @[];
     }
     for(AVPlayer *player in players)
-        if(player.rate>0 && PlayerIsVideo(player) &&
-           !player.isExternalPlaybackActive)
+        if(player.rate>0 && !player.isExternalPlaybackActive)
             [player setRate:0];
+    NSArray<AVAudioPlayer *> *audioPlayers;
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        audioPlayers=BackgroundPausedAudioPlayers.allObjects ?: @[];
+    }
+    for(AVAudioPlayer *player in audioPlayers)
+        if(player.isPlaying && !IsKeepAlivePlayer(player))
+            [player pause];
 }
 static void FinishBackgroundPause(void) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
         [BackgroundPausedPlayers removeAllObjects];
+        [BackgroundPausedAudioPlayers removeAllObjects];
         BackgroundPaused=NO;
     }
     // The saved rate in AutoPausedPlayers is kept: entering the task
@@ -163,12 +222,17 @@ static void ForgetAutoPaused(AVPlayer *player) {
         [AutoPausedPlayers removeObjectForKey:player];
     }
 }
+static void ForgetAutoPausedAudio(AVAudioPlayer *player) {
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        [AutoPausedAudioPlayers removeObjectForKey:player];
+    }
+}
 
 static BOOL ShouldSuppressPlay(AVPlayer *player) {
-    if(!PlayerIsVideo(player) || player.isExternalPlaybackActive)
+    if(player.isExternalPlaybackActive)
         return NO;
     // Home/switcher-paused: the switcher live preview unhides this
-    // Guest's window, which makes apps like Douyin autoplay on their
+    // Guest's window, which makes apps like Douyin autoplay media on their
     // own before the user enters the task. Block app-initiated play
     // until the host "playing" signal (genuine entry) clears it.
     if(HomePaused || NoAutoPlayUntilEntry) return YES;
@@ -210,6 +274,37 @@ static void PlayImmediatelyHook(AVPlayer *self,SEL selector,float rate) {
     }
     OriginalPlayImmediately(self,selector,rate);
 }
+static BOOL ShouldSuppressAudioPlay(AVAudioPlayer *player) {
+    if(IsKeepAlivePlayer(player)) return NO;
+    if(HomePaused || NoAutoPlayUntilEntry) return YES;
+    return BackgroundPaused &&
+        CFAbsoluteTimeGetCurrent()<SuppressPlayUntil;
+}
+static BOOL AudioPlayHook(AVAudioPlayer *self,SEL selector) {
+    TrackAudioPlayer(self);
+    if(ShouldSuppressAudioPlay(self)) return NO;
+    ForgetAutoPausedAudio(self);
+    return OriginalAudioPlay(self,selector);
+}
+static BOOL (*OriginalAudioPlayAtTime)(id,SEL,NSTimeInterval);
+static BOOL AudioPlayAtTimeHook(AVAudioPlayer *self,SEL selector,
+                                NSTimeInterval time) {
+    TrackAudioPlayer(self);
+    if(ShouldSuppressAudioPlay(self)) return NO;
+    ForgetAutoPausedAudio(self);
+    return OriginalAudioPlayAtTime(self,selector,time);
+}
+static void (*OriginalAudioPause)(id,SEL);
+static void AudioPauseHook(AVAudioPlayer *self,SEL selector) {
+    if(!HomePaused) ForgetAutoPausedAudio(self);
+    OriginalAudioPause(self,selector);
+}
+static void (*OriginalAudioStop)(id,SEL);
+static void AudioStopHook(AVAudioPlayer *self,SEL selector) {
+    // Stopped (or track finished/changed): never resume it on entry.
+    ForgetAutoPausedAudio(self);
+    OriginalAudioStop(self,selector);
+}
 static void Swizzle(Class cls,SEL selector,IMP hook,IMP *original) {
     Method method=class_getInstanceMethod(cls,selector);
     if(!method) return;
@@ -243,7 +338,7 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
             HandleAppActive();
         } else if([signal containsString:@".guest-video-background."]) {
             HomePaused=YES;
-            PausePlayingVideo();
+            PausePlayingMedia();
         } else if([signal containsString:@".guest-video-playing."]) {
             if(BackgroundPaused &&
                CFAbsoluteTimeGetCurrent()<SuppressPlayUntil) {
@@ -277,6 +372,14 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
     Swizzle(AVPlayer.class,@selector(setRate:),(IMP)SetRateHook,(IMP *)&OriginalSetRate);
     Swizzle(AVPlayer.class,@selector(playImmediatelyAtRate:),
             (IMP)PlayImmediatelyHook,(IMP *)&OriginalPlayImmediately);
+    Swizzle(AVAudioPlayer.class,@selector(play),
+            (IMP)AudioPlayHook,(IMP *)&OriginalAudioPlay);
+    Swizzle(AVAudioPlayer.class,@selector(playAtTime:),
+            (IMP)AudioPlayAtTimeHook,(IMP *)&OriginalAudioPlayAtTime);
+    Swizzle(AVAudioPlayer.class,@selector(pause),
+            (IMP)AudioPauseHook,(IMP *)&OriginalAudioPause);
+    Swizzle(AVAudioPlayer.class,@selector(stop),
+            (IMP)AudioStopHook,(IMP *)&OriginalAudioStop);
     dispatch_async(dispatch_get_main_queue(), ^{
         // Host signals, scoped to this bundle+container. The host records
         // the bundle as LC reports it, which may or may not carry ".app",

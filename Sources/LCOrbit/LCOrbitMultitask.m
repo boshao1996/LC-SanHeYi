@@ -741,6 +741,12 @@ static void InstallAppLifecycleVideoSignals(void) {
     ActiveWindow=nil;
     DockSingleWindowMode=NO;
     RefreshAutomaticPiP();
+    // 回列表通知主题桌面恢复背景：多任务窗口盖着列表时启动器没走
+    // viewDidDisappear/viewWillAppear，启动应用时挂起剥掉的自定义
+    // 背景没人恢复，切换器点空白回列表就只剩主题画布。只通知，
+    // 不碰切换预览与进入应用路径。
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"LC-SanHeYi.ReturnedHome" object:nil];
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
     if(!NSThread.isMainThread || ![guest isKindOfClass:NSDictionary.class] ||
