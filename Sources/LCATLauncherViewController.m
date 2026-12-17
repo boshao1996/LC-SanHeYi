@@ -22,11 +22,19 @@
 #import <QuartzCore/QuartzCore.h>
 
 @interface LCATPassThroughView : UIView
+// 启动器根视图挂载进窗口的回调：UIViewController 没有
+// viewWillMoveToWindow:，挂载时机只能从根视图的
+// willMoveToWindow: 拿（第一帧上屏前）。
+@property (nonatomic, copy) void (^onWillMoveToWindow)(UIWindow *newWindow);
 @end
 @implementation LCATPassThroughView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
     return hit == self ? nil : hit;
+}
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    [super willMoveToWindow:newWindow];
+    if (self.onWillMoveToWindow) self.onWillMoveToWindow(newWindow);
 }
 @end
 
@@ -287,7 +295,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @implementation LCATLauncherViewController
 
 - (void)loadView {
-    self.view = [LCATPassThroughView new];
+    LCATPassThroughView *rootView = [LCATPassThroughView new];
+    __weak typeof(self) weakRootSelf = self;
+    rootView.onWillMoveToWindow = ^(UIWindow *newWindow) {
+        [weakRootSelf launcherViewWillMoveToWindow:newWindow];
+    };
+    self.view = rootView;
     self.view.backgroundColor = UIColor.clearColor;
 
     self.entries = @[];
@@ -882,9 +895,8 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 }
 
-- (void)viewWillMoveToWindow:(UIWindow *)newWindow {
-    [super viewWillMoveToWindow:newWindow];
-    // 挂载进窗口这一刻、第一帧上屏前先摘一次宿主已装好的搜索；
+- (void)launcherViewWillMoveToWindow:(UIWindow *)newWindow {
+    // 根视图挂载进窗口这一刻、第一帧上屏前先摘一次宿主已装好的搜索；
     // 冷启动 viewWillAppear 之前的那一帧靠这里堵。wasAway/面板
     // 隐藏的守卫在检查里，切页回来不误摘其它页的搜索。
     if (newWindow && !self.launcherPanel.hidden) {
