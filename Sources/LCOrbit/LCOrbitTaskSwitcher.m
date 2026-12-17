@@ -1303,6 +1303,7 @@ static UIWindow *WindowSwitchWindow;
         [self dismiss];[LCOrbitMultitask showHome];
     }];
 }
++ (BOOL)isPresenting { return CurrentOverview!=nil; }
 + (BOOL)isPresentingWindow:(UIViewController *)window {
     if(!window)return NO;
     // Icon-only cards are still part of the overview even though they don't

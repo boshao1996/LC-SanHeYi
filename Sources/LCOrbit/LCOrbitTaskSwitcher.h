@@ -25,5 +25,8 @@ typedef UIView * _Nullable (^LCOrbitTaskDockIconProvider)(NSDictionary *app,CGFl
 // Remains YES until saved visibility/input has been restored. Runtime hooks
 // must leave these controllers alone while their live previews are presented.
 + (BOOL)isPresentingWindow:(UIViewController *)window;
+// YES while the overview (live previews) is on screen; visibility
+// changes during it are previews, not task entry.
++ (BOOL)isPresenting;
 @end
 NS_ASSUME_NONNULL_END

@@ -167,7 +167,11 @@ static void ForgetAutoPaused(AVPlayer *player) {
 static BOOL ShouldSuppressPlay(AVPlayer *player) {
     if(!PlayerIsVideo(player) || player.isExternalPlaybackActive)
         return NO;
-    if(NoAutoPlayUntilEntry) return YES;
+    // Home/switcher-paused: the switcher live preview unhides this
+    // Guest's window, which makes apps like Douyin autoplay on their
+    // own before the user enters the task. Block app-initiated play
+    // until the host "playing" signal (genuine entry) clears it.
+    if(HomePaused || NoAutoPlayUntilEntry) return YES;
     return BackgroundPaused &&
         CFAbsoluteTimeGetCurrent()<SuppressPlayUntil;
 }

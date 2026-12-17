@@ -164,6 +164,16 @@ static void PauseAllGuestVideo(void) {
 static NSString *LastActiveNativeKey;
 static void CheckNativeActiveTransition(void) {
     if(![LCOrbitMultitask isUserMultitaskEnabled]) return;
+    // Switcher live previews unhide every task window; visibility
+    // there is not entry. Without this, the first-visible poll below
+    // sent "playing" to a background task (e.g. Douyin) and its
+    // video started in the preview. Baselines stay at their
+    // pre-switcher values; genuine entry resumes via the activation
+    // paths, and cancelling restores the same visible window.
+    Class switcher=NSClassFromString(@"LCOrbitTaskSwitcher");
+    SEL presenting=NSSelectorFromString(@"isPresenting");
+    if([switcher respondsToSelector:presenting] &&
+       ((BOOL(*)(id,SEL))objc_msgSend)(switcher,presenting)) return;
     NSString *key=nil;
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
@@ -234,22 +244,14 @@ static void InstallAppLifecycleVideoSignals(void) {
 }
 @implementation LCOrbitMultitask
 + (void)pauseActiveGuestVideoForTaskSwitcher {
-    // Only the task the switcher opened over; background tasks were
-    // already paused when they were hidden. Active PiP is deliberate
-    // floating video; never pause under it. The guest keeps the saved
-    // rate until an explicit "playing" signal, so cancelling the
-    // switcher leaves the video paused, as requested.
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI] || [self isPiPActive]) return;
-    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
-        if(entry.window && entry.window==ActiveWindow) {
-            SignalGuestVideo(@"background",entry.bundle,entry.container);
-            return;
-        }
-    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
-    if([nativeTasks isKindOfClass:NSArray.class])
-        for(id task in nativeTasks)
-            if([task isKindOfClass:NSDictionary.class] && [task[@"active"] boolValue])
-                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
+    // Every task the switcher previews, not only the active one:
+    // live previews unhide background windows too, and each Guest
+    // must be home-paused so its own autoplay stays blocked until
+    // genuine entry. Active PiP is deliberate floating video; never
+    // pause under it (SignalAllGuestVideo guards that). Cancelling
+    // the switcher leaves videos paused, as requested.
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
+    SignalAllGuestVideo(@"background");
 }
 + (void)resumeActiveGuestVideo {
     // Entering the already-current task from the dock: its window is
