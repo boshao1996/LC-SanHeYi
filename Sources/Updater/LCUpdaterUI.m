@@ -5192,7 +5192,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController *host) {
             [top presentViewController:fail animated:YES completion:nil];
             return;
         }
-        NSString *message = LCLocalizedFormat(@"当前版本 v%@ 将恢复为 v%@。当前版本会自动备份到 Documents，恢复后需重启 LiveContainer 生效。",
+        NSString *message = LCLocalizedFormat(@"当前版本 v%@ 将恢复为 v%@。当前版本会自动备份到 LiveContainer/Documents，恢复后需重启 LiveContainer 生效。",
                                               LCUpdaterVersion, info.version ?: @"");
         LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalizedFormat(@"恢复上一版本(v%@)", info.version ?: @"")
                                                                        message:message
