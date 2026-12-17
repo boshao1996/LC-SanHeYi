@@ -2266,6 +2266,12 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
+            @"• 聚合文件夹可点开，手机两列。\n",
+            @"• 检查更新、恢复上一版弹窗介绍红字。\n",
+            @"• 更新/恢复完成标题为更新成功/恢复成功，立即重启蓝底。\n",
+            @"• 自动签名新旧都认，布局菜单9种。\n",
+            @"• 长按选中修复，不再错位到上一个应用。\n",
+            @"• 布局菜单与设置页顺序倒过来。\n",
             @"• 在线更新备份收进 Documents 文件夹，不再散在 LiveContainer 目录。\n",
             @"• 坞首页按钮多任务时回 LC 列表，应用保留运行、不重启。\n",
         ];
