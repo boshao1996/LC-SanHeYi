@@ -1113,18 +1113,96 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     }
 }
 
-+ (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
-    if (!entry.bundleURL || entry.isShared) return NO;
+// Some installed bundles keep read-only directory modes from the IPA
+// (r-x), so a plain removeItem fails midway with "you don't have
+// permission to access it" (NSCocoaErrorDomain 513) even though the
+// bundle sits in our own Documents. The host's native uninstall uses
+// the same plain removeItem and hits the same wall; restoring owner
+// write permission over the tree and retrying once fixes that class
+// without touching anything outside the tree being deleted.
+static void LCATMakeTreeWritable(NSURL *url) {
     NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm removeItemAtURL:entry.bundleURL error:error]) return NO;
+    [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:url.path error:nil];
+    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:url
+                                   includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey]
+                                                      options:0
+                                                 errorHandler:nil];
+    for (NSURL *child in en) {
+        NSNumber *isLink = nil;
+        [child getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
+        if (isLink.boolValue) continue; // never chmod through a symlink
+        NSNumber *isDir = nil;
+        [child getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
+        [fm setAttributes:@{NSFilePosixPermissions: isDir.boolValue ? @0755 : @0644}
+             ofItemAtPath:child.path error:nil];
+    }
+}
+
+static BOOL LCATRemoveTreeWithRetry(NSURL *url, NSError **error) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm fileExistsAtPath:url.path]) return YES;
+    NSError *firstError = nil;
+    if ([fm removeItemAtURL:url error:&firstError]) return YES;
+    LCATMakeTreeWritable(url);
+    NSError *retryError = nil;
+    if ([fm removeItemAtURL:url error:&retryError]) return YES;
+    if (error) *error = retryError ?: firstError;
+    return NO;
+}
+
++ (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
+    if (!entry.bundleURL || entry.isShared) {
+        if (error && entry.isShared) {
+            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1003
+                userInfo:@{NSLocalizedDescriptionKey: @"共享应用不在主题桌面卸载，请到原版列表长按该应用卸载，或先在应用设置里移回私有再卸载。"}];
+        }
+        return NO;
+    }
+    // A guest still running (multitask window, or classic single-task
+    // current guest) has its executable mapped from this bundle;
+    // deleting under it fails with a bare permission error. Name the
+    // real cause up front instead. Identity keys mirror the dock
+    // inventory dict isRunningGuest: expects.
+    NSMutableSet<NSString *> *containerFolders = [NSMutableSet set];
+    if (entry.dataUUID.length > 0) [containerFolders addObject:entry.dataUUID];
+    for (NSDictionary *c in entry.containers) {
+        NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
+        if (folder.length > 0) [containerFolders addObject:folder];
+    }
+    for (NSString *uuid in containerFolders) {
+        NSDictionary *guest = @{@"path": entry.folderName ?: @"",
+                                @"uuid": uuid,
+                                @"folder": entry.bundleURL.path ?: @""};
+        if ([LCOrbitMultitask isRunningGuest:guest]) {
+            if (error) {
+                *error = [NSError errorWithDomain:@"LCATHostBridge" code:1004
+                    userInfo:@{NSLocalizedDescriptionKey: @"该应用正在运行，先在多任务切换器里关闭它（或完全退出 LiveContainer 重开），再卸载。"}];
+            }
+            return NO;
+        }
+    }
+    NSError *removeError = nil;
+    if (!LCATRemoveTreeWithRetry(entry.bundleURL, &removeError)) {
+        if (error) {
+            NSString *detail = removeError.localizedDescription ?: @"删除失败";
+            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1005
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:@"%@\n\n若该应用刚运行过，先关闭它并完全退出 LiveContainer 重开再卸载；仍失败可到原版列表长按该应用卸载。", detail]}];
+        }
+        return NO;
+    }
     if (deleteContainers) {
+        NSFileManager *fm = NSFileManager.defaultManager;
         NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
         NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
         NSMutableSet<NSString *> *cleanedFolders = [NSMutableSet set];
+        NSMutableArray<NSString *> *failedFolders = [NSMutableArray array];
         for (NSDictionary *c in entry.containers) {
             NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
             if (folder.length > 0 && LCATIsSafeRelativePath(folder)) {
-                [fm removeItemAtURL:[dataRoot URLByAppendingPathComponent:folder] error:nil];
+                if (!LCATRemoveTreeWithRetry([dataRoot URLByAppendingPathComponent:folder], nil)) {
+                    [failedFolders addObject:folder];
+                }
                 [self removeKeychainItemsForContainerFolder:folder];
                 [cleanedFolders addObject:folder];
             }
@@ -1134,6 +1212,15 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
         if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID) &&
             ![cleanedFolders containsObject:entry.dataUUID]) {
             [self removeKeychainItemsForContainerFolder:entry.dataUUID];
+        }
+        if (failedFolders.count > 0 && error) {
+            // Bundle is already gone; report partial success through
+            // the error out-param so the caller can say so instead of
+            // silently leaving data behind.
+            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1006
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:@"应用已卸载，但数据目录删除失败：%@。完全退出 LiveContainer 重开后，可在文件 App 的 LiveContainer/Documents/Data/Application 里手动删除同名文件夹。",
+                        [failedFolders componentsJoinedByString:@"、"]]}];
         }
     }
     return YES;

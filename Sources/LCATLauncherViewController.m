@@ -257,7 +257,12 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 // 先露一下再带动画收回。预提交观察者在每轮 runloop 上屏前检查，
 // 同轮摘掉，不给它上屏的机会（iPhone 紧凑宽度搜索在抽屉/底部，
 // 本就被面板盖住，所以只在 iPad 看得见闪现）。
+// 双观察者：早观察者 order 0 先摘已装好的；SwiftUI 本轮更新常在
+// order 0 之后才把搜索装回，晚观察者贴在 CoreAnimation 提交
+// （order 2000000）之前再查一遍，赶在这一帧上屏前摘掉。只靠
+// order 0 真机仍闪一帧，就是漏了同轮稍晚装回的那次。
 @property (nonatomic) CFRunLoopObserverRef hostSearchPreCommitObserver;
+@property (nonatomic) CFRunLoopObserverRef hostSearchLatePreCommitObserver;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) NSUInteger geometrySyncToken;
 @property (nonatomic) CGFloat lastTopInset;
@@ -803,41 +808,89 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     return items;
 }
 
+- (void)hostSearchPreCommitCheck {
+    // 不要求 view.window：冷启动挂载进窗口前宿主可能已把搜索装上
+    // 导航项，等进了窗口才摘就已经上屏一帧。面板可见且没离开
+    // APP 页（wasAway）才摘，源/模块/设置与原生列表不受影响。
+    if (self.launcherPanel.hidden || self.wasAway) return;
+    UIViewController *vc = self;
+    while (vc && ![vc isKindOfClass:UINavigationController.class] &&
+           ![vc isKindOfClass:UITabBarController.class]) {
+        if (vc.navigationItem.searchController) {
+            [self updateHostSearchHidden:YES];
+            return;
+        }
+        vc = vc.parentViewController;
+    }
+    // SwiftUI 也可能只把搜索视图挂进导航栏、导航项上查不到
+    // searchController；导航栏子树很小，每轮扫一遍兜底，查到
+    // 原生搜索视图就走同一条隐藏路径，不等 sync/layout。
+    UINavigationBar *bar = self.navigationController.navigationBar;
+    if (bar && bar.window) {
+        NSMutableArray<UIView *> *targets = [NSMutableArray array];
+        LCATCollectNativeSearchViews(bar, self.view, targets);
+        for (UIView *target in targets) {
+            if (!target.hidden) {
+                [self updateHostSearchHidden:YES];
+                return;
+            }
+        }
+    }
+}
+
 - (void)startHostSearchPreCommitObserver {
     if (self.hostSearchPreCommitObserver) return;
     __weak typeof(self) weakSelf = self;
-    // order 0 < CoreAnimation 提交顺序：SwiftUI 本轮装回的搜索控制器
-    // 在这一帧上屏前就被摘掉。只做廉价检查（父链导航项上有没有
-    // searchController），没有就立刻返回，不扫视图树；不经导航项
-    // 挂载的兜底隐藏仍走 sync/layout 的原路径。
+    // 早观察者 order 0：先摘上一轮已装好的。晚观察者 order
+    // 1999999 贴在 CoreAnimation 提交（2000000）之前：SwiftUI
+    // 本轮更新在 order 0 之后装回的搜索，赶在这一帧上屏前摘掉。
+    // 两者都只做廉价检查，没有就立刻返回。
     self.hostSearchPreCommitObserver = CFRunLoopObserverCreateWithHandler(
         kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0,
         ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
-            __strong typeof(weakSelf) strongSelf = weakSelf;
-            if (!strongSelf || strongSelf.launcherPanel.hidden ||
-                strongSelf.wasAway || !strongSelf.view.window) return;
-            UIViewController *vc = strongSelf;
-            while (vc && ![vc isKindOfClass:UINavigationController.class] &&
-                   ![vc isKindOfClass:UITabBarController.class]) {
-                if (vc.navigationItem.searchController) {
-                    [strongSelf updateHostSearchHidden:YES];
-                    return;
-                }
-                vc = vc.parentViewController;
-            }
+            [weakSelf hostSearchPreCommitCheck];
+        });
+    self.hostSearchLatePreCommitObserver = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 1999999,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+            [weakSelf hostSearchPreCommitCheck];
         });
     if (self.hostSearchPreCommitObserver) {
         CFRunLoopAddObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
                              kCFRunLoopCommonModes);
     }
+    if (self.hostSearchLatePreCommitObserver) {
+        CFRunLoopAddObserver(CFRunLoopGetMain(), self.hostSearchLatePreCommitObserver,
+                             kCFRunLoopCommonModes);
+    }
+    // 启动当下先摘一次，不等第一轮 runloop。
+    [self hostSearchPreCommitCheck];
 }
 
 - (void)stopHostSearchPreCommitObserver {
-    if (!self.hostSearchPreCommitObserver) return;
-    CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
-                            kCFRunLoopCommonModes);
-    CFRelease(self.hostSearchPreCommitObserver);
-    self.hostSearchPreCommitObserver = NULL;
+    if (self.hostSearchPreCommitObserver) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
+                                kCFRunLoopCommonModes);
+        CFRelease(self.hostSearchPreCommitObserver);
+        self.hostSearchPreCommitObserver = NULL;
+    }
+    if (self.hostSearchLatePreCommitObserver) {
+        CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchLatePreCommitObserver,
+                                kCFRunLoopCommonModes);
+        CFRelease(self.hostSearchLatePreCommitObserver);
+        self.hostSearchLatePreCommitObserver = NULL;
+    }
+}
+
+- (void)viewWillMoveToWindow:(UIWindow *)newWindow {
+    [super viewWillMoveToWindow:newWindow];
+    // 挂载进窗口这一刻、第一帧上屏前先摘一次宿主已装好的搜索；
+    // 冷启动 viewWillAppear 之前的那一帧靠这里堵。wasAway/面板
+    // 隐藏的守卫在检查里，切页回来不误摘其它页的搜索。
+    if (newWindow && !self.launcherPanel.hidden) {
+        [self startHostSearchPreCommitObserver];
+        [self hostSearchPreCommitCheck];
+    }
 }
 
 - (void)updateHostSearchHidden:(BOOL)hide {
@@ -944,12 +997,23 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         changed = YES;
     }
 
-    self.enforcingHostSearchHidden = NO;
     if (changed) {
-        [self.navigationController.navigationBar setNeedsLayout];
+        // 晚观察者在提交前摘除时，只 setNeedsLayout 导航栏要到
+        // 下一轮才重排，旧布局里的搜索视图还会上屏一帧。同步
+        // layoutIfNeeded 让导航栏在这一帧提交前就排掉搜索；
+        // enforcing 标志还开着，viewDidLayoutSubviews 的重复
+        // 调用会被挡住，不递归。
+        UINavigationBar *bar = self.navigationController.navigationBar;
+        if (bar) {
+            [UIView performWithoutAnimation:^{
+                [bar setNeedsLayout];
+                [bar layoutIfNeeded];
+            }];
+        }
         [self.parentViewController.view setNeedsLayout];
         [self.view setNeedsLayout];
     }
+    self.enforcingHostSearchHidden = NO;
 }
 
 - (void)scheduleNavigationGeometrySettlePass {
@@ -3601,6 +3665,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
             [self refreshApps];
+            if (err) [self showAlertTitle:@"卸载完成" message:err.localizedDescription];
         } else {
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }
@@ -3609,6 +3674,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
             [self refreshApps];
+            if (err) [self showAlertTitle:@"卸载完成" message:err.localizedDescription];
         } else {
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }
