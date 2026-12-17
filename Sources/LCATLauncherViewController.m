@@ -1595,6 +1595,12 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             UIImage *img = [self resolveCellIconForEntry:e gameConfig:cfg reloadOnAsyncLoad:YES];
             if (img) [miniIcons addObject:img];
         }
+        __weak typeof(self) weakFolderSelf = self;
+        fcell.onTap = ^{
+            if (weakFolderSelf.jiggleEditMode) return;
+            if ([LCOrbitHostSettings recoveryGestureRecentlyFired]) return;
+            [weakFolderSelf openFolderModalWithBucket:bucket];
+        };
         [fcell configureWithTitle:bucket[@"title"] ?: @"文件夹"
                           entries:bEntries
                        iconImages:miniIcons
@@ -1717,16 +1723,44 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (mode == LCATLayoutModeDesktopGrid) {
         return UIEdgeInsetsMake(12, 16, 22, 16);
     }
+    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
+        CGFloat side = isPad ? 20.0 : 14.0;
+        return UIEdgeInsetsMake(10.0, side, (mode == LCATLayoutModeFeaturedGrid ? 8.0 : 22.0), side);
+    }
+    if (mode == LCATLayoutModeCollectionFolders) {
+        NSInteger cols = LCATFolderTileColumns(collectionView.bounds.size, isPad);
+        CGFloat gap = isPad ? 18.0 : 14.0;
+        CGFloat side = isPad ? 24.0 : 16.0;
+        CGFloat rawW = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
+        CGFloat clampedW = MIN(rawW, isPad ? 186.0 : 170.0);
+        CGFloat realSide = MAX(14.0, floor((collectionView.bounds.size.width - clampedW * cols - gap * (cols - 1)) * 0.5));
+        return UIEdgeInsetsMake(14.0, realSide, 22.0, realSide);
+    }
     return UIEdgeInsetsMake(8, isPad ? 20 : 12, 20, isPad ? 20 : 12);
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
-    return [[LCATSettingsStore shared] layoutConfigForMode:[self effectiveLayoutMode]].itemSpacing;
+    LCATLayoutMode mode = [self effectiveLayoutMode];
+    BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
+        return isPad ? 14.0 : 10.0;
+    }
+    if (mode == LCATLayoutModeCollectionFolders) {
+        return isPad ? 18.0 : 14.0;
+    }
+    return [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATLayoutMode mode = [self effectiveLayoutMode];
+    BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
+        return isPad ? 14.0 : 10.0;
+    }
+    if (mode == LCATLayoutModeCollectionFolders) {
+        return isPad ? 20.0 : 16.0;
+    }
     CGFloat sp = [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
     return mode == LCATLayoutModeDesktopGrid ? sp + 2.0 : sp;
 }
@@ -1769,6 +1803,37 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             CGFloat nameH = cfg.showAppNames ? cfg.fontSize + 8.0 : 0.0;
             return CGSizeMake(MAX(50.0, w), MAX(52.0, cfg.iconSize + 10.0 + nameH));
+        }
+        case LCATLayoutModeBannerTiles: {
+            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+            NSInteger cols = LCATBannerTileColumns(collectionView.bounds.size, isPad);
+            CGFloat gap = isPad ? 14.0 : 10.0;
+            CGFloat side = isPad ? 20.0 : 14.0;
+            CGFloat w = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
+            return CGSizeMake(MAX(200.0, w), isPad ? 104.0 : 94.0);
+        }
+        case LCATLayoutModeCollectionFolders: {
+            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+            NSInteger cols = LCATFolderTileColumns(collectionView.bounds.size, isPad);
+            CGFloat gap = isPad ? 18.0 : 14.0;
+            CGFloat baseSide = isPad ? 24.0 : 16.0;
+            CGFloat rawW = floor((collectionView.bounds.size.width - baseSide * 2.0 - gap * (cols - 1)) / cols);
+            CGFloat w = MIN(rawW, isPad ? 186.0 : 170.0);
+            return CGSizeMake(MAX(110.0, w), MAX(138.0, w + 28.0));
+        }
+        case LCATLayoutModeFeaturedGrid: {
+            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
+            if (indexPath.section == 0) {
+                NSInteger cols = LCATBannerTileColumns(collectionView.bounds.size, isPad);
+                CGFloat gap = isPad ? 14.0 : 10.0;
+                CGFloat side = isPad ? 20.0 : 14.0;
+                CGFloat w = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
+                return CGSizeMake(MAX(200.0, w), isPad ? 104.0 : 94.0);
+            }
+            CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
+            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
+            CGFloat w = floor((deskW - sp * (cols - 1)) / cols);
+            return CGSizeMake(w, MAX(92.0, cfg.iconSize + 24.0));
         }
         case LCATLayoutModeNativeList:
         default:
@@ -1935,6 +2000,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     self.folderModalBackdrop = bd;
 
     LCATGlassView *card = [[LCATGlassView alloc] initWithCornerRadius:28.0];
+    card.userInteractionEnabled = YES;
     card.tag = 9201;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [card applyThemeWithTint:preset.cardTintColor
@@ -2067,6 +2133,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [rowsStack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
 
+    [bd layoutIfNeeded];
+    [self.view bringSubviewToFront:bd];
     bd.alpha = 0.0;
     card.transform = CGAffineTransformMakeScale(0.86, 0.86);
     [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4 options:0 animations:^{
@@ -2611,6 +2679,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath
                                                     point:(CGPoint)point {
     if (self.jiggleEditMode) return nil;
+    if ([self effectiveLayoutMode] == LCATLayoutModeCollectionFolders) return nil;
     if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return nil;
     LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
     // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）
@@ -3073,7 +3142,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     return self.searchField.text.length == 0 &&
            (!s.showCategoryBar || [s.selectedCategoryKey isEqualToString:@"__all__"]) &&
-           [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover;
+           [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover &&
+           [self effectiveLayoutMode] != LCATLayoutModeCollectionFolders;
 }
 
 - (NSArray<UIDragItem *> *)collectionView:(UICollectionView *)collectionView
