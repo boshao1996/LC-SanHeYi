@@ -500,7 +500,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     }
     if (sec == 2) {
         BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-        if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（5 种）" : @"应用展示布局模式（6 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
+        if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（8 种）" : @"应用展示布局模式（9 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
         if (row == 1) return [self sliderCellTitle:@"每行应用数量（当前模式）" valueString:[NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:1 max:6 tag:210];
         if (row == 2) return [self sliderCellTitle:@"应用图标大小" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:40 max:96 tag:211];
         if (row == 3) return [self sliderCellTitle:@"应用卡片间距" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:4 max:28 tag:212];

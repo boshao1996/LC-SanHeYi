@@ -44,6 +44,9 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
         case LCATLayoutModeHorizontalCover: return @"rectangle.split.3x1.fill";
         case LCATLayoutModeLargePoster: return @"photo.fill";
         case LCATLayoutModeMinimalIcon: return @"circle.grid.3x3.fill";
+        case LCATLayoutModeBannerTiles: return @"rectangle.grid.1x2.fill";
+        case LCATLayoutModeCollectionFolders: return @"folder.fill";
+        case LCATLayoutModeFeaturedGrid: return @"star.square.on.square.fill";
     }
     return @"square.grid.3x3.fill";
 }
@@ -2138,13 +2141,13 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     // 勾选必须每次打开菜单时按当前 layoutMode 现算：UIMenu 是不可变
     // 快照，只建一次再原地改 UIAction.state，系统呈现的仍是建菜单
     // 那刻的勾选（真机：选了大型海报，√ 还打在建菜单时的桌面网格）。
-    // 用不缓存的延迟元素，打开时现建六个动作，勾选与枚举值一一对应；
+    // 用不缓存的延迟元素，打开时现建全部动作，勾选与枚举值一一对应；
     // 关闭动画中途不替换菜单，图标覆盖层也不受影响。
     UIDeferredMenuElement *deferred =
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-        for (NSInteger i = startIdx; i <= 5; i++) {
+        for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
             NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
             UIAction *act = [UIAction actionWithTitle:title

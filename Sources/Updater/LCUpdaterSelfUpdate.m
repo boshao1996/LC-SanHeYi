@@ -1104,7 +1104,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
+    // prefer the new name, fall back to the old one for older hosts.
+    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if (![utils respondsToSelector:signSel]) {
+        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    }
 
     NSURL *assetURL = info.apiAssetURL ?: info.browserDownloadURL;
     NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
@@ -1215,7 +1220,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
+    // prefer the new name, fall back to the old one for older hosts.
+    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if (![utils respondsToSelector:signSel]) {
+        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    }
     NSString *label = version.length ? version : LCLocalized(@"新版本");
     NSString *successMessage = needsRestart
         ? LCLocalizedFormat(@"已更新到 %@ 并完成签名。请重启 LiveContainer 后生效。", label)

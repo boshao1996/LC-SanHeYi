@@ -664,7 +664,12 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     };
     Class utils = NSClassFromString(@"LCUtils");
     Class shared = NSClassFromString(@"LCSharedUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
+    // prefer the new name, fall back to the old one for older hosts.
+    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if (![utils respondsToSelector:signSel]) {
+        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    }
     SEL certSel = NSSelectorFromString(@"certificateData");
     SEL passSel = NSSelectorFromString(@"certificatePassword");
     // v1 alignment: no certificate/password pre-check gate. The host
