@@ -252,9 +252,16 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) NSMapTable<UIView *, NSDictionary *> *hiddenHostSearchViews;
 @property (nonatomic) BOOL hostSearchHiddenByLauncher;
 @property (nonatomic) BOOL enforcingHostSearchHidden;
+// iPad 常规宽度下宿主 SwiftUI .searchable 把搜索框装在导航栏右上，
+// 且常在启动器挂载后才装回导航项；等下一次 sync/layout 才摘就会
+// 先露一下再带动画收回。预提交观察者在每轮 runloop 上屏前检查，
+// 同轮摘掉，不给它上屏的机会（iPhone 紧凑宽度搜索在抽屉/底部，
+// 本就被面板盖住，所以只在 iPad 看得见闪现）。
+@property (nonatomic) CFRunLoopObserverRef hostSearchPreCommitObserver;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) NSUInteger geometrySyncToken;
 @property (nonatomic) CGFloat lastTopInset;
+@property (nonatomic) CGFloat lastPadTitleOffset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
 @property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
@@ -570,6 +577,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 - (void)dealloc {
+    [self stopHostSearchPreCommitObserver];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (id tok in self.notificationTokens) {
         [NSNotificationCenter.defaultCenter removeObserver:tok];
@@ -599,6 +607,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
     [self updateHostSearchHidden:!self.launcherPanel.hidden];
+    if (!self.launcherPanel.hidden) [self startHostSearchPreCommitObserver];
     [self syncWithHostNavigationGeometry];
     // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
@@ -622,6 +631,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     self.wasAway = YES;
+    [self stopHostSearchPreCommitObserver];
     [self updateHostNavTitleHidden:NO];
     [self updateHostSearchHidden:NO];
     // 主题文字变色只针对 APP 界面：离开 APP 页（含进设置/切源/模块）导航栏还原系统色
@@ -793,6 +803,43 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     return items;
 }
 
+- (void)startHostSearchPreCommitObserver {
+    if (self.hostSearchPreCommitObserver) return;
+    __weak typeof(self) weakSelf = self;
+    // order 0 < CoreAnimation 提交顺序：SwiftUI 本轮装回的搜索控制器
+    // 在这一帧上屏前就被摘掉。只做廉价检查（父链导航项上有没有
+    // searchController），没有就立刻返回，不扫视图树；不经导航项
+    // 挂载的兜底隐藏仍走 sync/layout 的原路径。
+    self.hostSearchPreCommitObserver = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0,
+        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf || strongSelf.launcherPanel.hidden ||
+                strongSelf.wasAway || !strongSelf.view.window) return;
+            UIViewController *vc = strongSelf;
+            while (vc && ![vc isKindOfClass:UINavigationController.class] &&
+                   ![vc isKindOfClass:UITabBarController.class]) {
+                if (vc.navigationItem.searchController) {
+                    [strongSelf updateHostSearchHidden:YES];
+                    return;
+                }
+                vc = vc.parentViewController;
+            }
+        });
+    if (self.hostSearchPreCommitObserver) {
+        CFRunLoopAddObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
+                             kCFRunLoopCommonModes);
+    }
+}
+
+- (void)stopHostSearchPreCommitObserver {
+    if (!self.hostSearchPreCommitObserver) return;
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
+                            kCFRunLoopCommonModes);
+    CFRelease(self.hostSearchPreCommitObserver);
+    self.hostSearchPreCommitObserver = NULL;
+}
+
 - (void)updateHostSearchHidden:(BOOL)hide {
     if (!hide) {
         if (!self.hostSearchHiddenByLauncher &&
@@ -832,9 +879,12 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         self.hiddenHostSearchViews = [NSMapTable weakToStrongObjectsMapTable];
     }
     self.enforcingHostSearchHidden = YES;
-    BOOL changed = !self.hostSearchHiddenByLauncher;
+    __block BOOL changed = !self.hostSearchHiddenByLauncher;
     self.hostSearchHiddenByLauncher = YES;
 
+    // 摘除不带动画：万一搜索框已上屏（如旋转中途重装），直接消失，
+    // 不要再演一遍右上角收回的动画。
+    [UIView performWithoutAnimation:^{
     // 主路径：摘掉宿主导航项上的 UISearchController，搜索框连同它在
     // 导航栏/底部工具栏预留的空间一起消失，不留空档。
     // SwiftUI 若重新装回，sync/layout 的重复调用会再次摘掉。
@@ -885,6 +935,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             target.userInteractionEnabled = NO;
         }
     }
+    }];
 
     // 搜索已隐藏，清掉旧查询，避免应用列表被看不见的关键词过滤住。
     if (self.searchField.text.length) {
@@ -919,12 +970,47 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 }
 
+// iPad 常规宽度下宿主 SwiftUI TabView 的标签栏（源/App/模块/设置）
+// 按系统自适应浮到顶部居中，正压住启动器 APP 标题行。WU 定口径：
+// 导航自适应不动、标签栏保留在顶部，只把 APP 标题下移让位。
+// 下移量按实测标签栏底边算（底边到标题行顶再加 8 间距，上限 90）；
+// 量不到时 iPadOS 18+（顶部浮动栏的起始版本）兜底 56。只在 iPad
+// 常规宽度生效，iPhone 与 iPad 紧凑宽度（分屏窄窗）标题位置不变；
+// 不改尺寸类，源/模块/设置三页排版不受影响。
+- (CGFloat)padTopTabBarTitleOffsetForNavBarY:(CGFloat)navBarY {
+    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return 0;
+    if (self.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassRegular) return 0;
+    UITabBar *tabBar = self.tabBarController.tabBar;
+    if (tabBar && !tabBar.hidden && tabBar.window) {
+        CGRect tb = [tabBar convertRect:tabBar.bounds toView:self.view];
+        // 标签栏在上半屏才算顶部浮动栏；在下方（旧系统）不让位。
+        if (!CGRectIsEmpty(tb) && CGRectGetMinY(tb) < self.view.bounds.size.height * 0.5 &&
+            tb.size.height >= 30.0 && tb.size.height <= 90.0) {
+            return MIN(90.0, MAX(0.0, CGRectGetMaxY(tb) - navBarY + 8.0));
+        }
+        if (!CGRectIsEmpty(tb) && CGRectGetMinY(tb) >= self.view.bounds.size.height * 0.5) {
+            return 0;
+        }
+    }
+    if (@available(iOS 18.0, *)) return 56.0;
+    return 0;
+}
+
 - (void)syncWithHostNavigationGeometry {
     // APP 页彻底隐藏 LC 原生搜索框（宿主重装时在此再次摘掉）。
     if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
+    // 切页签回来不一定走 viewWillAppear（子控制器外观转发不全），
+    // sync 是发现节拍必经之路，在此确保预提交观察者活着。
+    if (!self.launcherPanel.hidden && !self.wasAway) {
+        [self startHostSearchPreCommitObserver];
+    }
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
+    // iPad 顶部标签栏迟到/移位时标题让位量变化，触发重排。
+    CGFloat padOffset = [self padTopTabBarTitleOffsetForNavBarY:
+        (self.view.window ? self.view.window.safeAreaInsets.top : safe.top)];
     if (fabs(top - self.lastTopInset) > 0.5 ||
+        fabs(padOffset - self.lastPadTitleOffset) > 0.5 ||
         !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets)) {
         [self.view setNeedsLayout];
     }
@@ -972,7 +1058,10 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             }
         }
     }
-    CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom);
+    // iPad 顶部浮动标签栏让位：标题行与内容一起下移同一量，间距不变。
+    CGFloat padTitleOffset = [self padTopTabBarTitleOffsetForNavBarY:navBarY];
+    self.lastPadTitleOffset = padTitleOffset;
+    CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom) + padTitleOffset;
     CGFloat hostTop = [self hostTopInset];
     self.lastTopInset = hostTop;
     self.lastSafeInsets = safe;
@@ -984,7 +1073,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距
     CGFloat appTitleH = 50.0;
     CGFloat appTitleW = MIN(180.0, w * 0.4);
-    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY, appTitleW, appTitleH);
+    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY + padTitleOffset, appTitleW, appTitleH);
 
     // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
     // 原胶囊行占的高度全部还给内容。
@@ -1175,6 +1264,9 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     LCATStyleCornerButton(self.layoutButton);
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
+    // 原生列表模式搜索框归宿主，不拦截；主题桌面才预提交摘除。
+    if (native) [self stopHostSearchPreCommitObserver];
+    else [self startHostSearchPreCommitObserver];
 
     [self.backgroundEngine reloadFromSettings];
     // 头部 APP 文字走全局文字颜色（未手动设置时跟随预设/自定义背景白字），
