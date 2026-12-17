@@ -2257,6 +2257,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 检查更新、恢复上一版弹窗介绍红字。\n",
             @"• 更新/恢复完成标题为更新成功/恢复成功，立即重启蓝底。\n",
             @"• 自动签名新旧都认，布局菜单9种。\n",
+            @"• 长按选中修复，不再错位到上一个应用。\n",
+            @"• 布局菜单与设置页顺序倒过来。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2264,10 +2266,9 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
            heading,red,includeUpdates?usageHeadingStyle:headingStyle);
     NSArray<NSString *> *usage=@[
         @"• 默认单任务：单击打开坞列表，双击或长按进入设置页面。\n",
-        @"• 开启多任务：单击为 iPhone 效果展示，双击为 iPad 效果显示，长按进入设置页面。\n",
+        @"• 开启多任务：单击为 iPhone 效果展示，双击为 iPad 效果显示，长按进入设置页面。配合应用栏开启使用更佳。\n",
         @"• 闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。\n",
-        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。\n",
-        @"• 配合应用栏开启使用更佳。",
+        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。",
     ];
     for(NSString *bullet in usage) append(bullet,text,body,bulletStyle);
     return result;

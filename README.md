@@ -4,7 +4,7 @@
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
-许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.0** · 测试版 **v3.1** · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.1** · 测试版 **v3.2** · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
@@ -135,7 +135,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 版本规则
 
-- 版本号递增，如正式版 **v3.0**、测试版 **v3.1**；测试版比正式版大一档，标 Pre-release 排在发布列表上面，正式版为 Latest
+- 版本号递增，如正式版 **v3.1**、测试版 **v3.2**；测试版比正式版大一档，标 Pre-release 排在发布列表上面，正式版为 Latest
 - Release 标题、附件包名、插件内部版本号三者对上
 - 替换发布不升版：删旧 Release 与同名标签后同标签重发，刷新发布时间
 

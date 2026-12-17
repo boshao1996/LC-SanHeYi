@@ -2172,8 +2172,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [collectionView reloadData];
         return;
     }
-    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效
-    self.focusedIndex = indexPath.item;
+    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效；
+    // focusedIndex 用 filtered 平坦索引（精选混合桌面分区内 item 会错位）。
+    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
+    if (flatIdx != NSNotFound) self.focusedIndex = (NSInteger)flatIdx;
     [self updateConsoleDockForFocusedIndex];
     if ([LCATSettingsStore shared].openDetailOnTap) {
         [self openGameDetailSheetForEntry:entry];
@@ -2222,7 +2224,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-        for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+        // 显示顺序倒过来（精选混合桌面在最上、原版列表在最下）；
+        // 只改菜单排列，枚举值与已保存布局不变，勾选仍按枚举值对。
+        for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
             NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
             UIAction *act = [UIAction actionWithTitle:title
@@ -2687,10 +2691,29 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                                                     point:(CGPoint)point {
     if (self.jiggleEditMode) return nil;
     if ([self effectiveLayoutMode] == LCATLayoutModeCollectionFolders) return nil;
-    if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return nil;
-    LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
-    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）
-    self.focusedIndex = indexPath.item;
+    // 长按索引必须以手指实际落点/ cell 实际显示为准，不能直接拿
+    // indexPath.item 查 filtered：精选混合桌面 section 1 有分区偏移
+    // （entryForIndexPath 已处理），且真机出现过长按选中上一个应用
+    // 的错位。先按落点反查 indexPath，再用 cell 的 representedKey
+    // 在 filtered 里对位，两者都对不上才回退 entryForIndexPath。
+    NSIndexPath *pointIP = [collectionView indexPathForItemAtPoint:point];
+    NSIndexPath *resolvedIP = pointIP ?: indexPath;
+    LCATAppEntry *entry = nil;
+    UICollectionViewCell *pressedCell = [collectionView cellForItemAtIndexPath:resolvedIP];
+    if ([pressedCell isKindOfClass:LCATBaseAppCell.class]) {
+        NSString *shownKey = ((LCATBaseAppCell *)pressedCell).representedKey;
+        if (shownKey.length) {
+            for (LCATAppEntry *candidate in self.filtered) {
+                if ([candidate.storageKey isEqualToString:shownKey]) { entry = candidate; break; }
+            }
+        }
+    }
+    if (!entry) entry = [self entryForIndexPath:resolvedIP];
+    if (!entry) return nil;
+    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）；
+    // focusedIndex 是 filtered 平坦索引，不能用分区内 item。
+    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
+    if (flatIdx != NSNotFound) self.focusedIndex = (NSInteger)flatIdx;
     [self updateConsoleDockForFocusedIndex];
     __weak typeof(self) weakSelf = self;
     return [UIContextMenuConfiguration configurationWithIdentifier:entry.storageKey

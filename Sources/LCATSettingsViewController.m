@@ -703,11 +703,13 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+            // 与右下布局菜单一致倒序显示（精选混合桌面在最上）；
+            // 只改排列，点选下标反算回原枚举值，已保存布局不变。
+            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
             }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
-                s.layoutMode = (LCATLayoutMode)(idx + startIdx);
+                s.layoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
