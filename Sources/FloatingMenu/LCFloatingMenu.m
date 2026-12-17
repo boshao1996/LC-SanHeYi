@@ -212,17 +212,32 @@ static void FMEndPreferenceSnapshot(void) {
 }
 static NSDictionary *GuestInfo(void) { return [LCOrbitHost guestInfo]; }
 static BOOL FMHostUI(void) { return [LCOrbitHost isHostUI]; }
-// 坞房子回列表（照上游 dompling 多任务效果）：guest 里点房子不走经典
-// launchPath:@"ui"（那会重启 LC、关掉当前应用），改发 Darwin 通知让
-// 宿主 showHome 隐藏任务窗口回 APP 列表，应用保留运行。
+// 坞房子回列表（照上游 dompling 1.0.48 goHome/showHome 效果）：
+// guest 里点房子一律发 Darwin 通知让宿主隐藏任务窗口回 APP 列表，
+// 应用保留运行，不看多任务开关。旧版只在多任务开时通知，关时走经典
+// launchPath:@"ui"（launchToGuestAppWithClassicMode）重启 LC、关掉
+// 当前应用——真机报房子仍重启就是这条。宿主收到后走自己的 goHome
+// 宿主分支：先播窗口滑出过渡（与列表点应用展开同款丝滑、方向相反），
+// 再 landOnAppList/showHome 落 APP 页签。guest 进程自己也会收到这条
+// 通知，靠 FMHostUI 守卫忽略，避免在 guest 里误执行回家。
 static CFStringRef const FMReturnHomeNotification=CFSTR("LC-SanHeYi.FloatingMenu.ReturnHome");
 static void FMReturnHomeCallback(CFNotificationCenterRef center,void *observer,
                                  CFNotificationName name,const void *object,
                                  CFDictionaryRef userInfo) {
     dispatch_async(dispatch_get_main_queue(),^{
+        if(!FMHostUI()) return;
         id manager=[NSClassFromString(@"FMManager") performSelector:@selector(shared)];
-        if([manager respondsToSelector:@selector(landOnAppList)])
-            [manager performSelector:@selector(landOnAppList)];
+        if([manager respondsToSelector:@selector(goHome)])
+            [manager performSelector:@selector(goHome)];
+    });
+}
+// 观察者无条件注册（模块启动即注册，不等宿主轮询）：旧版只在宿主
+// startHostTabPollingIfNeeded 里注册，宿主轮询没起来时通知无人接。
+static void FMRegisterReturnHomeObserver(void) {
+    static dispatch_once_t once; dispatch_once(&once, ^{
+        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,
+            FMReturnHomeCallback,FMReturnHomeNotification,NULL,
+            CFNotificationSuspensionBehaviorDeliverImmediately);
     });
 }
 static NSString *GuestID(void) { return [LCOrbitHost guestIdentifier]; }
@@ -3137,10 +3152,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     __weak typeof(self) weakSelf=self;
     // 省电：进后台停轮询（保活时不再空转），回前台先补一 tick
     // 再恢复，避免微珠显隐/回家意图状态过期。
+    FMRegisterReturnHomeObserver();
     static dispatch_once_t pollObs; dispatch_once(&pollObs, ^{
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,
-            FMReturnHomeCallback,FMReturnHomeNotification,NULL,
-            CFNotificationSuspensionBehaviorDeliverImmediately);
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
             __strong typeof(weakSelf) self=weakSelf;
             [self.hostTabPollTimer invalidate]; self.hostTabPollTimer=nil;
@@ -6919,17 +6932,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     sHasAttemptedAutoLaunch=YES;
     [self closeDockImmediately];
     [self draw];
-    if([LCOrbitMultitask isUserMultitaskEnabled]) {
-        // 多任务 guest：通知宿主隐藏窗口回列表，应用不关、LC 不重启
-        // （上游 showHome 效果；guest 里 isEnabled 恒假不能直调）。
-        FMLog(@"home",@"guest-multitask-notify-host");
-        CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-            FMReturnHomeNotification,NULL,NULL,true);
-        return;
-    }
-    // 经典单开 guest：记意图后切回 LC，宿主轮询落到 APP 页签；
-    // launchPath:@"ui" 内部清残留启动链接，不会被带回原应用。
-    [self launchPath:@"ui" uuid:nil];
+    // guest 一律通知宿主回列表，应用不关、LC 不重启，不看多任务开关
+    // （上游 showHome 效果；guest 里 isEnabled 恒假不能直调，多任务关
+    // 时 isUserMultitaskEnabled 也为假，旧版据此落经典重启路径）。
+    FMLog(@"home",@"guest-notify-host");
+    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
+        FMReturnHomeNotification,NULL,NULL,true);
 }
 - (void)closeApp:(NSDictionary *)app sender:(UIControl *)sender collapse:(BOOL)collapse {
     NSDictionary *target=[app copy];
@@ -7576,6 +7584,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 @implementation LCFloatingMenuModule
 - (NSString *)moduleIdentifier { return @"FloatingMenu"; }
 - (void)orbitDidStartWithContext:(LCOrbitContext *)context {
+    // 房子回列表通知观察者模块启动即注册，宿主/guest 都注册、
+    // 回调内按 FMHostUI 分流，不等宿主轮询起来才接得住。
+    FMRegisterReturnHomeObserver();
     [[FMManager shared] invalidatePendingLaunch];
     [FMManager shared].orbitContext=context;
     BOOL hostUI=FMHostUI();
