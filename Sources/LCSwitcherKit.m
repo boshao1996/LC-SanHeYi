@@ -3805,7 +3805,12 @@ static UIAlertAction *LCSwitcherUpdateOKAction(void) {
 
     Class utils = NSClassFromString(@"LCUtils");
     Class shared = NSClassFromString(@"LCSharedUtils");
-    SEL signSelector = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
+    // prefer the new name, fall back to the old one for older hosts.
+    SEL signSelector = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if (![utils respondsToSelector:signSelector]) {
+        signSelector = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    }
     SEL certificateSelector = NSSelectorFromString(@"certificateData");
     SEL passwordSelector = NSSelectorFromString(@"certificatePassword");
 
