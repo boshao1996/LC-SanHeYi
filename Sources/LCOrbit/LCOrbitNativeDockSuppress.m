@@ -44,6 +44,7 @@ static BOOL LCNDBailedForFork;
 // 复查节奏一致。
 static BOOL LCNDCachedModuleOn = YES;
 static BOOL LCNDCachedFork;
+static NSTimer *LCNDTimer;
 
 static void LCNDRefreshCache(void) {
     LCNDCachedModuleOn =
@@ -248,10 +249,12 @@ static void LCNDCheck(BOOL refreshCache) {
     if (LCNDBailedForFork) return;
     if (refreshCache) LCNDRefreshCache();
     if (LCNDCachedFork) {
-        // 二合一：恢复后永久停手，微珠接管照旧。
+        // 二合一：恢复后永久停手，微珠接管照旧；1 秒复查一并废掉，
+        // 不再永久空转（省电）。
         LCNDRestore();
         LCNDSurface = nil;
         LCNDBailedForFork = YES;
+        [LCNDTimer invalidate]; LCNDTimer = nil;
         return;
     }
     if (!LCNDCachedModuleOn) {
@@ -267,6 +270,17 @@ static void LCNDCheck(BOOL refreshCache) {
     LCNDApplySuppress(surface);
 }
 
+// 省电：进后台停 1 秒复查（保活时不再空转），回前台先补一次
+// 复查再恢复；二合一判定停手后定时器永久废掉（见 LCNDCheck）。
+static void LCNDStartTimer(void) {
+    if (LCNDTimer || LCNDBailedForFork) return;
+    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
+    LCNDTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
+                                                  block:^(__unused NSTimer *timer) {
+        LCNDCheck(YES);
+    }];
+}
+
 __attribute__((constructor))
 static void LCNDInstall(void) {
     // 构造器期只排主队列；宿主判定与 hook 安装都等界面起来后。
@@ -275,10 +289,21 @@ static void LCNDInstall(void) {
         LCNDRefreshCache();
         LCNDInstallHooks();
         LCNDCheck(NO);
-        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
-                                          block:^(__unused NSTimer *timer) {
-            LCNDCheck(YES);
-        }];
+        LCNDStartTimer();
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+                        [LCNDTimer invalidate]; LCNDTimer = nil;
+                    }];
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
+                         queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+                        if (LCNDBailedForFork) return;
+                        LCNDCheck(YES);
+                        LCNDStartTimer();
+                    }];
         [NSNotificationCenter.defaultCenter
             addObserverForName:UIWindowDidBecomeKeyNotification object:nil
                          queue:NSOperationQueue.mainQueue
