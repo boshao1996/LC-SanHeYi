@@ -185,6 +185,140 @@ static void LCATRecordRecentOpened(LCATAppEntry *entry) {
     [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
 }
 
+// 原版列表关多任务点应用改丝滑：宿主原生列表点击走
+// LCAppModel.runApp，多任务关时 signApp 后调
+// LCSharedUtils launchToGuestAppWithClassicMode: 重启 LC 换进程
+// （selected/selectedContainer 已在调用前写好）。这里只在宿主、
+// 原版列表布局、关多任务、classicMode==0、无深链时拦截这一次
+// 调用，改走坞同款宿主窗口启动（launchGuestPath 单任务窗口滑入、
+// 激活后关其他任务）；JIT/经典兼容/锁定/隐藏/多容器等不合窗口
+// 条件的应用 launchGuestPath 内部自会兜底，失败或二次进入一律
+// 回原重启路，不让应用打不开。房子回列表（selected=ui）、内置
+// SideStore、guest 内调用都不碰。
+// 另只补一类：每应用原生多任务选「否」（LCAppInfo.plist 的
+// MultitaskSpecified==1，宿主 runApp 对这类应用恒走经典重启，
+// 与插件多任务开关、当前布局无关）。这类应用在其他布局/插件
+// 多任务开时同样改走窗口滑入；选「默认/是」的应用不扩大范围，
+// 正常路原样不动。
+typedef BOOL (*LCATLaunchClassicIMP)(id, SEL, NSUInteger);
+static LCATLaunchClassicIMP LCATOrigLaunchClassicIMP = NULL;
+static BOOL LCATNativeListRerouteInFlight = NO;
+static NSString *LCATNativeListLastAttemptKey = nil;
+static NSTimeInterval LCATNativeListLastAttemptAt = 0;
+
+static BOOL LCATIsNativeListLayout(void) {
+    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"])
+        return NO; // 宿主托管模式原版列表被强制桌面网格，不在此路
+    Class storeCls = NSClassFromString(@"LCATSettingsStore");
+    SEL sharedSel = NSSelectorFromString(@"shared");
+    SEL modeSel = NSSelectorFromString(@"layoutMode");
+    if (!storeCls || ![storeCls respondsToSelector:sharedSel]) return NO;
+    id store = ((id (*)(id, SEL))objc_msgSend)(storeCls, sharedSel);
+    if (!store || ![store respondsToSelector:modeSel]) return NO;
+    // LCATLayoutModeNativeList == 0
+    return ((NSInteger (*)(id, SEL))objc_msgSend)(store, modeSel) == 0;
+}
+
+// 每应用原生多任务是否选了「否」：MultitaskSpecified 0=默认、
+// 1=否、2=是（宿主 LCAppInfo 口径）。只读目标一份
+// LCAppInfo.plist，私有优先、共享兜底，与宿主解析同序；
+// 读不到一律当不是「否」，走正常路。
+static BOOL LCATFolderMultitaskSpecifiedNo(NSString *folder) {
+    if (!folder.length) return NO;
+    NSDictionary *lc = LCATReadPlist([NSURL fileURLWithPath:
+        [folder stringByAppendingPathComponent:@"LCAppInfo.plist"]]);
+    id specified = lc[@"MultitaskSpecified"];
+    return [specified respondsToSelector:@selector(integerValue)] &&
+        [specified integerValue] == 1;
+}
+
+static BOOL LCATAppMultitaskSpecifiedNo(NSString *path) {
+    NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:
+        [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
+            stringByAppendingPathComponent:path]];
+    NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+    if ([groupURL isKindOfClass:NSURL.class]) {
+        [candidates addObject:[[[groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"] path]
+            stringByAppendingPathComponent:path]];
+    }
+    for (NSString *folder in candidates) {
+        if (![NSFileManager.defaultManager fileExistsAtPath:
+                [folder stringByAppendingPathComponent:@"LCAppInfo.plist"]]) continue;
+        return LCATFolderMultitaskSpecifiedNo(folder);
+    }
+    return NO;
+}
+
+static BOOL LCATNativeListLaunchClassic(id self, SEL _cmd, NSUInteger classicMode) {
+    LCATLaunchClassicIMP orig = LCATOrigLaunchClassicIMP;
+    if (!orig) return NO;
+    if (classicMode != 0 || LCATNativeListRerouteInFlight ||
+        !NSThread.isMainThread ||
+        ![LCATHostBridge isLiveContainerHostUI]) {
+        return orig(self, _cmd, classicMode);
+    }
+    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
+    NSString *path = LCATSafeString([defaults objectForKey:@"selected"]);
+    NSString *uuid = LCATSafeString([defaults objectForKey:@"selectedContainer"]);
+    if (!LCATPathComponent(path) || ![path hasSuffix:@".app"] ||
+        !LCATPathComponent(uuid) ||
+        [defaults objectForKey:@"launchAppUrlScheme"]) {
+        return orig(self, _cmd, classicMode);
+    }
+    // 原有改道范围（原版列表+插件多任务关）原样保留；范围外只
+    // 放行每应用原生多任务选「否」这一类，其余正常路不碰。
+    BOOL inOriginalRerouteScope = ![LCOrbitMultitask isUserMultitaskEnabled] &&
+        LCATIsNativeListLayout();
+    if (!inOriginalRerouteScope && !LCATAppMultitaskSpecifiedNo(path)) {
+        return orig(self, _cmd, classicMode);
+    }
+    // 一次性改道：窗口启动失败时 launchGuestPath 会经原生链接回
+    // 宿主 runApp 再走到这里，第二次直接原路重启，防改道循环。
+    NSString *key = [NSString stringWithFormat:@"%@/%@", path, uuid];
+    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
+    if ([key isEqualToString:LCATNativeListLastAttemptKey] &&
+        now - LCATNativeListLastAttemptAt < 15) {
+        return orig(self, _cmd, classicMode);
+    }
+    LCATNativeListLastAttemptKey = [key copy];
+    LCATNativeListLastAttemptAt = now;
+    // 窗口启动路不认已写好的 selected（会判已有待处理请求），
+    // 先清掉再改道，失败恢复原值走重启路。
+    [defaults removeObjectForKey:@"selected"];
+    [defaults removeObjectForKey:@"selectedContainer"];
+    [defaults synchronize];
+    LCATNativeListRerouteInFlight = YES;
+    NSError *error = nil;
+    BOOL accepted = [LCOrbitGuestService launchGuestPath:path uuid:uuid error:&error];
+    LCATNativeListRerouteInFlight = NO;
+    if (accepted) {
+        LCATLog(@"Native list launch rerouted to dock window transition (%@)", path);
+        return YES;
+    }
+    LCATLog(@"Native list window launch declined (%@), falling back to restart",
+            error.localizedDescription ?: @"unknown");
+    [defaults setObject:path forKey:@"selected"];
+    [defaults setObject:uuid forKey:@"selectedContainer"];
+    [defaults synchronize];
+    return orig(self, _cmd, classicMode);
+}
+
+static void LCATInstallNativeListLaunchReroute(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        if (![LCATHostBridge isLiveContainerHostUI]) return;
+        Class cls = NSClassFromString(@"LCSharedUtils");
+        SEL sel = NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
+        Method m = cls ? class_getClassMethod(cls, sel) : NULL;
+        if (!m) return;
+        IMP cur = method_getImplementation(m);
+        if (!cur || cur == (IMP)LCATNativeListLaunchClassic) return;
+        LCATOrigLaunchClassicIMP = (LCATLaunchClassicIMP)cur;
+        method_setImplementation(m, (IMP)LCATNativeListLaunchClassic);
+        LCATLog(@"Installed native-list single-task launch reroute");
+    });
+}
+
 @implementation LCATHostBridge
 
 + (void)initialize {
@@ -227,6 +361,7 @@ static void LCATRecordRecentOpened(LCATAppEntry *entry) {
 }
 
 + (void)installLiveAppInfoTrackerIfAvailable {
+    LCATInstallNativeListLaunchReroute();
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         LCATAppInfoLock = [NSLock new];
@@ -654,7 +789,13 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     // 默认布局普通点选对齐坞列表：先走坞同款宿主窗口启动，目标窗
     // 从侧边滑入展开（与坞点应用同一条路）。指定容器/JIT 的入口
     // 不走这条；不合条件或窗口启动失败就落回下面原生 URL 启动。
-    if (preferDockWindowTransition && containerUUID.length == 0 && forceJIT == nil &&
+    // 每应用原生多任务选「否」的应用坞点本就正常，列表点选在
+    // 任何布局都对齐坞路（原生链接会落经典重启）；选「默认/是」
+    // 的应用不扩大范围，仍只默认布局走这条。
+    BOOL multitaskSpecifiedNo = !preferDockWindowTransition &&
+        LCATFolderMultitaskSpecifiedNo(entry.bundleURL.path);
+    if ((preferDockWindowTransition || multitaskSpecifiedNo) &&
+        containerUUID.length == 0 && forceJIT == nil &&
         [self isLiveContainerHostUI]) {
         NSDictionary *target = LCATDockLaunchTarget(entry);
         NSError *dockError = nil;

@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.2"
+#define LCSTRENGTHEN_VERSION "3.1"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -2288,7 +2288,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 长按选中修复，不再错位到上一个应用。\n",
             @"• 布局菜单与设置页顺序倒过来。\n",
             @"• 在线更新备份收进 Documents 文件夹，不再散在 LiveContainer 目录。\n",
-            @"• 坞首页按钮多任务时回 LC 列表，应用保留运行、不重启。\n",
+            @"• 坞列表首页按钮回 LC 列表，应用保留运行、不重启。\n",
+            @"• 列表点应用对齐坞列表窗口滑入展开，多任务选否也一样。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
