@@ -888,23 +888,66 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     }
     NSFileManager *fm = NSFileManager.defaultManager;
     if (!LCATRemoveItemForcefully(entry.bundleURL.path, error)) return NO;
-    if (deleteContainers) {
-        NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
-        NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
-        NSMutableSet<NSString *> *cleanedFolders = [NSMutableSet set];
-        for (NSDictionary *c in entry.containers) {
-            NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
-            if (folder.length > 0 && LCATIsSafeRelativePath(folder)) {
-                LCATRemoveItemForcefully([dataRoot URLByAppendingPathComponent:folder].path, nil);
-                [self removeKeychainItemsForContainerFolder:folder];
-                [cleanedFolders addObject:folder];
+    // Same folder may also exist in the shared root (scan dedupes
+    // private-first, hiding it); a leftover copy blocks reinstall.
+    // Remove matching or invalid-skeleton copies only.
+    NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
+    if (![groupURL isKindOfClass:NSURL.class]) {
+        NSString *groupStr = LCATSafeString(LCATSendId(NSUserDefaults.class, @"lcAppGroupPath"));
+        if (groupStr.length > 0) groupURL = [NSURL fileURLWithPath:groupStr];
+    }
+    if (!groupURL) {
+        groupURL = [fm containerURLForSecurityApplicationGroupIdentifier:@"group.com.SideStore.SideStore"];
+    }
+    if (groupURL && entry.folderName.length > 0 && LCATIsSafeRelativePath(entry.folderName)) {
+        NSURL *sharedCopy = [[groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"]
+                              URLByAppendingPathComponent:entry.folderName];
+        if (![sharedCopy.path isEqualToString:entry.bundleURL.path] &&
+            [fm fileExistsAtPath:sharedCopy.path]) {
+            NSDictionary *info = LCATReadPlist([sharedCopy URLByAppendingPathComponent:@"Info.plist"]);
+            NSString *bid = LCATSafeString(info[@"CFBundleIdentifier"]);
+            if (bid.length == 0 || [bid caseInsensitiveCompare:entry.bundleId ?: @""] == NSOrderedSame) {
+                LCATRemoveItemForcefully(sharedCopy.path, nil);
             }
         }
-        // The active data UUID may not be listed in containers; its
-        // keychain label still belongs to this app's deleted data.
-        if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID) &&
-            ![cleanedFolders containsObject:entry.dataUUID]) {
-            [self removeKeychainItemsForContainerFolder:entry.dataUUID];
+    }
+    if (deleteContainers) {
+        // Containers live in BOTH roots (Documents and App Group);
+        // deleting only Documents left the shared container behind.
+        NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
+        NSMutableArray<NSURL *> *dataRoots = [NSMutableArray array];
+        if (docs) [dataRoots addObject:[docs URLByAppendingPathComponent:@"Data/Application"]];
+        if (groupURL) [dataRoots addObject:[groupURL URLByAppendingPathComponent:@"LiveContainer/Data/Application"]];
+        NSMutableSet<NSString *> *folders = [NSMutableSet set];
+        for (NSDictionary *c in entry.containers) {
+            NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
+            if (folder.length > 0 && LCATIsSafeRelativePath(folder)) [folders addObject:folder];
+        }
+        // Active data UUID may not be listed in containers; thorough
+        // delete must remove its folder too, not just its keychain.
+        if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID)) {
+            [folders addObject:entry.dataUUID];
+        }
+        // Orphan containers whose LCContainerInfo still names this app.
+        if (entry.bundleId.length > 0) {
+            for (NSURL *root in dataRoots) {
+                for (NSString *name in [fm contentsOfDirectoryAtPath:root.path error:nil] ?: @[]) {
+                    if ([name hasPrefix:@"."] || [name containsString:@"/"]) continue;
+                    NSURL *folderURL = [root URLByAppendingPathComponent:name];
+                    NSDictionary *container = LCATReadPlist(
+                        [folderURL URLByAppendingPathComponent:@"LCContainerInfo.plist"]);
+                    if ([LCATSafeString(container[@"appIdentifier"])
+                            caseInsensitiveCompare:entry.bundleId] == NSOrderedSame) {
+                        [folders addObject:name];
+                    }
+                }
+            }
+        }
+        for (NSString *folder in folders) {
+            for (NSURL *root in dataRoots) {
+                LCATRemoveItemForcefully([root URLByAppendingPathComponent:folder].path, nil);
+            }
+            [self removeKeychainItemsForContainerFolder:folder];
         }
     }
     return YES;

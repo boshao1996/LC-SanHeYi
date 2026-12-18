@@ -382,15 +382,42 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 
 - (void)uninstallInstalledApp:(LCInstalledApp *)app deleteData:(BOOL)deleteData completion:(void (^)(BOOL success, NSString *message))completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        // Capture data containers BEFORE deleting the bundle: the lookup
+        // reads LCDataUUID from LCAppInfo.plist inside the .app, so after
+        // deletion only the LCContainerInfo fallback remains and thorough
+        // deletes could leave the container behind as reinstall residue.
+        NSArray<NSString *> *dataPaths = deleteData ? [self dataContainerPathsForApp:app] : @[];
         NSError *error = nil;
         if (!LCATRemoveItemForcefully(app.bundlePath, &error)) {
             NSString *message = error.localizedDescription ?: LCLocalized(@"无法删除应用文件。");
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, message); });
             return;
         }
+        // Same folder may also exist in the other root (private/shared);
+        // the scan dedupes private-first, so the shared copy is invisible
+        // yet blocks reinstall at the destination path. Remove matching
+        // or invalid-skeleton copies in both roots.
+        if (app.folderName.length && ![app.folderName containsString:@"/"]) {
+            NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:
+                [LCUpdaterHomePath() stringByAppendingPathComponent:@"Documents/Applications"]];
+            NSString *group = LCUpdaterAppGroupPath();
+            if (group.length) [roots addObject:[[group stringByAppendingPathComponent:@"LiveContainer"]
+                                                  stringByAppendingPathComponent:@"Applications"]];
+            for (NSString *root in roots) {
+                NSString *copy = [root stringByAppendingPathComponent:app.folderName];
+                if ([copy isEqualToString:app.bundlePath]) continue;
+                if (![[NSFileManager defaultManager] fileExistsAtPath:copy]) continue;
+                NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                    [copy stringByAppendingPathComponent:@"Info.plist"]];
+                NSString *bid = LCSafeString(LCSafeDictionary(info)[@"CFBundleIdentifier"]);
+                if (!bid.length || [bid caseInsensitiveCompare:app.bundleIdentifier ?: @""] == NSOrderedSame) {
+                    LCATRemoveItemForcefully(copy, nil);
+                }
+            }
+        }
         NSMutableArray<NSString *> *failed = [NSMutableArray array];
         if (deleteData) {
-            for (NSString *path in [self dataContainerPathsForApp:app]) {
+            for (NSString *path in dataPaths) {
                 NSError *dataError = nil;
                 if (!LCATRemoveItemForcefully(path, &dataError)) {
                     [failed addObject:path.lastPathComponent];
@@ -2557,17 +2584,27 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         if (matched) { break; }
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
-    BOOL alreadyInstalled = sourcePage; // source-page update: direct overwrite, no prompt
+    // autoReplace must reflect reality, not the entry point: source-page
+    // installs used to force YES, so reinstalling after deleting the app
+    // (keep-data or thorough) told LC to replace a bundle that no longer
+    // exists and the install failed. Fresh scan is authoritative when the
+    // bundleID is known; snapshot/name matches below only fill in when it
+    // is not. Source-page update of an installed app still overwrites
+    // directly with no prompt.
     NSString *effectiveBundleID = givenBundleID.length ? givenBundleID : matched.bundleIdentifier;
-    if (!alreadyInstalled && effectiveBundleID.length) {
+    BOOL alreadyInstalled = NO;
+    BOOL freshScanDecided = NO;
+    if (effectiveBundleID.length) {
+        freshScanDecided = YES;
         for (LCInstalledApp *app in [self scanInstalledApps]) {
             if ([app.bundleIdentifier caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) {
                 alreadyInstalled = YES; break;
             }
         }
     }
+    (void)sourcePage;
 #if (LC_BATCH_MASK & 2)
-    for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
+    for (LCInstalledApp *app in (freshScanDecided ? @[] : (snapshot.installedApps ?: @[]))) {
         if (matched.bundleIdentifier.length &&
             [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
             alreadyInstalled = YES;
@@ -2575,7 +2612,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         }
     }
 #else
-    for (LCInstalledApp *app in self.latestSnapshot.installedApps ?: @[]) {
+    for (LCInstalledApp *app in (freshScanDecided ? @[] : (self.latestSnapshot.installedApps ?: @[]))) {
         if ((matched.bundleIdentifier.length &&
              [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
             (matched.name.length && [app.displayName isEqualToString:matched.name])) {
@@ -2600,6 +2637,32 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // prompt. Baseline: autoReplace stays NO so the same-bundle
     // prompt behaves exactly as before.
     (void)preferURLScheme;
+    // Clear invalid residue at the install destination: a half-deleted
+    // <bundleID>.app skeleton (no/invalid Info.plist) is invisible to the
+    // installed scan yet blocks LC's move/replace ("未能移除…"). Only
+    // remove when no valid installed app with this bundleID exists, and
+    // only skeletons whose identity is missing or matches; a valid other
+    // app is never touched. Data containers are left alone (keep-data
+    // reinstall must reuse them).
+    if (!alreadyInstalled && effectiveBundleID.length &&
+        ![effectiveBundleID containsString:@"/"]) {
+        NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:
+            [LCUpdaterHomePath() stringByAppendingPathComponent:@"Documents/Applications"]];
+        NSString *group = LCUpdaterAppGroupPath();
+        if (group.length) [roots addObject:[[group stringByAppendingPathComponent:@"LiveContainer"]
+                                              stringByAppendingPathComponent:@"Applications"]];
+        NSString *folder = [effectiveBundleID stringByAppendingPathExtension:@"app"];
+        for (NSString *root in roots) {
+            NSString *dest = [root stringByAppendingPathComponent:folder];
+            if (![[NSFileManager defaultManager] fileExistsAtPath:dest]) continue;
+            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
+                [dest stringByAppendingPathComponent:@"Info.plist"]];
+            NSString *bid = LCSafeString(LCSafeDictionary(info)[@"CFBundleIdentifier"]);
+            if (!bid.length || [bid caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) {
+                LCATRemoveItemForcefully(dest, nil);
+            }
+        }
+    }
     NSMutableDictionary *payload = [@{@"url": downloadURL,
                                       @"autoReplace": @(alreadyInstalled)} mutableCopy];
     NSString *effectiveName = givenName.length ? givenName : matched.name;
