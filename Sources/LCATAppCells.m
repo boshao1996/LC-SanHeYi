@@ -1,6 +1,7 @@
 #import "LCATAppCells.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATIconView.h"
+#import "LCATCommon.h"
 #import <QuartzCore/QuartzCore.h>
 
 static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
@@ -110,6 +111,7 @@ static void LCATApplyIconDecoration(UIView *iconView,
 @property (nonatomic, strong, nullable) UIButton *jiggleDeleteButton;
 @property (nonatomic, copy, nullable) void (^jiggleDeleteHandler)(void);
 @property (nonatomic) BOOL jiggleActive;
+@property (nonatomic) CFTimeInterval jigglePhase;
 @end
 
 @implementation LCATBaseAppCell
@@ -123,25 +125,6 @@ static void LCATApplyIconDecoration(UIView *iconView,
         [(LCATGlassView *)target setGlassPressed:NO animated:NO];
     }
     [self setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];
-}
-
-- (void)willMoveToWindow:(UIWindow *)newWindow {
-    [super willMoveToWindow:newWindow];
-    // 省电：抖动编辑动画只在可见时跑，离屏暂停、回屏恢复相位。
-    if (!self.jiggleActive) return;
-    CALayer *layer = self.contentView.layer;
-    if (!newWindow) {
-        if (layer.speed == 0) return;
-        CFTimeInterval pausedTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
-        layer.speed = 0;
-        layer.timeOffset = pausedTime;
-    } else if (layer.speed == 0) {
-        CFTimeInterval pausedTime = layer.timeOffset;
-        layer.speed = 1;
-        layer.timeOffset = 0;
-        layer.beginTime = 0;
-        layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - pausedTime;
-    }
 }
 
 - (void)configureWithEntry:(LCATAppEntry *)entry
@@ -213,6 +196,7 @@ static void LCATApplyIconDecoration(UIView *iconView,
          showDeleteBadge:(BOOL)showDelete
           onDeleteTapped:(nullable void (^)(void))onDelete {
     self.jiggleActive = editing;
+    self.jigglePhase = phase;
     self.jiggleDeleteHandler = [onDelete copy];
     if (editing) {
         if (showDelete) {
@@ -222,7 +206,7 @@ static void LCATApplyIconDecoration(UIView *iconView,
         } else {
             self.jiggleDeleteButton.hidden = YES;
         }
-        if (![self.contentView.layer animationForKey:@"lcat_springboard_jiggle"]) {
+        if (self.window && ![self.contentView.layer animationForKey:@"lcat_springboard_jiggle"]) {
             CAKeyframeAnimation *rot = [CAKeyframeAnimation animationWithKeyPath:@"transform.rotation.z"];
             rot.values = @[@(-0.032), @(0.032), @(-0.032)];
             rot.duration = 0.25;
@@ -243,11 +227,19 @@ static void LCATApplyIconDecoration(UIView *iconView,
         }
     } else {
         [self.contentView.layer removeAnimationForKey:@"lcat_springboard_jiggle"];
-        // 离屏暂停过时恢复图层时钟，避免复用后动画被冻结。
-        self.contentView.layer.speed = 1;
-        self.contentView.layer.timeOffset = 0;
-        self.contentView.layer.beginTime = 0;
         self.jiggleDeleteButton.hidden = YES;
+    }
+}
+
+- (void)didMoveToWindow {
+    [super didMoveToWindow];
+    // 离屏暂停抖动动画，回屏且仍在编辑才恢复（复用/滚出不白跑动画）。
+    if (!self.window) {
+        [self.contentView.layer removeAnimationForKey:@"lcat_springboard_jiggle"];
+    } else if (self.jiggleActive) {
+        [self setJiggleEditing:YES phase:self.jigglePhase
+               showDeleteBadge:(self.jiggleDeleteButton && !self.jiggleDeleteButton.hidden)
+                onDeleteTapped:self.jiggleDeleteHandler];
     }
 }
 
@@ -1246,9 +1238,6 @@ static void LCATApplyIconDecoration(UIView *iconView,
         _titleLabel.adjustsFontSizeToFitWidth = YES;
         _titleLabel.minimumScaleFactor = 0.88;
         [self.contentView addSubview:_titleLabel];
-
-        // 文件夹点击走 collectionView didSelect（上游原路）：整格按钮会
-        // 盖住点选、自身 TouchUpInside 又被拖拽交互取消，两条路都死。
     }
     return self;
 }

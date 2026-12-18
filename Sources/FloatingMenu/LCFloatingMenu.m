@@ -370,15 +370,27 @@ static void FMRefreshOrientationPrefs(void) {
     FMCachedKeepScreenAwake=BoolPref(@"keepScreenAwake",NO);
     FMOrientationPrefsLoaded=YES;
 }
+// 关悬浮球联动：模块关时方向解锁/禁右横屏/常亮一并失效（不改用户存值，
+ // 重新打开模块自动恢复）。状态缓存，启停回调同步，避免高频 hook 读存储。
+static int FMModuleOnState=-1;
+static BOOL FMModuleEnabled(void) {
+    if(FMModuleOnState<0)
+        FMModuleOnState=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"]?1:0;
+    return FMModuleOnState==1;
+}
+static void FMSetModuleOn(BOOL on) { FMModuleOnState=on?1:0; }
 static BOOL FMUnlockOrientation(void) {
+    if(!FMModuleEnabled()) return NO;
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedUnlockOrientation;
 }
 static BOOL FMLockBanRightLandscape(void) {
+    if(!FMModuleEnabled()) return NO;
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedLockBanRightLandscape;
 }
 static BOOL FMKeepScreenAwake(void) {
+    if(!FMModuleEnabled()) return NO;
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedKeepScreenAwake;
 }
@@ -441,10 +453,33 @@ static void FMLog(NSString *event, NSString *detail);
 // 停播时 NotifyOthersOnDeactivation 让被压低的音乐恢复。
 static BOOL FMShakeHidden=NO;
 static CMMotionManager *FMShakeMotion=nil;
-static void FMShakeStart(void) {
-    static dispatch_once_t once; dispatch_once(&once, ^{
+static BOOL FMShakeRunning=NO;
+static void FMShakeSync(void) {
+    // 省电：加速度计只在模块开+摇一摇开+前台时跑，任一不满足立刻停，
+    // 不再常开只在回调里丢弃。状态变化由下方通知/开关调用本函数同步。
+    static dispatch_once_t shakeObsOnce; dispatch_once(&shakeObsOnce, ^{
+        for(NSString *name in @[UIApplicationDidBecomeActiveNotification,
+                                UIApplicationWillResignActiveNotification,
+                                UIApplicationDidEnterBackgroundNotification])
+            [NSNotificationCenter.defaultCenter addObserverForName:name object:nil
+                queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note){
+                    // WillResign 时 applicationState 仍是 Active，延一拍再判定。
+                    dispatch_async(dispatch_get_main_queue(), ^{ FMShakeSync(); });
+                }];
+    });
+    BOOL shouldRun=FMModuleEnabled() && FMBoolPrefForShake() &&
+        UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
+    if(!shouldRun) {
+        if(FMShakeRunning) { [FMShakeMotion stopAccelerometerUpdates]; FMShakeRunning=NO; }
+        return;
+    }
+    if(FMShakeRunning) return;
+    if(!FMShakeMotion) {
         FMShakeMotion=[[CMMotionManager alloc] init];
         FMShakeMotion.accelerometerUpdateInterval=0.05;
+    }
+    FMShakeRunning=YES;
+    {
         // 真实大幅摇动才触发：先用低通估算重力并扣除，得到手部加速度；
         // 小动静（拿起、走动、轻碰）通常不足 0.6g，单次颠簸也只有一两次
         // 方向变化。要求 1.8 秒内出现 4 次 >=1.3g 且方向反转的摆动
@@ -458,7 +493,7 @@ static void FMShakeStart(void) {
             double ax=data.acceleration.x, ay=data.acceleration.y, az=data.acceleration.z;
             if(!gravityReady) { gx=ax; gy=ay; gz=az; gravityReady=YES; }
             double ux=ax-gx, uy=ay-gy, uz=az-gz;
-            // 即使开关关闭也持续更新重力估算，避免重新打开时因姿态变化误触发。
+            // 持续更新重力估算；每次重启传感器状态清零、重力重新初始化，不误触发。
             gx+=0.08*ux; gy+=0.08*uy; gz+=0.08*uz;
             extern BOOL FMBoolPrefForShake(void);
             if(!FMBoolPrefForShake()) { swings=0; disarmed=NO; return; }
@@ -497,7 +532,7 @@ static void FMShakeStart(void) {
                 }
             }
         }];
-    });
+    }
 }
 static AVAudioPlayer *FMKeepAlivePlayer=nil;
 static NSTimer *FMKeepAliveTimer=nil;
@@ -532,6 +567,8 @@ static BOOL FMKeepAlivePowerSaveShouldStop(void) {
         [LCOrbitMultitask runningTasks].count==0;
 }
 static void FMKeepAliveStart(void) {
+    if(!FMModuleEnabled()) return; // 关悬浮球联动停保活
+    if(NSProcessInfo.processInfo.isLowPowerModeEnabled) return; // 低电量模式自动暂停保活
     if(!BoolPref(@"fmKeepAliveEnabled",YES)) return;
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) return;
     if(FMKeepAlivePowerSaveShouldStop()) return;
@@ -550,6 +587,11 @@ static void FMKeepAliveStart(void) {
     FMKeepAliveStartedAt=[NSDate date];
     [FMKeepAliveTimer invalidate];
     FMKeepAliveTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) {
+        if(!FMModuleEnabled() || NSProcessInfo.processInfo.isLowPowerModeEnabled) {
+            FMLog(@"fm-keepalive-pause",@"module-off-or-low-power");
+            FMKeepAliveStop();
+            return;
+        }
         // 任务在后台被关完（原生任务等不走配置通知的路径）时兜底停播。
         if(FMKeepAlivePowerSaveShouldStop()) {
             FMLog(@"fm-keepalive-powersave-stop",@"timer");
@@ -568,7 +610,8 @@ static void FMKeepAliveStart(void) {
     FMLog(@"fm-keepalive-start",nil);
 }
 static void FMKeepAliveSync(void) {
-    if(!BoolPref(@"fmKeepAliveEnabled",YES)) { FMKeepAliveStop(); return; }
+    if(!FMModuleEnabled() || NSProcessInfo.processInfo.isLowPowerModeEnabled ||
+       !BoolPref(@"fmKeepAliveEnabled",YES)) { FMKeepAliveStop(); return; }
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) FMKeepAliveStop();
     else FMKeepAliveStart();
 }
@@ -2350,6 +2393,10 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             FMKeepAliveStop(); // 回前台停播，不打断音乐
         }];
+        [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            // 进低电量停保活；退出低电量且仍在后台则按原开关恢复。
+            FMKeepAliveSync();
+        }];
         [NSNotificationCenter.defaultCenter addObserverForName:AVAudioSessionInterruptionNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             if([note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeEnded)
                 FMKeepAliveSync();
@@ -3132,7 +3179,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(_morphActive) { _drawDeferred=YES; return; }
     if(_isPanning) return;
     if(self.settingsWindow) { [self updateSettingsContent]; return; }
-    FMShakeStart();
+    FMShakeSync();
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
     });
@@ -4047,7 +4094,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // 收藏区是坞列表顶部的纵向分区（宽度 80、图标 56 不变、逐个弹出），
     // 不再预留横向收藏条的高度；appPage 负责分隔线与星标。
     // Dock footer: house (回 APP 界面) first, then PiP stop while active.
-    NSUInteger compactActions=2+([LCOrbitMultitask isPiPActive]?1:0); // 房子+收缩(+画中画)
+    NSUInteger compactActions=3+([LCOrbitMultitask isPiPActive]?1:0); // 收缩+房子+设置齿轮(+画中画)
     CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
@@ -4670,6 +4717,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [items addObject:@[@"chevron.down",
             NSStringFromSelector(@selector(closeDockFromBlank)),@"收缩悬浮坞"]];
         [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
+        [items addObject:@[@"gearshape.fill",NSStringFromSelector(@selector(openSettings)),@"设置"]];
         // AVKit's PiP close affordance varies across iOS versions. Give the
         // dock an explicit stop control only while PiP is active.
         if([LCOrbitMultitask isPiPActive])
@@ -6319,6 +6367,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 微珠模块开关：关后本页关闭，恢复入口见开关下方说明。
         [[LCOrbitCore sharedCore] setModule:@"FloatingMenu" enabled:sw.isOn];
         sw.on=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
+        FMSetModuleOn(sw.on);
+        FMShakeSync(); FMKeepAliveSync();
+        if(!sw.on) UIApplication.sharedApplication.idleTimerDisabled=NO;
         if(sw.isOn) [self refreshUI];
         return;
     }
@@ -6377,6 +6428,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(sw.tag==7) [self refreshUI]; // 独立设置门控置灰即时反映
     else if(sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
+    if(sw.tag==44) FMShakeSync();
     if(sw.tag==46) {
         if(sw.isOn) [self scheduleOrbFade]; else [self wakeOrb];
         [self refreshUI]; // 淡出滑杆置灰即时反映
@@ -6501,6 +6553,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // 微珠模块默认打开，恢复默认也回到打开（与 isModuleEnabled 无存值
     // 时默认 YES 一致）；关着时经双指恢复进本页重置，顺带重新启用。
     [[LCOrbitCore sharedCore] setModule:@"FloatingMenu" enabled:YES];
+    FMSetModuleOn(YES);
     [self resetDockSettings];
     SetPref(@"onLeft",@NO);SetPref(@"orbY",@(.5));
     self.left=NO;self.orbY=.5;
@@ -6538,6 +6591,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     [self syncScreenAwakeState];
     FMKeepAliveSync();
+    FMShakeSync();
     [self syncAutomaticUpdateTimer];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIUserInterfaceStyle skin=FMMenuOverride();
@@ -7506,6 +7560,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 @implementation LCFloatingMenuModule
 - (NSString *)moduleIdentifier { return @"FloatingMenu"; }
 - (void)orbitDidStartWithContext:(LCOrbitContext *)context {
+    FMSetModuleOn(YES);
+    FMShakeSync();
     [[FMManager shared] invalidatePendingLaunch];
     [FMManager shared].orbitContext=context;
     BOOL hostUI=FMHostUI();
@@ -7600,6 +7656,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
 }
 - (void)orbitWillStop {
+    // 关悬浮球联动：摇一摇传感器、保活、常亮立即停；方向解锁经
+    // FMModuleEnabled 门控失效。用户存值不动，重开模块自动恢复。
+    FMSetModuleOn(NO);
+    FMShakeSync();
+    FMKeepAliveStop();
+    UIApplication.sharedApplication.idleTimerDisabled=NO;
     if(self.configurationFailureObserver) {
         [NSNotificationCenter.defaultCenter removeObserver:self.configurationFailureObserver];
         self.configurationFailureObserver=nil;

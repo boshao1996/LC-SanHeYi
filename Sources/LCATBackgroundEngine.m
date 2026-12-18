@@ -232,32 +232,13 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
         _decorOverlay = [LCATDecorOverlayView new];
         _decorOverlay.hidden = YES;
         [self addSubview:_decorOverlay];
-
-        // 省电：系统低电量模式开启时暂停视频壁纸，关闭后恢复。
-        [[NSNotificationCenter defaultCenter] addObserver:self
-                                                 selector:@selector(powerStateDidChange)
-                                                     name:NSProcessInfoPowerStateDidChangeNotification
-                                                   object:nil];
     }
     return self;
 }
 
 - (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self];
     [self teardownVideoPlayer];
     [self stopParallaxMotion];
-}
-
-- (void)powerStateDidChange {
-    dispatch_async(dispatch_get_main_queue(), ^{
-        if (NSProcessInfo.processInfo.isLowPowerModeEnabled) {
-            [self.videoPlayer pause];
-        } else if (!self.isSuspended && self.videoPlayer &&
-                   ![LCATSettingsStore shared].lowPowerMode &&
-                   ![LCATSettingsStore shared].ultraMinimalMode) {
-            [self.videoPlayer play];
-        }
-    });
 }
 
 - (void)layoutSubviews {
@@ -522,8 +503,7 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
         BOOL videoRunning = (store.lowPowerMode || store.ultraMinimalMode) && self.videoPlayer != nil;
         if (!gifAnimating && !videoRunning) {
             // Video wallpaper is only paused while a guest app is open; resume it here.
-            if (self.videoPlayer && !self.isSuspended &&
-                !NSProcessInfo.processInfo.isLowPowerModeEnabled) [self.videoPlayer play];
+            if (self.videoPlayer && !self.isSuspended) [self.videoPlayer play];
             return;
         }
         self.activeMediaPath = nil;
@@ -598,7 +578,9 @@ void LCATLoadDownsampledImageAsync(NSString *filePath, CGFloat maxPixelDimension
     self.videoPlayer = player;
     self.videoLooper = looper;
     self.videoLayer = layer;
-    if (!NSProcessInfo.processInfo.isLowPowerModeEnabled) [player play];
+    // 系统低电量模式暂停视频壁纸（留首帧），退出后回前台 reload 恢复。
+    if (NSProcessInfo.processInfo.isLowPowerModeEnabled) [player pause];
+    else [player play];
 }
 
 - (void)teardownVideoPlayer {
