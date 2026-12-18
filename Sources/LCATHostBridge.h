@@ -62,10 +62,7 @@ NS_ASSUME_NONNULL_BEGIN
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion;
-// preferDockWindowTransition 为 YES 时（主题桌面默认布局普通点选），
-// 先走与坞列表点应用相同的宿主窗口启动（目标窗滑入展开）；不合
-// 窗口启动条件（JIT/经典兼容/锁定/多容器等）或窗口启动失败时，
-// 自动回退上面的原生 URL 启动，应用照常打开。
+// 兼容新调用方（带 preferDockWindowTransition）：转发旧方法，避免 unrecognized selector 闪退。
 + (void)launchEntry:(LCATAppEntry *)entry
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT

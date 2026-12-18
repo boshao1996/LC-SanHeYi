@@ -973,7 +973,8 @@ static void Activate(UIViewController *window,SEL selector) {
     UIView *dim=[[UIView alloc] initWithFrame:window.view.superview.bounds];
     dim.backgroundColor=UIColor.clearColor;
     dim.userInteractionEnabled=NO;
-    [window.view.superview insertSubview:dim belowSubview:window.view];
+    if(![window.view.superview isKindOfClass:UIStackView.class])
+        [window.view.superview insertSubview:dim belowSubview:window.view];
     objc_setAssociatedObject(window,&DockSwitchDimKey,dim,OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     window.view.clipsToBounds=YES;
     window.view.layer.cornerRadius=56*.22;
@@ -1056,7 +1057,20 @@ static id InitWindow(id __attribute__((ns_consumed)) self,SEL selector,NSString 
         // 列表/原生坞冷开的窗口同样进单任务窗口模式：滑入、白屏
         // 门控、激活后关其他任务，与坞点应用同一效果。
         if(!OrbitPiPProtectedWindow(window)) [LCOrbitMultitask noteSingleWindowLaunch];
-        if(Fullscreen()) {
+        if(Fullscreen() && !window.view.superview) {
+            // 列表冷开时 LC 可能还没把窗口视图挂进 hosting 容器，
+            // 对未挂载视图做滑入/重排会闪退；等下一帧挂上再激活，
+            // 仍未挂上就只登记活动窗口走原生呈现。
+            __weak UIViewController *weakWindow=window;
+            dispatch_async(dispatch_get_main_queue(),^{
+                UIViewController *strongWindow=weakWindow;
+                if(!strongWindow || OrbitPiPProtectedWindow(strongWindow)) return;
+                if(Fullscreen() && strongWindow.view.superview)
+                    Activate(strongWindow,NSSelectorFromString(@"orbit_activate"));
+                else
+                    [LCOrbitMultitask didActivateWindow:strongWindow];
+            });
+        } else if(Fullscreen()) {
             Activate(window,NSSelectorFromString(@"orbit_activate"));
             __weak UIViewController *weakWindow=window;
             dispatch_async(dispatch_get_main_queue(),^{

@@ -2595,7 +2595,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(isfinite(y)) self.appsScrollOffset=MAX(0,y);
 }
 - (void)persistAppsScroll {
-    if(BoolPref(@"recentAppsFirst",NO)) return; // Opening resets to top; do not overwrite saved OFF-mode position.
+    if(BoolPref(@"recentAppsFirst",YES)) return; // Opening resets to top; do not overwrite saved OFF-mode position.
     [self captureAppsScroll];
     CGFloat y=self.appsScrollOffset;
     if(!isfinite(y)) return;
@@ -2608,7 +2608,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     }
 }
 - (void)loadAppsScroll {
-    if(BoolPref(@"recentAppsFirst",NO)) {
+    if(BoolPref(@"recentAppsFirst",YES)) {
         self.appsScrollOffset=0;
         FMLog(@"apps-scroll-reset",@"recent-apps-first");
         return;
@@ -2649,10 +2649,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // 首次使用说明：每个版本首次打开弹一遍，同版本只弹一次。等 LC 主界面 App 页稳定、无设置窗/坞/
 // 其他弹窗（更新弹窗优先）时才弹；被挡住就留在队列里，由宿主轮询
 // 与下次 install 重试。标记在真正呈现完成后才写，避免没弹成就记已读。
+// 标记键加 _20261218 后缀：v3.2 文案已更新但版本号不变，旧键已标记的用户
+// 也能重新弹一次核对新文案；新键写入后同版本仍只弹一次，不升版本。
 - (void)presentFirstUseGuideIfNeeded {
     static BOOL presenting=NO;
     if(FMFirstUseGuideShownCached) return;
-    if([StringPref(@"fmFirstUseGuideShownVersion",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
+    if([StringPref(@"fmFirstUseGuideShownVersion_20261218",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
     if(presenting || !FMHostUI()) return;
     if(self.settingsWindow || self.isOpen || self.launchPending ||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
@@ -2705,7 +2707,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [alert addAction:ok];
     alert.preferredAction=ok; // 蓝底白字
     [presenter presentViewController:alert animated:YES completion:^{
-        SetPref(@"fmFirstUseGuideShownVersion",FM_MENU_VERSION);
+        SetPref(@"fmFirstUseGuideShownVersion_20261218",FM_MENU_VERSION);
         FMFirstUseGuideShownCached=YES;
         presenting=NO;
     }];
@@ -3017,8 +3019,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         [self orbSingleTapAction];
         return;
     }
-    // 双击新布局：只在多任务开启时成立；未开启不动作（长按进设置）。
-    if(![LCOrbitMultitask isEnabled]) return;
+    // 双击：多任务开启进新布局；关闭多任务进设置页。
+    if(![LCOrbitMultitask isEnabled]) { [self openSettings]; return; }
     _classicDockForced=NO;
     [self applyTaskSwitcherPresentation:2];
     [self toggle];
@@ -4246,7 +4248,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
 }
 - (NSArray<NSDictionary *> *)orderedAppsForMenu {
-    return [self orderedAppsForMenuWithRecent:BoolPref(@"recentAppsFirst",NO)];
+    return [self orderedAppsForMenuWithRecent:BoolPref(@"recentAppsFirst",YES)];
 }
 // 坞与管理页共用同一顺序口径：隐藏分区最后；收藏（最多 4 个、按收藏
 // 先后）在坞顶部优先；其后 recentFirst 开时按最近打开、关时严格按
@@ -5033,7 +5035,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         [self spacer:s size:14];
         [self section:@"悬浮球管理" sub:nil in:s];
         // Two rows of two equal-width columns; FillEqually adapts to width.
-        UIView *sw4=[self switchColumnWithTitle:@"打开的app置顶" key:@"recentAppsFirst" defaultValue:NO tag:20];
+        UIView *sw4=[self switchColumnWithTitle:@"打开的app置顶" key:@"recentAppsFirst" defaultValue:YES tag:20];
         // 启动时自动打开上次退出或使用的页面（若在 LC 主页退出则停留在主页，在子 App 退出则打开子 App）
         UIView *sw7=[self switchColumnWithTitle:@"启动上次的页面" key:@"autoLaunchLastApp" defaultValue:NO tag:26];
         UIView *swShake=[self switchColumnWithTitle:@"摇一摇隐藏/显示" key:@"fmShakeToggle" defaultValue:YES tag:44];
@@ -5537,7 +5539,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 - (void)settingsPage:(UIStackView*)s {
     [self settingSwitch:s title:@"打开的app置顶"
-                 key:@"recentAppsFirst" defaultValue:NO tag:20];
+                 key:@"recentAppsFirst" defaultValue:YES tag:20];
     [self settingSwitch:s title:@"打开触觉震动感" key:@"haptic" defaultValue:YES tag:1];
     [self spacer:s size:10];
     [self managePage:s];
@@ -6500,7 +6502,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmKeepAliveEnabled",@YES);
     SetPref(@"fmKeepAliveMinutes",@0);
     SetPref(@"fmKeepAlivePowerSave",@YES);
-    SetPref(@"recentAppsFirst",@NO);
+    SetPref(@"recentAppsFirst",@YES); // 打开的app置顶默认开启，恢复默认也回到开启
     SetPref(@"autoLaunchLastApp",@NO);
     SetPref(@"autoCheckUpdate",@YES);
     SetPref(@"fmReturnAppTab",@NO); // 内部回家标志一并清掉，避免残留收坞

@@ -546,6 +546,13 @@ static NSString *LCATSafeString(id val) {
         return;
     }
 
+    // 列表启动前先关掉任务切换器（拆克隆预览层、恢复真实窗口），
+    // 避免切换器残留与新窗口初始化打架闪退。
+    Class switcher=NSClassFromString(@"LCOrbitTaskSwitcher");
+    SEL dismissSel=NSSelectorFromString(@"dismiss");
+    if([switcher respondsToSelector:dismissSel])
+        ((void (*)(id, SEL))objc_msgSend)(switcher, dismissSel);
+
     // Notify all visual/audio engines to release memory & stop audio BEFORE launch!
     [NSNotificationCenter.defaultCenter postNotificationName:LCATPrepareForGameLaunchNotification object:entry];
 
@@ -599,6 +606,15 @@ static NSString *LCATSafeString(id val) {
             }
         });
     }];
+}
+
++ (void)launchEntry:(LCATAppEntry *)entry
+      containerUUID:(nullable NSString *)containerUUID
+           forceJIT:(nullable NSNumber *)forceJIT
+preferDockWindowTransition:(BOOL)preferDockWindowTransition
+         completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
+    (void)preferDockWindowTransition;
+    [self launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:completion];
 }
 
 + (BOOL)currentHiddenForEntry:(LCATAppEntry *)entry {

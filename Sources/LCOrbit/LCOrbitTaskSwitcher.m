@@ -1990,6 +1990,11 @@ static UIWindow *WindowSwitchWindow;
     for(LCOrbitTaskCard *card in self.cards) {
         [card.staticPoster removeFromSuperview];
         card.staticPoster=nil;
+        // 克隆的远程层（同 contextId 的 CALayerHost）必须在恢复真实
+        // 窗口前先拆掉：切换器关闭后克隆还挂在卡片上，之后从 App
+        // 列表点进软件时同一远程场景被两处托管，可能闪退。
+        [card.topPreview removeFromSuperview];
+        card.topPreview=nil;
     }
     NSArray *ordered=[self.placements copy];
     [self restorePlacementsForClose];
