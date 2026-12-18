@@ -56,10 +56,18 @@ static UIVisualEffect *LCATGlassEffectStyled(UIColor *tint, BOOL interactive, BO
 // 与主题模型的一次性迁移一致；读不到（guest）同样回退 0。
 static NSInteger LCATGlassPopupStyle(void) {
     // 只拼路径读文件，不建目录：guest 内无此文件即回退液态玻璃。
-    NSURL *base = [NSFileManager.defaultManager
-        URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
-    NSString *path = [[base URLByAppendingPathComponent:@"LCAnimeTheme/settings.json"] path];
+    // 插件数据统一在 Documents/LC-SanHeYi/LCAnimeTheme；旧
+    // Application Support 位置只作未迁移时回退读。
+    NSURL *docs = [NSFileManager.defaultManager
+        URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    NSString *path = [[docs URLByAppendingPathComponent:@"LC-SanHeYi/LCAnimeTheme/settings.json"] path];
     NSData *data = [NSData dataWithContentsOfFile:path];
+    if (!data) {
+        NSURL *base = [NSFileManager.defaultManager
+            URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+        data = [NSData dataWithContentsOfFile:
+            [[base URLByAppendingPathComponent:@"LCAnimeTheme/settings.json"] path]];
+    }
     if (!data) { return 0; }
     NSDictionary *d = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
     if (![d isKindOfClass:NSDictionary.class]) { return 0; }

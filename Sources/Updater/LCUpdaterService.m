@@ -804,7 +804,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     if (!caches) {
         return nil;
     }
-    NSURL *dir = [[caches URLByAppendingPathComponent:@"LCAppUpdater" isDirectory:YES] URLByAppendingPathComponent:@"github" isDirectory:YES];
+    NSURL *dir = [[caches URLByAppendingPathComponent:@"LC-SanHeYi" isDirectory:YES] URLByAppendingPathComponent:@"github" isDirectory:YES];
     [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;
 }
@@ -1103,7 +1103,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 #pragma mark - Parsed-model cache + HTTP validators
 
 /// Parsed models live beside (not inside) the raw JSON cache LiveContainer
-/// shares: Caches/LCAppUpdater/parsed/<sha>.plist, keyed by source identity
+/// shares: Caches/LC-SanHeYi/parsed/<sha>.plist, keyed by source identity
 /// and validated against the SHA-256 of the raw cache bytes, so a cache
 /// refreshed by LiveContainer itself simply misses and re-parses once.
 /// Cold start then skips NSJSONSerialization + model building for the
@@ -1113,7 +1113,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     if (!caches) {
         return nil;
     }
-    NSURL *dir = [[caches URLByAppendingPathComponent:@"LCAppUpdater" isDirectory:YES]
+    NSURL *dir = [[caches URLByAppendingPathComponent:@"LC-SanHeYi" isDirectory:YES]
                   URLByAppendingPathComponent:@"parsed" isDirectory:YES];
     [[NSFileManager defaultManager] createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
     return dir;

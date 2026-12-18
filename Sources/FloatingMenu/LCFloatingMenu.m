@@ -7559,7 +7559,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         FMSyncSharedTweaks(nil);
     }
     FMLog(@"dylib-loaded",hostUI?@"orbit-module context=lc-host":@"orbit-module");
-    if(hostUI) FMLog(@"host-ready",@"JSON configuration and logs in Documents/LCOrbit");
+    if(hostUI) FMLog(@"host-ready",@"JSON configuration and logs in Documents/LC-SanHeYi/LCOrbit");
     // Let the rest of TweakLoader complete before auditing loaded images.
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.0*NSEC_PER_SEC)),
                    dispatch_get_main_queue(),^{

@@ -1123,7 +1123,7 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
         config.timeoutIntervalForResource = 30;
         _session = [NSURLSession sessionWithConfiguration:config];
         NSURL *caches = [[NSFileManager defaultManager] URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
-        NSString *directory = [[caches URLByAppendingPathComponent:@"LCAppUpdater" isDirectory:YES] URLByAppendingPathComponent:@"icons" isDirectory:YES].path;
+        NSString *directory = [[caches URLByAppendingPathComponent:@"LC-SanHeYi" isDirectory:YES] URLByAppendingPathComponent:@"icons" isDirectory:YES].path;
         [[NSFileManager defaultManager] createDirectoryAtPath:directory withIntermediateDirectories:YES attributes:nil error:nil];
         _diskDirectory = directory;
     }

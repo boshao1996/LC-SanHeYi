@@ -7,11 +7,44 @@ NSString *const LCATSettingsDidChangeNotification = @"LCATSettingsDidChangeNotif
 NSString *const LCATGameConfigsDidChangeNotification = @"LCATGameConfigsDidChangeNotification";
 NSString *const LCATPrepareForGameLaunchNotification = @"LCATPrepareForGameLaunchNotification";
 
+// 插件数据统一收进 Documents/LC-SanHeYi/（大哥定）：主题数据在
+// LC-SanHeYi/LCAnimeTheme，旧 Application Support/LCAnimeTheme
+// 首次访问时整体迁入（新目录已有同名文件不覆盖），settings.json
+// 里指向旧目录的绝对路径同步改写，背景图/字体不丢。
+static void LCATMigrateLegacySupportDirectory(NSString *dir) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSFileManager *fm = NSFileManager.defaultManager;
+        NSURL *base = [fm URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+        NSString *legacy = [base URLByAppendingPathComponent:@"LCAnimeTheme" isDirectory:YES].path;
+        BOOL isDir = NO;
+        if (!legacy.length || [legacy isEqualToString:dir] ||
+            ![fm fileExistsAtPath:legacy isDirectory:&isDir] || !isDir) return;
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        BOOL complete = YES;
+        for (NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
+            NSString *from = [legacy stringByAppendingPathComponent:name];
+            NSString *to = [dir stringByAppendingPathComponent:name];
+            if ([fm fileExistsAtPath:to]) continue;
+            if (![fm moveItemAtPath:from toPath:to error:nil]) complete = NO;
+        }
+        NSString *settings = [dir stringByAppendingPathComponent:@"settings.json"];
+        NSString *text = [NSString stringWithContentsOfFile:settings encoding:NSUTF8StringEncoding error:nil];
+        if ([text containsString:legacy]) {
+            [[text stringByReplacingOccurrencesOfString:legacy withString:dir]
+                writeToFile:settings atomically:YES encoding:NSUTF8StringEncoding error:nil];
+        }
+        if (complete && [fm contentsOfDirectoryAtPath:legacy error:nil].count == 0)
+            [fm removeItemAtPath:legacy error:nil];
+    });
+}
+
 NSString *LCATSupportDirectory(void) {
-    NSURL *base = [NSFileManager.defaultManager URLsForDirectory:NSApplicationSupportDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *base = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
     if (!base) base = [NSURL fileURLWithPath:NSTemporaryDirectory()];
-    NSURL *dir = [base URLByAppendingPathComponent:@"LCAnimeTheme" isDirectory:YES];
+    NSURL *dir = [base URLByAppendingPathComponent:@"LC-SanHeYi/LCAnimeTheme" isDirectory:YES];
     [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    LCATMigrateLegacySupportDirectory(dir.path);
     return dir.path;
 }
 
@@ -24,9 +57,9 @@ NSString *LCATSubdirectory(NSString *relativePath) {
 }
 
 NSString *LCATLogFilePath(void) {
-    NSURL *lib = [NSFileManager.defaultManager URLsForDirectory:NSLibraryDirectory inDomains:NSUserDomainMask].firstObject;
-    if (!lib) lib = [NSURL fileURLWithPath:NSTemporaryDirectory()];
-    return [lib URLByAppendingPathComponent:@"Logs/LCAnimeTheme.log"].path;
+    NSURL *docs = [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject;
+    if (!docs) docs = [NSURL fileURLWithPath:NSTemporaryDirectory()];
+    return [docs URLByAppendingPathComponent:@"LC-SanHeYi/logs/LCAnimeTheme.log"].path;
 }
 
 void LCATLog(NSString *format, ...) {

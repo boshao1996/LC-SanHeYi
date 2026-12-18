@@ -223,8 +223,26 @@ static BOOL LCUpdaterSignerReady(Class utils, SEL signSel) {
 static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     if (!documents.length) return nil;
-    // 大哥定：备份进专用文件夹，没有就新建，不要散落在 Documents 根目录。
-    NSString *backupDirectory = [documents stringByAppendingPathComponent:@"LC-SanHeYi-backup"];
+    // 插件数据统一收进 Documents/LC-SanHeYi/：备份在
+    // LC-SanHeYi/backup，没有就新建；旧 LC-SanHeYi-backup 迁入。
+    NSString *backupDirectory = [documents stringByAppendingPathComponent:@"LC-SanHeYi/backup"];
+    {
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *legacy = [documents stringByAppendingPathComponent:@"LC-SanHeYi-backup"];
+        BOOL isDir = NO;
+        if ([fm fileExistsAtPath:legacy isDirectory:&isDir] && isDir) {
+            [fm createDirectoryAtPath:backupDirectory withIntermediateDirectories:YES attributes:nil error:nil];
+            BOOL complete = YES;
+            for (NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
+                NSString *to = [backupDirectory stringByAppendingPathComponent:name];
+                if ([fm fileExistsAtPath:to]) continue;
+                if (![fm moveItemAtPath:[legacy stringByAppendingPathComponent:name]
+                                 toPath:to error:nil]) complete = NO;
+            }
+            if (complete && [fm contentsOfDirectoryAtPath:legacy error:nil].count == 0)
+                [fm removeItemAtPath:legacy error:nil];
+        }
+    }
     if (![[NSFileManager defaultManager] createDirectoryAtPath:backupDirectory
                                    withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
@@ -1304,7 +1322,9 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             if (!replaced) {
                 NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 NSString *saved = documents.length
-                    ? [documents stringByAppendingPathComponent:@"LC-SanHeYi-update.dylib"] : nil;
+                    ? [documents stringByAppendingPathComponent:@"LC-SanHeYi/update/LC-SanHeYi-update.dylib"] : nil;
+                if (saved) [fm createDirectoryAtPath:saved.stringByDeletingLastPathComponent
+                                 withIntermediateDirectories:YES attributes:nil error:nil];
                 if (saved && ![binary writeToFile:saved options:NSDataWritingAtomic error:nil]) saved = nil;
                 completion(NO, LCLocalizedFormat(
                     @"自动删除/替换旧插件失败：%@\n\n新版本已保存到：\n%@\n\n请到 LiveContainer → Tweaks 页面左滑删除旧的 LC-SanHeYi 插件，再导入上面的文件并签名，然后完全退出重开 LC。",

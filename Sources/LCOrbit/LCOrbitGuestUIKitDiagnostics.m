@@ -60,7 +60,7 @@ static NSString *GuestActivationNotificationName(NSString *bundle,NSString *cont
 }
 static NSString *GuestUIKitModeFile(void) {
     NSString *group=[LCOrbitHost appGroupPath];
-    return group.length?[[group stringByAppendingPathComponent:@"LiveContainer/LCOrbit"]
+    return group.length?[[group stringByAppendingPathComponent:@"LiveContainer/LC-SanHeYi/LCOrbit"]
         stringByAppendingPathComponent:@"guest-uikit-modes.json"]:nil;
 }
 static BOOL GuestUIKitModeSelected(void) {
@@ -96,7 +96,7 @@ static BOOL GuestUIKitModeSelected(void) {
 
 static NSString *GuestDiagnosticDirectory(void) {
     NSString *group=[LCOrbitHost appGroupPath];
-    return group.length?[group stringByAppendingPathComponent:@"LiveContainer/LCOrbit"]:nil;
+    return group.length?[group stringByAppendingPathComponent:@"LiveContainer/LC-SanHeYi/LCOrbit"]:nil;
 }
 static NSString *GuestDiagnosticPath(void) {
     return [GuestDiagnosticDirectory() stringByAppendingPathComponent:@"GuestUIKit-runtime.json"];
@@ -110,6 +110,30 @@ static BOOL GuestIsRegularFile(NSString *path) {
         S_ISREG(state.st_mode);
 }
 static BOOL GuestEnsureDirectory(void) {
+    // 插件数据统一收进 LC-SanHeYi 文件夹：旧共享目录整体迁入。
+    static dispatch_once_t once;
+    dispatch_once(&once,^{
+        NSString *group=[LCOrbitHost appGroupPath];
+        if(!group.length) return;
+        NSFileManager *fm=NSFileManager.defaultManager;
+        NSString *legacy=[group stringByAppendingPathComponent:@"LiveContainer/LCOrbit"];
+        NSString *dir=[group stringByAppendingPathComponent:@"LiveContainer/LC-SanHeYi/LCOrbit"];
+        BOOL isDir=NO;
+        if(![fm fileExistsAtPath:legacy isDirectory:&isDir] || !isDir) return;
+        [fm createDirectoryAtPath:dir.stringByDeletingLastPathComponent
+            withIntermediateDirectories:YES attributes:nil error:nil];
+        if(![fm fileExistsAtPath:dir] && [fm moveItemAtPath:legacy toPath:dir error:nil]) return;
+        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        BOOL complete=YES;
+        for(NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
+            NSString *to=[dir stringByAppendingPathComponent:name];
+            if([fm fileExistsAtPath:to]) continue;
+            if(![fm moveItemAtPath:[legacy stringByAppendingPathComponent:name]
+                            toPath:to error:nil]) complete=NO;
+        }
+        if(complete && [fm contentsOfDirectoryAtPath:legacy error:nil].count==0)
+            [fm removeItemAtPath:legacy error:nil];
+    });
     NSString *directory=GuestDiagnosticDirectory();
     if(!directory.length ||
        ![NSFileManager.defaultManager createDirectoryAtPath:directory

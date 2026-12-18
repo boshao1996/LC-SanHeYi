@@ -229,7 +229,7 @@ static NSString *LCSGHashString(NSString *str) {
         _syncQueue = dispatch_queue_create("com.lcsourcegrid.imgcache", DISPATCH_QUEUE_SERIAL);
 
         NSArray *caches = NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES);
-        _diskDir = [caches.firstObject stringByAppendingPathComponent:@"LCSourceGridIcons"];
+        _diskDir = [caches.firstObject stringByAppendingPathComponent:@"LC-SanHeYi/source-grid-icons"];
         [[NSFileManager defaultManager] createDirectoryAtPath:_diskDir withIntermediateDirectories:YES attributes:nil error:nil];
 
         NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
