@@ -2224,7 +2224,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
             @"• 新增多任务新布局：顶部任务卡片、中间大窗口、底部应用栏。\n",
-            @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，四击 iPad 布局。\n",
+            @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，长按 iPad 布局。\n",
             @"• 任务卡片显示应用图标与自身预览图。\n",
             @"• 切换卡片不自动续播视频，点击中间大卡片进入应用才续播。\n",
             @"• 默认开启多任务与应用栏。\n",
@@ -2234,7 +2234,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     append(includeUpdates?@"悬浮按钮使用说明：\n":@"使用说明：\n",
            heading,red,includeUpdates?usageHeadingStyle:headingStyle);
     NSArray<NSString *> *usage=@[
-        @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，四击 iPad 布局（开启多任务时；关闭多任务时双击进设置），长按进入设置页面。\n",
+        @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，长按 iPad 布局（开启多任务时；关闭多任务时双击或长按进设置）。\n",
         @"• 闲置时吸附进边缘一半，左滑恢复完整按钮。\n",
         @"• 按住悬浮按钮即可拖动移动。",
     ];
@@ -2804,7 +2804,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // 闲置 5 秒自动吸附：原来圆圈整体缩进边缘一半，不重画、不偏移
 // 红点/白圈。吸附态左滑（左贴边则右滑）恢复完整按钮，上下滑动
 // 跟手移动；单击/双击动作前先无动画恢复位置。闲置淡化后长按
-// 武装拖动，未淡化时长按进设置。
+// 武装拖动，未淡化时长按多任务开进 iPad 布局、关进设置。
 - (void)syncOrbHoldMovement {
     for(UIGestureRecognizer *g in self.orb.gestureRecognizers)
         if([g isKindOfClass:UILongPressGestureRecognizer.class])
@@ -2931,30 +2931,30 @@ static BOOL FMFirstUseGuideShownCached=NO;
     button.accessibilityLabel=@"LC 悬浮菜单";
     // The per-app anti-mistouch option keeps opening on double tap only.
     // Otherwise single tap opens the classic floating dock, double tap
-    // the new layout, triple the iPhone layout, quadruple the iPad
-    // layout, long press opens settings.
+    // the new layout, triple the iPhone layout, long press (multitask
+    // on, not faded) the iPad layout; multitask off long press opens
+    // settings, faded long press arms dragging.
     BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
         BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
     button.accessibilityHint=antiMistouch?@"双击打开悬浮坞，未淡化时长按进入菜单设置，淡化后长按拖动移动":
-        ([LCOrbitMultitask isEnabled]?@"轻触打开悬浮坞，双击进入新布局，三击进入 iPhone 布局，四击进入 iPad 布局，未淡化时长按进入菜单设置，淡化后长按拖动移动":
+        ([LCOrbitMultitask isEnabled]?@"轻触打开悬浮坞，双击进入新布局，三击进入 iPhone 布局，未淡化时长按进入 iPad 布局，淡化后长按拖动移动":
          @"轻触打开悬浮坞，双击进入菜单设置，未淡化时长按进入菜单设置，淡化后长按拖动移动");
     button.accessibilityTraits=UIAccessibilityTraitButton;
     // No TouchDown wake target: waking/scheduling idle fade on touch-down
     // must never sit in front of the tap recognizers. A faded orb still
     // receives the tap; toggle cancels the fade and restores alpha.
     // Original tap handling: system tap recognizers. Anti-mistouch apps
-    // open on double tap only (no triple/quadruple recognizers, so the
-    // double tap stays immediate); otherwise taps chain single < double
-    // < triple < quadruple, each waiting for the next to fail: single =
-    // classic dock, double = new layout, triple = iPhone layout,
-    // quadruple = iPad layout (multitask on; multitask off double tap
-    // opens settings and triple/quadruple do nothing).
+    // open on double tap only (no triple recognizer, so the double tap
+    // stays immediate); otherwise taps chain single < double < triple,
+    // each waiting for the next to fail: single = classic dock, double
+    // = new layout, triple = iPhone layout, long press = iPad layout
+    // (multitask on; multitask off double tap/long press open settings
+    // and triple does nothing).
     UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(orbDoubleTap:)];
     doubleTap.numberOfTapsRequired=2;
     UITapGestureRecognizer *singleTap=nil;
     UITapGestureRecognizer *tripleTap=nil;
-    UITapGestureRecognizer *quadrupleTap=nil;
     if(!antiMistouch) {
         singleTap=[[UITapGestureRecognizer alloc]
             initWithTarget:self action:@selector(orbSingleTap:)];
@@ -2962,12 +2962,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         tripleTap=[[UITapGestureRecognizer alloc]
             initWithTarget:self action:@selector(orbTripleTap:)];
         tripleTap.numberOfTapsRequired=3;
-        quadrupleTap=[[UITapGestureRecognizer alloc]
-            initWithTarget:self action:@selector(orbQuadrupleTap:)];
-        quadrupleTap.numberOfTapsRequired=4;
         [singleTap requireGestureRecognizerToFail:doubleTap];
         [doubleTap requireGestureRecognizerToFail:tripleTap];
-        [tripleTap requireGestureRecognizerToFail:quadrupleTap];
     }
     UILongPressGestureRecognizer *hold=[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(hold:)];
     hold.minimumPressDuration=FMLongPressDuration();
@@ -2978,11 +2974,11 @@ static BOOL FMFirstUseGuideShownCached=NO;
     pan.delaysTouchesBegan = NO;
     pan.delaysTouchesEnded = NO;
     pan.cancelsTouchesInView = YES;
-    // 手势防冲突：单击/双击/三击/四击必须等长按与拖动都失败才成立。轻点且
+    // 手势防冲突：单击/双击/三击必须等长按与拖动都失败才成立。轻点且
     // 移动不超过拖动门槛（8pt）时两者在松手时失败、单击照常开坞；
-    // 按住到长按时长（未淡化进设置、淡化后震一下武装拖动）或
+    // 按住到长按时长（未淡化多任务开进 iPad 布局、关进设置，淡化后震一下武装拖动）或
     // 直接拖过门槛时，点按随之失败，松手不再误触发点按。
-    for(UITapGestureRecognizer *tap in singleTap?@[doubleTap,singleTap,tripleTap,quadrupleTap]:@[doubleTap]) {
+    for(UITapGestureRecognizer *tap in singleTap?@[doubleTap,singleTap,tripleTap]:@[doubleTap]) {
         [tap requireGestureRecognizerToFail:hold];
         [tap requireGestureRecognizerToFail:pan];
         [button addGestureRecognizer:tap];
@@ -2996,9 +2992,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 // Gestures (multitask on): single tap opens the classic floating dock
 // (stored presentation untouched), double tap opens the new layout
-// (presentation 2), triple tap the iPhone layout (0), quadruple tap the
-// iPad layout (1). Multitask off: double tap opens settings, triple and
-// quadruple do nothing. Long press opens settings, hold-drag unchanged.
+// (presentation 2), triple tap the iPhone layout (0), long press the
+// iPad layout (1). Multitask off: double tap and long press open
+// settings, triple does nothing. Faded long press still arms dragging
+// (hold-drag unchanged); settings stay reachable via the dock gear.
 - (void)applyTaskSwitcherPresentation:(NSInteger)presentation {
     if(!FMHostUI() || ![LCOrbitMultitask isEnabled]) return;
     if([LCOrbitMultitask taskSwitcherPresentation]==presentation) return;
@@ -3024,10 +3021,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
     [self orbLayoutTapAction:0];
 }
-- (void)orbQuadrupleTap:(UITapGestureRecognizer *)gesture {
-    if(gesture.state!=UIGestureRecognizerStateEnded)return;
-    [self orbLayoutTapAction:1];
-}
 - (void)orbSingleTapAction {
     // 单击悬浮坞：多任务开着也走经典坞，不改已存的切换器布局。
     [self unsnapOrbAnimated:NO];
@@ -3048,8 +3041,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self toggle];
 }
 - (void)orbLayoutTapAction:(NSInteger)presentation {
-    // 三击 iPhone 布局（0）/ 四击 iPad 布局（1）：仅多任务开启时有效，
-    // 关闭多任务不动作（双击进设置保留）。
+    // 三击 iPhone 布局（0）/ 长按 iPad 布局（1）：仅多任务开启时有效，
+    // 关闭多任务三击不动作（双击/长按进设置保留）。
     if(![LCOrbitMultitask isEnabled]) return;
     [self unsnapOrbAnimated:NO];
     _classicDockForced=NO;
@@ -3061,8 +3054,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
         FMHaptic(UIImpactFeedbackStyleMedium,.55);
         _holdDragMode=self.orbFaded || _panFromFaded;
         if(_holdDragMode) {
-            // 闲置淡化后长按武装拖动（pan 执行移动），不进设置；
-            // 未淡化时长按走下面进设置。吸附中也先恢复完整按钮。
+            // 闲置淡化后长按武装拖动（pan 执行移动），不进布局/设置；
+            // 未淡化时长按走下面。吸附中也先恢复完整按钮。
             [self unsnapOrbAnimated:NO];
             _panSnapRestored=YES;
             if(_isPanning) {
@@ -3079,11 +3072,19 @@ static BOOL FMFirstUseGuideShownCached=NO;
             FMLog(@"orb-gesture",@"orb-long-press-drag");
             return;
         }
-        // 未淡化（含吸附未淡化）长按进设置；吸附态先无动画恢复
-        // 完整位置。
+        // 未淡化（含吸附未淡化）长按：多任务开启进 iPad 布局（1），
+        // 关闭多任务进设置（原长按进设置只在关多任务时保留；开多任务
+        // 时设置走坞齿轮按钮）。吸附态先无动画恢复完整位置。
         [self unsnapOrbAnimated:NO];
-        FMLog(@"settings-gesture",@"orb-long-press");
-        [self openSettings];
+        if([LCOrbitMultitask isEnabled]) {
+            FMLog(@"orb-gesture",@"orb-long-press-ipad");
+            _classicDockForced=NO;
+            [self applyTaskSwitcherPresentation:1];
+            [self toggle];
+        } else {
+            FMLog(@"settings-gesture",@"orb-long-press");
+            [self openSettings];
+        }
     } else if(gesture.state==UIGestureRecognizerStateEnded ||
               gesture.state==UIGestureRecognizerStateCancelled ||
               gesture.state==UIGestureRecognizerStateFailed) {
@@ -3230,7 +3231,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
             CGFloat inward=self.left?move.x:-move.x;
             if(inward>14 && fabs(move.x)>fabs(move.y)) {
                 // 左滑恢复（左贴边为右滑）：弹回完整按钮并继续拖动；
-                // 不改变长按口径（淡化后拖动、未淡化进设置）。
+                // 不改变长按口径（淡化后拖动、未淡化开多任务进 iPad 布局/关进设置）。
                 _panSnapRestored=YES;
                 [self unsnapOrbAnimated:YES];
                 _panStartPoint=p;
@@ -3643,7 +3644,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)gestureRecognizer
     shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)otherGestureRecognizer {
     // 只有闲置淡化后长按武装拖动时，长按与 pan 才同时识别；
-    // 未淡化时长按进设置，拖动应取消长按、不能拖到一半弹设置。
+    // 未淡化时长按进 iPad 布局/设置，拖动应取消长按、不能拖到一半触发。
     if(!self.orbFaded && !_panFromFaded && !_holdDragMode) return NO;
     if(gestureRecognizer.view.tag!=9200 || otherGestureRecognizer.view.tag!=9200) return NO;
     return ([gestureRecognizer isKindOfClass:UILongPressGestureRecognizer.class] &&
@@ -4054,7 +4055,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // 收藏区是坞列表顶部的纵向分区（宽度 80、图标 56 不变、逐个弹出），
     // 不再预留横向收藏条的高度；appPage 负责分隔线与星标。
     // Dock footer: house (回 APP 界面) first, then PiP stop while active.
-    NSUInteger compactActions=3+([LCOrbitMultitask isPiPActive]?1:0); // 收缩+设置+房子(+画中画)
+    NSUInteger compactActions=3+([LCOrbitMultitask isPiPActive]?1:0); // 收缩+房子+设置(+画中画)
     CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
@@ -4677,11 +4678,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         // 一样，只把小房子图标换成 chevron.down 箭头。
         [items addObject:@[@"chevron.down",
             NSStringFromSelector(@selector(closeDockFromBlank)),@"收缩悬浮坞"]];
-        // 设置按钮在房子上面，样式与房子按钮完全一样，只把小房子
-        // 图标换成齿轮；点击进设置页面（与长按房子同一入口）。
+        // 首页按钮在设置上面（大哥定调换位置），样式一致。
+        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
         [items addObject:@[@"gearshape.fill",
             NSStringFromSelector(@selector(openSettings)),@"设置"]];
-        [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
         // AVKit's PiP close affordance varies across iOS versions. Give the
         // dock an explicit stop control only while PiP is active.
         if([LCOrbitMultitask isPiPActive])
@@ -4977,7 +4977,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             BOOL moduleOn=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-            [self section:@"多任务" sub:@"默认开启多任务，保留其他任务；关闭后严格单任务，切换时只保留当前任务。单击开悬浮坞、双击进新布局（顶部横排小卡+中间大窗口+底部坞）、三击 iPhone 布局、四击 iPad 布局（多任务开启时）、长按进设置、按住拖动移动；未开启多任务时双击进设置。闲置时吸附进边缘一半，左滑恢复完整按钮。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
+            [self section:@"多任务" sub:@"默认开启多任务，保留其他任务；关闭后严格单任务，切换时只保留当前任务。单击开悬浮坞、双击进新布局（顶部横排小卡+中间大窗口+底部坞）、三击 iPhone 布局、长按 iPad 布局（多任务开启时）、按住拖动移动；未开启多任务时双击或长按进设置。闲置时吸附进边缘一半，左滑恢复完整按钮。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:YES tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:YES tag:45];
             UIView *mt3=[self switchColumnWithTitle:@"悬浮球开关" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];

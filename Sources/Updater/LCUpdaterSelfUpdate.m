@@ -196,29 +196,26 @@ static NSString *LCStripTag(NSString *tag) {
 @end
 
 
-// v1 (LCSwitcher) install flow, restored: signer readiness uses the same
-// certificate+password check, but "not ready" never blocks the update.
+// Automatic signing first: resolve the host signer (new/old selector)
+// and attempt it without a certificate/password pre-check gate.
 // When automatic signing is unavailable or fails, the old plugin is
 // backed up to Documents, the new dylib is placed in Tweaks, and the
 // user is told to sign it manually in LC's Tweaks page (exactly what
 // v1 did, and what a manual import amounts to).
+static SEL LCUpdaterResolveSignSelector(Class utils) {
+    if (!utils) return NULL;
+    // Current LC renamed the signing entry; try new first, old fallback.
+    SEL newSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if ([utils respondsToSelector:newSel]) return newSel;
+    SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    if ([utils respondsToSelector:oldSel]) return oldSel;
+    return NULL;
+}
+
 static BOOL LCUpdaterSignerReady(Class utils, SEL signSel) {
-    Class shared = NSClassFromString(@"LCSharedUtils");
-    SEL certSel = NSSelectorFromString(@"certificateData");
-    SEL passSel = NSSelectorFromString(@"certificatePassword");
-    BOOL ready = utils && [utils respondsToSelector:signSel] &&
-                 [utils respondsToSelector:certSel] &&
-                 shared && [shared respondsToSelector:passSel];
-    if (ready) {
-        @try {
-            id cert = ((LCIdImp)objc_msgSend)(utils, certSel);
-            id pass = ((LCIdImp)objc_msgSend)(shared, passSel);
-            ready = [cert isKindOfClass:[NSData class]] && [cert length] > 0; (void)pass;
-        } @catch (__unused NSException *exception) {
-            ready = NO;
-        }
-    }
-    return ready;
+    // Automatic signing first: no certificate/password pre-check gate.
+    // If the host signer fails, the caller falls back to manual signing.
+    return utils && signSel && [utils respondsToSelector:signSel];
 }
 
 static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
@@ -1104,7 +1101,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
+    SEL signSel = LCUpdaterResolveSignSelector(utils); // 新旧签名接口兼容，自动签名优先
 
     NSURL *assetURL = info.apiAssetURL ?: info.browserDownloadURL;
     NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
@@ -1215,7 +1212,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
+    SEL signSel = LCUpdaterResolveSignSelector(utils); // 新旧签名接口兼容，自动签名优先
     NSString *label = version.length ? version : LCLocalized(@"新版本");
     NSString *successMessage = needsRestart
         ? LCLocalizedFormat(@"已更新到 %@ 并完成签名。请重启 LiveContainer 后生效。", label)
@@ -1326,12 +1323,9 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         dispatch_async(dispatch_get_main_queue(), ^{
             if (signCallbackDelivered) return;
             signCallbackDelivered = YES;
+            // Trust the host signer result; no extra signature
+            // verification gate (it sent successful auto-signs to manual).
             BOOL verified = success && LCUpdaterDataIsMachODylib([NSData dataWithContentsOfFile:temporary]);
-            if (verified) {
-                BOOL (*checkSignature)(const char *) =
-                    (BOOL (*)(const char *))dlsym(RTLD_DEFAULT, "checkCodeSignature");
-                if (checkSignature) verified = checkSignature(temporary.fileSystemRepresentation);
-            }
             finishInstall(verified);
         });
     };

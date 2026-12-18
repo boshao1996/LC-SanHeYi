@@ -679,9 +679,11 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     };
     Class utils = NSClassFromString(@"LCUtils");
     Class shared = NSClassFromString(@"LCSharedUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
-    SEL certSel = NSSelectorFromString(@"certificateData");
-    SEL passSel = NSSelectorFromString(@"certificatePassword");
+    // Current LC renamed the signing entry; try new first, old fallback.
+    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    if (!utils || ![utils respondsToSelector:signSel]) {
+        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    }
     // v1 alignment: no certificate/password pre-check gate. The host
     // signer reads its own certificate (incl. empty/default password);
     // only a missing signer interface is an error here, and a signing
@@ -690,18 +692,12 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
         done(NO, LCLocalized(@"当前 LiveContainer 没有可用的签名证书或 ZSign 接口。请先在 LC 中配置证书。"));
         return;
     }
-    (void)shared; (void)certSel; (void)passSel;
+    (void)shared;
     @try {
         ((LCTweakSignFilesImp)objc_msgSend)(utils, signSel, urls, ^(BOOL success, NSError *signError) {
             if (success) {
-                // Upstream 1.5.19: do not trust the signer's success alone;
-                // every file must actually carry a code signature now.
-                for (NSURL *url in urls) {
-                    if (!LCUpdaterDataHasCodeSignature([NSData dataWithContentsOfURL:url])) {
-                        done(NO, LCLocalized(@"签名完成但校验未通过，请重新签名。"));
-                        return;
-                    }
-                }
+                // Trust the host signer result; the upstream signature
+                // verification gate is reverted (auto-sign first).
                 done(YES, nil);
             } else {
                 done(NO, signError.localizedDescription ?: LCLocalized(@"签名失败。"));
