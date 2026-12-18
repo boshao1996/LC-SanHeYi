@@ -9,11 +9,11 @@
 static id TaskObject(id object,SEL selector) {
     return [object respondsToSelector:selector]?((id(*)(id,SEL))objc_msgSend)(object,selector):nil;
 }
-// 「显示应用栏」开关（默认关）：关掉后自适应切换界面不建底部应用栏，
+// 「显示应用栏」开关（默认开）：关掉后自适应切换界面不建底部应用栏，
 // 卡片区回收应用栏预留的底部空间。已有存值照旧，只改缺省。
 static BOOL TaskShowDock(void) {
     id stored=[[LCOrbitStorage preferences] objectForKey:@"LCFloatingMenu.fmShowDock"];
-    return stored?[stored boolValue]:NO;
+    return stored?[stored boolValue]:YES;
 }
 // One overview element fading in after the others, so the switcher mirrors the
 // drawer's staggered pop-in. The model alpha stays at its final value and the
@@ -158,6 +158,105 @@ static BOOL SnapshotLooksBlank(UIView *snapshot) {
     }
     CGContextRelease(context);CGColorSpaceRelease(space);free(pixels);
     return total/(side*side)<10&&peak<32;
+}
+static BOOL ImageLooksBlank(UIImage *image) {
+    CGImageRef cg=image.CGImage;if(!cg)return YES;
+    const size_t side=24;
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    uint8_t *pixels=calloc(side*side*4,1);
+    CGContextRef context=CGBitmapContextCreate(pixels,side,side,8,side*4,space,
+        kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    if(!context){free(pixels);CGColorSpaceRelease(space);return YES;}
+    CGContextDrawImage(context,CGRectMake(0,0,side,side),cg);
+    double total=0;uint8_t peak=0;
+    for(size_t i=0;i<side*side;i++) {
+        uint8_t lum=(uint8_t)(pixels[i*4]*.299+pixels[i*4+1]*.587+pixels[i*4+2]*.114);
+        total+=lum;if(lum>peak)peak=lum;
+    }
+    CGContextRelease(context);CGColorSpaceRelease(space);free(pixels);
+    return total/(side*side)<10&&peak<32;
+}
+// guest 画面是远程场景（CALayerHost），snapshotView/renderInContext/
+// drawViewHierarchy 都在本进程本地渲染，抓不到远程像素，只会得到
+// 黑图——之前卡片黑、加黑图检测后又被丢弃变空白，都是这个原因。
+// 能显示的路径是克隆一份同 contextId 的 CALayerHost，让合成器把
+// 同一远程画面再画一份到小卡里（中间大窗用的是原视图，互不抢）。
+static void FindLargestLayerHost(CALayer *layer,Class hostClass,
+                                 CALayer **best,CGFloat *bestArea) {
+    if([layer isKindOfClass:hostClass]) {
+        CGFloat area=layer.bounds.size.width*layer.bounds.size.height;
+        if(area>*bestArea){*bestArea=area;*best=layer;}
+    }
+    for(CALayer *child in layer.sublayers)
+        FindLargestLayerHost(child,hostClass,best,bestArea);
+}
+static UIView *LayerHostClonePreview(UIView *sourceView) {
+    Class hostClass=NSClassFromString(@"CALayerHost");
+    if(!hostClass||!sourceView||CGRectIsEmpty(sourceView.bounds))return nil;
+    CALayer *host=nil;CGFloat area=0;
+    FindLargestLayerHost(sourceView.layer,hostClass,&host,&area);
+    if(!host||area<=0)return nil;
+    uint32_t contextId=0;
+    SEL getId=NSSelectorFromString(@"contextId");
+    @try {
+        if([host respondsToSelector:getId])
+            contextId=((uint32_t(*)(id,SEL))objc_msgSend)(host,getId);
+        if(!contextId)
+            contextId=(uint32_t)[[host valueForKey:@"contextId"] unsignedIntValue];
+    } @catch(NSException *exception) { contextId=0; }
+    if(!contextId)return nil;
+    CALayer *clone=nil;
+    @try {
+        clone=[hostClass respondsToSelector:@selector(layer)]?[hostClass layer]
+                                                             :[[hostClass alloc] init];
+        SEL setId=NSSelectorFromString(@"setContextId:");
+        if([clone respondsToSelector:setId])
+            ((void(*)(id,SEL,uint32_t))objc_msgSend)(clone,setId,contextId);
+        else [clone setValue:@(contextId) forKey:@"contextId"];
+    } @catch(NSException *exception) { clone=nil; }
+    if(!clone)return nil;
+    // 克隆层在源视图坐标系里的位置照原远程层摆，包装视图与源视图
+    // 同尺寸，布局时整体等比缩放进小卡内容区。
+    CGRect rect=[host convertRect:host.bounds toLayer:sourceView.layer];
+    if(CGRectIsEmpty(rect))rect=sourceView.bounds;
+    clone.bounds=CGRectMake(0,0,rect.size.width,rect.size.height);
+    clone.position=CGPointMake(CGRectGetMidX(rect),CGRectGetMidY(rect));
+    clone.contentsScale=host.contentsScale;
+    clone.masksToBounds=YES;
+    NSMapTable *saved=[NSMapTable weakToStrongObjectsMapTable];
+    SuppressLayerInput(clone,saved);
+    UIView *wrapper=[[UIView alloc] initWithFrame:sourceView.bounds];
+    wrapper.backgroundColor=UIColor.clearColor;
+    wrapper.clipsToBounds=YES;
+    [wrapper.layer addSublayer:clone];
+    return wrapper;
+}
+// 顶部小卡预览多路径兜底：远程层克隆 → 快照（刷新后/刷新前）→
+// 视图层级绘制成图；每条都过黑图检测，全失败才返回 nil（白卡+图标）。
+static UIView *TopCardPreview(UIView *sourceView) {
+    if(!sourceView||CGRectIsEmpty(sourceView.bounds))return nil;
+    UIView *clone=LayerHostClonePreview(sourceView);
+    if(clone)return clone;
+    if(sourceView.hidden||sourceView.alpha<=.01)return nil;
+    for(NSNumber *after in @[@YES,@NO]) {
+        UIView *snapshot=[sourceView snapshotViewAfterScreenUpdates:after.boolValue];
+        if(snapshot&&!SnapshotLooksBlank(snapshot))return snapshot;
+    }
+    UIGraphicsImageRendererFormat *format=[UIGraphicsImageRendererFormat preferredFormat];
+    format.scale=1;format.opaque=YES;
+    UIImage *image=[[[UIGraphicsImageRenderer alloc]
+        initWithBounds:sourceView.bounds format:format]
+        imageWithActions:^(UIGraphicsImageRendererContext *context){
+            [sourceView drawViewHierarchyInRect:sourceView.bounds
+                             afterScreenUpdates:NO];
+        }];
+    if(image&&!ImageLooksBlank(image)) {
+        UIImageView *view=[[UIImageView alloc] initWithImage:image];
+        view.contentMode=UIViewContentModeScaleToFill;
+        view.frame=sourceView.bounds;
+        return view;
+    }
+    return nil;
 }
 static UIImage *TaskIcon(NSDictionary *task) {
     NSString *folder=task[@"folder"];if(![folder isKindOfClass:NSString.class]||!folder.length)return nil;
@@ -510,9 +609,8 @@ static UIWindow *WindowSwitchWindow;
             // 尚未被缩放/隐藏，snapshotView 拿到的是软件打开的预览图；
             // 中间大窗口仍显示选中任务的实时画面，两者互不抢同一视图。
             UIView *sourceView=card.placement?card.placement.view:controller.view;
-            UIView *snapshot=(sourceView&&!sourceView.hidden&&sourceView.alpha>.01)?
-                [sourceView snapshotViewAfterScreenUpdates:NO]:nil;
-            if(snapshot&&!CGRectIsEmpty(sourceView.bounds)&&!SnapshotLooksBlank(snapshot)) {
+            UIView *snapshot=TopCardPreview(sourceView);
+            if(snapshot&&!CGRectIsEmpty(sourceView.bounds)) {
                 card.topPreview=snapshot;
                 card.topPreviewSourceSize=sourceView.bounds.size;
                 card.topPreview.accessibilityIdentifier=[@"orbit.task.top-preview." stringByAppendingString:token];
@@ -523,6 +621,8 @@ static UIWindow *WindowSwitchWindow;
             }
             // 小卡只显示图标+各自预览图，不要标题（无障碍标签保留）。
             card.icon.hidden=NO;card.name.hidden=YES;
+            // 预览区压在透明 preview 之上、图标之下，避免被盖住。
+            [card bringSubviewToFront:card.topPreviewClip];
             [card bringSubviewToFront:card.topHeader];
             [card bringSubviewToFront:card.icon];
         }
@@ -861,6 +961,7 @@ static UIWindow *WindowSwitchWindow;
                 card.topPreviewSourceSize.height>0;
             card.topPreviewClip.hidden=!hasPreview;
             if(hasPreview) {
+                card.topPreview.hidden=NO;card.topPreview.alpha=1;
                 CGFloat scale=MAX(contentRect.size.width/card.topPreviewSourceSize.width,
                                   contentRect.size.height/card.topPreviewSourceSize.height);
                 card.topPreview.bounds=CGRectMake(0,0,card.topPreviewSourceSize.width,

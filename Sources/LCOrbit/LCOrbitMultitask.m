@@ -162,8 +162,29 @@ static void PauseAllGuestVideo(void) {
 // and the video would not resume. Watch the native active-task
 // identity; a transition into a task is a genuine entry.
 static NSString *LastActiveNativeKey;
+// 新布局（顶部小卡+中间大窗口+底部坞）切换选中时，中间大窗口
+// 把选中任务的实时画面 alpha 置 1，下面的可见窗口轮询会把
+// “预览画面变可见”误判成真正进入应用而发 playing 续播。切换器
+// 打开期间只预览不进入：不发续播、也不更新基线，这样取消返回
+// 原应用不续播；点中间大卡真正进入时，activateTask 的 native
+// 路径 / orbit_activate 的 didActivateWindow 本来就会发 playing，
+// 不靠这里补发。iPhone/iPad 布局与列表/悬浮球进入的 #244 行为
+// 不受影响（presentation!=2 直接放行）。
+static BOOL TopRowSwitcherPreviewing(void) {
+    if([LCOrbitMultitask taskSwitcherPresentation]!=2) return NO;
+    for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
+        if(![scene isKindOfClass:UIWindowScene.class]) continue;
+        for(UIWindow *window in ((UIWindowScene *)scene).windows)
+            if(!window.hidden &&
+               [window.accessibilityIdentifier
+                   isEqualToString:@"orbit.task.overview"])
+                return YES;
+    }
+    return NO;
+}
 static void CheckNativeActiveTransition(void) {
     if(![LCOrbitMultitask isUserMultitaskEnabled]) return;
+    BOOL previewing=TopRowSwitcherPreviewing();
     NSString *key=nil;
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
@@ -172,12 +193,13 @@ static void CheckNativeActiveTransition(void) {
                [task[@"active"] boolValue]) {
                 key=[NSString stringWithFormat:@"%@/%@",
                      task[@"bundle"],task[@"container"]];
-                if(key && ![key isEqualToString:LastActiveNativeKey])
+                if(key && !previewing &&
+                   ![key isEqualToString:LastActiveNativeKey])
                     SignalGuestVideo(@"playing",task[@"bundle"],
                                      task[@"container"]);
                 break;
             }
-    LastActiveNativeKey=key;
+    if(!previewing) LastActiveNativeKey=key;
     // Same for plugin task windows: swipe-switching between tasks can
     // bring a window forward without didActivateWindow. A change in
     // which window is visible is a genuine entry; cancelling the
@@ -195,14 +217,16 @@ static void CheckNativeActiveTransition(void) {
             ((double(*)(id,SEL))objc_msgSend)(view,alpha)>.01)) {
             visibleKey=[NSString stringWithFormat:@"%@/%@",
                         entry.bundle,entry.container];
-            if(visibleBaselineSet &&
+            if(visibleBaselineSet && !previewing &&
                ![visibleKey isEqualToString:lastVisibleKey])
                 SignalGuestVideo(@"playing",entry.bundle,entry.container);
             break;
         }
     }
-    visibleBaselineSet=YES;
-    lastVisibleKey=visibleKey;
+    if(!previewing) {
+        visibleBaselineSet=YES;
+        lastVisibleKey=visibleKey;
+    }
 }
 static void InstallAppLifecycleVideoSignals(void) {
     static BOOL installed;
@@ -269,9 +293,9 @@ static void InstallAppLifecycleVideoSignals(void) {
     LCOrbitPreferences *defaults=[LCOrbitStorage preferences];
     id module=[defaults objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
     id enabled=[defaults objectForKey:EnabledKey];
-    // 没开过就是单任务：开关缺省不再当开启。旧版缺省开启让宿主默认
-    // 走多任务窗口、guest 里却判定为假，两边口径不一致（真机反馈）。
-    return (!module || [module boolValue]) && enabled && [enabled boolValue];
+    // 默认开启多任务：无存值即开启，宿主与 guest 同一口径；
+    // 用户手动关闭后存值 NO 照旧生效。
+    return (!module || [module boolValue]) && (!enabled || [enabled boolValue]);
 }
 + (BOOL)isEnabled {
     return [LCOrbitHost isHostUI] && [self isUserMultitaskEnabled];
