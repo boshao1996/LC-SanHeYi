@@ -221,10 +221,14 @@ static BOOL LCUpdaterSignerReady(Class utils, SEL signSel) {
 static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     if (!documents.length) return nil;
+    // 大哥定：备份进专用文件夹，没有就新建，不要散落在 Documents 根目录。
+    NSString *backupDirectory = [documents stringByAppendingPathComponent:@"LC-SanHeYi-backup"];
+    if (![[NSFileManager defaultManager] createDirectoryAtPath:backupDirectory
+                                   withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.dateFormat = @"yyyyMMdd-HHmmss";
     NSString *base = [[destination lastPathComponent] stringByDeletingPathExtension];
-    NSString *candidate = [documents stringByAppendingPathComponent:
+    NSString *candidate = [backupDirectory stringByAppendingPathComponent:
         [NSString stringWithFormat:@"%@_backup_%@.dylib",
             base.length ? base : @"LC-SanHeYi",
             [formatter stringFromDate:[NSDate date]]]];
