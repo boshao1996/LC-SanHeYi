@@ -4,6 +4,11 @@ NS_ASSUME_NONNULL_BEGIN
 FOUNDATION_EXPORT NSString *const LCOrbitMultitaskLaunchFailedNotification;
 FOUNDATION_EXPORT NSString *const LCOrbitMultitaskMenuRequestedNotification;
 FOUNDATION_EXPORT NSString *const LCOrbitMultitaskConfigurationChangedNotification;
+// Posted after showHome hid every task window and landed back on the LC
+// app list (blank-tap in the switcher, dock home button). Theme module
+// listens to restore the custom background immediately instead of waiting
+// for its guest-visibility poll to notice.
+FOUNDATION_EXPORT NSString *const LCOrbitMultitaskDidShowHomeNotification;
 
 // The user switch is the single source of truth in every process (host and
 // guest read the same LCOrbit config file). Window management itself only

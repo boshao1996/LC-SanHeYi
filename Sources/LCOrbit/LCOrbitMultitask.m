@@ -10,6 +10,7 @@
 NSString *const LCOrbitMultitaskLaunchFailedNotification=@"LCOrbitMultitaskLaunchFailed";
 NSString *const LCOrbitMultitaskMenuRequestedNotification=@"LCOrbitMultitaskMenuRequested";
 NSString *const LCOrbitMultitaskConfigurationChangedNotification=@"LCOrbitMultitaskConfigurationChanged";
+NSString *const LCOrbitMultitaskDidShowHomeNotification=@"LCOrbitMultitaskDidShowHome";
 static NSString *const EnabledKey=@"LCFloatingMenu.fullscreenMultitask";
 static NSString *const SwitcherPresentationKey=@"LCFloatingMenu.taskSwitcherPresentation";
 static NSString *const PreviousModeKey=@"LCFloatingMenu.previousMultitaskMode";
@@ -760,6 +761,10 @@ static void InstallAppLifecycleVideoSignals(void) {
     ActiveWindow=nil;
     DockSingleWindowMode=NO;
     RefreshAutomaticPiP();
+    // 已回列表：通知主题模块立刻恢复自定义背景。只靠主题那边轮询
+    // 「guest 是否在屏」判定，容器视图残留时会误判 guest 还在，
+    // 背景就一直不回来（点空白/坞房子回去背景没了）。
+    [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskDidShowHomeNotification object:self];
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
     if(!NSThread.isMainThread || ![guest isKindOfClass:NSDictionary.class] ||

@@ -2223,8 +2223,11 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 坞恢复原样。\n",
-            @"• 去掉额外左下角图标。\n",
+            @"• 新增多任务新布局：顶部任务卡片、中间大窗口、底部应用栏。\n",
+            @"• 单击打开悬浮坞，双击进入新布局。\n",
+            @"• 任务卡片显示应用图标与自身预览图。\n",
+            @"• 切换卡片不自动续播视频，点击中间大卡片进入应用才续播。\n",
+            @"• 默认开启多任务与应用栏。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2232,9 +2235,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
            heading,red,includeUpdates?usageHeadingStyle:headingStyle);
     NSArray<NSString *> *usage=@[
         @"• 单击打开悬浮坞，双击进入新布局（开启多任务时），长按进入设置页面。\n",
-        @"• 闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。\n",
-        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。\n",
-        @"• 配合应用栏开启使用更佳。",
+        @"• 闲置时吸附进边缘一半，左滑恢复完整按钮。\n",
+        @"• 按住悬浮按钮即可拖动移动。",
     ];
     for(NSString *bullet in usage) append(bullet,text,body,bulletStyle);
     return result;

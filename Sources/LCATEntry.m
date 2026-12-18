@@ -390,6 +390,18 @@ static void LCAnimeThemeInitialize(void) {
                 // theme background (memory-warning purge above still applies).
                 [[LCATPageBeautifier shared] suspendAndPurgeTextures:NO];
             }];
+            // 点空白/坞房子回列表（showHome 已隐藏全部任务窗口）：
+            // 立刻清 suspended 并恢复自定义背景，不等发现轮询判定
+            // guest 是否离屏——容器残留误判时背景会一直不回来。
+            [nc addObserverForName:@"LCOrbitMultitaskDidShowHome" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
+                LCATMultitaskSuspended = NO;
+                [[LCATPageBeautifier shared] resumeIfNeeded];
+                for (LCATLauncherViewController *vc in LCATActiveLaunchers) {
+                    [vc resumeForForeground];
+                }
+                LCATDiscoveryTick(YES);
+                LCATScheduleSettleBurst();
+            }];
             [nc addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
                 [NSNotificationCenter.defaultCenter postNotificationName:LCATSettingsDidChangeNotification object:[LCATSettingsStore shared]];
             }];

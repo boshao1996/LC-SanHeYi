@@ -2,8 +2,6 @@
 #import "LCATGlassAlert.h"
 #import "LCATCommon.h"
 #import "LCOrbit/LCOrbitStorage.h"
-#import "LCOrbit/LCOrbitGuestService.h"
-#import "LCOrbit/LCOrbitMultitask.h"
 #import <Security/Security.h>
 #import <dlfcn.h>
 #import <objc/message.h>
@@ -89,236 +87,6 @@ static NSString *LCATSafeString(id val) {
     return [val isKindOfClass:NSString.class] ? (NSString *)val : nil;
 }
 
-static BOOL LCATFlag(id val) {
-    return [val respondsToSelector:@selector(boolValue)] && [val boolValue];
-}
-
-static BOOL LCATPathComponent(NSString *value) {
-    return value.length && ![value isEqualToString:@"."] && ![value isEqualToString:@".."] &&
-        [value isEqualToString:value.lastPathComponent] &&
-        [value rangeOfString:@"/"].location == NSNotFound &&
-        [value rangeOfString:@"\\"].location == NSNotFound;
-}
-
-// 主题桌面默认布局点应用对齐坞列表：拼一份与坞扫描同口径的启动
-// 目标，走坞同款宿主窗口启动（目标窗滑入展开）。只读目标一份
-// LCAppInfo/Info，不全量重扫拖慢点开。不合窗口启动条件的返回
-// nil，调用方回退原生 URL 启动（JIT/经典兼容/锁定/隐藏/多容器/
-// 需补丁/手动签名/插件不可注入/同名冲突都保持原路，不绕锁）。
-static NSDictionary *LCATDockLaunchTarget(LCATAppEntry *entry) {
-    NSString *folder = entry.bundleURL.path;
-    if (!folder.length || !LCATPathComponent(entry.folderName) ||
-        ![entry.folderName hasSuffix:@".app"] ||
-        entry.isHidden || entry.isLocked || entry.isJITNeeded || entry.is32Bit) return nil;
-    NSDictionary *lc = LCATReadPlist([entry.bundleURL URLByAppendingPathComponent:@"LCAppInfo.plist"]);
-    if (!lc) return nil;
-    if (LCATFlag(lc[@"isHidden"]) || LCATFlag(lc[@"isLocked"]) ||
-        LCATFlag(lc[@"isJITNeeded"]) || LCATFlag(lc[@"is32bit"]) ||
-        LCATFlag(lc[@"dontSign"])) return nil;
-    id patch = lc[@"LCPatchRevision"];
-    if (![patch respondsToSelector:@selector(integerValue)] || [patch integerValue] < 7) return nil;
-    if (![LCOrbitMultitask isUserMultitaskEnabled] &&
-        (LCATFlag(lc[@"LCTweakLoaderCantInject"]) ||
-         LCATFlag(lc[@"dontLoadTweakLoader"]) ||
-         LCATFlag(lc[@"dontInjectTweakLoader"]))) return nil;
-    // 经典兼容应用窗口启动不了，保持原路。
-    NSDictionary *classicCache = [lc[@"LCClassicModeCache"] isKindOfClass:NSDictionary.class]
-        ? lc[@"LCClassicModeCache"] : nil;
-    NSNumber *cachedMode = classicCache[@"defaultClassicMode"];
-    NSNumber *cachedSystem = classicCache[@"systemMajorVersion"];
-    BOOL knownMode = [cachedMode isKindOfClass:NSNumber.class] &&
-        [cachedSystem isKindOfClass:NSNumber.class] &&
-        cachedSystem.integerValue == NSProcessInfo.processInfo.operatingSystemVersion.majorVersion;
-    if (LCATFlag(lc[@"classicMode"]) && (!knownMode || cachedMode.unsignedIntegerValue != 0)) return nil;
-    // 容器：已选容器优先，唯一容器可推断，多容器需选择则回退原路。
-    NSString *uuid = LCATSafeString(lc[@"LCDataUUID"]);
-    if (uuid.length && !LCATPathComponent(uuid)) return nil;
-    if (!uuid.length) {
-        NSMutableSet<NSString *> *choices = [NSMutableSet set];
-        id containers = lc[@"LCContainers"];
-        if ([containers isKindOfClass:NSArray.class]) for (id item in containers) {
-            if (![item isKindOfClass:NSDictionary.class]) continue;
-            NSString *name = LCATSafeString(item[@"folderName"]);
-            if (LCATPathComponent(name)) [choices addObject:name];
-        }
-        if (choices.count != 1) return nil;
-        uuid = choices.anyObject;
-    }
-    // 共享份与私有同名并存时宿主按私有优先解析，窗口路会开错份，回退原路。
-    if (entry.isShared) {
-        NSString *privateFolder = [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
-            stringByAppendingPathComponent:entry.folderName];
-        if ([NSFileManager.defaultManager fileExistsAtPath:privateFolder] &&
-            ![LCATCanonicalPath(privateFolder) isEqualToString:LCATCanonicalPath(folder)]) return nil;
-    }
-    NSDictionary *info = LCATReadPlist([entry.bundleURL URLByAppendingPathComponent:@"Info.plist"]);
-    NSString *exec = LCATSafeString(info[@"CFBundleExecutable"]);
-    BOOL execIsDir = NO;
-    if (!LCATPathComponent(exec) ||
-        ![NSFileManager.defaultManager fileExistsAtPath:[folder stringByAppendingPathComponent:exec]
-                                           isDirectory:&execIsDir] || execIsDir) return nil;
-    NSString *title = entry.originalName.length ? entry.originalName
-        : entry.folderName.stringByDeletingPathExtension;
-    return @{@"path": entry.folderName, @"title": title, @"uuid": uuid,
-             @"classicOnly": @NO, @"bundle": entry.bundleId ?: @"",
-             @"folder": folder, @"shared": @(entry.isShared),
-             @"hidden": @NO, @"locked": @NO,
-             @"identity": [NSString stringWithFormat:@"%@/%@",
-                 entry.isShared ? @"shared" : @"private", entry.folderName],
-             @"launchable": @YES, @"blockReason": @"", @"status": @""};
-}
-
-// 从 App 列表点软件也要进微珠的最近记录并优先排最上：坞点启动
-// 会记，列表此前不记坞里顺序不变。identity 与微珠 FMAppKey 一致。
-static void LCATRecordRecentOpened(LCATAppEntry *entry) {
-    if (entry.folderName.length == 0) return;
-    NSString *identity = [NSString stringWithFormat:@"%@/%@",
-        entry.isShared ? @"shared" : @"private", entry.folderName];
-    id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
-    NSArray *previous = [stored isKindOfClass:NSArray.class] ? stored : @[];
-    NSMutableArray<NSString *> *recent = [NSMutableArray arrayWithObject:identity];
-    for (id item in previous) {
-        if ([item isKindOfClass:NSString.class] && ![item isEqualToString:identity] && recent.count < 40)
-            [recent addObject:item];
-    }
-    [LCOrbitStorage setObject:recent forKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
-    [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
-}
-
-// 原版列表关多任务点应用改丝滑：宿主原生列表点击走
-// LCAppModel.runApp，多任务关时 signApp 后调
-// LCSharedUtils launchToGuestAppWithClassicMode: 重启 LC 换进程
-// （selected/selectedContainer 已在调用前写好）。这里只在宿主、
-// 原版列表布局、关多任务、classicMode==0、无深链时拦截这一次
-// 调用，改走坞同款宿主窗口启动（launchGuestPath 单任务窗口滑入、
-// 激活后关其他任务）；JIT/经典兼容/锁定/隐藏/多容器等不合窗口
-// 条件的应用 launchGuestPath 内部自会兜底，失败或二次进入一律
-// 回原重启路，不让应用打不开。房子回列表（selected=ui）、内置
-// SideStore、guest 内调用都不碰。
-// 另只补一类：每应用原生多任务选「否」（LCAppInfo.plist 的
-// MultitaskSpecified==1，宿主 runApp 对这类应用恒走经典重启，
-// 与插件多任务开关、当前布局无关）。这类应用在其他布局/插件
-// 多任务开时同样改走窗口滑入；选「默认/是」的应用不扩大范围，
-// 正常路原样不动。
-typedef BOOL (*LCATLaunchClassicIMP)(id, SEL, NSUInteger);
-static LCATLaunchClassicIMP LCATOrigLaunchClassicIMP = NULL;
-static BOOL LCATNativeListRerouteInFlight = NO;
-static NSString *LCATNativeListLastAttemptKey = nil;
-static NSTimeInterval LCATNativeListLastAttemptAt = 0;
-
-static BOOL LCATIsNativeListLayout(void) {
-    if ([NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"])
-        return NO; // 宿主托管模式原版列表被强制桌面网格，不在此路
-    Class storeCls = NSClassFromString(@"LCATSettingsStore");
-    SEL sharedSel = NSSelectorFromString(@"shared");
-    SEL modeSel = NSSelectorFromString(@"layoutMode");
-    if (!storeCls || ![storeCls respondsToSelector:sharedSel]) return NO;
-    id store = ((id (*)(id, SEL))objc_msgSend)(storeCls, sharedSel);
-    if (!store || ![store respondsToSelector:modeSel]) return NO;
-    // LCATLayoutModeNativeList == 0
-    return ((NSInteger (*)(id, SEL))objc_msgSend)(store, modeSel) == 0;
-}
-
-// 每应用原生多任务是否选了「否」：MultitaskSpecified 0=默认、
-// 1=否、2=是（宿主 LCAppInfo 口径）。只读目标一份
-// LCAppInfo.plist，私有优先、共享兜底，与宿主解析同序；
-// 读不到一律当不是「否」，走正常路。
-static BOOL LCATFolderMultitaskSpecifiedNo(NSString *folder) {
-    if (!folder.length) return NO;
-    NSDictionary *lc = LCATReadPlist([NSURL fileURLWithPath:
-        [folder stringByAppendingPathComponent:@"LCAppInfo.plist"]]);
-    id specified = lc[@"MultitaskSpecified"];
-    return [specified respondsToSelector:@selector(integerValue)] &&
-        [specified integerValue] == 1;
-}
-
-static BOOL LCATAppMultitaskSpecifiedNo(NSString *path) {
-    NSMutableArray<NSString *> *candidates = [NSMutableArray arrayWithObject:
-        [[NSHomeDirectory() stringByAppendingPathComponent:@"Documents/Applications"]
-            stringByAppendingPathComponent:path]];
-    NSURL *groupURL = LCATSendId(NSClassFromString(@"LCSharedUtils"), @"appGroupPath");
-    if ([groupURL isKindOfClass:NSURL.class]) {
-        [candidates addObject:[[[groupURL URLByAppendingPathComponent:@"LiveContainer/Applications"] path]
-            stringByAppendingPathComponent:path]];
-    }
-    for (NSString *folder in candidates) {
-        if (![NSFileManager.defaultManager fileExistsAtPath:
-                [folder stringByAppendingPathComponent:@"LCAppInfo.plist"]]) continue;
-        return LCATFolderMultitaskSpecifiedNo(folder);
-    }
-    return NO;
-}
-
-static BOOL LCATNativeListLaunchClassic(id self, SEL _cmd, NSUInteger classicMode) {
-    LCATLaunchClassicIMP orig = LCATOrigLaunchClassicIMP;
-    if (!orig) return NO;
-    if (classicMode != 0 || LCATNativeListRerouteInFlight ||
-        !NSThread.isMainThread ||
-        ![LCATHostBridge isLiveContainerHostUI]) {
-        return orig(self, _cmd, classicMode);
-    }
-    NSUserDefaults *defaults = NSUserDefaults.standardUserDefaults;
-    NSString *path = LCATSafeString([defaults objectForKey:@"selected"]);
-    NSString *uuid = LCATSafeString([defaults objectForKey:@"selectedContainer"]);
-    if (!LCATPathComponent(path) || ![path hasSuffix:@".app"] ||
-        !LCATPathComponent(uuid) ||
-        [defaults objectForKey:@"launchAppUrlScheme"]) {
-        return orig(self, _cmd, classicMode);
-    }
-    // 原有改道范围（原版列表+插件多任务关）原样保留；范围外只
-    // 放行每应用原生多任务选「否」这一类，其余正常路不碰。
-    BOOL inOriginalRerouteScope = ![LCOrbitMultitask isUserMultitaskEnabled] &&
-        LCATIsNativeListLayout();
-    if (!inOriginalRerouteScope && !LCATAppMultitaskSpecifiedNo(path)) {
-        return orig(self, _cmd, classicMode);
-    }
-    // 一次性改道：窗口启动失败时 launchGuestPath 会经原生链接回
-    // 宿主 runApp 再走到这里，第二次直接原路重启，防改道循环。
-    NSString *key = [NSString stringWithFormat:@"%@/%@", path, uuid];
-    NSTimeInterval now = NSDate.date.timeIntervalSince1970;
-    if ([key isEqualToString:LCATNativeListLastAttemptKey] &&
-        now - LCATNativeListLastAttemptAt < 15) {
-        return orig(self, _cmd, classicMode);
-    }
-    LCATNativeListLastAttemptKey = [key copy];
-    LCATNativeListLastAttemptAt = now;
-    // 窗口启动路不认已写好的 selected（会判已有待处理请求），
-    // 先清掉再改道，失败恢复原值走重启路。
-    [defaults removeObjectForKey:@"selected"];
-    [defaults removeObjectForKey:@"selectedContainer"];
-    [defaults synchronize];
-    LCATNativeListRerouteInFlight = YES;
-    NSError *error = nil;
-    BOOL accepted = [LCOrbitGuestService launchGuestPath:path uuid:uuid error:&error];
-    LCATNativeListRerouteInFlight = NO;
-    if (accepted) {
-        LCATLog(@"Native list launch rerouted to dock window transition (%@)", path);
-        return YES;
-    }
-    LCATLog(@"Native list window launch declined (%@), falling back to restart",
-            error.localizedDescription ?: @"unknown");
-    [defaults setObject:path forKey:@"selected"];
-    [defaults setObject:uuid forKey:@"selectedContainer"];
-    [defaults synchronize];
-    return orig(self, _cmd, classicMode);
-}
-
-static void LCATInstallNativeListLaunchReroute(void) {
-    static dispatch_once_t once;
-    dispatch_once(&once, ^{
-        if (![LCATHostBridge isLiveContainerHostUI]) return;
-        Class cls = NSClassFromString(@"LCSharedUtils");
-        SEL sel = NSSelectorFromString(@"launchToGuestAppWithClassicMode:");
-        Method m = cls ? class_getClassMethod(cls, sel) : NULL;
-        if (!m) return;
-        IMP cur = method_getImplementation(m);
-        if (!cur || cur == (IMP)LCATNativeListLaunchClassic) return;
-        LCATOrigLaunchClassicIMP = (LCATLaunchClassicIMP)cur;
-        method_setImplementation(m, (IMP)LCATNativeListLaunchClassic);
-        LCATLog(@"Installed native-list single-task launch reroute");
-    });
-}
-
 @implementation LCATHostBridge
 
 + (void)initialize {
@@ -361,7 +129,6 @@ static void LCATInstallNativeListLaunchReroute(void) {
 }
 
 + (void)installLiveAppInfoTrackerIfAvailable {
-    LCATInstallNativeListLaunchReroute();
     static dispatch_once_t once;
     dispatch_once(&once, ^{
         LCATAppInfoLock = [NSLock new];
@@ -769,51 +536,18 @@ static void LCATInstallNativeListLaunchReroute(void) {
       containerUUID:(nullable NSString *)containerUUID
            forceJIT:(nullable NSNumber *)forceJIT
          completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
-    [self launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT
-        preferDockWindowTransition:NO completion:completion];
-}
-
-+ (void)launchEntry:(LCATAppEntry *)entry
-      containerUUID:(nullable NSString *)containerUUID
-           forceJIT:(nullable NSNumber *)forceJIT
-preferDockWindowTransition:(BOOL)preferDockWindowTransition
-         completion:(nullable void (^)(BOOL accepted, NSString * _Nullable errorMessage))completion {
     if (!entry || entry.folderName.length == 0) {
         if (completion) completion(NO, @"无效的应用条目");
         return;
     }
-
-    // Notify all visual/audio engines to release memory & stop audio BEFORE launch!
-    [NSNotificationCenter.defaultCenter postNotificationName:LCATPrepareForGameLaunchNotification object:entry];
-
-    // 默认布局普通点选对齐坞列表：先走坞同款宿主窗口启动，目标窗
-    // 从侧边滑入展开（与坞点应用同一条路）。指定容器/JIT 的入口
-    // 不走这条；不合条件或窗口启动失败就落回下面原生 URL 启动。
-    // 每应用原生多任务选「否」的应用坞点本就正常，列表点选在
-    // 任何布局都对齐坞路（原生链接会落经典重启）；选「默认/是」
-    // 的应用不扩大范围，仍只默认布局走这条。
-    BOOL multitaskSpecifiedNo = !preferDockWindowTransition &&
-        LCATFolderMultitaskSpecifiedNo(entry.bundleURL.path);
-    if ((preferDockWindowTransition || multitaskSpecifiedNo) &&
-        containerUUID.length == 0 && forceJIT == nil &&
-        [self isLiveContainerHostUI]) {
-        NSDictionary *target = LCATDockLaunchTarget(entry);
-        NSError *dockError = nil;
-        if (target && [LCOrbitGuestService launchGuest:target error:&dockError]) {
-            LCATRecordRecentOpened(entry);
-            LCATLog(@"Launching via dock window transition (%@)", entry.folderName);
-            if (completion) completion(YES, nil);
-            return;
-        }
-        if (target) LCATLog(@"Dock window launch declined (%@), falling back to URL",
-                           dockError.localizedDescription ?: @"unknown");
-    }
-
     NSString *scheme = [self appUrlScheme];
     if (scheme.length == 0) {
         if (completion) completion(NO, @"LiveContainer 未暴露 URL Scheme，请切换至原版列表启动。");
         return;
     }
+
+    // Notify all visual/audio engines to release memory & stop audio BEFORE launch!
+    [NSNotificationCenter.defaultCenter postNotificationName:LCATPrepareForGameLaunchNotification object:entry];
 
     NSURLComponents *comp = [NSURLComponents new];
     comp.scheme = scheme;
@@ -840,7 +574,22 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
         return;
     }
 
-    LCATRecordRecentOpened(entry);
+    // 从 App 列表点软件也要进微珠的最近记录并优先排最上：
+    // 坞点启动会记，列表走原生 URL 启动此前不记，坞里顺序不变。
+    // identity 口径与微珠 FMAppKey 一致：private|shared/<folder>。
+    if (entry.folderName.length > 0) {
+        NSString *identity = [NSString stringWithFormat:@"%@/%@",
+            entry.isShared ? @"shared" : @"private", entry.folderName];
+        id stored = [LCOrbitStorage objectForKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+        NSArray *previous = [stored isKindOfClass:NSArray.class] ? stored : @[];
+        NSMutableArray<NSString *> *recent = [NSMutableArray arrayWithObject:identity];
+        for (id item in previous) {
+            if ([item isKindOfClass:NSString.class] && ![item isEqualToString:identity] && recent.count < 40)
+                [recent addObject:item];
+        }
+        [LCOrbitStorage setObject:recent forKey:@"recentOpenedAppKeys" module:@"LCFloatingMenu"];
+        [LCOrbitStorage setObject:identity forKey:@"lastActiveAppKey" module:@"LCFloatingMenu"];
+    }
 
     LCATLog(@"Launching via native URL scheme (jit=%@, customContainer=%@)", forceJIT ?: @"default", containerUUID.length ? @"yes" : @"no");
     [UIApplication.sharedApplication openURL:launchURL options:@{} completionHandler:^(BOOL success) {
@@ -1113,96 +862,18 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     }
 }
 
-// Some installed bundles keep read-only directory modes from the IPA
-// (r-x), so a plain removeItem fails midway with "you don't have
-// permission to access it" (NSCocoaErrorDomain 513) even though the
-// bundle sits in our own Documents. The host's native uninstall uses
-// the same plain removeItem and hits the same wall; restoring owner
-// write permission over the tree and retrying once fixes that class
-// without touching anything outside the tree being deleted.
-static void LCATMakeTreeWritable(NSURL *url) {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    [fm setAttributes:@{NSFilePosixPermissions: @0755} ofItemAtPath:url.path error:nil];
-    NSDirectoryEnumerator<NSURL *> *en = [fm enumeratorAtURL:url
-                                   includingPropertiesForKeys:@[NSURLIsDirectoryKey, NSURLIsSymbolicLinkKey]
-                                                      options:0
-                                                 errorHandler:nil];
-    for (NSURL *child in en) {
-        NSNumber *isLink = nil;
-        [child getResourceValue:&isLink forKey:NSURLIsSymbolicLinkKey error:nil];
-        if (isLink.boolValue) continue; // never chmod through a symlink
-        NSNumber *isDir = nil;
-        [child getResourceValue:&isDir forKey:NSURLIsDirectoryKey error:nil];
-        [fm setAttributes:@{NSFilePosixPermissions: isDir.boolValue ? @0755 : @0644}
-             ofItemAtPath:child.path error:nil];
-    }
-}
-
-static BOOL LCATRemoveTreeWithRetry(NSURL *url, NSError **error) {
-    NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm fileExistsAtPath:url.path]) return YES;
-    NSError *firstError = nil;
-    if ([fm removeItemAtURL:url error:&firstError]) return YES;
-    LCATMakeTreeWritable(url);
-    NSError *retryError = nil;
-    if ([fm removeItemAtURL:url error:&retryError]) return YES;
-    if (error) *error = retryError ?: firstError;
-    return NO;
-}
-
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
-    if (!entry.bundleURL || entry.isShared) {
-        if (error && entry.isShared) {
-            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1003
-                userInfo:@{NSLocalizedDescriptionKey: @"共享应用不在主题桌面卸载，请到原版列表长按该应用卸载，或先在应用设置里移回私有再卸载。"}];
-        }
-        return NO;
-    }
-    // A guest still running (multitask window, or classic single-task
-    // current guest) has its executable mapped from this bundle;
-    // deleting under it fails with a bare permission error. Name the
-    // real cause up front instead. Identity keys mirror the dock
-    // inventory dict isRunningGuest: expects.
-    NSMutableSet<NSString *> *containerFolders = [NSMutableSet set];
-    if (entry.dataUUID.length > 0) [containerFolders addObject:entry.dataUUID];
-    for (NSDictionary *c in entry.containers) {
-        NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
-        if (folder.length > 0) [containerFolders addObject:folder];
-    }
-    for (NSString *uuid in containerFolders) {
-        NSDictionary *guest = @{@"path": entry.folderName ?: @"",
-                                @"uuid": uuid,
-                                @"folder": entry.bundleURL.path ?: @""};
-        if ([LCOrbitMultitask isRunningGuest:guest]) {
-            if (error) {
-                *error = [NSError errorWithDomain:@"LCATHostBridge" code:1004
-                    userInfo:@{NSLocalizedDescriptionKey: @"该应用正在运行，先在多任务切换器里关闭它（或完全退出 LiveContainer 重开），再卸载。"}];
-            }
-            return NO;
-        }
-    }
-    NSError *removeError = nil;
-    if (!LCATRemoveTreeWithRetry(entry.bundleURL, &removeError)) {
-        if (error) {
-            NSString *detail = removeError.localizedDescription ?: @"删除失败";
-            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1005
-                userInfo:@{NSLocalizedDescriptionKey:
-                    [NSString stringWithFormat:@"%@\n\n若该应用刚运行过，先关闭它并完全退出 LiveContainer 重开再卸载；仍失败可到原版列表长按该应用卸载。", detail]}];
-        }
-        return NO;
-    }
+    if (!entry.bundleURL || entry.isShared) return NO;
+    NSFileManager *fm = NSFileManager.defaultManager;
+    if (![fm removeItemAtURL:entry.bundleURL error:error]) return NO;
     if (deleteContainers) {
-        NSFileManager *fm = NSFileManager.defaultManager;
         NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
         NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
         NSMutableSet<NSString *> *cleanedFolders = [NSMutableSet set];
-        NSMutableArray<NSString *> *failedFolders = [NSMutableArray array];
         for (NSDictionary *c in entry.containers) {
             NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
             if (folder.length > 0 && LCATIsSafeRelativePath(folder)) {
-                if (!LCATRemoveTreeWithRetry([dataRoot URLByAppendingPathComponent:folder], nil)) {
-                    [failedFolders addObject:folder];
-                }
+                [fm removeItemAtURL:[dataRoot URLByAppendingPathComponent:folder] error:nil];
                 [self removeKeychainItemsForContainerFolder:folder];
                 [cleanedFolders addObject:folder];
             }
@@ -1212,15 +883,6 @@ static BOOL LCATRemoveTreeWithRetry(NSURL *url, NSError **error) {
         if (entry.dataUUID.length > 0 && LCATIsSafeRelativePath(entry.dataUUID) &&
             ![cleanedFolders containsObject:entry.dataUUID]) {
             [self removeKeychainItemsForContainerFolder:entry.dataUUID];
-        }
-        if (failedFolders.count > 0 && error) {
-            // Bundle is already gone; report partial success through
-            // the error out-param so the caller can say so instead of
-            // silently leaving data behind.
-            *error = [NSError errorWithDomain:@"LCATHostBridge" code:1006
-                userInfo:@{NSLocalizedDescriptionKey:
-                    [NSString stringWithFormat:@"应用已卸载，但数据目录删除失败：%@。完全退出 LiveContainer 重开后，可在文件 App 的 LiveContainer/Documents/Data/Application 里手动删除同名文件夹。",
-                        [failedFolders componentsJoinedByString:@"、"]]}];
         }
     }
     return YES;
@@ -1542,10 +1204,13 @@ static BOOL LCATRemoveTreeWithRetry(NSURL *url, NSError **error) {
 }
 
 static BOOL LCATViewHasMultitaskGuest(UIView *view, NSUInteger depth) {
-    if (!view || view.hidden || view.alpha < 0.01 || depth > 8) return NO;
+    if (!view || view.hidden || view.alpha < 0.01 || depth > 16) return NO;
     NSString *clsName = NSStringFromClass(view.class);
-    if ([clsName containsString:@"VirtualWindowsHost"] ||
-        [clsName containsString:@"DecoratedAppScene"] ||
+    // VirtualWindowsHost 只是多任务窗口容器：回列表后容器仍在层级里
+    // 且可见、带子视图，把它本身算 guest 在屏会让主题永远 suspended，
+    // 自定义背景解码被丢弃/清掉后永远恢复不了。只认真正可见的
+    // DecoratedAppScene/AppSceneView，容器只往下找。
+    if ([clsName containsString:@"DecoratedAppScene"] ||
         [clsName containsString:@"AppSceneView"]) {
         if (view.subviews.count > 0 && !CGRectIsEmpty(view.bounds)) {
             return YES;
