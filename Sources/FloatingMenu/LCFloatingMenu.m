@@ -2236,7 +2236,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     NSArray<NSString *> *usage=@[
         @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，长按 iPad 布局（开启多任务时；关闭多任务时双击或长按进设置）。\n",
         @"• 闲置时吸附进边缘一半，左滑恢复完整按钮。\n",
-        @"• 按住悬浮按钮即可拖动移动。",
+        @"• 按住悬浮按钮即可拖动移动。开启摇一摇/隐藏显示按钮。",
     ];
     for(NSString *bullet in usage) append(bullet,text,body,bulletStyle);
     return result;

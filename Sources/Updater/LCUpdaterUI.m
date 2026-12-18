@@ -4950,7 +4950,7 @@ static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后") style:LCATGlassAlertActionStyleCancel handler:nil]];
-    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即重启") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
+    LCATGlassAlertAction *restartAction = [LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即重启") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSError *error = nil;
         if (![[LCUpdaterSelfUpdate sharedUpdater] restartLiveContainer:&error]) {
             UIViewController *top = LCUpdaterPreferredPresenter(presenter);
@@ -4960,7 +4960,10 @@ static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message
             [fail addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
             [top presentViewController:fail animated:YES completion:nil];
         }
-    }]];
+    }];
+    [alert addAction:restartAction];
+    // 默认选中项：蓝底白字实心胶囊排第一（在线更新/恢复共用此弹窗）。
+    alert.preferredAction = restartAction;
     [presenter presentViewController:alert animated:YES completion:nil];
     return YES;
 }
