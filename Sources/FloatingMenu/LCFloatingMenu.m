@@ -4054,7 +4054,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // 收藏区是坞列表顶部的纵向分区（宽度 80、图标 56 不变、逐个弹出），
     // 不再预留横向收藏条的高度；appPage 负责分隔线与星标。
     // Dock footer: house (回 APP 界面) first, then PiP stop while active.
-    NSUInteger compactActions=2+([LCOrbitMultitask isPiPActive]?1:0); // 房子+收缩(+画中画)
+    NSUInteger compactActions=3+([LCOrbitMultitask isPiPActive]?1:0); // 收缩+设置+房子(+画中画)
     CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
@@ -4677,6 +4677,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         // 一样，只把小房子图标换成 chevron.down 箭头。
         [items addObject:@[@"chevron.down",
             NSStringFromSelector(@selector(closeDockFromBlank)),@"收缩悬浮坞"]];
+        // 设置按钮在房子上面，样式与房子按钮完全一样，只把小房子
+        // 图标换成齿轮；点击进设置页面（与长按房子同一入口）。
+        [items addObject:@[@"gearshape.fill",
+            NSStringFromSelector(@selector(openSettings)),@"设置"]];
         [items addObject:@[@"house.fill",NSStringFromSelector(@selector(compactReturnHome)),@"返回 APP 界面"]];
         // AVKit's PiP close affordance varies across iOS versions. Give the
         // dock an explicit stop control only while PiP is active.

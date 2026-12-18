@@ -679,7 +679,7 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     };
     Class utils = NSClassFromString(@"LCUtils");
     Class shared = NSClassFromString(@"LCSharedUtils");
-    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); } // 新旧签名接口兼容
+    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
     SEL certSel = NSSelectorFromString(@"certificateData");
     SEL passSel = NSSelectorFromString(@"certificatePassword");
     // v1 alignment: no certificate/password pre-check gate. The host

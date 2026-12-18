@@ -221,26 +221,8 @@ static BOOL LCUpdaterSignerReady(Class utils, SEL signSel) {
     return ready;
 }
 
-// NSDocumentDirectory here resolves to the LiveContainer folder itself,
-// which has no Documents subfolder; create one (if missing) so backups
-// and the saved new version live in LiveContainer/Documents instead of
-// lying loose in the LiveContainer directory.
-static NSString *LCUpdaterDocumentsFolder(void) {
-    NSString *base = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
-    if (!base.length) return nil;
-    NSString *documents = [base.lastPathComponent isEqualToString:@"Documents"]
-        ? base : [base stringByAppendingPathComponent:@"Documents"];
-    NSFileManager *fm = [NSFileManager defaultManager];
-    BOOL isDirectory = NO;
-    if (![fm fileExistsAtPath:documents isDirectory:&isDirectory] || !isDirectory) {
-        if (![fm createDirectoryAtPath:documents
-           withIntermediateDirectories:YES attributes:nil error:nil]) return nil;
-    }
-    return documents;
-}
-
 static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
-    NSString *documents = LCUpdaterDocumentsFolder();
+    NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
     if (!documents.length) return nil;
     NSDateFormatter *formatter = [[NSDateFormatter alloc] init];
     formatter.dateFormat = @"yyyyMMdd-HHmmss";
@@ -1122,12 +1104,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
-    // prefer the new name, fall back to the old one for older hosts.
-    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
-    if (![utils respondsToSelector:signSel]) {
-        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
-    }
+    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
 
     NSURL *assetURL = info.apiAssetURL ?: info.browserDownloadURL;
     NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
@@ -1238,12 +1215,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // automatic signing when ready and otherwise falls back to
     // replace + manual-sign prompt instead of refusing the update.
     Class utils = NSClassFromString(@"LCUtils");
-    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
-    // prefer the new name, fall back to the old one for older hosts.
-    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
-    if (![utils respondsToSelector:signSel]) {
-        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
-    }
+    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); // 新旧签名接口兼容
     NSString *label = version.length ? version : LCLocalized(@"新版本");
     NSString *successMessage = needsRestart
         ? LCLocalizedFormat(@"已更新到 %@ 并完成签名。请重启 LiveContainer 后生效。", label)
@@ -1327,7 +1299,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             }
             [fm removeItemAtPath:stagingDirectory error:nil];
             if (!replaced) {
-                NSString *documents = LCUpdaterDocumentsFolder();
+                NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 NSString *saved = documents.length
                     ? [documents stringByAppendingPathComponent:@"LC-SanHeYi-update.dylib"] : nil;
                 if (saved && ![binary writeToFile:saved options:NSDataWritingAtomic error:nil]) saved = nil;
