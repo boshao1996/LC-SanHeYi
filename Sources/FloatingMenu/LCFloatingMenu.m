@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.1"
+#define LCSTRENGTHEN_VERSION "2.8"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -212,34 +212,6 @@ static void FMEndPreferenceSnapshot(void) {
 }
 static NSDictionary *GuestInfo(void) { return [LCOrbitHost guestInfo]; }
 static BOOL FMHostUI(void) { return [LCOrbitHost isHostUI]; }
-// 坞房子回列表（照上游 dompling 1.0.48 goHome/showHome 效果）：
-// guest 里点房子一律发 Darwin 通知让宿主隐藏任务窗口回 APP 列表，
-// 应用保留运行，不看多任务开关。旧版只在多任务开时通知，关时走经典
-// launchPath:@"ui"（launchToGuestAppWithClassicMode）重启 LC、关掉
-// 当前应用——真机报房子仍重启就是这条。宿主收到后走自己的 goHome
-// 宿主分支：先播窗口滑出过渡（与列表点应用展开同款丝滑、方向相反），
-// 再 landOnAppList/showHome 落 APP 页签。guest 进程自己也会收到这条
-// 通知，靠 FMHostUI 守卫忽略，避免在 guest 里误执行回家。
-static CFStringRef const FMReturnHomeNotification=CFSTR("LC-SanHeYi.FloatingMenu.ReturnHome");
-static void FMReturnHomeCallback(CFNotificationCenterRef center,void *observer,
-                                 CFNotificationName name,const void *object,
-                                 CFDictionaryRef userInfo) {
-    dispatch_async(dispatch_get_main_queue(),^{
-        if(!FMHostUI()) return;
-        id manager=[NSClassFromString(@"FMManager") performSelector:@selector(shared)];
-        if([manager respondsToSelector:@selector(goHome)])
-            [manager performSelector:@selector(goHome)];
-    });
-}
-// 观察者无条件注册（模块启动即注册，不等宿主轮询）：旧版只在宿主
-// startHostTabPollingIfNeeded 里注册，宿主轮询没起来时通知无人接。
-static void FMRegisterReturnHomeObserver(void) {
-    static dispatch_once_t once; dispatch_once(&once, ^{
-        CFNotificationCenterAddObserver(CFNotificationCenterGetDarwinNotifyCenter(),NULL,
-            FMReturnHomeCallback,FMReturnHomeNotification,NULL,
-            CFNotificationSuspensionBehaviorDeliverImmediately);
-    });
-}
 static NSString *GuestID(void) { return [LCOrbitHost guestIdentifier]; }
 
 // LC 宿主底部导航（源/App/模块/设置）：微珠只在 App 界面显示。
@@ -469,18 +441,10 @@ static void FMLog(NSString *event, NSString *detail);
 // 停播时 NotifyOthersOnDeactivation 让被压低的音乐恢复。
 static BOOL FMShakeHidden=NO;
 static CMMotionManager *FMShakeMotion=nil;
-static BOOL FMShakeRunning=NO;
-static CMAccelerometerHandler FMShakeHandler=nil;
-static BOOL FMShakeResetPending=YES;
-// 省电：摇一摇传感器按需启停。开关关、微珠模块关或进后台即停，
-// 不再 20Hz 常开空转；恢复时首样本重定重力，避免姿态变化误触发。
-static void FMShakeSync(void);
 static void FMShakeStart(void) {
     static dispatch_once_t once; dispatch_once(&once, ^{
         FMShakeMotion=[[CMMotionManager alloc] init];
-        FMShakeMotion.accelerometerUpdateInterval=0.1; // 省电：10Hz（原 20Hz）
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { FMShakeSync(); }];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) { FMShakeSync(); }];
+        FMShakeMotion.accelerometerUpdateInterval=0.05;
         // 真实大幅摇动才触发：先用低通估算重力并扣除，得到手部加速度；
         // 小动静（拿起、走动、轻碰）通常不足 0.6g，单次颠簸也只有一两次
         // 方向变化。要求 1.8 秒内出现 4 次 >=1.3g 且方向反转的摆动
@@ -489,17 +453,13 @@ static void FMShakeStart(void) {
         __block double dirX=0, dirY=0, dirZ=0;
         __block NSTimeInterval firstSwing=0, lastSwing=0, quietSince=0;
         __block int swings=0; __block BOOL disarmed=NO;
-        FMShakeHandler=^(CMAccelerometerData *data, NSError *err) {
+        [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *err) {
             if(err || !data) return;
             double ax=data.acceleration.x, ay=data.acceleration.y, az=data.acceleration.z;
-            if(FMShakeResetPending) {
-                FMShakeResetPending=NO;
-                gx=ax; gy=ay; gz=az; gravityReady=YES;
-                swings=0; disarmed=NO; firstSwing=0; lastSwing=0; quietSince=0;
-            }
             if(!gravityReady) { gx=ax; gy=ay; gz=az; gravityReady=YES; }
             double ux=ax-gx, uy=ay-gy, uz=az-gz;
-            gx+=0.15*ux; gy+=0.15*uy; gz+=0.15*uz; // 10Hz 下与原 20Hz/0.08 近似同时间常数
+            // 即使开关关闭也持续更新重力估算，避免重新打开时因姿态变化误触发。
+            gx+=0.08*ux; gy+=0.08*uy; gz+=0.08*uz;
             extern BOOL FMBoolPrefForShake(void);
             if(!FMBoolPrefForShake()) { swings=0; disarmed=NO; return; }
             double mag=sqrt(ux*ux+uy*uy+uz*uz);
@@ -536,26 +496,8 @@ static void FMShakeStart(void) {
                     }
                 }
             }
-        };
-        FMShakeResetPending=YES;
-        [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:FMShakeHandler];
-        FMShakeRunning=YES;
+        }];
     });
-    if(!FMShakeRunning) {
-        FMShakeResetPending=YES;
-        [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:FMShakeHandler];
-        FMShakeRunning=YES;
-    }
-}
-static void FMShakeSync(void) {
-    BOOL shouldRun=FMBoolPrefForShake() &&
-        [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"] &&
-        UIApplication.sharedApplication.applicationState==UIApplicationStateActive;
-    if(shouldRun) FMShakeStart();
-    else if(FMShakeRunning) {
-        [FMShakeMotion stopAccelerometerUpdates];
-        FMShakeRunning=NO;
-    }
 }
 static AVAudioPlayer *FMKeepAlivePlayer=nil;
 static NSTimer *FMKeepAliveTimer=nil;
@@ -601,10 +543,6 @@ static void FMKeepAliveStart(void) {
     NSError *error=nil;
     FMKeepAlivePlayer=[[AVAudioPlayer alloc] initWithData:FMKeepAliveSilentWAV() error:&error];
     if(!FMKeepAlivePlayer) { FMLog(@"fm-keepalive-failed",error.localizedDescription?:@"unknown"); return; }
-    // Mark before play: guest media auto-pause must exempt keep-alive.
-    objc_setAssociatedObject(FMKeepAlivePlayer,
-        @selector(lcSanHeYiKeepAlivePlayer),@YES,
-        OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     FMKeepAlivePlayer.numberOfLoops=-1;
     FMKeepAlivePlayer.volume=0.01;
     [FMKeepAlivePlayer prepareToPlay];
@@ -2285,17 +2223,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 聚合文件夹可点开，手机两列。\n",
-            @"• 检查更新、恢复上一版弹窗介绍红字。\n",
-            @"• 更新/恢复完成标题为更新成功/恢复成功，立即重启蓝底。\n",
-            @"• 自动签名新旧都认，布局菜单9种。\n",
-            @"• 长按选中修复，不再错位到上一个应用。\n",
-            @"• 布局菜单与设置页顺序倒过来。\n",
-            @"• 在线更新备份收进 Documents 文件夹，不再散在 LiveContainer 目录。\n",
-            @"• 坞列表首页按钮回 LC 列表，应用保留运行、不重启。\n",
-            @"• 列表点应用对齐坞列表窗口滑入展开，多任务选否也一样。\n",
-            @"• 多任务切换预览视频、音乐保持暂停，完全进入应用后才续播。\n",
-            @"• 切换预览点空白回列表，自定义背景恢复显示。\n",
+            @"• 坞恢复原样。\n",
+            @"• 去掉额外左下角图标。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2303,9 +2232,10 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
            heading,red,includeUpdates?usageHeadingStyle:headingStyle);
     NSArray<NSString *> *usage=@[
         @"• 默认单任务：单击打开坞列表，双击或长按进入设置页面。\n",
-        @"• 开启多任务：单击为 iPhone 效果展示，双击为 iPad 效果显示，长按进入设置页面。配合应用栏开启使用更佳。\n",
+        @"• 开启多任务：单击为 iPhone 效果展示，双击为 iPad 效果显示，长按进入设置页面。\n",
         @"• 闲置 5 秒吸附进边缘一半，左滑恢复完整按钮。\n",
-        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。",
+        @"• 闲置淡化后长按可拖动移动，未淡化时长按进设置。\n",
+        @"• 配合应用栏开启使用更佳。",
     ];
     for(NSString *bullet in usage) append(bullet,text,body,bulletStyle);
     return result;
@@ -3015,6 +2945,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
     UITapGestureRecognizer *doubleTap=[[UITapGestureRecognizer alloc]
         initWithTarget:self action:@selector(orbDoubleTap:)];
     doubleTap.numberOfTapsRequired=2;
+    UITapGestureRecognizer *tripleTap=[[UITapGestureRecognizer alloc]
+        initWithTarget:self action:@selector(orbTripleTap:)];
+    tripleTap.numberOfTapsRequired=3;
+    [doubleTap requireGestureRecognizerToFail:tripleTap];
     UITapGestureRecognizer *singleTap=nil;
     if(!antiMistouch) {
         singleTap=[[UITapGestureRecognizer alloc]
@@ -3035,7 +2969,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // 移动不超过拖动门槛（8pt）时两者在松手时失败、单击照常开坞；
     // 按住到长按时长（未淡化进设置、淡化后震一下武装拖动）或
     // 直接拖过门槛时，点按随之失败，松手不再误触发单击/双击。
-    for(UITapGestureRecognizer *tap in singleTap?@[doubleTap,singleTap]:@[doubleTap]) {
+    for(UITapGestureRecognizer *tap in singleTap?@[tripleTap,doubleTap,singleTap]:@[tripleTap,doubleTap]) {
         [tap requireGestureRecognizerToFail:hold];
         [tap requireGestureRecognizerToFail:pan];
         [button addGestureRecognizer:tap];
@@ -3067,6 +3001,11 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)orbSingleTap:(UITapGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
     [self orbSingleTapAction];
+}
+- (void)orbTripleTap:(UITapGestureRecognizer *)gesture {
+    if(gesture.state!=UIGestureRecognizerStateEnded)return;
+    [self unsnapOrbAnimated:NO];
+    if([LCOrbitMultitask isEnabled]) { [self applyTaskSwitcherPresentation:2]; [self toggle]; }
 }
 - (void)orbDoubleTap:(UITapGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
@@ -3138,8 +3077,14 @@ static BOOL FMFirstUseGuideShownCached=NO;
     FMLog(@"settings-gesture",@"panel-long-press");
     [self openSettings];
 }
-- (void)hostTabPollTick {
-        if(self.settingsWindow) return;
+- (void)startHostTabPollingIfNeeded {
+    if(self.hostTabPollTimer || !FMHostUI()) return;
+    self.lastHostTabAllowsBead=-1;
+    __weak typeof(self) weakSelf=self;
+    // 与源页协调器相同的 0.25s 轮询节奏；只在显隐状态变化时重绘。
+    self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+        __strong typeof(weakSelf) self=weakSelf;
+        if(!self || self.settingsWindow) return;
         // 经典单开从应用内点房子切回 LC 后，落到 APP 界面。意图只能
         // 在没有任务窗口盖着列表时消费：旧版窗口还盖着就选中页签并
         // 清意图，用户看到的仍是应用，表现为点房子没反应。
@@ -3153,31 +3098,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
             self.lastHostTabAllowsBead=allows;
             if(self.window) [self draw];
         }
-}
-- (void)startHostTabPollingIfNeeded {
-    if(!FMHostUI()) return;
-    __weak typeof(self) weakSelf=self;
-    // 省电：进后台停轮询（保活时不再空转），回前台先补一 tick
-    // 再恢复，避免微珠显隐/回家意图状态过期。
-    FMRegisterReturnHomeObserver();
-    static dispatch_once_t pollObs; dispatch_once(&pollObs, ^{
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-            __strong typeof(weakSelf) self=weakSelf;
-            [self.hostTabPollTimer invalidate]; self.hostTabPollTimer=nil;
-        }];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-            __strong typeof(weakSelf) self=weakSelf;
-            if(!self) return;
-            [self startHostTabPollingIfNeeded];
-            [self hostTabPollTick];
-        }];
-    });
-    if(self.hostTabPollTimer) return;
-    if(UIApplication.sharedApplication.applicationState==UIApplicationStateBackground) return;
-    self.lastHostTabAllowsBead=-1;
-    // 0.25s 轮询；只在显隐状态变化时重绘。
-    self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(__unused NSTimer *timer) {
-        [weakSelf hostTabPollTick];
     }];
 }
 - (void)draw {
@@ -3193,7 +3113,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(_morphActive) { _drawDeferred=YES; return; }
     if(_isPanning) return;
     if(self.settingsWindow) { [self updateSettingsContent]; return; }
-    FMShakeSync();
+    FMShakeStart();
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
     });
@@ -6381,7 +6301,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 微珠模块开关：关后本页关闭，恢复入口见开关下方说明。
         [[LCOrbitCore sharedCore] setModule:@"FloatingMenu" enabled:sw.isOn];
         sw.on=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-        FMShakeSync(); // 模块关停传感器、开恢复
         if(sw.isOn) [self refreshUI];
         return;
     }
@@ -6440,7 +6359,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(sw.tag==7) [self refreshUI]; // 独立设置门控置灰即时反映
     else if(sw.tag==8||sw.tag==41) [self draw];
     if(sw.tag==42||sw.tag==43) FMKeepAliveSync();
-    if(sw.tag==44) FMShakeSync(); // 摇一摇开关关停传感器、开恢复
     if(sw.tag==46) {
         if(sw.isOn) [self scheduleOrbFade]; else [self wakeOrb];
         [self refreshUI]; // 淡出滑杆置灰即时反映
@@ -6545,7 +6463,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"会恢复：悬浮球开关（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、源页网格（关闭）、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
+        message:@"会恢复：悬浮球开关（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -6593,13 +6511,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"recentAppsFirst",@NO);
     SetPref(@"autoLaunchLastApp",@NO);
     SetPref(@"autoCheckUpdate",@YES);
-    // 源页网格默认关闭，恢复默认也回到关闭（此前漏项）。此键不在
-    // 微珠 Pref 命名空间：设置页开关与源页网格读的都是
-    // standardUserDefaults 的 LCStrengthen.sourceGrid.enabled
-    // （无存值即关），须写同一处，不能走 SetPref。
-    [[NSUserDefaults standardUserDefaults] setBool:NO
-                                            forKey:@"LCStrengthen.sourceGrid.enabled"];
-    [[NSUserDefaults standardUserDefaults] synchronize];
     SetPref(@"fmReturnAppTab",@NO); // 内部回家标志一并清掉，避免残留收坞
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
@@ -6609,7 +6520,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     }
     [self syncScreenAwakeState];
     FMKeepAliveSync();
-    FMShakeSync(); // 恢复默认后摇一摇/模块均为开，传感器同步恢复
     [self syncAutomaticUpdateTimer];
     dispatch_async(dispatch_get_main_queue(), ^{
         UIUserInterfaceStyle skin=FMMenuOverride();
@@ -6934,17 +6844,14 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         [self landOnAppList];
         return;
     }
+    // 经典单开 guest：记意图后切回 LC，宿主轮询落到 APP 页签；
+    // launchPath:@"ui" 内部清残留启动链接，不会被带回原应用。
     SetPref(@"lastActiveAppKey",@"ui");
     SetPref(@"fmReturnAppTab",@YES);
     sHasAttemptedAutoLaunch=YES;
     [self closeDockImmediately];
     [self draw];
-    // guest 一律通知宿主回列表，应用不关、LC 不重启，不看多任务开关
-    // （上游 showHome 效果；guest 里 isEnabled 恒假不能直调，多任务关
-    // 时 isUserMultitaskEnabled 也为假，旧版据此落经典重启路径）。
-    FMLog(@"home",@"guest-notify-host");
-    CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
-        FMReturnHomeNotification,NULL,NULL,true);
+    [self launchPath:@"ui" uuid:nil];
 }
 - (void)closeApp:(NSDictionary *)app sender:(UIControl *)sender collapse:(BOOL)collapse {
     NSDictionary *target=[app copy];
@@ -7210,17 +7117,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(![self isSettingsRootVisible] || self.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:title
         message:message preferredStyle:LCATGlassAlertStyleAlert];
-    // 微珠设置检测更新弹窗介绍红字 #E03131，与管理与更新里检查更新/
-    // 恢复上一版弹窗一致（那一路走 LCUpdaterSetRedAlertMessage，
-    // 本路是微珠自己的弹窗此前漏了）。本方法调用方全是更新相关：
-    // 已是最新版本 / 检查更新失败 / 已取消跳过，一并红。
-    if(message.length) alert.attributedMessage=[[NSAttributedString alloc]
-        initWithString:message
-            attributes:@{NSFontAttributeName:[UIFont systemFontOfSize:15 weight:UIFontWeightRegular],
-                         NSForegroundColorAttributeName:[UIColor colorWithRed:0xE0/255.0
-                                                                          green:0x31/255.0
-                                                                           blue:0x31/255.0
-                                                                          alpha:1.0]}];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"确定" style:LCATGlassAlertActionStyleCancel handler:nil]];
     if(showRepository) [alert addAction:[LCATGlassAlertAction actionWithTitle:@"查看 GitHub"
         style:LCATGlassAlertActionStyleDefault handler:^(LCATGlassAlertAction *action) {
@@ -7591,9 +7487,6 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
 @implementation LCFloatingMenuModule
 - (NSString *)moduleIdentifier { return @"FloatingMenu"; }
 - (void)orbitDidStartWithContext:(LCOrbitContext *)context {
-    // 房子回列表通知观察者模块启动即注册，宿主/guest 都注册、
-    // 回调内按 FMHostUI 分流，不等宿主轮询起来才接得住。
-    FMRegisterReturnHomeObserver();
     [[FMManager shared] invalidatePendingLaunch];
     [FMManager shared].orbitContext=context;
     BOOL hostUI=FMHostUI();
