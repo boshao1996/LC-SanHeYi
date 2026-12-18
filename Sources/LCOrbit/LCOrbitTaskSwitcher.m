@@ -692,7 +692,12 @@ static UIWindow *WindowSwitchWindow;
         card.preview.hidden=YES;
         if(card.placement) {
             [card.placement.view.layer removeAllAnimations];
-            if(card.index!=self.selectedIndex)card.placement.view.alpha=0;
+            if(card.index!=self.selectedIndex) {
+                card.placement.view.alpha=0;
+                // 非选中任务的阴影必须同步关掉：updateLiveGeometry 对
+                // 非选中直接跳过，不关会留下上一选中任务的大阴影遮罩。
+                card.placement.shadow.alpha=0;
+            }
         }
         if(card.staticPoster&&card.index!=self.selectedIndex)
             card.staticPoster.hidden=YES;
@@ -940,7 +945,10 @@ static UIWindow *WindowSwitchWindow;
         }
         LCOrbitTaskPlacement *placement=card.placement;
         if(!placement)continue;
-        if(self.topRowPresentation&&card.index!=self.selectedIndex)continue;
+        if(self.topRowPresentation&&card.index!=self.selectedIndex) {
+            if(placement.shadow.alpha!=0)placement.shadow.alpha=0;
+            continue;
+        }
         CGRect frame=[card.preview convertRect:card.preview.bounds toView:placement.parent];
         CGSize source=placement.view.bounds.size;
         if(source.width<=0||source.height<=0||CGRectIsEmpty(frame))continue;
@@ -972,6 +980,9 @@ static UIWindow *WindowSwitchWindow;
                     anim.duration=.35;
                     [mask addAnimation:anim forKey:@"task.center.crop"];
                 }
+                // mask 图层几何必须与被裁视图 bounds 对齐，否则 path
+                // 坐标系原点不确定，裁剪/阴影会错位。
+                mask.frame=placement.view.bounds;
                 mask.path=path;
                 placement.view.layer.mask=mask;
                 placement.lastCropRect=cropRect;
@@ -1030,8 +1041,11 @@ static UIWindow *WindowSwitchWindow;
         if(card.staticPoster && card.staticPoster.layer.zPosition!=z)
             card.staticPoster.layer.zPosition=z;
         if(card.alpha!=1)card.alpha=1;
-        if(self.topRowPresentation && card.placement)
+        if(self.topRowPresentation && card.placement) {
             card.placement.view.alpha=(card.index==self.selectedIndex)?1:0;
+            if(card.index!=self.selectedIndex&&card.placement.shadow.alpha!=0)
+                card.placement.shadow.alpha=0;
+        }
     }
     CGFloat leftEdge=self.pages.contentOffset.x,rightEdge=leftEdge+self.pages.bounds.size.width;
     for(LCOrbitTaskCard *card in self.cards) {
@@ -1074,7 +1088,13 @@ static UIWindow *WindowSwitchWindow;
     // explicit spring animations used by entry, exit, and task selection.
     [CATransaction begin];
     [CATransaction setDisableActions:YES];
-    // 横滑翻页时中间大窗口保持居中，不随小卡一起滑走。
+    // 横滑翻页时中间大窗口保持居中，不随小卡一起滑走：preview 是
+    // 选中卡的子视图，其 frame 按当时 contentOffset 算，滚动中偏移
+    // 每帧都在变，必须逐帧重算，否则大窗口随滚动错位/停错位置。
+    if(self.topRowPresentation&&self.selectedIndex<self.cards.count) {
+        LCOrbitTaskCard *selected=self.cards[self.selectedIndex];
+        selected.preview.frame=[self topRowPreviewFrameForCard:selected];
+    }
     [self refreshTopRowPageControl];
     [self updateDeck];
     [self updateLiveGeometry];
@@ -1294,6 +1314,7 @@ static UIWindow *WindowSwitchWindow;
         if(card.placement) {
             [card.placement.view.layer removeAllAnimations];
             card.placement.view.alpha=0;
+            card.placement.shadow.alpha=0;
         }
         if(card.staticPoster)card.staticPoster.hidden=YES;
     }
@@ -1503,6 +1524,7 @@ static UIWindow *WindowSwitchWindow;
                         anim.duration=.30;
                         [mask addAnimation:anim forKey:@"task.center.crop"];
                     }
+                    mask.frame=placement.view.bounds;
                     mask.path=path;
                 }
             }
