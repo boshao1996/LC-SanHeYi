@@ -3,7 +3,7 @@
 NS_ASSUME_NONNULL_BEGIN
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.1"
+#define LCSTRENGTHEN_VERSION "2.8"
 #endif
 #define LCAT_VERSION @LCSTRENGTHEN_VERSION
 #ifndef LCAT_BUILD_COMMIT
@@ -24,6 +24,13 @@ FOUNDATION_EXPORT NSString *LCATSubdirectory(NSString *relativePath);
 FOUNDATION_EXPORT NSString *LCATLogFilePath(void);
 FOUNDATION_EXPORT void LCATLog(NSString *format, ...) NS_FORMAT_FUNCTION(1, 2);
 FOUNDATION_EXPORT NSString *LCATLoadedDylibName(void);
+
+// Force-remove a file/tree: already-gone counts as success (stale list
+// entries), and on failure the tree is made owner-writable first (IPA
+// bundles often ship 0555 dirs / 0444 files, which makes a plain
+// removeItem fail with “未能移除…”) then removal is retried once.
+// Symlinks are never followed for the permission pass.
+FOUNDATION_EXPORT BOOL LCATRemoveItemForcefully(NSString *path, NSError * _Nullable * _Nullable error);
 
 // Strict path validation (blocks traversal, absolute paths, control chars)
 FOUNDATION_EXPORT BOOL LCATIsSafeRelativePath(NSString *path);

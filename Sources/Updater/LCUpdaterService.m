@@ -5,6 +5,8 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
 #import "LCDownloadProgressUI.h"
+#import "LCATSpringBoardUI.h"
+#import "LCATCommon.h"
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
 
@@ -380,9 +382,8 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 
 - (void)uninstallInstalledApp:(LCInstalledApp *)app deleteData:(BOOL)deleteData completion:(void (^)(BOOL success, NSString *message))completion {
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSFileManager *fm = [NSFileManager defaultManager];
         NSError *error = nil;
-        if (![fm removeItemAtPath:app.bundlePath error:&error]) {
+        if (!LCATRemoveItemForcefully(app.bundlePath, &error)) {
             NSString *message = error.localizedDescription ?: LCLocalized(@"无法删除应用文件。");
             dispatch_async(dispatch_get_main_queue(), ^{ completion(NO, message); });
             return;
@@ -391,7 +392,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         if (deleteData) {
             for (NSString *path in [self dataContainerPathsForApp:app]) {
                 NSError *dataError = nil;
-                if (![fm removeItemAtPath:path error:&dataError]) {
+                if (!LCATRemoveItemForcefully(path, &dataError)) {
                     [failed addObject:path.lastPathComponent];
                 }
                 // Keychain items are labelled with the container folder
@@ -578,6 +579,19 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
           defaultsKey:LCUpdaterDisabledGitHubReposDefaultsKey];
 }
 
+- (LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url {
+    return url ? [self cachedStatusForJSONSource:url] : nil;
+}
+
+- (LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo {
+    if (!repo) {
+        return nil;
+    }
+    NSArray<LCInstalledApp *> *installed =
+        self.latestSnapshot.installedApps.count ? self.latestSnapshot.installedApps
+                                               : [self scanInstalledApps];
+    return [self cachedStatusForGitHubRepo:repo installed:installed];
+}
 
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input {
     NSString *owner = nil;
@@ -2154,6 +2168,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     dispatch_group_t group = dispatch_group_create();
     NSObject *lock = [[NSObject alloc] init];
     __block NSDate *lastPublish = nil;
+    __block NSUInteger pendingFetches = 0;
 
     // Publishes the current keyed state as the latest snapshot and tells
     // open pages. Throttled: assembling a snapshot is O(library), so a
@@ -2223,6 +2238,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 continue;
             }
         }
+        pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
             [self loadJSONSource:url status:status forceNetwork:forced];
@@ -2243,6 +2259,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 continue;
             }
         }
+        pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
             [self loadGitHubRepo:repo installed:installed status:status forceNetwork:forced];
@@ -2250,6 +2267,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             publishIntermediate();
         });
     }
+    (void)pendingFetches;
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
     // Stored (user-arranged) order: drag-reorder persists there.
@@ -2456,12 +2474,31 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 // 下载条已有图标，不再额外覆盖（原 LCDownloadBar* 覆盖判断已删除）。
 
 - (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme {
+    [self triggerInstallOfURL:downloadURL preferURLScheme:preferURLScheme
+                     bundleID:nil name:nil iconURL:nil version:nil sourcePage:NO];
+}
+- (void)triggerSourceInstallOfURL:(NSURL *)downloadURL
+                         bundleID:(NSString *)bundleID
+                             name:(NSString *)name
+                          iconURL:(NSURL *)iconURL
+                          version:(NSString *)version {
+    [self triggerInstallOfURL:downloadURL preferURLScheme:YES
+                     bundleID:bundleID name:name iconURL:iconURL
+                      version:version sourcePage:YES];
+}
+- (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme
+                   bundleID:(NSString *)givenBundleID name:(NSString *)givenName
+                    iconURL:(NSURL *)givenIconURL version:(NSString *)givenVersion
+                 sourcePage:(BOOL)sourcePage {
     if (![downloadURL isKindOfClass:[NSURL class]]) {
         return;
     }
     if (![NSThread isMainThread]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self triggerInstallOfURL:downloadURL preferURLScheme:preferURLScheme];
+            [self triggerInstallOfURL:downloadURL preferURLScheme:preferURLScheme
+                             bundleID:givenBundleID name:givenName
+                              iconURL:givenIconURL version:givenVersion
+                           sourcePage:sourcePage];
         });
         return;
     }
@@ -2520,7 +2557,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         if (matched) { break; }
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
-    BOOL alreadyInstalled = NO;
+    BOOL alreadyInstalled = sourcePage; // source-page update: direct overwrite, no prompt
+    NSString *effectiveBundleID = givenBundleID.length ? givenBundleID : matched.bundleIdentifier;
+    if (!alreadyInstalled && effectiveBundleID.length) {
+        for (LCInstalledApp *app in [self scanInstalledApps]) {
+            if ([app.bundleIdentifier caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) {
+                alreadyInstalled = YES; break;
+            }
+        }
+    }
 #if (LC_BATCH_MASK & 2)
     for (LCInstalledApp *app in snapshot.installedApps ?: @[]) {
         if (matched.bundleIdentifier.length &&
@@ -2557,13 +2602,16 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     (void)preferURLScheme;
     NSMutableDictionary *payload = [@{@"url": downloadURL,
                                       @"autoReplace": @(alreadyInstalled)} mutableCopy];
-    if (matched.name.length) { payload[@"name"] = matched.name; }
-    if (matched.iconURL) { payload[@"iconURL"] = matched.iconURL; }
-    if (matched.bundleIdentifier.length) {
-        payload[@"bundleID"] = matched.bundleIdentifier;
+    NSString *effectiveName = givenName.length ? givenName : matched.name;
+    if (effectiveName.length) { payload[@"name"] = effectiveName; }
+    NSURL *effectiveIcon = givenIconURL ?: matched.iconURL;
+    if (effectiveIcon) { payload[@"iconURL"] = effectiveIcon; }
+    if (effectiveBundleID.length) {
+        payload[@"bundleID"] = effectiveBundleID;
     }
-    NSString *versionString = matchedVersion.version.length
-        ? matchedVersion.version : matched.latestVersion.version;
+    NSString *versionString = givenVersion.length ? givenVersion
+        : (matchedVersion.version.length
+           ? matchedVersion.version : matched.latestVersion.version);
     if (versionString.length) { payload[@"version"] = versionString; }
     [[NSNotificationCenter defaultCenter]
         postNotificationName:LCUpdaterInstallNotificationName
@@ -2574,9 +2622,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // manager itself waits for the host queue/capsule to settle
     // before polling or inserting anything into the window.
     [[LCDownloadProgressManager sharedManager]
-        noteInstallStartedBundleID:matched.bundleIdentifier
-                              name:matched.name
-                           iconURL:matched.iconURL];
+        noteInstallStartedBundleID:effectiveBundleID
+                              name:effectiveName
+                           iconURL:effectiveIcon];
 #endif // (LC_BATCH_MASK & 2)
 }
 @end

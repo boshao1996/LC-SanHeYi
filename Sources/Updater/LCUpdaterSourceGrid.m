@@ -349,6 +349,7 @@ static NSString *LCSGHashString(NSString *str) {
 - (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion;
 - (NSError *)addCustomSourceURL:(NSString *)urlString;
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc;
+- (void)installApp:(LCSGAppItem *)app downloadURL:(NSString *)downloadURL version:(NSString *)version;
 @end
 
 static NSString *LCSGISO8601(NSDate *date) {
@@ -567,11 +568,22 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 }
 
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc {
+    [self installApp:nil downloadURL:downloadURL version:nil];
+}
+- (void)installApp:(LCSGAppItem *)app downloadURL:(NSString *)downloadURL version:(NSString *)version {
     NSURL *url = LCSGNormalizeURL(downloadURL) ? [NSURL URLWithString:downloadURL] : nil;
     if (!url) {
         return;
     }
-    [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES];
+    // Pass identity known at tap time: matching by download URL alone
+    // missed (query/escaping/redirect), leaving bundleID empty and
+    // autoReplace NO, so LC prompted same-bundle choice and its
+    // manual replace failed with "未能移除 <bundle>.app".
+    [[LCUpdaterService sharedService] triggerSourceInstallOfURL:url
+                                                       bundleID:app.bundleIdentifier
+                                                           name:app.name
+                                                        iconURL:app.iconURL.length ? [NSURL URLWithString:app.iconURL] : nil
+                                                        version:version.length ? version : app.version];
 }
 
 @end
@@ -1492,16 +1504,16 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 - (void)tapInstallLatest {
     [self dismissViewControllerAnimated:YES completion:^{
-        [[LCSGSourceManager shared] installAppWithDownloadURL:self.app.downloadURL fromVC:nil];
+        [[LCSGSourceManager shared] installApp:self.app downloadURL:self.app.downloadURL version:self.app.version];
     }];
 }
 
 - (void)tapInstallVersion:(UIButton *)sender {
     NSInteger idx = sender.tag;
     if (idx >= 0 && (NSUInteger)idx < self.app.versions.count) {
-        NSString *dl = self.app.versions[(NSUInteger)idx].downloadURL;
+        LCSGAppVersion *ver = self.app.versions[(NSUInteger)idx];
         [self dismissViewControllerAnimated:YES completion:^{
-            [[LCSGSourceManager shared] installAppWithDownloadURL:dl fromVC:nil];
+            [[LCSGSourceManager shared] installApp:self.app downloadURL:ver.downloadURL version:ver.version];
         }];
     }
 }
@@ -2235,7 +2247,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [cell configureWithApp:app installedVersion:[LCSGSourceManager shared].installedVersionByBundleID[app.bundleIdentifier ?: @""]];
         __weak typeof(self) weakSelf = self;
         cell.onInstallTap = ^{
-            [[LCSGSourceManager shared] installAppWithDownloadURL:app.downloadURL fromVC:weakSelf];
+            [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
         };
         return cell;
     } else if (self.layoutMode == LCSGLayoutModeGrid3) {
@@ -2243,7 +2255,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [cell configureWithApp:app installedVersion:[LCSGSourceManager shared].installedVersionByBundleID[app.bundleIdentifier ?: @""]];
         __weak typeof(self) weakSelf = self;
         cell.onInstallTap = ^{
-            [[LCSGSourceManager shared] installAppWithDownloadURL:app.downloadURL fromVC:weakSelf];
+            [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
         };
         return cell;
     } else {
@@ -2362,8 +2374,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @property (nonatomic, assign) BOOL overlayActive;
 + (instancetype)shared;
 - (void)start;
-- (void)scheduleTickAfter:(NSTimeInterval)delay;
-- (BOOL)tickOnce;
 @end
 
 @implementation LCSGHostCoordinator {
@@ -2389,7 +2399,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self scheduleTickAfter:0.5];
+        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
+                                                            target:self
+                                                          selector:@selector(tick)
+                                                          userInfo:nil
+                                                           repeats:YES];
     });
 }
 
@@ -2512,24 +2526,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
 }
 
-- (void)scheduleTickAfter:(NSTimeInterval)delay {
-    [_pollTimer invalidate];
-    _pollTimer = [NSTimer scheduledTimerWithTimeInterval:delay
-                                                  target:self
-                                                selector:@selector(tick)
-                                                userInfo:nil
-                                                 repeats:NO];
-    _pollTimer.tolerance = delay >= 2.0 ? 0.5 : 0.15;
-}
-
 - (void)tick {
-    // 省电：在源页时 0.5s 快查保证切换按钮时机；不在源页/客体应用内
-    // 降到 2s 慢查，只负责发现回到源页，不常驻高频唤醒。
-    BOOL active = [self tickOnce];
-    [self scheduleTickAfter:active ? 0.5 : 2.0];
-}
-
-- (BOOL)tickOnce {
     // The settings-page switch writes the same defaults key; pick it up
     // on the next tick so toggling takes effect immediately, not only
     // at launch.
@@ -2541,17 +2538,17 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     if (!LCUpdaterIsHostUI()) {
         [self hideOverlay];
         self.floatingToggleButton.hidden = YES;
-        return NO;
+        return;
     }
     UIWindow *window = [self activeKeyWindow];
-    if (!window) return NO;
+    if (!window) return;
 
     UITabBarController *tbc = self.tabBarController;
     if (!tbc || tbc.view.window != window) {
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    if (!tbc) return NO;
+    if (!tbc) return;
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
@@ -2563,7 +2560,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     } else {
         [self hideOverlay];
     }
-    return onSources;
 }
 
 @end

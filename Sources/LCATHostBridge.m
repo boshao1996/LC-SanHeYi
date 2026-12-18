@@ -879,9 +879,15 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
 }
 
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
-    if (!entry.bundleURL || entry.isShared) return NO;
+    if (!entry.bundleURL || entry.isShared) {
+        if (error) *error = [NSError errorWithDomain:@"LCATUninstall" code:1
+                                            userInfo:@{NSLocalizedDescriptionKey: entry.isShared
+                                                ? @"共享应用不能在这里卸载，请到 LiveContainer 原生列表删除。"
+                                                : @"找不到应用路径，无法卸载。"}];
+        return NO;
+    }
     NSFileManager *fm = NSFileManager.defaultManager;
-    if (![fm removeItemAtURL:entry.bundleURL error:error]) return NO;
+    if (!LCATRemoveItemForcefully(entry.bundleURL.path, error)) return NO;
     if (deleteContainers) {
         NSURL *docs = [fm URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].lastObject;
         NSURL *dataRoot = [docs URLByAppendingPathComponent:@"Data/Application"];
@@ -889,7 +895,7 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
         for (NSDictionary *c in entry.containers) {
             NSString *folder = [c isKindOfClass:NSDictionary.class] ? LCATSafeString(c[@"folderName"]) : nil;
             if (folder.length > 0 && LCATIsSafeRelativePath(folder)) {
-                [fm removeItemAtURL:[dataRoot URLByAppendingPathComponent:folder] error:nil];
+                LCATRemoveItemForcefully([dataRoot URLByAppendingPathComponent:folder].path, nil);
                 [self removeKeychainItemsForContainerFolder:folder];
                 [cleanedFolders addObject:folder];
             }

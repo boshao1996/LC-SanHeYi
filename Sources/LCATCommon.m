@@ -1,6 +1,7 @@
 #import "LCATCommon.h"
 #import <dlfcn.h>
 #import <unistd.h>
+#import <sys/stat.h>
 #import <math.h>
 
 NSString *const LCATSettingsDidChangeNotification = @"LCATSettingsDidChangeNotification";
@@ -106,6 +107,51 @@ NSString *LCATLoadedDylibName(void) {
         return [NSString stringWithUTF8String:info.dli_fname].lastPathComponent ?: @"LCAnimeTheme.dylib";
     }
     return @"LCAnimeTheme.dylib";
+}
+
+static void LCATMakeTreeOwnerWritable(NSString *path) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObject:path];
+    NSDirectoryEnumerator<NSString *> *en = [fm enumeratorAtPath:path];
+    for (NSString *rel in en) {
+        [all addObject:[path stringByAppendingPathComponent:rel]];
+    }
+    // Parent needs owner-write too, or the top item itself cannot unlink.
+    NSString *parent = path.stringByDeletingLastPathComponent;
+    if (parent.length) [all addObject:parent];
+    for (NSString *p in all) {
+        // lstat, not attributesOfItemAtPath: never follow a symlink out
+        // of the bundle (shared-tweak links) when chmodding.
+        struct stat st;
+        if (lstat(p.fileSystemRepresentation, &st) != 0) continue;
+        if (S_ISLNK(st.st_mode)) continue;
+        mode_t want = (st.st_mode & 07777) | (S_ISDIR(st.st_mode) ? 0700 : 0600);
+        if (want != (st.st_mode & 07777)) {
+            chmod(p.fileSystemRepresentation, want);
+        }
+    }
+}
+
+BOOL LCATRemoveItemForcefully(NSString *path, NSError **error) {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) {
+        if (error) *error = [NSError errorWithDomain:NSCocoaErrorDomain code:NSFileNoSuchFileError
+                                            userInfo:@{NSLocalizedDescriptionKey: @"路径为空，无法删除。"}];
+        return NO;
+    }
+    NSFileManager *fm = NSFileManager.defaultManager;
+    // Stale list entry (already deleted elsewhere): nothing to remove.
+    if (![fm fileExistsAtPath:path]) return YES;
+    NSError *firstError = nil;
+    if ([fm removeItemAtPath:path error:&firstError]) return YES;
+    if (![fm fileExistsAtPath:path]) return YES;
+    // Read-only bundle contents (0555/0444 from the IPA) block unlinking
+    // children; make the tree owner-writable and retry once.
+    LCATMakeTreeOwnerWritable(path);
+    NSError *retryError = nil;
+    if ([fm removeItemAtPath:path error:&retryError]) return YES;
+    if (![fm fileExistsAtPath:path]) return YES;
+    if (error) *error = retryError ?: firstError;
+    return NO;
 }
 
 BOOL LCATIsSafeRelativePath(NSString *path) {

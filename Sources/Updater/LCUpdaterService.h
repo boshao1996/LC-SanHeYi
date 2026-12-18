@@ -42,6 +42,12 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 - (BOOL)isGitHubRepoEnabled:(LCGitHubRepo *)repo;
 - (void)setGitHubRepo:(LCGitHubRepo *)repo enabled:(BOOL)enabled;
 
+/// Disk-cache status (name / app count / icon) for display rows of
+/// sources that are not in the latest snapshot (e.g. disabled ones).
+/// No network; may parse a large cached source, so call off the main
+/// thread. Nil when nothing usable is cached.
+- (nullable LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url;
+- (nullable LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo;
 
 /// Drag-reorder persistence: `ordered` is the visible (enabled) sources
 /// in their new order; disabled sources keep their stored slots.
@@ -98,6 +104,13 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 /// (the URL-scheme route drops all metadata, so it is not used;
 /// preferURLScheme is kept for call-site compatibility only).
 - (void)triggerInstallOfURL:(NSURL *)downloadURL preferURLScheme:(BOOL)preferURLScheme;
+/// Source-page install: identity is known at tap time, so the host must
+/// replace an installed same-bundle app directly (no choice prompt).
+- (void)triggerSourceInstallOfURL:(NSURL *)downloadURL
+                         bundleID:(nullable NSString *)bundleID
+                             name:(nullable NSString *)name
+                          iconURL:(nullable NSURL *)iconURL
+                          version:(nullable NSString *)version;
 
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input;
 @end
