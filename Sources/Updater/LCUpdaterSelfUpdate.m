@@ -215,9 +215,9 @@ static SEL LCUpdaterResolveSignSelector(Class utils) {
     // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
     // so the manual-signing fallback (backup dir + Tweaks prompt) can be
     // verified on device. Revert to signFilesWithURLs:/signFilesWithZSignWithURLs: after testing.
-    SEL newSel = NSSelectorFromString(@"signFilesWithURLs_TEMP_DISABLED:completionHandler:");
+    SEL newSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
     if ([utils respondsToSelector:newSel]) return newSel;
-    SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs_TEMP_DISABLED:completionHandler:");
+    SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
     if ([utils respondsToSelector:oldSel]) return oldSel;
     return NULL;
 }

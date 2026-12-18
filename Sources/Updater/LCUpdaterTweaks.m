@@ -681,9 +681,9 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     Class shared = NSClassFromString(@"LCSharedUtils");
     // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
     // (manual-signing fallback test). Revert after testing.
-    SEL signSel = NSSelectorFromString(@"signFilesWithURLs_TEMP_DISABLED:completionHandler:");
+    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
     if (!utils || ![utils respondsToSelector:signSel]) {
-        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs_TEMP_DISABLED:completionHandler:");
+        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
     }
     // v1 alignment: no certificate/password pre-check gate. The host
     // signer reads its own certificate (incl. empty/default password);
