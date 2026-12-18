@@ -193,6 +193,12 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic,strong) UIScrollView *pages;
 @property(nonatomic,strong) CADisplayLink *displayLink;
 @property(nonatomic,strong) CADisplayLink *glideLink;
+@property(nonatomic,strong) CADisplayLink *dockAutoLink; // 滚动坞自动滚动
+@property(nonatomic) CGFloat dockAutoDirection; // +1 向右滚 / -1 向左滚
+@property(nonatomic) CFTimeInterval dockAutoLastTime;
+@property(nonatomic) CFTimeInterval dockAutoPauseUntil; // 到端停顿 / 手动后延迟恢复的截止时间
+@property(nonatomic) BOOL dockAutoUserPaused; // 手动滑动中暂停自动滚动
+@property(nonatomic) NSInteger lastDockSelectedTag; // 新布局坞选中图标（变化时才滚动到可见）
 @property(nonatomic) CGFloat glideTarget, glideVelocity, pendingGlideTarget, pendingGlideVelocity;
 @property(nonatomic) CFTimeInterval glideLastTime;
 @property(nonatomic) BOOL hasPendingGlide;
@@ -221,15 +227,34 @@ static UIImage *TaskIcon(NSDictionary *task) {
 - (void)removeClosedTaskWithToken:(NSString *)token;
 - (void)buildDockIfNeeded;
 - (void)refreshDockVisibility;
+- (void)updateDockAutoScroll;
+- (void)stopDockAutoScroll;
+- (void)dockManualScrollEnded;
 - (void)refreshTopRowSelection;
+- (void)refreshDockSelection;
 @end
 @interface LCOrbitTaskDockButton : UIButton
 @property(nonatomic,strong) UIView *artwork;
+@property(nonatomic,strong) UIView *selectionRing; // 新布局：选中高亮描边
+@property(nonatomic,strong) UIView *selectionDot;  // 新布局：选中指示点
 @end
 @implementation LCOrbitTaskDockButton
 - (void)layoutSubviews {
     [super layoutSubviews];
     self.artwork.center=CGPointMake(CGRectGetMidX(self.bounds),CGRectGetMidY(self.bounds));
+    if(self.selectionRing) {
+        // 描边框比图标大一圈，圆角随图标（约 22.5%）放大。
+        CGFloat ringSize=MAX(self.artwork.bounds.size.width,self.artwork.bounds.size.height)+8;
+        self.selectionRing.bounds=CGRectMake(0,0,ringSize,ringSize);
+        self.selectionRing.center=self.artwork.center;
+        self.selectionRing.layer.cornerRadius=ringSize*.24;
+    }
+    if(self.selectionDot) {
+        self.selectionDot.bounds=CGRectMake(0,0,5,5);
+        self.selectionDot.center=CGPointMake(CGRectGetMidX(self.bounds),
+                                             CGRectGetMaxY(self.bounds)-2.5);
+        self.selectionDot.layer.cornerRadius=2.5;
+    }
 }
 @end
 @interface LCOrbitTaskSwitcher ()
@@ -268,7 +293,11 @@ static UIWindow *WindowSwitchWindow;
         // newer UIKit glass implementations its internal content tree can
         // change when the effect is animated to nil, leaving a visible rail
         // with no icon artwork. Keep glass and icons as sibling layers.
-        self.dock=[UIView new];self.dock.accessibilityIdentifier=@"orbit.dock";self.dock.layer.cornerRadius=19;self.dock.layer.cornerCurve=kCACornerCurveContinuous;self.dock.clipsToBounds=YES;self.dock.layer.borderWidth=.5;self.dock.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.16].CGColor;[self.view addSubview:self.dock];
+        self.lastDockSelectedTag=-1;
+        self.dock=[UIView new];self.dock.accessibilityIdentifier=@"orbit.dock";self.dock.layer.cornerRadius=self.topRowPresentation?28:19;self.dock.layer.cornerCurve=kCACornerCurveContinuous;self.dock.clipsToBounds=YES;self.dock.layer.borderWidth=.5;self.dock.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.16].CGColor;
+        // 参考图新布局坞：深色胶囊底（普通布局保持原玻璃坞）。
+        if(self.topRowPresentation)self.dock.backgroundColor=[UIColor colorWithWhite:.07 alpha:.94];
+        [self.view addSubview:self.dock];
         self.dockGlass=[[UIVisualEffectView alloc] initWithEffect:[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]];self.dockGlass.accessibilityIdentifier=@"orbit.dock.glass";self.dockGlass.userInteractionEnabled=NO;self.dockGlass.frame=self.dock.bounds;self.dockGlass.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;[self.dock addSubview:self.dockGlass];
         self.dockScroll=[UIScrollView new];self.dockScroll.accessibilityIdentifier=@"orbit.dock.scroll";self.dockScroll.delegate=self;self.dockScroll.showsHorizontalScrollIndicator=NO;self.dockScroll.showsVerticalScrollIndicator=NO;self.dockScroll.alwaysBounceHorizontal=YES;self.dockScroll.directionalLockEnabled=YES;self.dockScroll.contentInsetAdjustmentBehavior=UIScrollViewContentInsetAdjustmentNever;[self.dock addSubview:self.dockScroll];
         NSDictionary *active=nil;
@@ -281,7 +310,25 @@ static UIWindow *WindowSwitchWindow;
             button.accessibilityLabel=app[@"title"]?:@"App";
             button.artwork=[self dockArtworkForApp:app size:self.dockIconSize current:SameGuest(app,active)];
             button.accessibilityValue=button.artwork.accessibilityValue;
+            if(self.topRowPresentation) {
+                // 中间大窗口选中应用在坞里的对应效果：白描边高亮框 +
+                // 图标放大 + 底部指示点，未选中图标略压暗（refreshDockSelection）。
+                UIView *ring=[UIView new];
+                ring.backgroundColor=[UIColor.whiteColor colorWithAlphaComponent:.14];
+                ring.layer.borderWidth=2;
+                ring.layer.borderColor=UIColor.whiteColor.CGColor;
+                ring.layer.cornerCurve=kCACornerCurveContinuous;
+                ring.userInteractionEnabled=NO;ring.hidden=YES;
+                ring.accessibilityIdentifier=[NSString stringWithFormat:@"orbit.dock.selection.%lu",(unsigned long)index];
+                button.selectionRing=ring;
+                [button addSubview:ring];
+                UIView *dot=[UIView new];
+                dot.backgroundColor=UIColor.whiteColor;
+                dot.userInteractionEnabled=NO;dot.hidden=YES;
+                button.selectionDot=dot;
+            }
             [button addSubview:button.artwork];
+            if(button.selectionDot)[button addSubview:button.selectionDot];
             [button addTarget:self action:@selector(dockAppTapped:) forControlEvents:UIControlEventTouchUpInside];
             [self.dockScroll addSubview:button];
         }
@@ -467,6 +514,48 @@ static UIWindow *WindowSwitchWindow;
     fit.origin.y-=CGRectGetMinY(card.frame);
     return fit;
 }
+// 新布局：中间大窗口选中的应用，在下方坞里同步选中效果
+// （白描边高亮框 + 图标放大 1.12 + 底部指示点，未选中略压暗）。
+// 按 SameGuest 对应任务与坞应用；选中应用不在坞里时全部取消高亮。
+- (void)refreshDockSelection {
+    if(!self.topRowPresentation||!self.dockScroll)return;
+    NSDictionary *selectedTask=self.selectedIndex<self.tasks.count?
+        self.tasks[self.selectedIndex]:nil;
+    NSInteger selectedTag=-1;
+    LCOrbitTaskDockButton *selectedButton=nil;
+    for(UIView *subview in self.dockScroll.subviews) {
+        if(![subview isKindOfClass:LCOrbitTaskDockButton.class])continue;
+        LCOrbitTaskDockButton *button=(LCOrbitTaskDockButton *)subview;
+        if(selectedTask&&button.tag>=0&&
+           (NSUInteger)button.tag<self.apps.count&&
+           SameGuest(self.apps[button.tag],selectedTask)) {
+            selectedTag=button.tag;selectedButton=button;break;
+        }
+    }
+    for(UIView *subview in self.dockScroll.subviews) {
+        if(![subview isKindOfClass:LCOrbitTaskDockButton.class])continue;
+        LCOrbitTaskDockButton *button=(LCOrbitTaskDockButton *)subview;
+        BOOL selected=button==selectedButton;
+        button.selectionRing.hidden=!selected;
+        button.selectionDot.hidden=!selected;
+        button.artwork.transform=selected?
+            CGAffineTransformMakeScale(1.12,1.12):CGAffineTransformIdentity;
+        // 选中应用不在坞里时不压暗全部图标。
+        button.artwork.alpha=(selected||!selectedButton)?1:.72;
+        button.accessibilityTraits=selected?
+            (UIAccessibilityTraitButton|UIAccessibilityTraitSelected):
+            UIAccessibilityTraitButton;
+    }
+    // 选中变化时把对应图标滚进可见区（手动滑坞时不抢滚动）。
+    if(selectedButton&&selectedTag!=self.lastDockSelectedTag&&
+       !self.dockScroll.dragging&&!self.dockScroll.decelerating&&
+       !CGRectIsEmpty(selectedButton.frame)) {
+        [self.dockScroll scrollRectToVisible:
+            CGRectInset(selectedButton.frame,-8,0)
+            animated:!UIAccessibilityIsReduceMotionEnabled()];
+    }
+    self.lastDockSelectedTag=selectedTag;
+}
 - (void)refreshTopRowSelection {
     if(!self.topRowPresentation)return;
     for(LCOrbitTaskCard *card in self.cards) {
@@ -488,6 +577,7 @@ static UIWindow *WindowSwitchWindow;
         card.tile.layer.borderColor=selected?UIColor.systemBlueColor.CGColor:
             [UIColor.whiteColor colorWithAlphaComponent:.35].CGColor;
     }
+    [self refreshDockSelection];
 }
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];if(self.restoring||self.transitioning||self.draggingCard||self.scrollingDeck||self.glideLink||self.pages.dragging||self.pages.decelerating)return;
@@ -502,22 +592,28 @@ static UIWindow *WindowSwitchWindow;
     CGFloat dockHeight=MAX(54,ceil(self.dockIconSize)+16);
     CGFloat dockTop=MAX(safe.top+12,height-safe.bottom-dockHeight-self.dockBottomGap);
     if(self.dock) {
-        CGFloat x=14,buttonWidth=MAX(44,self.dockIconSize);
+        // 滚动坞左右间距：内缩滚动视口本身（而非只靠 contentInset/内容留白），
+        // 这样静止、滑动中、滑到两端时图标距坞玻璃左右边缘都保持该间距，
+        // 图标在视口边缘被裁，不会贴到坞边。
+        CGFloat dockSideInset=14;
+        CGFloat x=0,buttonWidth=MAX(44,self.dockIconSize);
         for(LCOrbitTaskDockButton *button in self.dockScroll.subviews) {
             if(![button isKindOfClass:LCOrbitTaskDockButton.class])continue;
             button.frame=CGRectMake(x,8,buttonWidth,dockHeight-16);
             x+=buttonWidth+10;
         }
-        CGFloat dockContentWidth=x+4;
-        CGFloat dockWidth=MIN(width-safe.left-safe.right-28,dockContentWidth);
+        CGFloat dockContentWidth=x>0?x-10:0;
+        CGFloat dockWidth=MIN(width-safe.left-safe.right-28,dockContentWidth+dockSideInset*2);
         // The entrance animation initially translates the Dock by 32pt. Setting
         // frame while transformed bakes that translation into its base position;
         // clearing the transform then lifts the visible Dock above its target.
         // bounds + center describe the untransformed geometry in both states.
         self.dock.bounds=CGRectMake(0,0,dockWidth,dockHeight);
         self.dock.center=CGPointMake(width*.5,dockTop+dockHeight*.5);
-        self.dockScroll.frame=self.dock.bounds;
+        self.dockScroll.frame=CGRectMake(dockSideInset,0,MAX(0,dockWidth-dockSideInset*2),dockHeight);
+        self.dockScroll.contentInset=UIEdgeInsetsZero;
         self.dockScroll.contentSize=CGSizeMake(dockContentWidth,dockHeight);
+        [self updateDockAutoScroll];
     }
     // Reserve a visible 28pt gutter above the Dock, even in a dense deck.
     CGFloat cardBottom=(self.dock && !self.dock.hidden)?dockTop-28:height-safe.bottom-16;
@@ -733,6 +829,11 @@ static UIWindow *WindowSwitchWindow;
     [CATransaction commit];
 }
 - (void)scrollViewWillBeginDragging:(UIScrollView *)scrollView {
+    if(scrollView==self.dockScroll) { // 手动滑动坞：自动滚动立即停止
+        self.dockAutoUserPaused=YES;
+        [self stopDockAutoScroll];
+        return;
+    }
     if(scrollView!=self.pages)return;
     [self finishEntrance];
     // Grabbing the deck mid-glide keeps the current offset; the finger
@@ -775,6 +876,10 @@ static UIWindow *WindowSwitchWindow;
     offset->y=0;
 }
 - (void)scrollViewDidEndDragging:(UIScrollView *)scrollView willDecelerate:(BOOL)decelerate {
+    if(scrollView==self.dockScroll) {
+        if(!decelerate) [self dockManualScrollEnded];
+        return;
+    }
     if(scrollView!=self.pages)return;
     if(self.hasPendingGlide) {
         self.hasPendingGlide=NO;
@@ -845,7 +950,54 @@ static UIWindow *WindowSwitchWindow;
     self.glideVelocity=v;
     self.pages.contentOffset=CGPointMake(x,0);
 }
-- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView { if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO; }
+- (void)scrollViewDidEndDecelerating:(UIScrollView *)scrollView {
+    if(scrollView==self.dockScroll) { [self dockManualScrollEnded]; return; }
+    if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO;
+}
+// 手动滑动结束：停 2.5 秒再恢复自动滚动，不跟手指抢位置。
+- (void)dockManualScrollEnded {
+    self.dockAutoUserPaused=NO;
+    self.dockAutoPauseUntil=CACurrentMediaTime()+2.5;
+    [self updateDockAutoScroll];
+}
+// 滚动坞自动滚动：图标溢出视口时缓慢来回滚动（到端停 0.8 秒再反向），
+// 不溢出/坞隐藏/手动滑动中/减弱动态效果时不滚。
+- (void)updateDockAutoScroll {
+    CGFloat maxOffset=self.dockScroll?self.dockScroll.contentSize.width-CGRectGetWidth(self.dockScroll.bounds):0;
+    // 新布局坞照参考图静止（选中图标要留在可见区），不自动滚动。
+    BOOL shouldRun=!self.topRowPresentation && self.dockEnabled && self.dock && !self.dock.hidden &&
+        self.dockScroll.alpha>0 && maxOffset>1 && !self.dockAutoUserPaused &&
+        !self.dockScroll.dragging && !self.dockScroll.decelerating &&
+        !self.restoring && !self.transitioning &&
+        !UIAccessibilityIsReduceMotionEnabled();
+    if(!shouldRun) { [self stopDockAutoScroll]; return; }
+    if(self.dockAutoLink) return;
+    if(!self.dockAutoDirection) self.dockAutoDirection=1;
+    self.dockAutoLastTime=0;
+    self.dockAutoLink=[CADisplayLink displayLinkWithTarget:self selector:@selector(dockAutoScrollStep:)];
+    self.dockAutoLink.preferredFramesPerSecond=30; // 慢滚不用满帧，省电
+    [self.dockAutoLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
+}
+- (void)stopDockAutoScroll {
+    [self.dockAutoLink invalidate];
+    self.dockAutoLink=nil;
+    self.dockAutoLastTime=0;
+}
+- (void)dockAutoScrollStep:(CADisplayLink *)link {
+    CGFloat maxOffset=self.dockScroll.contentSize.width-CGRectGetWidth(self.dockScroll.bounds);
+    if(maxOffset<=1 || self.dock.hidden || self.dockScroll.alpha<=0 ||
+       self.dockAutoUserPaused || self.dockScroll.dragging || self.dockScroll.decelerating ||
+       self.restoring || self.transitioning) { [self stopDockAutoScroll]; return; }
+    CFTimeInterval now=link.timestamp;
+    CFTimeInterval dt=self.dockAutoLastTime?now-self.dockAutoLastTime:1.0/30;
+    self.dockAutoLastTime=now;
+    if(now<self.dockAutoPauseUntil) return; // 到端停顿 / 手动后等待恢复
+    dt=MIN(MAX(dt,0),1.0/15);
+    CGFloat x=self.dockScroll.contentOffset.x+self.dockAutoDirection*18*dt; // 约 18pt/秒缓慢滚动
+    if(x>=maxOffset) { x=maxOffset; self.dockAutoDirection=-1; self.dockAutoPauseUntil=now+.8; }
+    else if(x<=0) { x=0; self.dockAutoDirection=1; self.dockAutoPauseUntil=now+.8; }
+    self.dockScroll.contentOffset=CGPointMake(x,0);
+}
 - (void)scrollViewDidEndScrollingAnimation:(UIScrollView *)scrollView { if(scrollView==self.pages&&!self.glideLink)self.scrollingDeck=NO; }
 - (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)gesture {
     if(self.restoring||self.transitioning)return NO;
@@ -889,15 +1041,20 @@ static UIWindow *WindowSwitchWindow;
     self.dockGlass.effect=visible?[UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemThinMaterialDark]:nil;
     self.dockScroll.alpha=visible?1:0;
     self.emptyLabel.alpha=(visible || !self.dockEnabled)?1:0;
+    if(visible) [self updateDockAutoScroll]; else [self stopDockAutoScroll];
 }
-- (void)alignPreviewOfCard:(LCOrbitTaskCard *)card toFrame:(CGRect)frame {
-    if(CGRectIsEmpty(frame)||CGRectIsEmpty(card.preview.bounds))return;
+// 纯计算不落值：展开动画前先算好终点 transform，动画块里只赋值，
+- (CGAffineTransform)transformAligningPreviewOfCard:(LCOrbitTaskCard *)card toFrame:(CGRect)frame {
+    if(CGRectIsEmpty(frame)||CGRectIsEmpty(card.preview.bounds))return card.transform;
     CGRect target=[self.pages convertRect:frame fromView:self.view];
     CGFloat sx=target.size.width/card.preview.bounds.size.width;
     CGFloat sy=target.size.height/card.preview.bounds.size.height;
     CGFloat x=CGRectGetMidX(target)-card.center.x;
     CGFloat y=CGRectGetMidY(target)-card.center.y-sy*(CGRectGetMidY(card.preview.frame)-CGRectGetMidY(card.bounds));
-    card.transform=CGAffineTransformMake(sx,0,0,sy,x,y);
+    return CGAffineTransformMake(sx,0,0,sy,x,y);
+}
+- (void)alignPreviewOfCard:(LCOrbitTaskCard *)card toFrame:(CGRect)frame {
+    card.transform=[self transformAligningPreviewOfCard:card toFrame:frame];
 }
 - (CGRect)expandedFrameForCard:(LCOrbitTaskCard *)card {
     LCOrbitTaskPlacement *placement=card.placement;
@@ -950,25 +1107,106 @@ static UIWindow *WindowSwitchWindow;
         NSDictionary *task=self.tasks[card.index];
         [LCOrbitMultitask suppressDockSwitchAnimationForBundle:task[@"path"] container:task[@"uuid"]];
     }
-    [self runTransitionWithDuration:.34 damping:.92 velocity:0 animations:^{
-        self.backdrop.effect=nil;
-        self.centerWindow.alpha=0;
-        [self setDockVisible:NO];
-        for(LCOrbitTaskCard *other in self.cards) {
-            other.icon.alpha=0;
-            other.name.alpha=0;
-            if(other==card)continue;
-            other.alpha=0;
-            other.placement.view.alpha=0;
+    BOOL topRow=self.topRowPresentation;
+    LCOrbitTaskPlacement *placement=card.placement;
+    // 终点几何全部在动画开始前算好：动画块里不再 convertRect / 遍历
+    // 全部卡片重算 live geometry，避免首帧布局重算把标题卡住一瞬。
+    CGRect expandedFrame=[self expandedFrameForCard:card];
+    CGAffineTransform cardTransform=[self transformAligningPreviewOfCard:card toFrame:expandedFrame];
+    CGAffineTransform placementTransform=placement?placement.view.transform:CGAffineTransformIdentity;
+    CGPoint placementCenter=placement?placement.view.center:CGPointZero;
+    if(topRow&&placement&&placement.parent) {
+        CGSize source=placement.view.bounds.size;
+        if(source.width>0&&source.height>0&&!CGRectIsEmpty(expandedFrame)) {
+            CGRect inParent=[placement.parent convertRect:expandedFrame fromView:self.view];
+            placementTransform=CGAffineTransformMakeScale(inParent.size.width/source.width,
+                                                          inParent.size.height/source.height);
+            placementCenter=CGPointMake(CGRectGetMidX(inParent),CGRectGetMidY(inParent));
+        }
+    }
+    CGRect posterFrame=card.staticPoster?card.staticPoster.frame:CGRectZero;
+    CGRect centerIconFrame=card.centerIcon?card.centerIcon.frame:CGRectZero;
+    CGFloat centerIconRadius=card.centerIcon?card.centerIcon.layer.cornerRadius:0;
+    if(topRow&&card.staticPoster&&card.staticPoster.superview&&!CGRectIsEmpty(expandedFrame)) {
+        posterFrame=[card.staticPoster.superview convertRect:expandedFrame fromView:self.view];
+        if(card.centerIcon) {
+            CGFloat iconSize=MIN(94,MAX(44,MIN(posterFrame.size.width,posterFrame.size.height)*.30));
+            centerIconFrame=CGRectMake((posterFrame.size.width-iconSize)*.5,
+                                       (posterFrame.size.height-iconSize)*.5,iconSize,iconSize);
+            centerIconRadius=iconSize*.225;
+        }
+    }
+    if(topRow) {
+        // 全屏后阴影不可见，先关掉，省掉展开时 shadowPath 重建。
+        placement.shadow.alpha=0;
+        // 标题/图标/小卡底板先 0.12s 快速淡出，不跟弹簧一起被 transform
+        // 缩放拖着走（文字栅格缩放重绘就是卡字一瞬的主因）；淡完直接
+        // hidden 摘掉图层，展开后半程只剩大窗口本身在动。
+        void (^fadeChrome)(void)=^{
+            for(LCOrbitTaskCard *other in self.cards) {
+                other.icon.alpha=0;
+                other.name.alpha=0;
+                if(other==card)continue;
+                other.alpha=0;
+                other.placement.view.alpha=0;
+                if(other.staticPoster)other.staticPoster.alpha=0;
+            }
+            card.tile.alpha=0;
+            for(UIView *bar in card.placeholderBars)bar.alpha=0;
+        };
+        if(UIAccessibilityIsReduceMotionEnabled())fadeChrome();
+        else [UIView animateWithDuration:.12 delay:0
+                                 options:UIViewAnimationOptionCurveEaseOut|UIViewAnimationOptionBeginFromCurrentState
+                              animations:fadeChrome
+                              completion:^(BOOL finished){
+                                  if(!finished)return;
+                                  card.name.hidden=YES;card.icon.hidden=YES;card.tile.hidden=YES;
+                                  for(UIView *bar in card.placeholderBars)bar.hidden=YES;
+                              }];
+    }
+    // 新布局 .30s 临界阻尼：无过冲、无长尾，标题淡出后大窗口一口气
+    // 到位；其他布局保持原 .34/.92 不变。
+    [self runTransitionWithDuration:topRow?.30:.34 damping:topRow?1:.92 velocity:0 animations:^{
+        if(topRow) {
+            // 模糊只淡 alpha（合成器活），不在首帧拆 effect 触发整屏
+            // 模糊重算；坞同理只动 alpha/transform，不拆玻璃 effect。
+            self.backdrop.alpha=0;
+            self.centerWindow.alpha=0;
+            self.dock.alpha=0;
+            self.dock.transform=CGAffineTransformMakeTranslation(0,32);
+        } else {
+            self.backdrop.effect=nil;
+            self.centerWindow.alpha=0;
+            [self setDockVisible:NO];
+            for(LCOrbitTaskCard *other in self.cards) {
+                other.icon.alpha=0;
+                other.name.alpha=0;
+                if(other==card)continue;
+                other.alpha=0;
+                other.placement.view.alpha=0;
+            }
+            card.tile.alpha=0;
+            for(UIView *bar in card.placeholderBars)bar.alpha=0;
         }
         card.alpha=1;
         card.preview.hidden=NO;
-        card.tile.alpha=0;
-        for(UIView *bar in card.placeholderBars)bar.alpha=0;
         card.placement.view.alpha=1;
         card.preview.alpha=card.placement?0:1;
-        [self alignPreviewOfCard:card toFrame:[self expandedFrameForCard:card]];
-        [self updateLiveGeometry];
+        card.transform=cardTransform;
+        if(topRow) {
+            if(placement) {
+                placement.view.transform=placementTransform;
+                placement.view.center=placementCenter;
+            }
+            if(card.staticPoster) {
+                card.staticPoster.frame=posterFrame;
+                card.staticPoster.alpha=card.placement?0:1;
+                card.staticPoster.hidden=NO;
+                if(card.centerIcon){card.centerIcon.frame=centerIconFrame;card.centerIcon.layer.cornerRadius=centerIconRadius;}
+            }
+        } else {
+            [self updateLiveGeometry];
+        }
         // Icon-only posters live in the host layer and must expand with the
         // card instead of remaining a rounded tile during task activation.
         if(card.staticPoster)card.staticPoster.layer.cornerRadius=0;
@@ -1290,7 +1528,9 @@ static UIWindow *WindowSwitchWindow;
     } completion:completion];
 }
 - (void)validateTasks:(CADisplayLink *)link {
-    if(self.restoring||link.timestamp-self.lastValidation<.8)return;self.lastValidation=link.timestamp;
+    // 展开/关闭动画期间跳过 1Hz 任务校验，避免重查询落在动画帧上卡一瞬。
+    if(self.restoring||self.transitioning||link.timestamp-self.lastValidation<.8)return;self.lastValidation=link.timestamp;
+    [self updateDockAutoScroll]; // 兜底：入场动画等时机错过启动时，1Hz 校验顺带补启
     if(![LCOrbitMultitask usesAdaptiveSwitcher]||[LCOrbitMultitask usesNativeTaskWindows]||![LCOrbitMultitask isManagingWindows]||!CGRectEqualToRect(self.hostScene.coordinateSpace.bounds,self.sceneBounds)){[LCOrbitTaskSwitcher dismiss];return;}
     NSArray *running=self.apps?[LCOrbitMultitask runningTasksForApps:self.apps]:[LCOrbitMultitask runningTasks];
     for(NSDictionary *task in self.tasks) { BOOL exists=NO;for(NSDictionary *current in running)if([current[@"token"] isEqual:task[@"token"]]&&current[@"window"]==task[@"window"])exists=YES;if(!exists){[LCOrbitTaskSwitcher dismiss];return;} }
@@ -1300,7 +1540,7 @@ static UIWindow *WindowSwitchWindow;
     }
 }
 - (void)stopAndRestore {
-    if(self.restoring)return;self.restoring=YES;[self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;self.displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self];
+    if(self.restoring)return;self.restoring=YES;[self stopDockAutoScroll];[self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;self.displayLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self];
     [self.entranceAnimator stopAnimation:YES];self.entranceAnimator=nil;
     [self.transitionAnimator stopAnimation:YES];self.transitionAnimator=nil;
     [self.reboundAnimator stopAnimation:YES];self.reboundAnimator=nil;
@@ -1318,7 +1558,7 @@ static UIWindow *WindowSwitchWindow;
     // Keep every task guarded until visibility and input have been restored.
     [self.placements removeAllObjects];
 }
-- (void)dealloc { [self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)dealloc { [self.dockAutoLink invalidate];[self.displayLink invalidate];[self.glideLink invalidate];self.glideLink=nil;[NSNotificationCenter.defaultCenter removeObserver:self]; }
 @end
 
 @implementation LCOrbitTaskSwitcher

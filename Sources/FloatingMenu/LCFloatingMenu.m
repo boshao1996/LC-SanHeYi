@@ -3006,7 +3006,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)orbTripleTap:(UITapGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
     [self unsnapOrbAnimated:NO];
-    if([LCOrbitMultitask isEnabled]) { [self applyTaskSwitcherPresentation:2]; [self toggle]; }
+    if([LCOrbitMultitask isEnabled]) { [self applyTaskSwitcherPresentation:1]; [self toggle]; }
 }
 - (void)orbDoubleTap:(UITapGestureRecognizer *)gesture {
     if(gesture.state!=UIGestureRecognizerStateEnded)return;
@@ -3014,7 +3014,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 - (void)orbSingleTapAction {
     [self unsnapOrbAnimated:NO];
-    [self applyTaskSwitcherPresentation:0];
+    [self applyTaskSwitcherPresentation:[LCOrbitMultitask isEnabled]?2:0];
     [self toggle];
 }
 - (void)orbDoubleTapAction {
@@ -3029,7 +3029,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         [self openSettings];
         return;
     }
-    [self applyTaskSwitcherPresentation:[LCOrbitMultitask taskSwitcherPresentation]==1?0:1];
+    [self applyTaskSwitcherPresentation:0];
     [self toggle];
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
