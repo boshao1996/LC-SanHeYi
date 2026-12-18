@@ -12,8 +12,8 @@
 // - 二合一（vaeann 等增强 fork）有 LCHiddenDockHandleView 把手类，
 //   其坞由微珠接管、真机本就不重叠：检测到该类直接不介入；
 //   若晚加载才出现，恢复坞面原状后停手，绝不误伤二合一微珠。
-// - 微珠模块关闭时恢复坞面（防锁死：关模块后原生坞回来可用）；
-//   只恢复压制前本就可见的状态，原本就隐藏的不替它取消隐藏。
+// - 微珠模块关闭时按 LC 期望状态恢复坞面（防锁死：压制期间
+//   LC 的显隐/透明度请求都被记下，关模块照期望恢复）。
 // - 只在宿主进程跑，guest 不装；类名/偏好不新增设置项。
 //
 // 实现：UIView setHidden:/setAlpha:/didMoveToWindow 三处全局 hook，
@@ -35,7 +35,14 @@
 
 static __weak UIView *LCNDSurface;
 static BOOL LCNDSuppressed;
-static BOOL LCNDWasVisible;
+// LC's intended state, tracked while suppressed. The dock is often
+// adopted on showDock's first frame (hidden / alpha 0, animation to
+// visible still pending); restoring only "was visible at adoption"
+// left it hidden+alpha 0+interaction off forever once the module
+// was turned off, because LC believed it was already shown.
+static BOOL LCNDDesiredHidden = YES;
+static CGFloat LCNDDesiredAlpha = 0;
+static BOOL LCNDDesiredInteraction = YES;
 static BOOL LCNDBailedForFork;
 
 // 全局 UIView hook 零磁盘读：模块开关（读存储）与 fork 检测
@@ -44,7 +51,6 @@ static BOOL LCNDBailedForFork;
 // 复查节奏一致。
 static BOOL LCNDCachedModuleOn = YES;
 static BOOL LCNDCachedFork;
-static NSTimer *LCNDTimer;
 
 static void LCNDRefreshCache(void) {
     LCNDCachedModuleOn =
@@ -167,6 +173,9 @@ static BOOL LCNDAdoptIfCandidate(UIView *view) {
     // 几何+官方版门控已足够，1 秒复查会用 KVC 纠正身份。
     if (LCNDSurface && LCNDSurface != view) LCNDRestore();
     LCNDSurface = view;
+    LCNDDesiredHidden = view.hidden;
+    LCNDDesiredAlpha = view.alpha;
+    LCNDDesiredInteraction = view.userInteractionEnabled;
     return YES;
 }
 
@@ -174,9 +183,9 @@ static void LCNDApplySuppress(UIView *surface) {
     if (!surface || LCNDApplying) return;
     LCNDApplying = YES;
     if (!LCNDSuppressed) {
-        LCNDWasVisible = !surface.hidden && surface.alpha > 0.5 &&
-                         surface.window != nil &&
-                         CGRectIntersectsRect(surface.frame, surface.window.bounds);
+        LCNDDesiredHidden = surface.hidden;
+        LCNDDesiredAlpha = surface.alpha;
+        LCNDDesiredInteraction = surface.userInteractionEnabled;
         LCNDSuppressed = YES;
     }
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), YES);
@@ -189,26 +198,27 @@ static void LCNDRestore(void) {
     UIView *surface = LCNDSurface;
     if (!surface || !LCNDSuppressed) { LCNDSuppressed = NO; return; }
     LCNDApplying = YES;
-    // 只恢复压制前本就可见的坞面；原本隐藏的保持原样，
-    // LC 下次 showDock 时 hook 已放行、动画照常。
-    if (LCNDWasVisible) {
-        if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), NO);
-        if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), 1);
-        surface.userInteractionEnabled = YES;
-    }
+    // Restore LC's intended state (including show/hide requests it
+    // made while suppressed), never a stale adoption-time snapshot.
+    if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), LCNDDesiredHidden);
+    if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), LCNDDesiredAlpha);
+    surface.userInteractionEnabled = LCNDDesiredInteraction;
     LCNDApplying = NO;
     LCNDSuppressed = NO;
-    LCNDWasVisible = NO;
 }
 
 static void LCNDHookSetHidden(id self, SEL _cmd, BOOL hidden) {
-    if (!hidden && !LCNDApplying && LCNDActive() &&
-        LCNDAdoptIfCandidate(self)) hidden = YES;
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) {
+        LCNDDesiredHidden = hidden;
+        if (!hidden) hidden = YES;
+    }
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(self, _cmd, hidden);
 }
 static void LCNDHookSetAlpha(id self, SEL _cmd, CGFloat alpha) {
-    if (alpha > 0 && !LCNDApplying && LCNDActive() &&
-        LCNDAdoptIfCandidate(self)) alpha = 0;
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) {
+        LCNDDesiredAlpha = alpha;
+        if (alpha > 0) alpha = 0;
+    }
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(self, _cmd, alpha);
 }
 static void LCNDHookDidMoveToWindow(id self, SEL _cmd) {
@@ -249,12 +259,10 @@ static void LCNDCheck(BOOL refreshCache) {
     if (LCNDBailedForFork) return;
     if (refreshCache) LCNDRefreshCache();
     if (LCNDCachedFork) {
-        // 二合一：恢复后永久停手，微珠接管照旧；1 秒复查一并废掉，
-        // 不再永久空转（省电）。
+        // 二合一：恢复后永久停手，微珠接管照旧。
         LCNDRestore();
         LCNDSurface = nil;
         LCNDBailedForFork = YES;
-        [LCNDTimer invalidate]; LCNDTimer = nil;
         return;
     }
     if (!LCNDCachedModuleOn) {
@@ -266,19 +274,11 @@ static void LCNDCheck(BOOL refreshCache) {
     if (surface != LCNDSurface) {
         LCNDRestore();
         LCNDSurface = surface;
+        LCNDDesiredHidden = surface.hidden;
+        LCNDDesiredAlpha = surface.alpha;
+        LCNDDesiredInteraction = surface.userInteractionEnabled;
     }
     LCNDApplySuppress(surface);
-}
-
-// 省电：进后台停 1 秒复查（保活时不再空转），回前台先补一次
-// 复查再恢复；二合一判定停手后定时器永久废掉（见 LCNDCheck）。
-static void LCNDStartTimer(void) {
-    if (LCNDTimer || LCNDBailedForFork) return;
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
-    LCNDTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
-                                                  block:^(__unused NSTimer *timer) {
-        LCNDCheck(YES);
-    }];
 }
 
 __attribute__((constructor))
@@ -289,21 +289,10 @@ static void LCNDInstall(void) {
         LCNDRefreshCache();
         LCNDInstallHooks();
         LCNDCheck(NO);
-        LCNDStartTimer();
-        [NSNotificationCenter.defaultCenter
-            addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil
-                         queue:NSOperationQueue.mainQueue
-                    usingBlock:^(__unused NSNotification *note) {
-                        [LCNDTimer invalidate]; LCNDTimer = nil;
-                    }];
-        [NSNotificationCenter.defaultCenter
-            addObserverForName:UIApplicationDidBecomeActiveNotification object:nil
-                         queue:NSOperationQueue.mainQueue
-                    usingBlock:^(__unused NSNotification *note) {
-                        if (LCNDBailedForFork) return;
-                        LCNDCheck(YES);
-                        LCNDStartTimer();
-                    }];
+        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
+                                          block:^(__unused NSTimer *timer) {
+            LCNDCheck(YES);
+        }];
         [NSNotificationCenter.defaultCenter
             addObserverForName:UIWindowDidBecomeKeyNotification object:nil
                          queue:NSOperationQueue.mainQueue

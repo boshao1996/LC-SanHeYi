@@ -2492,21 +2492,28 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     cell.actionButton.accessibilityHint = LCLocalized(@"点按后会先确认，再交给 LiveContainer 安装");
     __weak typeof(self) weakSelf = self;
     LCSourceVersion *picked = version;
+    // Capture value copies only: reading _installed/_pageTitle/
+    // _bundleIdentifier inside the block captures self strongly,
+    // and table -> reused cell -> handler -> controller -> table
+    // kept this page alive forever.
+    NSString *appName = _installed.displayName.length ? _installed.displayName : _pageTitle;
+    NSString *installedVersion = _installed.version;
+    NSString *bundleIdentifier = _bundleIdentifier;
     cell.actionHandler = ^{
         LCUpdaterVersionsViewController *controller = weakSelf;
         if (!controller || !picked.downloadURL) {
             return;
         }
         LCUpdaterConfirmInstall(controller,
-                                _installed.displayName.length ? _installed.displayName : _pageTitle,
-                                _installed.version,
+                                appName,
+                                installedVersion,
                                 picked.displayVersion,
                                 picked,
                                 current ? LCLocalized(@"重装") : LCLocalized(@"安装"),
                                 ^{
             LCDismissAndInstallApp(controller, picked.downloadURL,
-                                   _bundleIdentifier,
-                                   _installed.displayName.length ? _installed.displayName : _pageTitle,
+                                   bundleIdentifier,
+                                   appName,
                                    nil, picked.displayVersion);
         });
     };

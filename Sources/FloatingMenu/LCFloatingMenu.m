@@ -6533,7 +6533,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复所有默认设置？"
-        message:@"会恢复：悬浮球开关（打开）、触控球外观与位置、多任务与应用栏、屏幕旋转、手势与长按、触觉、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与手动排序、自动画中画、独立设置、顶部安全区模式、Guest UIKit 诊断、最近打开与上次页面记录、已跳过版本。"
+        message:@"会恢复：悬浮球开关（打开）、悬浮球外观与位置、多任务与应用栏、屏幕与旋转、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与排序、自动画中画、独立设置、应用兼容性（顶部安全区模式、Guest UIKit 诊断）、已跳过版本。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;

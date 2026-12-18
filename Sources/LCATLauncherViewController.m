@@ -22,19 +22,11 @@
 #import <QuartzCore/QuartzCore.h>
 
 @interface LCATPassThroughView : UIView
-// 启动器根视图挂载进窗口的回调：UIViewController 没有
-// viewWillMoveToWindow:，挂载时机只能从根视图的
-// willMoveToWindow: 拿（第一帧上屏前）。
-@property (nonatomic, copy) void (^onWillMoveToWindow)(UIWindow *newWindow);
 @end
 @implementation LCATPassThroughView
 - (UIView *)hitTest:(CGPoint)point withEvent:(UIEvent *)event {
     UIView *hit = [super hitTest:point withEvent:event];
     return hit == self ? nil : hit;
-}
-- (void)willMoveToWindow:(UIWindow *)newWindow {
-    [super willMoveToWindow:newWindow];
-    if (self.onWillMoveToWindow) self.onWillMoveToWindow(newWindow);
 }
 @end
 
@@ -52,9 +44,6 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
         case LCATLayoutModeHorizontalCover: return @"rectangle.split.3x1.fill";
         case LCATLayoutModeLargePoster: return @"photo.fill";
         case LCATLayoutModeMinimalIcon: return @"circle.grid.3x3.fill";
-        case LCATLayoutModeBannerTiles: return @"rectangle.grid.1x2.fill";
-        case LCATLayoutModeCollectionFolders: return @"folder.fill";
-        case LCATLayoutModeFeaturedGrid: return @"star.square.on.square.fill";
     }
     return @"square.grid.3x3.fill";
 }
@@ -260,24 +249,13 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) NSMapTable<UIView *, NSDictionary *> *hiddenHostSearchViews;
 @property (nonatomic) BOOL hostSearchHiddenByLauncher;
 @property (nonatomic) BOOL enforcingHostSearchHidden;
-// iPad 常规宽度下宿主 SwiftUI .searchable 把搜索框装在导航栏右上，
-// 且常在启动器挂载后才装回导航项；等下一次 sync/layout 才摘就会
-// 先露一下再带动画收回。预提交观察者在每轮 runloop 上屏前检查，
-// 同轮摘掉，不给它上屏的机会（iPhone 紧凑宽度搜索在抽屉/底部，
-// 本就被面板盖住，所以只在 iPad 看得见闪现）。
-// 双观察者：早观察者 order 0 先摘已装好的；SwiftUI 本轮更新常在
-// order 0 之后才把搜索装回，晚观察者贴在 CoreAnimation 提交
-// （order 2000000）之前再查一遍，赶在这一帧上屏前摘掉。只靠
-// order 0 真机仍闪一帧，就是漏了同轮稍晚装回的那次。
-@property (nonatomic) CFRunLoopObserverRef hostSearchPreCommitObserver;
-@property (nonatomic) CFRunLoopObserverRef hostSearchLatePreCommitObserver;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) NSUInteger geometrySyncToken;
 @property (nonatomic) CGFloat lastTopInset;
-@property (nonatomic) CGFloat lastPadTitleOffset;
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
 @property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
+@property (nonatomic, strong, nullable) NSNumber *savedHostPrefersLargeTitles;
 @property (nonatomic, strong, nullable) UIView *folderModalBackdrop;
 @property (nonatomic, strong) NSArray<NSDictionary *> *folderBuckets;
 
@@ -294,12 +272,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @implementation LCATLauncherViewController
 
 - (void)loadView {
-    LCATPassThroughView *rootView = [LCATPassThroughView new];
-    __weak typeof(self) weakRootSelf = self;
-    rootView.onWillMoveToWindow = ^(UIWindow *newWindow) {
-        [weakRootSelf launcherViewWillMoveToWindow:newWindow];
-    };
-    self.view = rootView;
+    self.view = [LCATPassThroughView new];
     self.view.backgroundColor = UIColor.clearColor;
 
     self.entries = @[];
@@ -561,18 +534,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         if ([note.object isEqual:@"launcher"]) return;
         [weakSelf refreshApps];
     }]];
-    // 切换器点空白/房子回列表：多任务窗口只是盖着启动器，页面没
-    // 消失也没重新出现，viewWillAppear 的背景恢复不会触发，启动
-    // 应用时挂起剥掉的自定义背景就回不来。收到回列表通知直接
-    // 恢复（引擎 resume 自带防护、重复调用安全）；再延一拍补一次，
-    // 盖住页签切换落到 APP 页稍晚于通知的情况。
-    [self.notificationTokens addObject:[nc addObserverForName:@"LC-SanHeYi.ReturnedHome" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-        [weakSelf resumeForForeground];
-        __weak typeof(weakSelf) weakerSelf = weakSelf;
-        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            if (weakerSelf.view.window) [weakerSelf resumeForForeground];
-        });
-    }]];
     [self.notificationTokens addObject:[nc addObserverForName:UITextFieldTextDidBeginEditingNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification *note) {
         [weakSelf scheduleNavigationGeometrySettlePass];
     }]];
@@ -594,7 +555,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 - (void)dealloc {
-    [self stopHostSearchPreCommitObserver];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (id tok in self.notificationTokens) {
         [NSNotificationCenter.defaultCenter removeObserver:tok];
@@ -624,7 +584,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
     [self updateHostSearchHidden:!self.launcherPanel.hidden];
-    if (!self.launcherPanel.hidden) [self startHostSearchPreCommitObserver];
     [self syncWithHostNavigationGeometry];
     // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
@@ -648,7 +607,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
     self.wasAway = YES;
-    [self stopHostSearchPreCommitObserver];
     [self updateHostNavTitleHidden:NO];
     [self updateHostSearchHidden:NO];
     // 主题文字变色只针对 APP 界面：离开 APP 页（含进设置/切源/模块）导航栏还原系统色
@@ -698,6 +656,34 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     return [self effectiveLayoutModeForSize:sz];
 }
 
+- (void)applyUserSelectedLayoutMode:(LCATLayoutMode)mode {
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    CGSize sz = self.view.bounds.size;
+    BOOL landscape = [self isCurrentlyLandscapeForSize:sz];
+    if (mode == LCATLayoutModeNativeList) {
+        s.layoutMode = LCATLayoutModeNativeList;
+        [s saveAndNotify];
+        return;
+    }
+    if (landscape) {
+        if (s.landscapePolicy == LCATLandscapePolicyIndependent) {
+            s.landscapeLayoutMode = mode;
+        } else {
+            // User explicitly selected a layout while in landscape: ensure screen actually obeys!
+            if (s.landscapePolicy == LCATLandscapePolicyConsole || s.autoLandscapeConsoleMode) {
+                s.landscapePolicy = LCATLandscapePolicyFollowMain;
+                s.autoLandscapeConsoleMode = NO;
+            }
+            s.layoutMode = mode;
+        }
+    } else {
+        s.layoutMode = mode;
+    }
+    [s saveAndNotify];
+    [self.view setNeedsLayout];
+    [self.view layoutIfNeeded];
+    [self filterApps];
+}
 
 static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat maxAllowedY, CGFloat *ioMaxY) {
     if (!view || view.hidden || view.alpha < 0.05) return;
@@ -718,6 +704,43 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 }
 
+- (void)syncHostTitleVisibilityForThemedState:(BOOL)themed {
+    if (LCATIsBuiltInHostManagedMode()) return;
+    UINavigationController *nav = self.navigationController;
+    UIViewController *hostVC = self.parentViewController ?: nav.topViewController;
+    if (!hostVC || hostVC == self) return;
+    UINavigationItem *item = hostVC.navigationItem;
+    if (!item) return;
+    if (themed) {
+        if (item.title.length > 0 && !self.savedHostNavTitle) {
+            self.savedHostNavTitle = item.title;
+        }
+        if (item.title.length > 0) {
+            item.title = @"";
+        }
+        if (item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeNever) {
+            item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
+        }
+        if (nav.navigationBar.prefersLargeTitles) {
+            if (!self.savedHostPrefersLargeTitles) {
+                self.savedHostPrefersLargeTitles = @(YES);
+            }
+            nav.navigationBar.prefersLargeTitles = NO;
+            [nav.navigationBar setNeedsLayout];
+        }
+    } else {
+        if (self.savedHostNavTitle.length > 0 && item.title.length == 0) {
+            item.title = self.savedHostNavTitle;
+        }
+        if (item.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever) {
+            item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
+        }
+        if (self.savedHostPrefersLargeTitles.boolValue) {
+            nav.navigationBar.prefersLargeTitles = YES;
+            self.savedHostPrefersLargeTitles = nil;
+        }
+    }
+}
 
 - (void)handleBackgroundVisualLuminanceChanged {
     if (self.jiggleEditMode) return;
@@ -753,90 +776,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         vc = vc.parentViewController;
     }
     return items;
-}
-
-- (void)hostSearchPreCommitCheck {
-    // 不要求 view.window：冷启动挂载进窗口前宿主可能已把搜索装上
-    // 导航项，等进了窗口才摘就已经上屏一帧。面板可见且没离开
-    // APP 页（wasAway）才摘，源/模块/设置与原生列表不受影响。
-    if (self.launcherPanel.hidden || self.wasAway) return;
-    UIViewController *vc = self;
-    while (vc && ![vc isKindOfClass:UINavigationController.class] &&
-           ![vc isKindOfClass:UITabBarController.class]) {
-        if (vc.navigationItem.searchController) {
-            [self updateHostSearchHidden:YES];
-            return;
-        }
-        vc = vc.parentViewController;
-    }
-    // SwiftUI 也可能只把搜索视图挂进导航栏、导航项上查不到
-    // searchController；导航栏子树很小，每轮扫一遍兜底，查到
-    // 原生搜索视图就走同一条隐藏路径，不等 sync/layout。
-    UINavigationBar *bar = self.navigationController.navigationBar;
-    if (bar && bar.window) {
-        NSMutableArray<UIView *> *targets = [NSMutableArray array];
-        LCATCollectNativeSearchViews(bar, self.view, targets);
-        for (UIView *target in targets) {
-            if (!target.hidden) {
-                [self updateHostSearchHidden:YES];
-                return;
-            }
-        }
-    }
-}
-
-- (void)startHostSearchPreCommitObserver {
-    if (self.hostSearchPreCommitObserver) return;
-    __weak typeof(self) weakSelf = self;
-    // 早观察者 order 0：先摘上一轮已装好的。晚观察者 order
-    // 1999999 贴在 CoreAnimation 提交（2000000）之前：SwiftUI
-    // 本轮更新在 order 0 之后装回的搜索，赶在这一帧上屏前摘掉。
-    // 两者都只做廉价检查，没有就立刻返回。
-    self.hostSearchPreCommitObserver = CFRunLoopObserverCreateWithHandler(
-        kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 0,
-        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
-            [weakSelf hostSearchPreCommitCheck];
-        });
-    self.hostSearchLatePreCommitObserver = CFRunLoopObserverCreateWithHandler(
-        kCFAllocatorDefault, kCFRunLoopBeforeWaiting, true, 1999999,
-        ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
-            [weakSelf hostSearchPreCommitCheck];
-        });
-    if (self.hostSearchPreCommitObserver) {
-        CFRunLoopAddObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
-                             kCFRunLoopCommonModes);
-    }
-    if (self.hostSearchLatePreCommitObserver) {
-        CFRunLoopAddObserver(CFRunLoopGetMain(), self.hostSearchLatePreCommitObserver,
-                             kCFRunLoopCommonModes);
-    }
-    // 启动当下先摘一次，不等第一轮 runloop。
-    [self hostSearchPreCommitCheck];
-}
-
-- (void)stopHostSearchPreCommitObserver {
-    if (self.hostSearchPreCommitObserver) {
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver,
-                                kCFRunLoopCommonModes);
-        CFRelease(self.hostSearchPreCommitObserver);
-        self.hostSearchPreCommitObserver = NULL;
-    }
-    if (self.hostSearchLatePreCommitObserver) {
-        CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchLatePreCommitObserver,
-                                kCFRunLoopCommonModes);
-        CFRelease(self.hostSearchLatePreCommitObserver);
-        self.hostSearchLatePreCommitObserver = NULL;
-    }
-}
-
-- (void)launcherViewWillMoveToWindow:(UIWindow *)newWindow {
-    // 根视图挂载进窗口这一刻、第一帧上屏前先摘一次宿主已装好的搜索；
-    // 冷启动 viewWillAppear 之前的那一帧靠这里堵。wasAway/面板
-    // 隐藏的守卫在检查里，切页回来不误摘其它页的搜索。
-    if (newWindow && !self.launcherPanel.hidden) {
-        [self startHostSearchPreCommitObserver];
-        [self hostSearchPreCommitCheck];
-    }
 }
 
 - (void)updateHostSearchHidden:(BOOL)hide {
@@ -878,12 +817,9 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         self.hiddenHostSearchViews = [NSMapTable weakToStrongObjectsMapTable];
     }
     self.enforcingHostSearchHidden = YES;
-    __block BOOL changed = !self.hostSearchHiddenByLauncher;
+    BOOL changed = !self.hostSearchHiddenByLauncher;
     self.hostSearchHiddenByLauncher = YES;
 
-    // 摘除不带动画：万一搜索框已上屏（如旋转中途重装），直接消失，
-    // 不要再演一遍右上角收回的动画。
-    [UIView performWithoutAnimation:^{
     // 主路径：摘掉宿主导航项上的 UISearchController，搜索框连同它在
     // 导航栏/底部工具栏预留的空间一起消失，不留空档。
     // SwiftUI 若重新装回，sync/layout 的重复调用会再次摘掉。
@@ -934,7 +870,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             target.userInteractionEnabled = NO;
         }
     }
-    }];
 
     // 搜索已隐藏，清掉旧查询，避免应用列表被看不见的关键词过滤住。
     if (self.searchField.text.length) {
@@ -943,23 +878,12 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         changed = YES;
     }
 
+    self.enforcingHostSearchHidden = NO;
     if (changed) {
-        // 晚观察者在提交前摘除时，只 setNeedsLayout 导航栏要到
-        // 下一轮才重排，旧布局里的搜索视图还会上屏一帧。同步
-        // layoutIfNeeded 让导航栏在这一帧提交前就排掉搜索；
-        // enforcing 标志还开着，viewDidLayoutSubviews 的重复
-        // 调用会被挡住，不递归。
-        UINavigationBar *bar = self.navigationController.navigationBar;
-        if (bar) {
-            [UIView performWithoutAnimation:^{
-                [bar setNeedsLayout];
-                [bar layoutIfNeeded];
-            }];
-        }
+        [self.navigationController.navigationBar setNeedsLayout];
         [self.parentViewController.view setNeedsLayout];
         [self.view setNeedsLayout];
     }
-    self.enforcingHostSearchHidden = NO;
 }
 
 - (void)scheduleNavigationGeometrySettlePass {
@@ -980,47 +904,12 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 }
 
-// iPad 常规宽度下宿主 SwiftUI TabView 的标签栏（源/App/模块/设置）
-// 按系统自适应浮到顶部居中，正压住启动器 APP 标题行。WU 定口径：
-// 导航自适应不动、标签栏保留在顶部，只把 APP 标题下移让位。
-// 下移量按实测标签栏底边算（底边到标题行顶再加 8 间距，上限 90）；
-// 量不到时 iPadOS 18+（顶部浮动栏的起始版本）兜底 56。只在 iPad
-// 常规宽度生效，iPhone 与 iPad 紧凑宽度（分屏窄窗）标题位置不变；
-// 不改尺寸类，源/模块/设置三页排版不受影响。
-- (CGFloat)padTopTabBarTitleOffsetForNavBarY:(CGFloat)navBarY {
-    if (UIDevice.currentDevice.userInterfaceIdiom != UIUserInterfaceIdiomPad) return 0;
-    if (self.traitCollection.horizontalSizeClass != UIUserInterfaceSizeClassRegular) return 0;
-    UITabBar *tabBar = self.tabBarController.tabBar;
-    if (tabBar && !tabBar.hidden && tabBar.window) {
-        CGRect tb = [tabBar convertRect:tabBar.bounds toView:self.view];
-        // 标签栏在上半屏才算顶部浮动栏；在下方（旧系统）不让位。
-        if (!CGRectIsEmpty(tb) && CGRectGetMinY(tb) < self.view.bounds.size.height * 0.5 &&
-            tb.size.height >= 30.0 && tb.size.height <= 90.0) {
-            return MIN(90.0, MAX(0.0, CGRectGetMaxY(tb) - navBarY + 8.0));
-        }
-        if (!CGRectIsEmpty(tb) && CGRectGetMinY(tb) >= self.view.bounds.size.height * 0.5) {
-            return 0;
-        }
-    }
-    if (@available(iOS 18.0, *)) return 56.0;
-    return 0;
-}
-
 - (void)syncWithHostNavigationGeometry {
     // APP 页彻底隐藏 LC 原生搜索框（宿主重装时在此再次摘掉）。
     if (!self.launcherPanel.hidden) [self updateHostSearchHidden:YES];
-    // 切页签回来不一定走 viewWillAppear（子控制器外观转发不全），
-    // sync 是发现节拍必经之路，在此确保预提交观察者活着。
-    if (!self.launcherPanel.hidden && !self.wasAway) {
-        [self startHostSearchPreCommitObserver];
-    }
     CGFloat top = [self hostTopInset];
     UIEdgeInsets safe = self.view.safeAreaInsets;
-    // iPad 顶部标签栏迟到/移位时标题让位量变化，触发重排。
-    CGFloat padOffset = [self padTopTabBarTitleOffsetForNavBarY:
-        (self.view.window ? self.view.window.safeAreaInsets.top : safe.top)];
     if (fabs(top - self.lastTopInset) > 0.5 ||
-        fabs(padOffset - self.lastPadTitleOffset) > 0.5 ||
         !UIEdgeInsetsEqualToEdgeInsets(safe, self.lastSafeInsets)) {
         [self.view setNeedsLayout];
     }
@@ -1045,9 +934,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     if (layoutModeSwitched) {
         self.lastEffectiveLayout = effLayout;
         [self configureCollectionScrollDirectionForLayout:effLayout];
-        // 文件夹模式关拖拽交互：drag/context-menu 挂在 collectionView 上
-        // 会抢触摸序列、取消点选，文件夹点不开；切回其他布局恢复。
-        self.collectionView.dragInteractionEnabled = (effLayout != LCATLayoutModeCollectionFolders);
     }
 
     self.searchGlassWrap.hidden = YES; // 插件自己的搜索框去掉
@@ -1068,10 +954,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             }
         }
     }
-    // iPad 顶部浮动标签栏让位：标题行与内容一起下移同一量，间距不变。
-    CGFloat padTitleOffset = [self padTopTabBarTitleOffsetForNavBarY:navBarY];
-    self.lastPadTitleOffset = padTitleOffset;
-    CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom) + padTitleOffset;
+    CGFloat toolbarBottom = MAX(MAX(winSafeTop + 48.0, navBarY + 50.0), navBarBottom);
     CGFloat hostTop = [self hostTopInset];
     self.lastTopInset = hostTop;
     self.lastSafeInsets = safe;
@@ -1083,7 +966,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距
     CGFloat appTitleH = 50.0;
     CGFloat appTitleW = MIN(180.0, w * 0.4);
-    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY + padTitleOffset, appTitleW, appTitleH);
+    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY, appTitleW, appTitleH);
 
     // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
     // 原胶囊行占的高度全部还给内容。
@@ -1274,9 +1157,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     LCATStyleCornerButton(self.layoutButton);
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
-    // 原生列表模式搜索框归宿主，不拦截；主题桌面才预提交摘除。
-    if (native) [self stopHostSearchPreCommitObserver];
-    else [self startHostSearchPreCommitObserver];
 
     [self.backgroundEngine reloadFromSettings];
     // 头部 APP 文字走全局文字颜色（未手动设置时跟随预设/自定义背景白字），
@@ -1703,6 +1583,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         LCATFolderCell *fcell = [collectionView dequeueReusableCellWithReuseIdentifier:@"folder" forIndexPath:indexPath];
         NSDictionary *bucket = self.folderBuckets[(NSUInteger)indexPath.item];
         NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
+        fcell.folderKey = bucket[@"key"];
         NSMutableArray<UIImage *> *miniIcons = [NSMutableArray array];
         NSUInteger maxPreview = MIN((NSUInteger)4, bEntries.count);
         for (NSUInteger i = 0; i < maxPreview; i++) {
@@ -1734,6 +1615,17 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         if (!cover) [self loadCustomImageAtPath:coverPath maxPx:900.0 forStorageKey:entry.storageKey isCover:YES];
     }
 
+    cell.darkWallContext = isDarkWall;
+    cell.needsTextShadowContext = needsTextShadow;
+    BOOL usesGridMetrics = (layout == LCATLayoutModeDesktopGrid ||
+                            layout == LCATLayoutModeMinimalIcon ||
+                            (layout == LCATLayoutModeFeaturedGrid && indexPath.section == 1));
+    if (usesGridMetrics) {
+        LCATGridMetrics m = LCATComputeGridMetrics(collectionView.bounds.size, isPad, (layout == LCATLayoutModeMinimalIcon), s);
+        cell.targetIconSizeOverride = m.iconSize;
+    } else {
+        cell.targetIconSizeOverride = 0.0;
+    }
 
     BOOL isFocused = (layout == LCATLayoutModeHorizontalCover && indexPath.item == self.focusedIndex);
     [cell configureWithEntry:entry gameConfig:cfg icon:icon cover:cover settings:s isSelected:isFocused];
@@ -1822,44 +1714,16 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (mode == LCATLayoutModeDesktopGrid) {
         return UIEdgeInsetsMake(12, 16, 22, 16);
     }
-    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
-        CGFloat side = isPad ? 20.0 : 14.0;
-        return UIEdgeInsetsMake(10.0, side, (mode == LCATLayoutModeFeaturedGrid ? 8.0 : 22.0), side);
-    }
-    if (mode == LCATLayoutModeCollectionFolders) {
-        NSInteger cols = LCATFolderTileColumns(collectionView.bounds.size, isPad);
-        CGFloat gap = isPad ? 18.0 : 14.0;
-        CGFloat side = isPad ? 24.0 : 16.0;
-        CGFloat rawW = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
-        CGFloat clampedW = MIN(rawW, isPad ? 186.0 : 170.0);
-        CGFloat realSide = MAX(14.0, floor((collectionView.bounds.size.width - clampedW * cols - gap * (cols - 1)) * 0.5));
-        return UIEdgeInsetsMake(14.0, realSide, 22.0, realSide);
-    }
     return UIEdgeInsetsMake(8, isPad ? 20 : 12, 20, isPad ? 20 : 12);
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
-    LCATLayoutMode mode = [self effectiveLayoutMode];
-    BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
-        return isPad ? 14.0 : 10.0;
-    }
-    if (mode == LCATLayoutModeCollectionFolders) {
-        return isPad ? 18.0 : 14.0;
-    }
-    return [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
+    return [[LCATSettingsStore shared] layoutConfigForMode:[self effectiveLayoutMode]].itemSpacing;
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATLayoutMode mode = [self effectiveLayoutMode];
-    BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-    if (mode == LCATLayoutModeBannerTiles || (mode == LCATLayoutModeFeaturedGrid && section == 0)) {
-        return isPad ? 14.0 : 10.0;
-    }
-    if (mode == LCATLayoutModeCollectionFolders) {
-        return isPad ? 20.0 : 16.0;
-    }
     CGFloat sp = [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
     return mode == LCATLayoutModeDesktopGrid ? sp + 2.0 : sp;
 }
@@ -1902,37 +1766,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             CGFloat nameH = cfg.showAppNames ? cfg.fontSize + 8.0 : 0.0;
             return CGSizeMake(MAX(50.0, w), MAX(52.0, cfg.iconSize + 10.0 + nameH));
-        }
-        case LCATLayoutModeBannerTiles: {
-            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-            NSInteger cols = LCATBannerTileColumns(collectionView.bounds.size, isPad);
-            CGFloat gap = isPad ? 14.0 : 10.0;
-            CGFloat side = isPad ? 20.0 : 14.0;
-            CGFloat w = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
-            return CGSizeMake(MAX(200.0, w), isPad ? 104.0 : 94.0);
-        }
-        case LCATLayoutModeCollectionFolders: {
-            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-            NSInteger cols = LCATFolderTileColumns(collectionView.bounds.size, isPad);
-            CGFloat gap = isPad ? 18.0 : 14.0;
-            CGFloat baseSide = isPad ? 24.0 : 16.0;
-            CGFloat rawW = floor((collectionView.bounds.size.width - baseSide * 2.0 - gap * (cols - 1)) / cols);
-            CGFloat w = MIN(rawW, isPad ? 186.0 : 170.0);
-            return CGSizeMake(MAX(110.0, w), MAX(138.0, w + 28.0));
-        }
-        case LCATLayoutModeFeaturedGrid: {
-            BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-            if (indexPath.section == 0) {
-                NSInteger cols = LCATBannerTileColumns(collectionView.bounds.size, isPad);
-                CGFloat gap = isPad ? 14.0 : 10.0;
-                CGFloat side = isPad ? 20.0 : 14.0;
-                CGFloat w = floor((collectionView.bounds.size.width - side * 2.0 - gap * (cols - 1)) / cols);
-                return CGSizeMake(MAX(200.0, w), isPad ? 104.0 : 94.0);
-            }
-            CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
-            CGFloat w = floor((deskW - sp * (cols - 1)) / cols);
-            return CGSizeMake(w, MAX(92.0, cfg.iconSize + 24.0));
         }
         case LCATLayoutModeNativeList:
         default:
@@ -2077,9 +1910,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)openFolderModalWithBucket:(NSDictionary *)bucket {
-    // 去重：同一文件夹弹窗已开着直接返回，防双路同开一闪就关。
-    if (self.folderModalBackdrop &&
-        [self.folderModalBackdrop.accessibilityIdentifier isEqualToString:bucket[@"key"]]) return;
     [self dismissFolderModal];
     NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
     NSString *title = bucket[@"title"] ?: @"文件夹";
@@ -2102,7 +1932,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     self.folderModalBackdrop = bd;
 
     LCATGlassView *card = [[LCATGlassView alloc] initWithCornerRadius:28.0];
-    card.userInteractionEnabled = YES;
     card.tag = 9201;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [card applyThemeWithTint:preset.cardTintColor
@@ -2211,17 +2040,11 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     CGFloat contentH = MAX(108.0, (CGFloat)rowCount * 92.0 + MAX(0, rowCount - 1) * 14.0);
     CGFloat cardW = isPad ? 420.0 : MIN(340.0, self.view.bounds.size.width - 36.0);
     CGFloat maxScrollH = MIN(contentH, self.view.bounds.size.height * 0.56);
-    // 卡片必须给显式高度：LCATGlassView 的 contentView 是 frame 布局
-    // （layoutSubviews 里 frame=bounds，无约束钉边），子视图约束传不回
-    // 卡片高度，不给高度卡片塌成 0、clipsToBounds 把内容全裁掉，
-    // 只剩黑色遮罩。高度 = 上边距16 + 标题约24 + 间距14 + 滚动区 + 下边距16。
-    CGFloat cardH = 16.0 + ceil(titleLbl.intrinsicContentSize.height) + 14.0 + maxScrollH + 16.0;
 
     [NSLayoutConstraint activateConstraints:@[
         [card.centerXAnchor constraintEqualToAnchor:bd.centerXAnchor],
         [card.centerYAnchor constraintEqualToAnchor:bd.centerYAnchor],
         [card.widthAnchor constraintEqualToConstant:cardW],
-        [card.heightAnchor constraintEqualToConstant:cardH],
         [titleLbl.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:16.0],
         [titleLbl.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:44.0],
         [titleLbl.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-44.0],
@@ -2241,9 +2064,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [rowsStack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
 
-    [bd bringSubviewToFront:card];
-    [bd layoutIfNeeded];
-    [self.view bringSubviewToFront:bd];
     bd.alpha = 0.0;
     card.transform = CGAffineTransformMakeScale(0.86, 0.86);
     [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4 options:0 animations:^{
@@ -2274,10 +2094,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [collectionView reloadData];
         return;
     }
-    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效；
-    // focusedIndex 用 filtered 平坦索引（精选混合桌面分区内 item 会错位）。
-    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
-    if (flatIdx != NSNotFound) self.focusedIndex = (NSInteger)flatIdx;
+    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效
+    self.focusedIndex = indexPath.item;
     [self updateConsoleDockForFocusedIndex];
     if ([LCATSettingsStore shared].openDetailOnTap) {
         [self openGameDetailSheetForEntry:entry];
@@ -2292,15 +2110,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     [self.view endEditing:YES];
     [[LCATSettingsStore shared] recordLaunchForStorageKey:entry.storageKey];
 
-    // 点开直接启动：不播图标放大动画，也不为动画延迟启动。默认
-    // 布局（iOS 桌面网格）普通点选对齐坞列表进入效果，走坞同款
-    // 宿主窗口滑入展开；其他布局、指定容器/JIT 入口保持原路。
-    BOOL preferDock = ([self effectiveLayoutMode] == LCATLayoutModeDesktopGrid &&
-                       containerUUID.length == 0 && forceJIT == nil);
+    // 点开直接启动：不播图标放大/展开动画，也不为动画延迟启动。
     __weak typeof(self) weakSelf = self;
-    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT
-        preferDockWindowTransition:preferDock
-        completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
+    [LCATHostBridge launchEntry:entry containerUUID:containerUUID forceJIT:forceJIT completion:^(BOOL accepted, NSString * _Nullable errorMessage) {
         if (!accepted && errorMessage.length) {
             [weakSelf resumeForForeground];
             [weakSelf showAlertTitle:@"无法启动" message:errorMessage];
@@ -2326,15 +2138,13 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     // 勾选必须每次打开菜单时按当前 layoutMode 现算：UIMenu 是不可变
     // 快照，只建一次再原地改 UIAction.state，系统呈现的仍是建菜单
     // 那刻的勾选（真机：选了大型海报，√ 还打在建菜单时的桌面网格）。
-    // 用不缓存的延迟元素，打开时现建全部动作，勾选与枚举值一一对应；
+    // 用不缓存的延迟元素，打开时现建六个动作，勾选与枚举值一一对应；
     // 关闭动画中途不替换菜单，图标覆盖层也不受影响。
     UIDeferredMenuElement *deferred =
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-        // 显示顺序倒过来（精选混合桌面在最上、原版列表在最下）；
-        // 只改菜单排列，枚举值与已保存布局不变，勾选仍按枚举值对。
-        for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
+        for (NSInteger i = startIdx; i <= 5; i++) {
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
             NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
             UIAction *act = [UIAction actionWithTitle:title
@@ -2637,7 +2447,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
     if (action == LCATGamepadActionLayoutY) {
         NSInteger next = [self effectiveLayoutMode] + 1;
-        if (next > LCATLayoutModeMinimalIcon) next = LCATLayoutModeDesktopGrid;
+        if (next > LCATLayoutModeFeaturedGrid) next = LCATLayoutModeDesktopGrid;
         s.layoutMode = (LCATLayoutMode)next;
         LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, (LCATLayoutMode)next);
         [CATransaction flush];
@@ -2798,30 +2608,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath
                                                     point:(CGPoint)point {
     if (self.jiggleEditMode) return nil;
-    if ([self effectiveLayoutMode] == LCATLayoutModeCollectionFolders) return nil;
-    // 长按索引必须以手指实际落点/ cell 实际显示为准，不能直接拿
-    // indexPath.item 查 filtered：精选混合桌面 section 1 有分区偏移
-    // （entryForIndexPath 已处理），且真机出现过长按选中上一个应用
-    // 的错位。先按落点反查 indexPath，再用 cell 的 representedKey
-    // 在 filtered 里对位，两者都对不上才回退 entryForIndexPath。
-    NSIndexPath *pointIP = [collectionView indexPathForItemAtPoint:point];
-    NSIndexPath *resolvedIP = pointIP ?: indexPath;
-    LCATAppEntry *entry = nil;
-    UICollectionViewCell *pressedCell = [collectionView cellForItemAtIndexPath:resolvedIP];
-    if ([pressedCell isKindOfClass:LCATBaseAppCell.class]) {
-        NSString *shownKey = ((LCATBaseAppCell *)pressedCell).representedKey;
-        if (shownKey.length) {
-            for (LCATAppEntry *candidate in self.filtered) {
-                if ([candidate.storageKey isEqualToString:shownKey]) { entry = candidate; break; }
-            }
-        }
-    }
-    if (!entry) entry = [self entryForIndexPath:resolvedIP];
-    if (!entry) return nil;
-    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）；
-    // focusedIndex 是 filtered 平坦索引，不能用分区内 item。
-    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
-    if (flatIdx != NSNotFound) self.focusedIndex = (NSInteger)flatIdx;
+    if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return nil;
+    LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
+    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）
+    self.focusedIndex = indexPath.item;
     [self updateConsoleDockForFocusedIndex];
     __weak typeof(self) weakSelf = self;
     return [UIContextMenuConfiguration configurationWithIdentifier:entry.storageKey
@@ -3280,8 +3070,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     return self.searchField.text.length == 0 &&
            (!s.showCategoryBar || [s.selectedCategoryKey isEqualToString:@"__all__"]) &&
-           [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover &&
-           [self effectiveLayoutMode] != LCATLayoutModeCollectionFolders;
+           [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover;
 }
 
 - (NSArray<UIDragItem *> *)collectionView:(UICollectionView *)collectionView
@@ -3599,7 +3388,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
             [self refreshApps];
-            if (err) [self showAlertTitle:@"卸载完成" message:err.localizedDescription];
         } else {
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }
@@ -3608,7 +3396,6 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         NSError *err = nil;
         if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
             [self refreshApps];
-            if (err) [self showAlertTitle:@"卸载完成" message:err.localizedDescription];
         } else {
             [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
         }

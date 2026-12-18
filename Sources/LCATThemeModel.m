@@ -35,6 +35,8 @@
             p.canvasBottomHex = cBot;
             p.cardTintHex = cardTint;
             p.cardBorderHex = border;
+            p.defaultButtonStyle = btn;
+            p.defaultPopupStyle = pop;
             p.decorMotif = motif;
             p.defaultGlowRadius = glow;
             return p;
@@ -226,6 +228,13 @@
         case LCATLayoutModeMinimalIcon:
             c.columnsPerRow = 4; c.iconSize = 58.0;
             break;
+        case LCATLayoutModeBannerTiles:
+        case LCATLayoutModeCollectionFolders:
+        case LCATLayoutModeFeaturedGrid:
+            // Previously these modes silently shared the DesktopGrid
+            // config; seed from that look, then keep independent values.
+            c.columnsPerRow = 2; c.iconSize = 58.0; c.cardOpacity = 0.50;
+            break;
         case LCATLayoutModeNativeList:
         default:
             break;
@@ -301,7 +310,7 @@
 
 
 - (LCATLayoutConfig *)layoutConfigForMode:(LCATLayoutMode)mode {
-    if (mode < LCATLayoutModeNativeList || mode > LCATLayoutModeMinimalIcon) mode = LCATLayoutModeDesktopGrid;
+    if (mode < LCATLayoutModeNativeList || mode > LCATLayoutModeFeaturedGrid) mode = LCATLayoutModeDesktopGrid;
     if (!_layoutConfigs) _layoutConfigs = [NSMutableDictionary dictionary];
     LCATLayoutConfig *c = _layoutConfigs[@(mode)];
     if (!c) {
@@ -338,7 +347,7 @@
 - (BOOL)showJITBadge { return _showJITBadge; }
 - (void)setShowJITBadge:(BOOL)v {
     _showJITBadge = v;
-    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
         [self layoutConfigForMode:(LCATLayoutMode)m].showJITBadge = v;
     }
 }
@@ -373,12 +382,14 @@
     self.customCardBorderColorHex = nil;
 
     self.layoutMode = LCATLayoutModeDesktopGrid;
+    self.iconCornerStyle = LCATCornerStyleSystemSquircle;
+    self.minimalDotBadgeEnabled = NO;
     self.smartIconNormalizeEnabled = YES;
     self.iconNaturalShadowEnabled = YES;
     self.iconHighlightEnabled = YES;
     self.complexBgReadabilityEnabled = YES;
     self.layoutConfigs = [NSMutableDictionary dictionary];
-    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
         self.layoutConfigs[@(m)] = [LCATLayoutConfig defaultConfigForMode:(LCATLayoutMode)m];
     }
     self.showJITBadge = YES;
@@ -472,10 +483,18 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.iconNaturalShadowEnabled = LCATOptBool(d, @"iconNaturalShadowEnabled", self.iconNaturalShadowEnabled);
     self.iconHighlightEnabled = LCATOptBool(d, @"iconHighlightEnabled", self.iconHighlightEnabled);
     self.complexBgReadabilityEnabled = LCATOptBool(d, @"complexBgReadabilityEnabled", self.complexBgReadabilityEnabled);
+    self.minimalDotBadgeEnabled = LCATOptBool(d, @"minimalDotBadgeEnabled", self.minimalDotBadgeEnabled);
     if ([d[@"layoutConfigs"] isKindOfClass:NSDictionary.class]) {
         NSDictionary *all = d[@"layoutConfigs"];
-        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
-            [[self layoutConfigForMode:(LCATLayoutMode)m] applyDictionary:all[[NSString stringWithFormat:@"%ld", (long)m]]];
+        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
+            NSDictionary *cfg = all[[NSString stringWithFormat:@"%ld", (long)m]];
+            if (![cfg isKindOfClass:NSDictionary.class] &&
+                m >= LCATLayoutModeBannerTiles) {
+                // Modes 6-8 used to share DesktopGrid: inherit its saved
+                // values once so upgrading does not change their look.
+                cfg = all[[NSString stringWithFormat:@"%ld", (long)LCATLayoutModeDesktopGrid]];
+            }
+            [[self layoutConfigForMode:(LCATLayoutMode)m] applyDictionary:cfg];
         }
     } else {
         // Legacy shared config: migrate it into the currently selected mode;
@@ -485,6 +504,11 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     // JIT 标记改全局一份：顶层键优先；旧配置只有按布局的值时取当前布局那份。
     if (d[@"showJITBadge"]) self.showJITBadge = LCATOptBool(d, @"showJITBadge", YES);
     else self.showJITBadge = [self layoutConfigForMode:self.layoutMode].showJITBadge;
+    // iconCornerStyle was serialized but never read back. Old files
+    // without it derive from the saved radius (slider semantics).
+    self.iconCornerStyle = (LCATCornerStyle)LCATOptInt(d, @"iconCornerStyle",
+        self.iconCornerRadius > 0.5 ? LCATCornerStyleCustom
+                                    : LCATCornerStyleSystemSquircle, 0, 5);
     self.autoSwitchThemePerGame = LCATOptBool(d, @"autoSwitchThemePerGame", self.autoSwitchThemePerGame);
     self.autoLandscapeConsoleMode = LCATOptBool(d, @"autoLandscapeConsoleMode", self.autoLandscapeConsoleMode);
 
@@ -550,7 +574,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
             }
             self.layoutMode = LCATLayoutModeDesktopGrid;
         }
-        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
             LCATLayoutConfig *lc = [self layoutConfigForMode:(LCATLayoutMode)m];
             lc.iconBorderEnabled = NO;
             lc.iconGlowEnabled = NO;
@@ -619,7 +643,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"fontSize"] = @(self.fontSize);
     d[@"showJITBadge"] = @(self.showJITBadge);
     NSMutableDictionary *layoutConfigs = [NSMutableDictionary dictionary];
-    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeMinimalIcon; m++) {
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
         layoutConfigs[[NSString stringWithFormat:@"%ld", (long)m]] =
             [[self layoutConfigForMode:(LCATLayoutMode)m] toDictionary];
     }
@@ -982,6 +1006,35 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return @"iOS 桌面网格";
 }
 
++ (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy {
+    switch (policy) {
+        case LCATLandscapePolicyFollowMain: return @"跟随当前布局";
+        case LCATLandscapePolicyIndependent: return @"横屏独立布局";
+        case LCATLandscapePolicyConsole: return @"横屏游戏主机模式";
+    }
+    return @"跟随当前布局";
+}
+
++ (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density {
+    switch (density) {
+        case LCATLayoutDensityStandard: return @"标准";
+        case LCATLayoutDensityCompact: return @"紧凑";
+        case LCATLayoutDensitySpacious: return @"宽松";
+    }
+    return @"标准";
+}
+
++ (NSString *)nameForCornerStyle:(LCATCornerStyle)style {
+    switch (style) {
+        case LCATCornerStyleSystemSquircle: return @"系统拟合 (iOS Squircle)";
+        case LCATCornerStyleLight: return @"轻圆角";
+        case LCATCornerStyleSoft: return @"柔和圆角";
+        case LCATCornerStyleExtraRounded: return @"超圆角";
+        case LCATCornerStyleCircle: return @"圆形图标";
+        case LCATCornerStyleCustom: return @"自定义滑块";
+    }
+    return @"系统拟合 (iOS Squircle)";
+}
 
 + (NSString *)nameForSortMode:(LCATSortMode)mode {
     switch (mode) {

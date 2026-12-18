@@ -7,6 +7,7 @@
 #import "LCATEmbeddedAssets.h"
 #import "LCATImageCropViewController.h"
 #import <PhotosUI/PhotosUI.h>
+#import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 typedef NS_ENUM(NSInteger, LCATPickerTarget) {
@@ -597,6 +598,11 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         case 131: s.openDetailOnTap = on; break;
         case 132: s.showStatusPill = on; break;
         case 134: s.gameControllerEnabled = on; break;
+        case 135: s.iconNaturalShadowEnabled = on; break;
+        case 136: s.iconHighlightEnabled = on; break;
+        case 137: s.smartIconNormalizeEnabled = on; break;
+        case 138: s.minimalDotBadgeEnabled = on; break;
+        case 139: s.complexBgReadabilityEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];
@@ -697,13 +703,11 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            // 与右下布局菜单一致倒序显示（精选混合桌面在最上）；
-            // 只改排列，点选下标反算回原枚举值，已保存布局不变。
-            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
+            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
             }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
-                s.layoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
+                s.layoutMode = (LCATLayoutMode)(idx + startIdx);
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
@@ -963,17 +967,21 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         return;
     }
     LCATPickerTarget target = self.pendingPickerTarget;
+    // Dismiss up front for every media kind: GIF/static branches used
+    // to import behind the still-open picker, and load failures left
+    // it open with no feedback. Async loads continue after dismissal.
+    [picker dismissViewControllerAnimated:YES completion:nil];
+    __weak typeof(self) weakSelf = self;
 
     if ((target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) &&
         [prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
-        [picker dismissViewControllerAnimated:YES completion:nil];
         [prov loadFileRepresentationForTypeIdentifier:UTTypeMovie.identifier completionHandler:^(NSURL *url, NSError *err) {
             if (!url) return;
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_vid_%lld.mp4", (long long)NSDate.date.timeIntervalSince1970]];
             [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
             if ([NSFileManager.defaultManager copyItemAtURL:url toURL:[NSURL fileURLWithPath:tmp] error:nil]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [self importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
+                    [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
                     [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
                 });
             }
@@ -988,7 +996,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
             if ([NSFileManager.defaultManager copyItemAtURL:url toURL:[NSURL fileURLWithPath:tmp] error:nil]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [self importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
+                    [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
                     [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
                 });
             }
@@ -997,7 +1005,6 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     }
 
     if ([prov canLoadObjectOfClass:UIImage.class]) {
-        __weak typeof(self) weakSelf = self;
         [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
             UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
             if (!img) return;
@@ -1005,7 +1012,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_img_%lld.jpg", (long long)NSDate.date.timeIntervalSince1970]];
             if (data && [data writeToFile:tmp atomically:YES]) {
                 dispatch_async(dispatch_get_main_queue(), ^{
-                    [self importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
+                    [weakSelf importFileFromURL:[NSURL fileURLWithPath:tmp] target:target];
                     [NSFileManager.defaultManager removeItemAtPath:tmp error:nil];
                 });
             }

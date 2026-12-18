@@ -566,8 +566,14 @@ static NSString *LCATGlassReflowedMessage(NSString *text) {
     }
     return joined;
 }
+// 恢复默认确认弹窗（悬浮球「恢复所有默认设置？」/主题「恢复默认设置？」）
+// 正文整段红字警示；其它弹窗不走这里。
+static BOOL LCATGlassIsRestoreDefaultsTitle(NSString *title) {
+    return [title containsString:@"恢复"] && [title containsString:@"默认"];
+}
 static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
-                                               UIColor *color, CGFloat kern) {
+                                               UIColor *color, CGFloat kern,
+                                               BOOL forceRed) {
     if (!text.length) { return nil; }
     NSMutableParagraphStyle *paragraph = [[NSMutableParagraphStyle alloc] init];
     paragraph.lineSpacing = 4.0;
@@ -578,6 +584,12 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         NSKernAttributeName: @(kern),
         NSParagraphStyleAttributeName: paragraph,
     }];
+    if (forceRed) {
+        [result addAttribute:NSForegroundColorAttributeName
+                       value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+                       range:NSMakeRange(0, result.length)];
+        return result;
+    }
     NSRange redStart = [text rangeOfString:@"请打开"];
     if (redStart.location != NSNotFound) {
         [result addAttribute:NSForegroundColorAttributeName
@@ -720,7 +732,8 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
             ? LCATGlassTemplateText(message, LCATGlassDefaultHeading(self.title), style)
             : LCATGlassStyledText(LCATGlassReflowedMessage(message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                LCATGlassBodyColor(style, 0.72), 0.2);
+                LCATGlassBodyColor(style, 0.72), 0.2,
+                LCATGlassIsRestoreDefaultsTitle(self.title));
     }
 }
 - (void)setAttributedMessage:(NSAttributedString *)attributedMessage {
@@ -792,7 +805,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         // 浅色清透黑、二次元星框粉。
         titleLabel.attributedText = LCATGlassStyledText(self.title,
             LCATGlassRoundedFont(20.0, UIFontWeightBold),
-            LCATGlassTitleColor(style), 0.3);
+            LCATGlassTitleColor(style), 0.3, NO);
         titleLabel.numberOfLines = 0;
         titleLabel.textAlignment = NSTextAlignmentLeft;
         [stack addArrangedSubview:titleLabel];
@@ -848,7 +861,8 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         } else {
             messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(self.message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                LCATGlassBodyColor(style, 0.72), 0.2);
+                LCATGlassBodyColor(style, 0.72), 0.2,
+                LCATGlassIsRestoreDefaultsTitle(self.title));
         }
         self.messageLabel = messageLabel;
         UIScrollView *scroll = [[UIScrollView alloc] init];

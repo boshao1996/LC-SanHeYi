@@ -89,6 +89,8 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy) NSString *canvasBottomHex;
 @property (nonatomic, copy) NSString *cardTintHex;
 @property (nonatomic, copy) NSString *cardBorderHex;
+@property (nonatomic) LCATButtonStyle defaultButtonStyle;
+@property (nonatomic) LCATPopupStyle defaultPopupStyle;
 @property (nonatomic) LCATDecorMotif decorMotif;
 @property (nonatomic) CGFloat defaultGlowRadius;
 
@@ -125,7 +127,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (nullable NSString *)fullPathForRelativeFile:(nullable NSString *)rel;
 @end
 
-// Per-layout-mode configuration: each of the 6 layout modes keeps its own
+// Per-layout-mode configuration: each of the 9 layout modes keeps its own
 // columns / icon size / spacing / corner radius / card opacity / font size etc.
 @interface LCATLayoutConfig : NSObject
 @property (nonatomic) NSInteger columnsPerRow;        // 1..6
@@ -272,6 +274,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 + (UIColor *)colorFromHex:(nullable NSString *)hex fallback:(UIColor *)fallback;
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
++ (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy;
++ (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density;
++ (NSString *)nameForCornerStyle:(LCATCornerStyle)style;
 + (NSString *)nameForSortMode:(LCATSortMode)mode;
 
 @end

@@ -139,6 +139,11 @@ static NSMutableArray *LCReorderedStored(NSArray *stored, NSArray *ordered,
     NSURLSession *_session;
     NSObject *_persistLock;
     dispatch_queue_t _refreshStateQueue;
+    // Serial snapshot-build queue: full refresh, single-source
+    // refresh and disk-cache load used to build concurrently on
+    // global queues and overwrite each other's latestSnapshot
+    // (stale base merged over a newer full snapshot and vice versa).
+    dispatch_queue_t _buildQueue;
     BOOL _refreshing;
     // 1.5.17: a forced refresh requested while a cache-respecting build runs.
     BOOL _refreshingForced;
@@ -168,6 +173,7 @@ static NSMutableArray *LCReorderedStored(NSArray *stored, NSArray *ordered,
         _session = [NSURLSession sessionWithConfiguration:config];
         _persistLock = [[NSObject alloc] init];
         _refreshStateQueue = dispatch_queue_create("com.lcappupdater.refresh", DISPATCH_QUEUE_SERIAL);
+        _buildQueue = dispatch_queue_create("com.lcappupdater.build", DISPATCH_QUEUE_SERIAL);
         _refreshWaiters = [NSMutableArray array];
         _cachedSnapshotWaiters = [NSMutableArray array];
     }
@@ -1016,13 +1022,13 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
         return;
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(_buildQueue, ^{
         LCUpdaterSnapshot *snapshot = [self snapshotFromDiskCaches];
+        if (snapshot && !self.latestSnapshot) {
+            self.latestSnapshot = snapshot;
+        }
+        LCUpdaterSnapshot *result = self.latestSnapshot ?: snapshot;
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (snapshot && !self.latestSnapshot) {
-                self.latestSnapshot = snapshot;
-            }
-            LCUpdaterSnapshot *result = self.latestSnapshot ?: snapshot;
             NSArray *waiters;
             @synchronized (self) {
                 waiters = [self->_cachedSnapshotWaiters copy];
@@ -1891,10 +1897,13 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 }
 
 - (void)runBuildForced:(BOOL)forced {
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(_buildQueue, ^{
         LCUpdaterSnapshot *snapshot = [self buildSnapshotForced:forced];
+        // Publish before freeing the build queue: a queued
+        // single-source build must merge into this snapshot, not
+        // race a main-queue publish that lands after it.
+        self.latestSnapshot = snapshot;
         dispatch_async(dispatch_get_main_queue(), ^{
-            self.latestSnapshot = snapshot;
             dispatch_async(self->_refreshStateQueue, ^{
                 self->_refreshing = NO;
                 self->_refreshingForced = NO;
@@ -2238,10 +2247,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         intermediate.jsonStatuses = jsonNow;
         intermediate.gitHubStatuses = githubNow;
         intermediate.refreshedAt = self.latestSnapshot.refreshedAt ?: [NSDate date];
-        [self prepareSnapshotForDisplay:intermediate];
-        [self fillMatchesForSnapshot:intermediate installed:installed library:libraryNow];
-        dispatch_async(dispatch_get_main_queue(), ^{
+        // Fetch threads finish concurrently; assembling two
+        // intermediates at once mutates the same shared status/app
+        // objects (sortedApps/search index/matches) in parallel.
+        @synchronized (lock) {
+            [self prepareSnapshotForDisplay:intermediate];
+            [self fillMatchesForSnapshot:intermediate installed:installed library:libraryNow];
             self.latestSnapshot = intermediate;
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
             [[NSNotificationCenter defaultCenter]
                 postNotificationName:LCUpdaterSnapshotDidRefreshNotification object:intermediate];
         });
@@ -2362,7 +2376,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         [self refreshAllWithCompletion:completion];
         return;
     }
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+    dispatch_async(_buildQueue, ^{
         LCUpdaterSnapshot *base = self.latestSnapshot;
         if (!base) {
             // Nothing to merge into yet: a full refresh is the honest fallback.
