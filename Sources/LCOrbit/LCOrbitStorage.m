@@ -84,11 +84,14 @@ static NSDictionary *ReadDocument(NSString *file,NSError **error) {
         return nil;
     }
     NSDictionary *values=document[@"preferences"];
-    for(id key in values) if(!PluginKey(key) || !PreferenceValue(key,values[key])) {
-        if(error) *error=Error(@"配置包含不允许的键或不正确的值类型。");
-        return nil;
-    }
-    return values;
+    // 版本升降级会留下另一版本才认识的键/枚举值（例如新布局
+    // taskSwitcherPresentation=2，旧版只认 0/1）。单个不兼容项不能
+    // 让整份配置失效并连环弹「配置未保存」：只丢弃不兼容项，保留
+    // 其余设置；下一次写入会把清理后的配置落盘。
+    NSMutableDictionary *sanitized=[NSMutableDictionary dictionaryWithCapacity:values.count];
+    for(id key in values)
+        if(PluginKey(key) && PreferenceValue(key,values[key])) sanitized[key]=values[key];
+    return sanitized;
 }
 static NSData *DocumentData(NSDictionary *values,NSError **error) {
     NSData *data=[NSJSONSerialization dataWithJSONObject:@{@"schemaVersion":@1,@"preferences":values}

@@ -204,10 +204,12 @@ static NSString *LCStripTag(NSString *tag) {
 // v1 did, and what a manual import amounts to).
 static SEL LCUpdaterResolveSignSelector(Class utils) {
     if (!utils) return NULL;
-    // Current LC renamed the signing entry; try new first, old fallback.
-    SEL newSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
+    // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
+    // so the manual-signing fallback (backup dir + Tweaks prompt) can be
+    // verified on device. Revert to signFilesWithURLs:/signFilesWithZSignWithURLs: after testing.
+    SEL newSel = NSSelectorFromString(@"signFilesWithURLs_TEMP_DISABLED:completionHandler:");
     if ([utils respondsToSelector:newSel]) return newSel;
-    SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
+    SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs_TEMP_DISABLED:completionHandler:");
     if ([utils respondsToSelector:oldSel]) return oldSel;
     return NULL;
 }

@@ -5132,6 +5132,18 @@ static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpd
                 alert.message = LCLocalizedFormat(@"正在下载 LC-SanHeYi 插件… %@", LCFormatSize(@(received)));
             }
         } completion:^(BOOL success, NSString *message, BOOL needsRestart) {
+            if (success) {
+                // 降级兼容：新布局值 2 是本版新增，旧版配置校验只认
+                // 0/1；不先改回 0，重启进旧版会整份配置被判不允许，
+                // 首次弹窗后叠弹「配置未保存」。其余设置不动。
+                id presentation = [[LCOrbitStorage preferences]
+                    objectForKey:@"LCFloatingMenu.taskSwitcherPresentation"];
+                if ([presentation isKindOfClass:NSNumber.class] &&
+                    [presentation integerValue] == 2) {
+                    [[LCOrbitStorage preferences] setInteger:0
+                        forKey:@"LCFloatingMenu.taskSwitcherPresentation"];
+                }
+            }
             [wait dismissViewControllerAnimated:YES completion:^{
                 UIViewController *top = LCUpdaterPreferredPresenter(presenter);
                 if (success && needsRestart) {
