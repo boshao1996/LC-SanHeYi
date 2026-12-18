@@ -67,6 +67,8 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
 @property(nonatomic) BOOL clipsToBounds;
 @property(nonatomic) CGFloat alpha, cornerRadius, depth;
 @property(nonatomic) CGFloat shadowRadius;
+@property(nonatomic) CGRect lastCropRect;
+@property(nonatomic) CGFloat lastMaskRadius;
 @property(nonatomic,copy) CALayerCornerCurve cornerCurve;
 @property(nonatomic,strong) UIView *firstResponder;
 @property(nonatomic,strong) NSMapTable<CALayer *,NSNumber *> *layerInput;
@@ -134,6 +136,29 @@ static void SuppressRemoteLayers(CALayer *layer,Class hostClass,NSMapTable<CALay
 }
 @end
 
+// snapshotView 对远程 guest 画面常返回整块黑图（非 nil），只判 nil
+// 兜不住。把快照缩到 24x24 采样：近乎全黑才判取不到，走图标兜底；
+// 正常深色界面只要有亮部就保留。
+static BOOL SnapshotLooksBlank(UIView *snapshot) {
+    if(!snapshot||CGRectIsEmpty(snapshot.bounds))return YES;
+    const size_t side=24;
+    CGColorSpaceRef space=CGColorSpaceCreateDeviceRGB();
+    uint8_t *pixels=calloc(side*side*4,1);
+    CGContextRef context=CGBitmapContextCreate(pixels,side,side,8,side*4,space,
+        kCGImageAlphaPremultipliedLast|kCGBitmapByteOrder32Big);
+    if(!context){free(pixels);CGColorSpaceRelease(space);return YES;}
+    CGContextTranslateCTM(context,0,side);
+    CGContextScaleCTM(context,side/snapshot.bounds.size.width,
+                      -side/snapshot.bounds.size.height);
+    [snapshot.layer renderInContext:context];
+    double total=0;uint8_t peak=0;
+    for(size_t i=0;i<side*side;i++) {
+        uint8_t lum=(uint8_t)(pixels[i*4]*.299+pixels[i*4+1]*.587+pixels[i*4+2]*.114);
+        total+=lum;if(lum>peak)peak=lum;
+    }
+    CGContextRelease(context);CGColorSpaceRelease(space);free(pixels);
+    return total/(side*side)<10&&peak<32;
+}
 static UIImage *TaskIcon(NSDictionary *task) {
     NSString *folder=task[@"folder"];if(![folder isKindOfClass:NSString.class]||!folder.length)return nil;
     for(NSString *file in @[@"LCAppIconLight.png",@"LCAppIconDark.png"]) { UIImage *icon=[UIImage imageWithContentsOfFile:[folder stringByAppendingPathComponent:file]];if(icon)return icon; }
@@ -164,6 +189,7 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic,strong) UILabel *name;
 @property(nonatomic,strong) UIView *tile; // 新布局顶部小卡底板
 @property(nonatomic,strong) UIView *topPreview; // 新布局顶部小卡：各自软件预览快照
+@property(nonatomic,strong) UIView *topHeader; // 新布局小卡顶部图标+名称底衬
 @property(nonatomic) CGSize topPreviewSourceSize;
 @property(nonatomic,strong) LCOrbitTaskPlacement *placement;
 @property(nonatomic) CGAffineTransform restingTransform;
@@ -397,13 +423,17 @@ static UIWindow *WindowSwitchWindow;
             // 顶部小卡直接显示各自软件打开时的预览画面（下方取任务窗口
             // 快照填充），不再用占位线/图标；底板只作边框与兜底底色。
             card.tile=[UIView new];card.tile.accessibilityIdentifier=[@"orbit.task.tile." stringByAppendingString:token];
-            card.tile.backgroundColor=[UIColor colorWithWhite:.12 alpha:1];
+            card.tile.backgroundColor=[UIColor colorWithWhite:.22 alpha:1]; // 无预览兜底不黑
             card.tile.layer.cornerRadius=16;card.tile.layer.cornerCurve=kCACornerCurveContinuous;
             card.tile.layer.borderWidth=.5;card.tile.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.35].CGColor;
             card.tile.userInteractionEnabled=NO;[card addSubview:card.tile];
+            card.topHeader=[UIView new];
+            card.topHeader.backgroundColor=[UIColor.blackColor colorWithAlphaComponent:.38];
+            card.topHeader.layer.cornerRadius=10;card.topHeader.layer.cornerCurve=kCACornerCurveContinuous;
+            card.topHeader.userInteractionEnabled=NO;[card addSubview:card.topHeader];
         }
         card.icon=[[UIImageView alloc] initWithImage:TaskIcon(task)?:[UIImage systemImageNamed:@"app.fill"]];card.icon.accessibilityIdentifier=[@"orbit.task.icon." stringByAppendingString:token];card.icon.contentMode=UIViewContentModeScaleAspectFit;card.icon.layer.cornerRadius=6;card.icon.clipsToBounds=YES;card.icon.tintColor=UIColor.whiteColor;[card addSubview:card.icon];
-        card.name=[UILabel new];card.name.text=card.accessibilityLabel;card.name.font=[UIFont systemFontOfSize:self.topRowPresentation?13:14 weight:UIFontWeightSemibold];card.name.textColor=self.topRowPresentation?[UIColor colorWithWhite:.12 alpha:1]:UIColor.whiteColor;card.name.numberOfLines=1;card.name.lineBreakMode=NSLineBreakByTruncatingTail;card.name.accessibilityIdentifier=[@"orbit.task.name." stringByAppendingString:token];[card addSubview:card.name];
+        card.name=[UILabel new];card.name.text=card.accessibilityLabel;card.name.font=[UIFont systemFontOfSize:self.topRowPresentation?13:14 weight:UIFontWeightSemibold];card.name.textColor=UIColor.whiteColor;card.name.numberOfLines=1;card.name.lineBreakMode=NSLineBreakByTruncatingTail;card.name.accessibilityIdentifier=[@"orbit.task.name." stringByAppendingString:token];[card addSubview:card.name];
         card.preview=[UIView new];card.preview.accessibilityIdentifier=[@"orbit.task.preview." stringByAppendingString:token];card.preview.backgroundColor=UIColor.clearColor;card.preview.clipsToBounds=YES;card.preview.layer.cornerRadius=28;card.preview.layer.cornerCurve=kCACornerCurveContinuous;
         // Live App previews are already rounded and shadowed; an extra transparent
         // outline can draw across a neighboring card in the stacked switcher.
@@ -472,8 +502,9 @@ static UIWindow *WindowSwitchWindow;
             // 尚未被缩放/隐藏，snapshotView 拿到的是软件打开的预览图；
             // 中间大窗口仍显示选中任务的实时画面，两者互不抢同一视图。
             UIView *sourceView=card.placement?card.placement.view:controller.view;
-            UIView *snapshot=sourceView?[sourceView snapshotViewAfterScreenUpdates:NO]:nil;
-            if(snapshot&&!CGRectIsEmpty(sourceView.bounds)) {
+            UIView *snapshot=(sourceView&&!sourceView.hidden&&sourceView.alpha>.01)?
+                [sourceView snapshotViewAfterScreenUpdates:NO]:nil;
+            if(snapshot&&!CGRectIsEmpty(sourceView.bounds)&&!SnapshotLooksBlank(snapshot)) {
                 card.topPreview=snapshot;
                 card.topPreviewSourceSize=sourceView.bounds.size;
                 card.topPreview.accessibilityIdentifier=[@"orbit.task.top-preview." stringByAppendingString:token];
@@ -482,8 +513,15 @@ static UIWindow *WindowSwitchWindow;
                 card.topPreview.layer.cornerCurve=kCACornerCurveContinuous;
                 [card addSubview:card.topPreview];
             }
-            card.icon.hidden=YES;
-            card.name.hidden=YES;
+            // 小卡恢复图标+名称（参照图有图标）：有预览时叠在顶部，
+            // 无预览/黑图时图标放大居中兜底（布局见 viewDidLayoutSubviews）。
+            card.icon.hidden=NO;card.name.hidden=NO;
+            card.name.layer.shadowColor=UIColor.blackColor.CGColor;
+            card.name.layer.shadowOpacity=.6;card.name.layer.shadowRadius=2;
+            card.name.layer.shadowOffset=CGSizeZero;
+            [card bringSubviewToFront:card.topHeader];
+            [card bringSubviewToFront:card.icon];
+            [card bringSubviewToFront:card.name];
         }
         // The entire App-content rectangle belongs to task gestures, including
         // areas that depict buttons, lists, web views or a playing video.
@@ -631,13 +669,14 @@ static UIWindow *WindowSwitchWindow;
     if(!self.topRowPresentation||!self.topRowPageControl)return;
     NSUInteger perPage=MAX((NSUInteger)1,self.cardsPerPage);
     NSUInteger pageCount=self.cards.count?(self.cards.count+perPage-1)/perPage:0;
-    self.topRowPageControl.numberOfPages=pageCount;
-    self.topRowPageControl.hidden=pageCount<=1;
+    if(self.topRowPageControl.numberOfPages!=(NSInteger)pageCount)self.topRowPageControl.numberOfPages=pageCount;
+    if(self.topRowPageControl.hidden!=(pageCount<=1))self.topRowPageControl.hidden=pageCount<=1;
     if(pageCount) {
         NSInteger page=self.stride>0?
             (NSInteger)llround(self.pages.contentOffset.x/self.stride):
             (NSInteger)(self.selectedIndex/perPage);
-        self.topRowPageControl.currentPage=MIN((NSInteger)pageCount-1,MAX(0,page));
+        NSInteger cp=MIN((NSInteger)pageCount-1,MAX(0,page));
+        if(self.topRowPageControl.currentPage!=cp)self.topRowPageControl.currentPage=cp;
     }
 }
 - (void)topRowPageControlChanged:(UIPageControl *)control {
@@ -647,6 +686,17 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)refreshTopRowSelection {
     if(!self.topRowPresentation)return;
+    // 切换先清旧：所有卡的中间画面/海报先隐藏并停掉残留动画，
+    // 再上新选中，避免新旧画面同帧重叠串字。
+    for(LCOrbitTaskCard *card in self.cards) {
+        card.preview.hidden=YES;
+        if(card.placement) {
+            [card.placement.view.layer removeAllAnimations];
+            if(card.index!=self.selectedIndex)card.placement.view.alpha=0;
+        }
+        if(card.staticPoster&&card.index!=self.selectedIndex)
+            card.staticPoster.hidden=YES;
+    }
     for(LCOrbitTaskCard *card in self.cards) {
         BOOL selected=card.index==self.selectedIndex;
         card.preview.hidden=!selected;
@@ -797,6 +847,28 @@ static UIWindow *WindowSwitchWindow;
                 card.topPreview.layer.cornerRadius=14/MAX(.01,scaleX);
             }
             card.preview.frame=CGRectMake(8,8,MAX(1,topCardWidth-16),MAX(1,topCardHeight-16));
+            card.icon.hidden=NO;card.icon.alpha=1;
+            card.name.hidden=NO;card.name.alpha=1;
+            if(card.topPreview) {
+                card.topHeader.hidden=NO;
+                card.topHeader.frame=CGRectMake(4,4,MAX(1,topCardWidth-8),30);
+                card.icon.frame=CGRectMake(8,8,22,22);
+                card.icon.layer.cornerRadius=5;
+                card.name.textAlignment=NSTextAlignmentLeft;
+                card.name.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+                card.name.frame=CGRectMake(34,8,MAX(1,topCardWidth-40),22);
+            } else {
+                // 预览取不到/黑图：大图标居中+名称在下，不留黑卡。
+                card.topHeader.hidden=YES;
+                CGFloat iconSize=MIN(48,topCardWidth*.55);
+                card.icon.frame=CGRectMake((topCardWidth-iconSize)*.5,
+                    topCardHeight*.5-iconSize*.5-12,iconSize,iconSize);
+                card.icon.layer.cornerRadius=iconSize*.225;
+                card.name.textAlignment=NSTextAlignmentCenter;
+                card.name.font=[UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+                card.name.frame=CGRectMake(4,topCardHeight*.5+iconSize*.5-6,
+                                           MAX(1,topCardWidth-8),20);
+            }
             card.touchShield.frame=card.bounds;
             continue;
         }
@@ -850,7 +922,7 @@ static UIWindow *WindowSwitchWindow;
             CGRect frame=[card.preview convertRect:card.preview.bounds toView:poster.superview];
             if(!CGRectIsEmpty(frame) && isfinite(frame.origin.x) && isfinite(frame.origin.y)
                && isfinite(frame.size.width) && isfinite(frame.size.height)) {
-                poster.frame=frame;
+                if(!CGRectEqualToRect(poster.frame,frame))poster.frame=frame;
                 poster.layer.cornerRadius=card.preview.layer.cornerRadius*fabs(card.transform.a);
                 if(self.topRowPresentation) {
                     // 中间大卡片不放软件图标；无实时画面时只保留大窗口底板。
@@ -868,6 +940,7 @@ static UIWindow *WindowSwitchWindow;
         }
         LCOrbitTaskPlacement *placement=card.placement;
         if(!placement)continue;
+        if(self.topRowPresentation&&card.index!=self.selectedIndex)continue;
         CGRect frame=[card.preview convertRect:card.preview.bounds toView:placement.parent];
         CGSize source=placement.view.bounds.size;
         if(source.width<=0||source.height<=0||CGRectIsEmpty(frame))continue;
@@ -885,20 +958,25 @@ static UIWindow *WindowSwitchWindow;
                                        (source.height-crop.height)*.5,
                                        crop.width,crop.height);
             radius=card.preview.layer.cornerRadius/scale;
-            CAShapeLayer *mask=[placement.view.layer.mask isKindOfClass:CAShapeLayer.class]?
-                (CAShapeLayer *)placement.view.layer.mask:[CAShapeLayer layer];
-            CGPathRef path=[UIBezierPath bezierPathWithRoundedRect:cropRect
-                                                      cornerRadius:radius].CGPath;
-            if((self.transitioning||self.entranceAnimator)&&mask.path&&
-               !CGPathEqualToPath(mask.path,path)) {
-                CABasicAnimation *anim=[CABasicAnimation animationWithKeyPath:@"path"];
-                anim.fromValue=(__bridge id)mask.path;
-                anim.toValue=(__bridge id)path;
-                anim.duration=.35;
-                [mask addAnimation:anim forKey:@"task.center.crop"];
+            if(![placement.view.layer.mask isKindOfClass:CAShapeLayer.class]||
+               !CGRectEqualToRect(placement.lastCropRect,cropRect)||
+               fabs(placement.lastMaskRadius-radius)>.5) {
+                CAShapeLayer *mask=[placement.view.layer.mask isKindOfClass:CAShapeLayer.class]?
+                    (CAShapeLayer *)placement.view.layer.mask:[CAShapeLayer layer];
+                CGPathRef path=[UIBezierPath bezierPathWithRoundedRect:cropRect
+                                                          cornerRadius:radius].CGPath;
+                if((self.transitioning||self.entranceAnimator)&&mask.path) {
+                    CABasicAnimation *anim=[CABasicAnimation animationWithKeyPath:@"path"];
+                    anim.fromValue=(__bridge id)mask.path;
+                    anim.toValue=(__bridge id)path;
+                    anim.duration=.35;
+                    [mask addAnimation:anim forKey:@"task.center.crop"];
+                }
+                mask.path=path;
+                placement.view.layer.mask=mask;
+                placement.lastCropRect=cropRect;
+                placement.lastMaskRadius=radius;
             }
-            mask.path=path;
-            placement.view.layer.mask=mask;
             placement.view.layer.cornerRadius=0;
             shadowBounds=(CGRect){CGPointZero,crop};
         } else {
@@ -913,10 +991,13 @@ static UIWindow *WindowSwitchWindow;
             placement.shadowRadius=radius;
             placement.shadow.layer.shadowPath=[UIBezierPath bezierPathWithRoundedRect:shadowBounds cornerRadius:radius].CGPath;
         }
-        placement.shadow.transform=placement.view.transform;
-        placement.shadow.center=placement.view.center;
-        placement.shadow.layer.zPosition=placement.view.layer.zPosition-.01;
-        placement.shadow.alpha=placement.view.alpha;
+        if(!CGAffineTransformEqualToTransform(placement.shadow.transform,placement.view.transform))
+            placement.shadow.transform=placement.view.transform;
+        if(!CGPointEqualToPoint(placement.shadow.center,placement.view.center))
+            placement.shadow.center=placement.view.center;
+        CGFloat shadowZ=placement.view.layer.zPosition-.01;
+        if(placement.shadow.layer.zPosition!=shadowZ)placement.shadow.layer.zPosition=shadowZ;
+        if(placement.shadow.alpha!=placement.view.alpha)placement.shadow.alpha=placement.view.alpha;
     }
 }
 - (void)updateDeck {
@@ -954,10 +1035,12 @@ static UIWindow *WindowSwitchWindow;
     }
     CGFloat leftEdge=self.pages.contentOffset.x,rightEdge=leftEdge+self.pages.bounds.size.width;
     for(LCOrbitTaskCard *card in self.cards) {
+        if(scrolling&&!CGRectIntersectsRect(card.frame,nearby))continue;
         if(self.topRowPresentation) {
-            // 小卡只显示软件预览画面，不叠图标/名称。
-            card.icon.alpha=0;card.icon.hidden=YES;
-            card.name.alpha=0;card.name.hidden=YES;
+            if(card.icon.alpha!=1)card.icon.alpha=1;
+            if(card.icon.hidden)card.icon.hidden=NO;
+            if(card.name.alpha!=1)card.name.alpha=1;
+            if(card.name.hidden)card.name.hidden=NO;
             continue;
         }
         CGRect cardFrame=card.frame;
@@ -993,7 +1076,6 @@ static UIWindow *WindowSwitchWindow;
     [CATransaction setDisableActions:YES];
     // 横滑翻页时中间大窗口保持居中，不随小卡一起滑走。
     [self refreshTopRowPageControl];
-    [self refreshTopRowSelection];
     [self updateDeck];
     [self updateLiveGeometry];
     [CATransaction commit];
@@ -1201,28 +1283,33 @@ static UIWindow *WindowSwitchWindow;
     NSUInteger perPage=MAX((NSUInteger)1,self.cardsPerPage);
     CGFloat targetOffset=self.stride>0?(index/perPage)*self.stride:self.pages.contentOffset.x;
     BOOL pageChanged=fabs(self.pages.contentOffset.x-targetOffset)>.5;
-    __weak typeof(self) weakSelf=self;
-    void (^apply)(void)=^{
-        [weakSelf refreshTopRowSelection];
-        [weakSelf refreshTopRowPageControl];
-        [weakSelf updateDeck];
-        [weakSelf updateLiveGeometry];
-    };
-    if(UIAccessibilityIsReduceMotionEnabled()) {
-        if(pageChanged)self.pages.contentOffset=CGPointMake(targetOffset,0);
-        apply();
-        return;
+    // 先清旧再上新，且全程关隐式动画：旧写法把 alpha 0/1 切换放进
+    // 0.25s UIView 动画，新旧画面交叉淡入淡出同帧重叠串字。
+    // 现在同一事务内清掉全部中间画面、摆好新画面几何、最后只显示
+    // 新选中；翻页滚动动画与坞选中动画各自保留，不带画面交叉。
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    for(LCOrbitTaskCard *card in self.cards) {
+        card.preview.hidden=YES;
+        if(card.placement) {
+            [card.placement.view.layer removeAllAnimations];
+            card.placement.view.alpha=0;
+        }
+        if(card.staticPoster)card.staticPoster.hidden=YES;
     }
+    [self refreshTopRowSelection];
+    [self refreshTopRowPageControl];
+    [self updateLiveGeometry]; // 新画面先摆到大窗口位置/裁剪
+    [self updateDeck];         // 最后只把新选中 alpha 置 1
+    [CATransaction commit];
     if(pageChanged) {
-        self.programmaticPageScroll=YES;
-        [self.pages setContentOffset:CGPointMake(targetOffset,0) animated:YES];
+        if(UIAccessibilityIsReduceMotionEnabled()) {
+            self.pages.contentOffset=CGPointMake(targetOffset,0);
+        } else {
+            self.programmaticPageScroll=YES;
+            [self.pages setContentOffset:CGPointMake(targetOffset,0) animated:YES];
+        }
     }
-    [UIView animateWithDuration:.25
-                          delay:0
-                        options:UIViewAnimationOptionCurveEaseInOut|
-                                UIViewAnimationOptionBeginFromCurrentState
-                     animations:apply
-                     completion:nil];
 }
 - (void)cardTapped:(UITapGestureRecognizer *)tap {
     if(tap.state!=UIGestureRecognizerStateEnded)return;
