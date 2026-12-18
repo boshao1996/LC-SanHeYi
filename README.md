@@ -152,3 +152,4 @@ VERSION                   版本号（决定产物文件名）
 - **LCAnimeTheme** — 桌面网格布局主题（美化）模块。作者 123huaiyy（[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme)），MIT（见 `LICENSE-LCAnimeTheme`）；融合基底为 v1.4.1，另选择性同步 v1.4.2/v1.4.3 第 2、4–7 项与 v1.4.4 不冲突新项（冲突保留本地，搜索框等已删功能不带回）（未同步第 1 项长按多任务/启动；第 3 项原生应用设置入口因无桥兜底与「游戏详情与设置」重复已去掉；未实现 `LCBuiltInThemeHostBridge` 桥类，相关功能走独立模式兜底）；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 完整署名与改动记录见 [NOTICE.md](NOTICE.md)。`LICENSE` 为 AGPL-3.0 原文，未做修改。
+
