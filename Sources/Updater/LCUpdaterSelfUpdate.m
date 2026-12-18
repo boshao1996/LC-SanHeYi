@@ -189,6 +189,14 @@ static NSString *LCStripTag(NSString *tag) {
 - (void)fetchWebFallbackForRepo:(NSString *)repo
                installedVersion:(NSString *)installedVersion
                      completion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
+- (void)fetchWebAssetForRepo:(NSString *)repo
+                         tag:(NSString *)tag
+                     version:(NSString *)version
+            installedVersion:(NSString *)installedVersion
+                  completion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
+- (void)fetchPreviousWebFallbackForRepo:(NSString *)repo
+                       installedVersion:(NSString *)installedVersion
+                             completion:(void (^)(LCUpdaterSelfUpdateInfo * _Nullable info, NSError * _Nullable error))completion;
 - (void)installReleaseInfo:(LCUpdaterSelfUpdateInfo *)info
                  restoring:(BOOL)restoring
                   progress:(void (^ _Nullable)(int64_t, int64_t))progress
@@ -491,10 +499,25 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             completion(nil, error ?: LCUpdateError(LCLocalized(@"GitHub 接口限流，备用通道也未取到版本，请稍后重试。")));
             return;
         }
+        [strongSelf fetchWebAssetForRepo:repo tag:tag version:version
+                        installedVersion:installedVersion completion:completion];
+    }] resume];
+}
+
+// expanded_assets/<tag> (github.com web, no API quota): asset direct
+// download link + sha256 for one known tag. Shared by the latest-update
+// fallback and the restore-previous fallback.
+- (void)fetchWebAssetForRepo:(NSString *)repo
+                         tag:(NSString *)tag
+                     version:(NSString *)version
+            installedVersion:(NSString *)installedVersion
+                  completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
         NSString *assetsURL = [NSString stringWithFormat:@"https://github.com/%@/releases/expanded_assets/%@",
                                repo, [tag stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]]];
-        NSMutableURLRequest *areq = [strongSelf requestForURL:[NSURL URLWithString:assetsURL] accept:@"text/html"];
-        [[strongSelf->_session dataTaskWithRequest:areq completionHandler:^(NSData *adata, NSURLResponse *aresp, NSError *aerror) {
+        NSMutableURLRequest *areq = [self requestForURL:[NSURL URLWithString:assetsURL] accept:@"text/html"];
+        __weak typeof(self) weakSelf = self;
+        [[_session dataTaskWithRequest:areq completionHandler:^(NSData *adata, NSURLResponse *aresp, NSError *aerror) {
+            __unused typeof(weakSelf) strongSelf = weakSelf;
             NSString *html = adata.length ? [[NSString alloc] initWithData:adata encoding:NSUTF8StringEncoding] : nil;
             NSString *download = nil;
             NSString *digest = nil;
@@ -542,9 +565,54 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                 : LCVersionIsOlder(installedVersion, nil, version, nil);
             completion(info, nil);
         }] resume];
-    }] resume];
 }
 
+// Restore-previous web fallback (no API quota): releases.atom lists the
+// recent Release tags; pick the highest version below the installed one,
+// then resolve its asset via expanded_assets. Atom carries no
+// prerelease flag, but test tags sit above the formal version, so the
+// below-installed filter keeps them out in practice; this only runs
+// when the API path already failed (403/429 rate limit).
+- (void)fetchPreviousWebFallbackForRepo:(NSString *)repo
+                       installedVersion:(NSString *)installedVersion
+                             completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
+    NSString *atomURL = [NSString stringWithFormat:@"https://github.com/%@/releases.atom", repo];
+    NSMutableURLRequest *req = [self requestForURL:[NSURL URLWithString:atomURL]
+                                            accept:@"application/atom+xml"];
+    __weak typeof(self) weakSelf = self;
+    [[_session dataTaskWithRequest:req completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        NSString *xml = data.length ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : nil;
+        NSString *bestTag = nil;
+        NSString *bestVersion = nil;
+        if (strongSelf && !error && xml.length) {
+            NSString *pattern = @"releases/tag/(v?[0-9]{1,9}(?:\\.[0-9]{1,9}){0,2})\"";
+            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pattern options:0 error:nil];
+            for (NSTextCheckingResult *m in [re matchesInString:xml options:0 range:NSMakeRange(0, xml.length)]) {
+                if (m.numberOfRanges < 2) continue;
+                NSString *tag = [xml substringWithRange:[m rangeAtIndex:1]];
+                NSString *version = LCStripTag(tag);
+                if (!LCVersionIsOlder(version, nil, installedVersion, nil)) continue;
+                if (bestVersion && !LCVersionIsOlder(bestVersion, nil, version, nil)) continue;
+                bestTag = tag;
+                bestVersion = version;
+            }
+        }
+        if (!strongSelf || !bestTag.length) {
+            completion(nil, error ?: LCUpdateError(LCLocalized(@"GitHub 接口限流，备用通道未取到上一版本，请稍后重试。")));
+            return;
+        }
+        [strongSelf fetchWebAssetForRepo:repo tag:bestTag version:bestVersion
+                        installedVersion:installedVersion
+                              completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+            if (info) {
+                info.isNewer = NO;
+                strongSelf->_previousInfo = info;
+            }
+            completion(info, err);
+        }];
+    }] resume];
+}
 
 - (void)checkForUpdateForced:(BOOL)force
                   completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
@@ -1050,7 +1118,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             return;
         }
         if (error) {
-            finishOnMain(nil, error);
+            // API rate limit (403/429) used to dead-end restore here;
+            // fall back to the github.com web channel (no API quota).
+            [strongSelf fetchPreviousWebFallbackForRepo:LCUpdaterSelfUpdateDefaultRepo
+                                       installedVersion:installed
+                                             completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                finishOnMain(info, info ? nil : error);
+            }];
             return;
         }
         // Highest stable version below the installed one (not merely the
@@ -1080,7 +1154,11 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             if (info) best = info;
         }
         if (!best) {
-            finishOnMain(nil, LCUpdateError(LCLocalized(@"没有可恢复的上一版本。")));
+            [strongSelf fetchPreviousWebFallbackForRepo:LCUpdaterSelfUpdateDefaultRepo
+                                       installedVersion:installed
+                                             completion:^(LCUpdaterSelfUpdateInfo *info, NSError *err) {
+                finishOnMain(info, info ? nil : LCUpdateError(LCLocalized(@"没有可恢复的上一版本。")));
+            }];
             return;
         }
         best.isNewer = NO;
@@ -1127,8 +1205,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     Class utils = NSClassFromString(@"LCUtils");
     SEL signSel = LCUpdaterResolveSignSelector(utils); // 新旧签名接口兼容，自动签名优先
 
-    NSURL *assetURL = info.apiAssetURL ?: info.browserDownloadURL;
-    NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
+    // Direct browser download first: the api.github.com asset URL
+    // consumes the anonymous API quota and 403s once rate-limited,
+    // which broke restore even after the version was already known.
+    NSURL *assetURL = info.browserDownloadURL ?: info.apiAssetURL;
+    NSString *accept = [assetURL.host.lowercaseString isEqualToString:@"api.github.com"]
+        ? @"application/octet-stream" : @"*/*";
     NSURLRequest *request = [self requestForURL:assetURL accept:accept];
     // 1.5.7: download task (not a data task) so the UI gets real progress.
     // Same ephemeral config as _session, same redirector, so the

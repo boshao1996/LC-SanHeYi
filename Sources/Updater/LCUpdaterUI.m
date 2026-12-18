@@ -7498,7 +7498,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
                 }];
                 return;
             }
-            NSURL *assetURL = info.apiAssetURL ?: info.browserDownloadURL;
+            NSURL *assetURL = info.browserDownloadURL ?: info.apiAssetURL; // direct link: no API quota
             if (!assetURL) {
                 [wait dismissViewControllerAnimated:YES completion:^{
                     [controller showErrorMessage:LCLocalized(@"没有找到可用的 .dylib Release。")];
@@ -7508,7 +7508,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
             // Same URL/Accept choice as the tweak-update install
             // (Tweaks.m): the api.github.com asset URL needs
             // application/octet-stream, the browser download URL does not.
-            NSString *accept = info.apiAssetURL ? @"application/octet-stream" : @"*/*";
+            NSString *accept = [assetURL.host.lowercaseString isEqualToString:@"api.github.com"] ? @"application/octet-stream" : @"*/*";
             [[LCUpdaterSelfUpdate sharedUpdater] downloadDataFromURL:assetURL accept:accept completion:^(NSData *data, NSInteger status, NSError *downloadError) {
                 // downloadDataFromURL calls back on a background queue.
                 dispatch_async(dispatch_get_main_queue(), ^{

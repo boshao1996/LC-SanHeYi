@@ -813,7 +813,7 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
                 result.unknownInstalled = NO;
                 result.version = info.version;
                 result.size = info.size;
-                result.downloadURL = info.apiAssetURL ?: info.browserDownloadURL;
+                result.downloadURL = info.browserDownloadURL ?: info.apiAssetURL; // direct link: no API quota
                 result.notes = info.notes;
                 result.releaseInfo = info;
                 done(result, nil);
@@ -842,7 +842,7 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
             result.unknownInstalled = installed.length == 0;
             result.version = info.version;
             result.size = info.size;
-            result.downloadURL = info.apiAssetURL ?: info.browserDownloadURL;
+            result.downloadURL = info.browserDownloadURL ?: info.apiAssetURL; // direct link: no API quota
             result.notes = info.notes;
             result.releaseInfo = info;
             done(result, nil);
@@ -1134,7 +1134,7 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
             done(NO, LCLocalized(@"无法获取 GitHub Releases。"), NO);
             return;
         }
-        NSString *accept = info.releaseInfo.apiAssetURL ? @"application/octet-stream" : @"*/*";
+        NSString *accept = [assetURL.host.lowercaseString isEqualToString:@"api.github.com"] ? @"application/octet-stream" : @"*/*";
         [[LCUpdaterSelfUpdate sharedUpdater] downloadDataFromURL:assetURL accept:accept completion:^(NSData *data, NSInteger status, NSError *error) {
             if (error || status >= 400 || !data.length) {
                 done(NO, error.localizedDescription ?: LCLocalizedFormat(@"下载失败（HTTP %ld）。", (long)status), NO);
