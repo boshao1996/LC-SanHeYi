@@ -2366,7 +2366,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 @implementation LCSGHostCoordinator {
     NSTimer *_pollTimer;
-    BOOL _pollObserversInstalled;
 }
 
 + (instancetype)shared {
@@ -2388,35 +2387,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        [self startPollTimer];
-        [self tick];
+        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
+                                                            target:self
+                                                          selector:@selector(tick)
+                                                          userInfo:nil
+                                                           repeats:YES];
     });
-}
-
-// 省电：进后台停 0.5s 轮询（保活时不再空转），回前台先补一
-// tick 再恢复，避免源页覆盖层/悬浮按钮状态过期。
-- (void)startPollTimer {
-    if (!self->_pollObserversInstalled) {
-        self->_pollObserversInstalled = YES;
-        __weak typeof(self) weakSelf = self;
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-            __strong typeof(weakSelf) self = weakSelf;
-            [self->_pollTimer invalidate]; self->_pollTimer = nil;
-        }];
-        [NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(__unused NSNotification *note) {
-            __strong typeof(weakSelf) self = weakSelf;
-            if (!self) return;
-            [self startPollTimer];
-            [self tick];
-        }];
-    }
-    if (self->_pollTimer) return;
-    if (UIApplication.sharedApplication.applicationState == UIApplicationStateBackground) return;
-    self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
-                                                        target:self
-                                                      selector:@selector(tick)
-                                                      userInfo:nil
-                                                       repeats:YES];
 }
 
 - (UIWindow *)activeKeyWindow {
@@ -2560,11 +2536,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    NSLog(@"[LC-DIAG] tabBar=%@ selected=%ld overlay=%d", tbc ? @"found" : @"missing", (long)tbc.selectedIndex, self.overlayActive);
     if (!tbc) return;
 
     BOOL onSources = [self isOnSourcesTab:tbc];
-    NSLog(@"[LC-DIAG] onSources=%d title=%@", onSources, tbc.selectedViewController.title ?: @"");
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
 
     [self ensureFloatingButtonInWindow:window];

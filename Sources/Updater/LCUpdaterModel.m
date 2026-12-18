@@ -9,7 +9,7 @@
 #define LC_BATCH_MASK 0
 #endif
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.1"
+#define LCSTRENGTHEN_VERSION "2.8"
 #endif
 NSString * const LCUpdaterVersion = @LCSTRENGTHEN_VERSION;
 NSString * const LCUpdaterJSONSourceDefaultsKey = @"LCAltStoreSourceURLs";
@@ -216,7 +216,7 @@ NSComparisonResult LCCompareVersions(NSString *a, NSString *aBuild, NSString *b,
         return aPre ? NSOrderedAscending : NSOrderedDescending;
     }
     if (aPre && bPre) {
-        NSComparisonResult suffix = [as compare:bs];
+        NSComparisonResult suffix = [as compare:bs options:NSNumericSearch];
         if (suffix != NSOrderedSame) {
             return suffix;
         }
@@ -343,8 +343,11 @@ BOOL LCVersionIsOlder(NSString *installed, NSString *installedBuild, NSString *l
     if ([sb hasPrefix:@"v"]) {
         sb = [sb substringFromIndex:1];
     }
+    // Upstream 1.5.22: equal version is current when either build is
+    // unknown; only two known, different builds differ.
     return [ia isEqualToString:sb] &&
-        ((LCSafeString(app.buildVersion).length == 0 && LCSafeString(self.buildVersion).length == 0) ||
+        (LCSafeString(app.buildVersion).length == 0 ||
+         LCSafeString(self.buildVersion).length == 0 ||
          [LCSafeString(app.buildVersion) isEqualToString:LCSafeString(self.buildVersion)]);
 }
 @end

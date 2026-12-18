@@ -15,6 +15,8 @@
 NS_ASSUME_NONNULL_BEGIN
 
 FOUNDATION_EXPORT NSString * const LCUpdaterTweakSourcesDefaultsKey; // LCAppUpdaterTweakSources
+/// Upstream 1.5.21: posted when tweak update results change (badge recount).
+FOUNDATION_EXPORT NSString * const LCUpdaterTweakUpdatesDidChangeNotification;
 
 @interface LCUpdaterTweakItem : NSObject
 @property (nonatomic, copy) NSString *relativePath; // "Foo.dylib" or "Folder/Bar.dylib"
@@ -73,6 +75,8 @@ FOUNDATION_EXPORT NSString * const LCUpdaterTweakSourcesDefaultsKey; // LCAppUpd
 /// Update-check results shared by every Tweaks controller (root + folder
 /// drill-downs), keyed by relative path. Mutated on the main queue only.
 @property (nonatomic, strong, readonly) NSMutableDictionary<NSString *, LCUpdaterTweakUpdateInfo *> *sharedUpdateResults;
+/// Upstream 1.5.21: managed tweak updates currently available (badge).
+@property (nonatomic, assign, readonly) NSUInteger availableTweakUpdateCount;
 
 /// Stable identity of a source (kind + repo/url + asset), used to detect
 /// a cached check result that predates a source change.

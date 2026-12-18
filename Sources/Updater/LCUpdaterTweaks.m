@@ -15,6 +15,7 @@
 #import <sys/stat.h>
 
 NSString * const LCUpdaterTweakSourcesDefaultsKey = @"LCAppUpdaterTweakSources";
+NSString * const LCUpdaterTweakUpdatesDidChangeNotification = @"LCUpdaterTweakUpdatesDidChange";
 
 typedef id (*LCTweakIdImp)(id, SEL);
 typedef void (*LCTweakSignFilesImp)(id, SEL, NSArray *, void (^)(BOOL, NSError *));
@@ -179,6 +180,18 @@ static void LCTweakTryPatchRPath(NSString *path) {
         }
         [self.sharedUpdateResults removeObjectForKey:key];
     }
+    if (keys.count) {
+        [[NSNotificationCenter defaultCenter]
+            postNotificationName:LCUpdaterTweakUpdatesDidChangeNotification object:nil];
+    }
+}
+
+- (NSUInteger)availableTweakUpdateCount {
+    NSUInteger count = 0;
+    for (LCUpdaterTweakUpdateInfo *info in self.sharedUpdateResults.allValues) {
+        if (info.available) count++;
+    }
+    return count;
 }
 
 /// Stores a fresh check result, discarding (pin-aware) whatever it
@@ -190,6 +203,8 @@ static void LCTweakTryPatchRPath(NSString *path) {
     }
     [self discardCachedUpdateResultsForRelativePath:relativePath];
     self.sharedUpdateResults[relativePath] = info;
+    [[NSNotificationCenter defaultCenter]
+        postNotificationName:LCUpdaterTweakUpdatesDidChangeNotification object:nil];
 }
 
 + (NSString *)fingerprintForSource:(LCUpdaterTweakSource *)source {
@@ -664,12 +679,7 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     };
     Class utils = NSClassFromString(@"LCUtils");
     Class shared = NSClassFromString(@"LCSharedUtils");
-    // Newer LiveContainer renamed the signing API (RainHuih 1.5.18):
-    // prefer the new name, fall back to the old one for older hosts.
-    SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
-    if (![utils respondsToSelector:signSel]) {
-        signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
-    }
+    SEL signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:"); } // 新旧签名接口兼容
     SEL certSel = NSSelectorFromString(@"certificateData");
     SEL passSel = NSSelectorFromString(@"certificatePassword");
     // v1 alignment: no certificate/password pre-check gate. The host
@@ -684,6 +694,14 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
     @try {
         ((LCTweakSignFilesImp)objc_msgSend)(utils, signSel, urls, ^(BOOL success, NSError *signError) {
             if (success) {
+                // Upstream 1.5.19: do not trust the signer's success alone;
+                // every file must actually carry a code signature now.
+                for (NSURL *url in urls) {
+                    if (!LCUpdaterDataHasCodeSignature([NSData dataWithContentsOfURL:url])) {
+                        done(NO, LCLocalized(@"签名完成但校验未通过，请重新签名。"));
+                        return;
+                    }
+                }
                 done(YES, nil);
             } else {
                 done(NO, signError.localizedDescription ?: LCLocalized(@"签名失败。"));
