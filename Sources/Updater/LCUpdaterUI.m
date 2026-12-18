@@ -24,7 +24,6 @@ extern NSString *LCStrengthenCurrentVersion(void);
 
 #pragma mark - Helpers
 
-static const void *kLCVersionAssocKey = &kLCVersionAssocKey;
 
 static NSString *LCFormatDate(NSDate *date) {
     if (!date) {
@@ -6619,36 +6618,6 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     }
 }
 
-- (void)presentSourcesPage {
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self presentSourcesPage];
-        });
-        return;
-    }
-    if (!LCUpdaterIsHostUI()) {
-        return;
-    }
-    UIViewController *host = LCUpdaterHostTopViewController();
-    if (!host) {
-        return;
-    }
-    if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||
-        [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
-        return;
-    }
-    LCUpdaterBrowseViewController *browse =
-        [[LCUpdaterBrowseViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:browse];
-    nav.modalPresentationStyle = UIModalPresentationPageSheet;
-    if (@available(iOS 15.0, *)) {
-        if (nav.sheetPresentationController) {
-            nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
-            nav.sheetPresentationController.prefersGrabberVisible = YES;
-        }
-    }
-    [host presentViewController:nav animated:YES completion:nil];
-}
 
 - (UITabBarController *)makeTabBar {
     UITabBarController *tabs = [[UITabBarController alloc] init];

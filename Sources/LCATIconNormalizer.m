@@ -13,9 +13,6 @@
     return cache;
 }
 
-+ (void)clearCache {
-    [[self sharedCache] removeAllObjects];
-}
 
 + (UIImage *)uprightImage:(UIImage *)image {
     if (!image) return nil;

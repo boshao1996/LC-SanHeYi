@@ -42,12 +42,6 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 - (BOOL)isGitHubRepoEnabled:(LCGitHubRepo *)repo;
 - (void)setGitHubRepo:(LCGitHubRepo *)repo enabled:(BOOL)enabled;
 
-/// Disk-cache status (name / app count / icon) for display rows of
-/// sources that are not in the latest snapshot (e.g. disabled ones).
-/// No network; may parse a large cached source, so call off the main
-/// thread. Nil when nothing usable is cached.
-- (nullable LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url;
-- (nullable LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo;
 
 /// Drag-reorder persistence: `ordered` is the visible (enabled) sources
 /// in their new order; disabled sources keep their stored slots.

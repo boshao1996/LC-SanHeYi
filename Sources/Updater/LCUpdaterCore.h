@@ -16,8 +16,6 @@ UIWindowScene * _Nullable LCUpdaterActiveScene(void);
 /// Top-most view controller in the host's normal-level window.
 UIViewController * _Nullable LCUpdaterHostTopViewController(void);
 
-/// LiveContainer URL scheme (`livecontainer`, `livecontainer2`, …).
-NSString *LCUpdaterHostURLScheme(void);
 
 /// App Group container path (without the `LiveContainer` suffix), or nil.
 NSString * _Nullable LCUpdaterAppGroupPath(void);

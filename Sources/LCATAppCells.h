@@ -8,9 +8,6 @@ NS_ASSUME_NONNULL_BEGIN
 // native UIContextMenu lifted targeted-preview geometry, and badges.
 @interface LCATBaseAppCell : UICollectionViewCell
 @property (nonatomic, copy, nullable) NSString *representedKey;
-@property (nonatomic) BOOL darkWallContext;
-@property (nonatomic) BOOL needsTextShadowContext;
-@property (nonatomic) CGFloat targetIconSizeOverride;
 
 - (void)configureWithEntry:(LCATAppEntry *)entry
                 gameConfig:(LCATGameCustomConfig *)gameConfig
@@ -58,7 +55,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 // Layout 7: Collection Folder Cell (2x2 miniature icon grid inside a frosted iOS folder tile)
 @interface LCATFolderCell : UICollectionViewCell
-@property (nonatomic, copy, nullable) NSString *folderKey;
 - (void)configureWithTitle:(NSString *)title
                    entries:(NSArray<LCATAppEntry *> *)entries
                  iconImages:(NSArray<UIImage *> *)icons

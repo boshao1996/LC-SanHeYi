@@ -16,9 +16,6 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSNotificationName const LCUpdaterBadgeDidChangeNotification;
 - (void)presentManager;
 
-/// 1.5.19: present just the Sources page (the "软件源" tab content) in its
-/// own sheet. Used by the grid overlay's header button.
-- (void)presentSourcesPage;
 @end
 
 /// Resume an interrupted Update-All auto-install chain (host restart /

@@ -262,11 +262,12 @@ static void LCATScheduleSettleBurst(void) {
             if (LCATIsBuiltInHostManaged() && !LCATIsBuiltInThemeEnabled() && LCATActiveLaunchers.count == 0) {
                 return;
             }
-            // Transition to low-power 1.2s guard timer with coalescing tolerance; idle ticks skip heavy tree walks
-            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:1.2 repeats:YES block:^(NSTimer *idleTimer) {
+            // Transition to low-power 3.5s guard timer with coalescing tolerance; idle ticks skip heavy tree walks.
+            // Burst ticks and window/scene notifications still handle transitions immediately.
+            LCATSteadyTimer = [NSTimer scheduledTimerWithTimeInterval:3.5 repeats:YES block:^(NSTimer *idleTimer) {
                 LCATDiscoveryTick(NO);
             }];
-            LCATSteadyTimer.tolerance = 0.4;
+            LCATSteadyTimer.tolerance = 1.0;
         }
     }];
     LCATSteadyTimer.tolerance = 0.05;

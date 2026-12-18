@@ -15,7 +15,6 @@ NS_ASSUME_NONNULL_BEGIN
 /// Samples the outer border pixels of an image to infer a harmonious fallback pad color.
 + (UIColor *)dominantEdgeColorForImage:(UIImage *)image;
 
-+ (void)clearCache;
 
 @end
 

@@ -2362,6 +2362,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @property (nonatomic, assign) BOOL overlayActive;
 + (instancetype)shared;
 - (void)start;
+- (void)scheduleTickAfter:(NSTimeInterval)delay;
+- (BOOL)tickOnce;
 @end
 
 @implementation LCSGHostCoordinator {
@@ -2387,11 +2389,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
-                                                            target:self
-                                                          selector:@selector(tick)
-                                                          userInfo:nil
-                                                           repeats:YES];
+        [self scheduleTickAfter:0.5];
     });
 }
 
@@ -2514,7 +2512,24 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
 }
 
+- (void)scheduleTickAfter:(NSTimeInterval)delay {
+    [_pollTimer invalidate];
+    _pollTimer = [NSTimer scheduledTimerWithTimeInterval:delay
+                                                  target:self
+                                                selector:@selector(tick)
+                                                userInfo:nil
+                                                 repeats:NO];
+    _pollTimer.tolerance = delay >= 2.0 ? 0.5 : 0.15;
+}
+
 - (void)tick {
+    // 省电：在源页时 0.5s 快查保证切换按钮时机；不在源页/客体应用内
+    // 降到 2s 慢查，只负责发现回到源页，不常驻高频唤醒。
+    BOOL active = [self tickOnce];
+    [self scheduleTickAfter:active ? 0.5 : 2.0];
+}
+
+- (BOOL)tickOnce {
     // The settings-page switch writes the same defaults key; pick it up
     // on the next tick so toggling takes effect immediately, not only
     // at launch.
@@ -2526,17 +2541,17 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     if (!LCUpdaterIsHostUI()) {
         [self hideOverlay];
         self.floatingToggleButton.hidden = YES;
-        return;
+        return NO;
     }
     UIWindow *window = [self activeKeyWindow];
-    if (!window) return;
+    if (!window) return NO;
 
     UITabBarController *tbc = self.tabBarController;
     if (!tbc || tbc.view.window != window) {
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    if (!tbc) return;
+    if (!tbc) return NO;
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
@@ -2548,6 +2563,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     } else {
         [self hideOverlay];
     }
+    return onSources;
 }
 
 @end

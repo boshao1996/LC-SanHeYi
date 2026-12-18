@@ -1,7 +1,6 @@
 #import "LCATAppCells.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATIconView.h"
-#import "LCATCommon.h"
 #import <QuartzCore/QuartzCore.h>
 
 static UIColor *LCATResolveGameAccent(LCATAppEntry *entry,
@@ -126,6 +125,25 @@ static void LCATApplyIconDecoration(UIView *iconView,
     [self setJiggleEditing:NO phase:0 showDeleteBadge:NO onDeleteTapped:nil];
 }
 
+- (void)willMoveToWindow:(UIWindow *)newWindow {
+    [super willMoveToWindow:newWindow];
+    // 省电：抖动编辑动画只在可见时跑，离屏暂停、回屏恢复相位。
+    if (!self.jiggleActive) return;
+    CALayer *layer = self.contentView.layer;
+    if (!newWindow) {
+        if (layer.speed == 0) return;
+        CFTimeInterval pausedTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil];
+        layer.speed = 0;
+        layer.timeOffset = pausedTime;
+    } else if (layer.speed == 0) {
+        CFTimeInterval pausedTime = layer.timeOffset;
+        layer.speed = 1;
+        layer.timeOffset = 0;
+        layer.beginTime = 0;
+        layer.beginTime = [layer convertTime:CACurrentMediaTime() fromLayer:nil] - pausedTime;
+    }
+}
+
 - (void)configureWithEntry:(LCATAppEntry *)entry
                 gameConfig:(LCATGameCustomConfig *)gameConfig
                       icon:(nullable UIImage *)icon
@@ -225,6 +243,10 @@ static void LCATApplyIconDecoration(UIView *iconView,
         }
     } else {
         [self.contentView.layer removeAnimationForKey:@"lcat_springboard_jiggle"];
+        // 离屏暂停过时恢复图层时钟，避免复用后动画被冻结。
+        self.contentView.layer.speed = 1;
+        self.contentView.layer.timeOffset = 0;
+        self.contentView.layer.beginTime = 0;
         self.jiggleDeleteButton.hidden = YES;
     }
 }

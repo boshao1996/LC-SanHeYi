@@ -39,7 +39,6 @@
     // Legacy opt-in flag. Kept for diagnostics only: a host that already has
     // the dylib injected (SideStore global tweaks, manual install) must still
     // get the host-only settings, otherwise new users never see 开启多任务.
-    (void)[[self hostDefaults] boolForKey:@"LCLoadTweaksToSelf"];
     return YES;
 }
 @end

@@ -212,9 +212,6 @@ static NSString *LCStripTag(NSString *tag) {
 // v1 did, and what a manual import amounts to).
 static SEL LCUpdaterResolveSignSelector(Class utils) {
     if (!utils) return NULL;
-    // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
-    // so the manual-signing fallback (backup dir + Tweaks prompt) can be
-    // verified on device. Revert to signFilesWithURLs:/signFilesWithZSignWithURLs: after testing.
     SEL newSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
     if ([utils respondsToSelector:newSel]) return newSel;
     SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
@@ -271,6 +268,7 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     NSMutableArray *_pending;
     NSDate *_lastAttempt;
     BOOL _checking;
+    BOOL _installing;
     // 1.5.7: the download session for an in-flight self-update install,
     // kept until the download finishes (the delegate reports progress).
     NSURLSession *_installSession;
@@ -616,12 +614,6 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
 
 - (void)checkForUpdateForced:(BOOL)force
                   completion:(void (^)(LCUpdaterSelfUpdateInfo *, NSError *))completion {
-#if LCUPDATER_SELF_UPDATE_DISABLED
-    if (completion) {
-        dispatch_async(dispatch_get_main_queue(), ^{ completion(nil, nil); });
-    }
-    return;
-#endif
     dispatch_async(_queue, ^{
         if (completion) {
             [self->_pending addObject:[completion copy]];
@@ -1167,19 +1159,32 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     }];
 }
 
+- (BOOL)claimInstallSlot {
+    @synchronized (self) {
+        if (_installing) return NO;
+        _installing = YES;
+        return YES;
+    }
+}
+- (void)releaseInstallSlot {
+    @synchronized (self) { _installing = NO; }
+}
+
 - (void)installReleaseInfo:(LCUpdaterSelfUpdateInfo *)info
                  restoring:(BOOL)restoring
                   progress:(void (^)(int64_t, int64_t))progress
                 completion:(void (^)(BOOL, NSString *, BOOL))completion {
-#if LCUPDATER_SELF_UPDATE_DISABLED
-    if (completion) {
+    if (![self claimInstallSlot]) {
         dispatch_async(dispatch_get_main_queue(), ^{
-            completion(NO, LCLocalized(@"更新已统一由 LC三合一 的更新通道负责。"), NO);
+            if (completion) completion(NO, LCLocalized(@"正在更新插件，请稍候。"), NO);
         });
+        return;
     }
-    return;
-#endif
+    __block BOOL slotReleased = NO;
     void (^done)(BOOL, NSString *, BOOL) = ^(BOOL ok, NSString *message, BOOL restart) {
+        @synchronized (self) {
+            if (!slotReleased) { slotReleased = YES; [self releaseInstallSlot]; }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) {
                 completion(ok, message, restart);
@@ -1295,7 +1300,17 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             versionLabel:(NSString *)version
             needsRestart:(BOOL)needsRestart
               completion:(void (^)(BOOL, NSString *, BOOL))completion {
+    if (![self claimInstallSlot]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (completion) completion(NO, LCLocalized(@"正在更新插件，请稍候。"), NO);
+        });
+        return;
+    }
+    __block BOOL slotReleased = NO;
     void (^done)(BOOL, NSString *, BOOL) = ^(BOOL ok, NSString *message, BOOL restart) {
+        @synchronized (self) {
+            if (!slotReleased) { slotReleased = YES; [self releaseInstallSlot]; }
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) {
                 completion(ok, message, restart);
@@ -1348,7 +1363,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         return;
     }
     NSString *stagingDirectory = [[destination stringByDeletingLastPathComponent]
-        stringByAppendingPathComponent:@".lcsanheyi-update"];
+        stringByAppendingPathComponent:[NSString stringWithFormat:@".lcsanheyi-update-%@",
+            NSUUID.UUID.UUIDString]];
     if (![fm createDirectoryAtPath:stagingDirectory withIntermediateDirectories:YES attributes:nil error:nil]) {
         completion(NO, LCLocalized(@"无法创建临时更新目录。"), NO);
         return;
@@ -1387,12 +1403,18 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             }
             // Manual-sign fallback (v1): restore a pristine copy first
             // in case a failed ZSign attempt touched the staged file.
-            [binary writeToFile:temporary options:NSDataWritingAtomic error:nil];
-            chmod(temporary.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
-            LCUpdaterTryPatchRPath(temporary);
+            // Never delete the old plugin first: rename(2) replaces it
+            // atomically on the same filesystem, so a failure here can
+            // never leave Tweaks without a plugin.
             NSError *replaceError = nil;
+            BOOL staged = [binary writeToFile:temporary options:NSDataWritingAtomic error:&replaceError];
+            if (staged) {
+                chmod(temporary.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
+                LCUpdaterTryPatchRPath(temporary);
+                staged = LCUpdaterDataIsMachODylib([NSData dataWithContentsOfFile:temporary]);
+            }
             BOOL replaced = NO;
-            if ([fm removeItemAtPath:destination error:&replaceError]) {
+            if (staged) {
                 replaced = rename(temporary.fileSystemRepresentation,
                                   destination.fileSystemRepresentation) == 0;
                 if (!replaced) {
@@ -1402,6 +1424,34 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             }
             [fm removeItemAtPath:stagingDirectory error:nil];
             if (!replaced) {
+                // Replacement failed: put the backup back automatically
+                // if the destination is missing or damaged, so the user
+                // is never left without a working plugin.
+                BOOL destinationIntact = LCUpdaterDataIsMachODylib(
+                    [NSData dataWithContentsOfFile:destination]);
+                BOOL restored = destinationIntact;
+                if (!destinationIntact && backupPath.length) {
+                    NSData *backupData = [NSData dataWithContentsOfFile:backupPath];
+                    if (backupData.length &&
+                        [backupData writeToFile:destination options:NSDataWritingAtomic error:nil]) {
+                        chmod(destination.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
+                        restored = LCUpdaterDataIsMachODylib(
+                            [NSData dataWithContentsOfFile:destination]);
+                    }
+                }
+                if (restored) {
+                    NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
+                    NSString *saved = documents.length
+                        ? [documents stringByAppendingPathComponent:@"LC-SanHeYi/update/LC-SanHeYi-update.dylib"] : nil;
+                    if (saved) [fm createDirectoryAtPath:saved.stringByDeletingLastPathComponent
+                                     withIntermediateDirectories:YES attributes:nil error:nil];
+                    if (saved && ![binary writeToFile:saved options:NSDataWritingAtomic error:nil]) saved = nil;
+                    completion(NO, LCLocalizedFormat(
+                        @"替换旧插件失败，旧版本已保留/自动恢复，未受影响：%@\n\n新版本已保存到：\n%@\n\n请稍后重试在线更新，或到 LiveContainer → Tweaks 页面导入上面的文件并签名，然后完全退出重开 LC。",
+                        replaceError.localizedDescription ?: LCLocalized(@"未知错误"),
+                        saved ?: LCLocalized(@"（保存失败，请直接到 Releases 下载）")), NO);
+                    return;
+                }
                 NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 NSString *saved = documents.length
                     ? [documents stringByAppendingPathComponent:@"LC-SanHeYi/update/LC-SanHeYi-update.dylib"] : nil;

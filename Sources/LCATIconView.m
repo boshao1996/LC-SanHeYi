@@ -136,10 +136,6 @@
     }
 }
 
-- (CGFloat)currentCornerRadius {
-    CGFloat size = MIN(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
-    return [self cornerRadiusForSize:size];
-}
 
 - (void)configureWithImage:(nullable UIImage *)image
                   cacheKey:(nullable NSString *)cacheKey

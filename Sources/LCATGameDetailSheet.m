@@ -1,10 +1,8 @@
 #import "LCATGameDetailSheet.h"
 #import "LCATGlassAlert.h"
-#import "LCATCommon.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
 #import "LCATSpringBoardUI.h"
-#import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 @interface LCATGameDetailSheetViewController () <UIDocumentPickerDelegate>

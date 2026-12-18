@@ -278,7 +278,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic) UIEdgeInsets lastSafeInsets;
 @property (nonatomic) LCATLayoutMode lastEffectiveLayout;
 @property (nonatomic, copy, nullable) NSString *savedHostNavTitle;
-@property (nonatomic, strong, nullable) NSNumber *savedHostPrefersLargeTitles;
 @property (nonatomic, strong, nullable) UIView *folderModalBackdrop;
 @property (nonatomic, strong) NSArray<NSDictionary *> *folderBuckets;
 
@@ -699,34 +698,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     return [self effectiveLayoutModeForSize:sz];
 }
 
-- (void)applyUserSelectedLayoutMode:(LCATLayoutMode)mode {
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    CGSize sz = self.view.bounds.size;
-    BOOL landscape = [self isCurrentlyLandscapeForSize:sz];
-    if (mode == LCATLayoutModeNativeList) {
-        s.layoutMode = LCATLayoutModeNativeList;
-        [s saveAndNotify];
-        return;
-    }
-    if (landscape) {
-        if (s.landscapePolicy == LCATLandscapePolicyIndependent) {
-            s.landscapeLayoutMode = mode;
-        } else {
-            // User explicitly selected a layout while in landscape: ensure screen actually obeys!
-            if (s.landscapePolicy == LCATLandscapePolicyConsole || s.autoLandscapeConsoleMode) {
-                s.landscapePolicy = LCATLandscapePolicyFollowMain;
-                s.autoLandscapeConsoleMode = NO;
-            }
-            s.layoutMode = mode;
-        }
-    } else {
-        s.layoutMode = mode;
-    }
-    [s saveAndNotify];
-    [self.view setNeedsLayout];
-    [self.view layoutIfNeeded];
-    [self filterApps];
-}
 
 static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat maxAllowedY, CGFloat *ioMaxY) {
     if (!view || view.hidden || view.alpha < 0.05) return;
@@ -747,43 +718,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 }
 
-- (void)syncHostTitleVisibilityForThemedState:(BOOL)themed {
-    if (LCATIsBuiltInHostManagedMode()) return;
-    UINavigationController *nav = self.navigationController;
-    UIViewController *hostVC = self.parentViewController ?: nav.topViewController;
-    if (!hostVC || hostVC == self) return;
-    UINavigationItem *item = hostVC.navigationItem;
-    if (!item) return;
-    if (themed) {
-        if (item.title.length > 0 && !self.savedHostNavTitle) {
-            self.savedHostNavTitle = item.title;
-        }
-        if (item.title.length > 0) {
-            item.title = @"";
-        }
-        if (item.largeTitleDisplayMode != UINavigationItemLargeTitleDisplayModeNever) {
-            item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeNever;
-        }
-        if (nav.navigationBar.prefersLargeTitles) {
-            if (!self.savedHostPrefersLargeTitles) {
-                self.savedHostPrefersLargeTitles = @(YES);
-            }
-            nav.navigationBar.prefersLargeTitles = NO;
-            [nav.navigationBar setNeedsLayout];
-        }
-    } else {
-        if (self.savedHostNavTitle.length > 0 && item.title.length == 0) {
-            item.title = self.savedHostNavTitle;
-        }
-        if (item.largeTitleDisplayMode == UINavigationItemLargeTitleDisplayModeNever) {
-            item.largeTitleDisplayMode = UINavigationItemLargeTitleDisplayModeAutomatic;
-        }
-        if (self.savedHostPrefersLargeTitles.boolValue) {
-            nav.navigationBar.prefersLargeTitles = YES;
-            self.savedHostPrefersLargeTitles = nil;
-        }
-    }
-}
 
 - (void)handleBackgroundVisualLuminanceChanged {
     if (self.jiggleEditMode) return;
@@ -1769,7 +1703,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         LCATFolderCell *fcell = [collectionView dequeueReusableCellWithReuseIdentifier:@"folder" forIndexPath:indexPath];
         NSDictionary *bucket = self.folderBuckets[(NSUInteger)indexPath.item];
         NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
-        fcell.folderKey = bucket[@"key"];
         NSMutableArray<UIImage *> *miniIcons = [NSMutableArray array];
         NSUInteger maxPreview = MIN((NSUInteger)4, bEntries.count);
         for (NSUInteger i = 0; i < maxPreview; i++) {
@@ -1801,17 +1734,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         if (!cover) [self loadCustomImageAtPath:coverPath maxPx:900.0 forStorageKey:entry.storageKey isCover:YES];
     }
 
-    cell.darkWallContext = isDarkWall;
-    cell.needsTextShadowContext = needsTextShadow;
-    BOOL usesGridMetrics = (layout == LCATLayoutModeDesktopGrid ||
-                            layout == LCATLayoutModeMinimalIcon ||
-                            (layout == LCATLayoutModeFeaturedGrid && indexPath.section == 1));
-    if (usesGridMetrics) {
-        LCATGridMetrics m = LCATComputeGridMetrics(collectionView.bounds.size, isPad, (layout == LCATLayoutModeMinimalIcon), s);
-        cell.targetIconSizeOverride = m.iconSize;
-    } else {
-        cell.targetIconSizeOverride = 0.0;
-    }
 
     BOOL isFocused = (layout == LCATLayoutModeHorizontalCover && indexPath.item == self.focusedIndex);
     [cell configureWithEntry:entry gameConfig:cfg icon:icon cover:cover settings:s isSelected:isFocused];

@@ -27,6 +27,7 @@
 #import <math.h>
 #import <stdlib.h>
 #import <string.h>
+#import <sys/stat.h>
 
 // Unified plugin-update alert from the Updater module (same dylib):
 // "发现插件更新" with 立即更新 (preferred/blue) / 稍后 / 跳过此版本 /
@@ -370,11 +371,14 @@ static void FMRefreshOrientationPrefs(void) {
     FMCachedKeepScreenAwake=BoolPref(@"keepScreenAwake",NO);
     FMOrientationPrefsLoaded=YES;
 }
+static BOOL FMModuleEnabled(void);
 static BOOL FMUnlockOrientation(void) {
+    if(!FMModuleEnabled()) return NO;
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedUnlockOrientation;
 }
 static BOOL FMLockBanRightLandscape(void) {
+    if(!FMModuleEnabled()) return NO;
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedLockBanRightLandscape;
 }
@@ -382,7 +386,51 @@ static BOOL FMKeepScreenAwake(void) {
     if(!FMOrientationPrefsLoaded) FMRefreshOrientationPrefs();
     return FMCachedKeepScreenAwake;
 }
-BOOL FMBoolPrefForShake(void){ return BoolPref(@"fmShakeToggle",YES); }
+// 悬浮球模块总开关（LCOrbitCore 内存缓存，setModule 写时失效）。
+// 关模块后保活/常亮/方向解锁/摇一摇/宿主轮询全部失效，
+// 已装的 swizzle 与观察者只做透传，不再产生效果。
+static BOOL FMModuleEnabled(void) {
+    return [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
+}
+// 高频路径偏好缓存：摇一摇采样 20Hz、宿主轮询 0.5s 原来每次都
+// BoolPref 读盘（flock+读 config+JSON 解析）。改为内存缓存，
+// 仅当 config.json 的 mtime/大小变化（跨进程写入）才重读；
+// 本进程 SetPref 写这两键时同步刷新缓存。
+static BOOL FMCachedShakeToggle=YES;
+static BOOL FMCachedReturnAppTab=NO;
+static BOOL FMCachedPrefsLoaded=NO;
+static long long FMCachedConfigMtimeSec=0;
+static long FMCachedConfigMtimeNsec=0;
+static long long FMCachedConfigSize=-1;
+static void FMRefreshCachedPrefsIfConfigChanged(void) {
+    NSString *root=[LCOrbitStorage rootPath];
+    struct stat info;
+    BOOL statOK=root.length &&
+        stat([[root stringByAppendingPathComponent:@"config.json"] fileSystemRepresentation],&info)==0;
+    if(FMCachedPrefsLoaded && statOK &&
+       (long long)info.st_mtimespec.tv_sec==FMCachedConfigMtimeSec &&
+       info.st_mtimespec.tv_nsec==FMCachedConfigMtimeNsec &&
+       (long long)info.st_size==FMCachedConfigSize) return;
+    FMCachedShakeToggle=BoolPref(@"fmShakeToggle",YES);
+    FMCachedReturnAppTab=BoolPref(@"fmReturnAppTab",NO);
+    FMCachedPrefsLoaded=YES;
+    if(statOK) {
+        FMCachedConfigMtimeSec=(long long)info.st_mtimespec.tv_sec;
+        FMCachedConfigMtimeNsec=info.st_mtimespec.tv_nsec;
+        FMCachedConfigSize=(long long)info.st_size;
+    } else {
+        FMCachedConfigSize=-1;
+    }
+}
+static BOOL FMShakeToggleEnabled(void) {
+    FMRefreshCachedPrefsIfConfigChanged();
+    return FMCachedShakeToggle;
+}
+static BOOL FMReturnAppTabPending(void) {
+    FMRefreshCachedPrefsIfConfigChanged();
+    return FMCachedReturnAppTab;
+}
+BOOL FMBoolPrefForShake(void){ return FMShakeToggleEnabled(); }
 // 触觉震动化开关：默认开，强度写死 100%（1），关则 0。
 static CGFloat HapticStrength(void) {
     return BoolPref(@"haptic",YES)?1:0;
@@ -441,67 +489,101 @@ static void FMLog(NSString *event, NSString *detail);
 // 停播时 NotifyOthersOnDeactivation 让被压低的音乐恢复。
 static BOOL FMShakeHidden=NO;
 static CMMotionManager *FMShakeMotion=nil;
+static BOOL FMShakeRunning=NO;
+// 采样状态放文件级，停/启时重置，避免重开瞬间姿态差误触发。
+static double FMShakeGX=0, FMShakeGY=0, FMShakeGZ=0;
+static BOOL FMShakeGravityReady=NO;
+static double FMShakeDirX=0, FMShakeDirY=0, FMShakeDirZ=0;
+static NSTimeInterval FMShakeFirstSwing=0, FMShakeLastSwing=0, FMShakeQuietSince=0;
+static int FMShakeSwings=0;
+static BOOL FMShakeDisarmed=NO;
+static void FMShakeResetState(void) {
+    FMShakeGravityReady=NO; FMShakeSwings=0; FMShakeDisarmed=NO;
+    FMShakeFirstSwing=0; FMShakeLastSwing=0; FMShakeQuietSince=0;
+}
+static void FMShakeStop(void) {
+    if(FMShakeRunning) {
+        [FMShakeMotion stopAccelerometerUpdates];
+        FMShakeRunning=NO;
+    }
+    FMShakeResetState();
+    // 关功能/关模块时若正被摇隐藏，恢复显示，不能卡在隐藏态。
+    if(FMShakeHidden) {
+        FMShakeHidden=NO;
+        [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
+    }
+}
 static void FMShakeStart(void) {
-    static dispatch_once_t once; dispatch_once(&once, ^{
+    if(FMShakeRunning) return;
+    if(!FMShakeMotion) {
         FMShakeMotion=[[CMMotionManager alloc] init];
         FMShakeMotion.accelerometerUpdateInterval=0.05;
-        // 真实大幅摇动才触发：先用低通估算重力并扣除，得到手部加速度；
-        // 小动静（拿起、走动、轻碰）通常不足 0.6g，单次颠簸也只有一两次
-        // 方向变化。要求 1.8 秒内出现 4 次 >=1.3g 且方向反转的摆动
-        // （来回约一个半周期），才算一次摇一摇。
-        __block double gx=0, gy=0, gz=0; __block BOOL gravityReady=NO;
-        __block double dirX=0, dirY=0, dirZ=0;
-        __block NSTimeInterval firstSwing=0, lastSwing=0, quietSince=0;
-        __block int swings=0; __block BOOL disarmed=NO;
-        [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *err) {
-            if(err || !data) return;
-            double ax=data.acceleration.x, ay=data.acceleration.y, az=data.acceleration.z;
-            if(!gravityReady) { gx=ax; gy=ay; gz=az; gravityReady=YES; }
-            double ux=ax-gx, uy=ay-gy, uz=az-gz;
-            // 即使开关关闭也持续更新重力估算，避免重新打开时因姿态变化误触发。
-            gx+=0.08*ux; gy+=0.08*uy; gz+=0.08*uz;
-            extern BOOL FMBoolPrefForShake(void);
-            if(!FMBoolPrefForShake()) { swings=0; disarmed=NO; return; }
-            double mag=sqrt(ux*ux+uy*uy+uz*uz);
-            NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
-            if(disarmed) {
-                // 触发后须先安静下来才重新武装，持续摇不会来回反复切换。
-                if(mag<0.45) {
-                    if(quietSince==0) quietSince=now;
-                    else if(now-quietSince>=0.35) { disarmed=NO; swings=0; quietSince=0; }
-                } else quietSince=0;
-                return;
-            }
-            if(swings>0 && now-lastSwing>0.9) swings=0;
-            if(mag>=1.3 && now-lastSwing>=0.08) {
-                double nx=ux/mag, ny=uy/mag, nz=uz/mag;
-                BOOL reversal=(swings==0 || nx*dirX+ny*dirY+nz*dirZ<=-0.3);
-                if(reversal) {
-                    if(swings==0 || now-firstSwing>1.8) { swings=1; firstSwing=now; }
-                    else swings++;
-                    dirX=nx; dirY=ny; dirZ=nz; lastSwing=now;
-                    if(swings>=4) {
-                        swings=0; disarmed=YES; quietSince=0;
-                        FMShakeHidden=!FMShakeHidden;
-                        // 摇一摇震动同样走触觉震动化开关：关不震，开为 100%。
-                        if(FMShakeHidden) {
-                            FMHaptic(UIImpactFeedbackStyleHeavy,.5);
-                        } else {
-                            FMHaptic(UIImpactFeedbackStyleRigid,.5);
-                            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.07*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
-                                FMHaptic(UIImpactFeedbackStyleMedium,.425);
-                            });
-                        }
-                        [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
+    }
+    if(!FMShakeMotion.isAccelerometerAvailable) return;
+    FMShakeResetState();
+    FMShakeRunning=YES;
+    // 真实大幅摇动才触发：先用低通估算重力并扣除，得到手部加速度；
+    // 小动静（拿起、走动、轻碰）通常不足 0.6g，单次颠簸也只有一两次
+    // 方向变化。要求 1.8 秒内出现 4 次 >=1.3g 且方向反转的摆动
+    // （来回约一个半周期），才算一次摇一摇。
+    // 开关状态走内存缓存（config 变更才重读），采样内零读盘；
+    // 功能关闭时根本不启动传感器（见 FMShakeSync）。
+    [FMShakeMotion startAccelerometerUpdatesToQueue:[NSOperationQueue mainQueue] withHandler:^(CMAccelerometerData *data, NSError *err) {
+        if(err || !data || !FMShakeRunning) return;
+        double ax=data.acceleration.x, ay=data.acceleration.y, az=data.acceleration.z;
+        if(!FMShakeGravityReady) { FMShakeGX=ax; FMShakeGY=ay; FMShakeGZ=az; FMShakeGravityReady=YES; }
+        double ux=ax-FMShakeGX, uy=ay-FMShakeGY, uz=az-FMShakeGZ;
+        FMShakeGX+=0.08*ux; FMShakeGY+=0.08*uy; FMShakeGZ+=0.08*uz;
+        double mag=sqrt(ux*ux+uy*uy+uz*uz);
+        NSTimeInterval now=[NSDate timeIntervalSinceReferenceDate];
+        if(FMShakeDisarmed) {
+            // 触发后须先安静下来才重新武装，持续摇不会来回反复切换。
+            if(mag<0.45) {
+                if(FMShakeQuietSince==0) FMShakeQuietSince=now;
+                else if(now-FMShakeQuietSince>=0.35) { FMShakeDisarmed=NO; FMShakeSwings=0; FMShakeQuietSince=0; }
+            } else FMShakeQuietSince=0;
+            return;
+        }
+        if(FMShakeSwings>0 && now-FMShakeLastSwing>0.9) FMShakeSwings=0;
+        if(mag>=1.3 && now-FMShakeLastSwing>=0.08) {
+            double nx=ux/mag, ny=uy/mag, nz=uz/mag;
+            BOOL reversal=(FMShakeSwings==0 || nx*FMShakeDirX+ny*FMShakeDirY+nz*FMShakeDirZ<=-0.3);
+            if(reversal) {
+                if(FMShakeSwings==0 || now-FMShakeFirstSwing>1.8) { FMShakeSwings=1; FMShakeFirstSwing=now; }
+                else FMShakeSwings++;
+                FMShakeDirX=nx; FMShakeDirY=ny; FMShakeDirZ=nz; FMShakeLastSwing=now;
+                if(FMShakeSwings>=4) {
+                    FMShakeSwings=0; FMShakeDisarmed=YES; FMShakeQuietSince=0;
+                    FMShakeHidden=!FMShakeHidden;
+                    // 摇一摇震动同样走触觉震动化开关：关不震，开为 100%。
+                    if(FMShakeHidden) {
+                        FMHaptic(UIImpactFeedbackStyleHeavy,.5);
+                    } else {
+                        FMHaptic(UIImpactFeedbackStyleRigid,.5);
+                        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.07*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+                            FMHaptic(UIImpactFeedbackStyleMedium,.425);
+                        });
                     }
+                    [[NSNotificationCenter defaultCenter] postNotificationName:@"FMShakeToggleNotification" object:nil];
                 }
             }
-        }];
-    });
+        }
+    }];
+}
+// 摇一摇只在模块开 + 功能开 + 前台时跑传感器；任一不满足即停。
+static void FMShakeSync(void) {
+    if(FMModuleEnabled() && FMShakeToggleEnabled() &&
+       UIApplication.sharedApplication.applicationState==UIApplicationStateActive)
+        FMShakeStart();
+    else
+        FMShakeStop();
 }
 static AVAudioPlayer *FMKeepAlivePlayer=nil;
 static NSTimer *FMKeepAliveTimer=nil;
 static NSDate *FMKeepAliveStartedAt=nil;
+// 本轮后台保活的起始时间：低电量暂停后恢复仍按这一轮计时，
+// 不因暂停/恢复把 60 分钟重新算满。回前台、到期、关闭保活时清掉。
+static NSDate *FMKeepAliveSessionStartedAt=nil;
 static NSData *FMKeepAliveSilentWAV(void) {
     const int rate=8000,seconds=1,bytes=rate*seconds*2;
     NSMutableData *data=[NSMutableData dataWithLength:44+bytes];
@@ -516,14 +598,19 @@ static NSData *FMKeepAliveSilentWAV(void) {
     for(int i=0;i<rate*seconds;i++) samples[i]=(i%2)?1:-1; // 近乎无声，避免全零被系统判定无音频
     return data;
 }
-static void FMKeepAliveStop(void) {
+static void FMKeepAliveStopInternal(BOOL keepSession) {
     [FMKeepAliveTimer invalidate]; FMKeepAliveTimer=nil;
     FMKeepAliveStartedAt=nil;
+    if(!keepSession) FMKeepAliveSessionStartedAt=nil;
     if(FMKeepAlivePlayer.isPlaying) [FMKeepAlivePlayer stop];
     FMKeepAlivePlayer=nil;
     [[AVAudioSession sharedInstance] setActive:NO
         withOptions:AVAudioSessionSetActiveOptionNotifyOthersOnDeactivation error:nil];
 }
+static void FMKeepAliveStop(void) { FMKeepAliveStopInternal(NO); }
+// 系统低电量模式暂停：停播但保留本轮起始时间，退出低电量恢复时
+// 仍受保活时长上限约束。
+static void FMKeepAliveStopForLowPower(void) { FMKeepAliveStopInternal(YES); }
 // 最小化省电保护只在 LC 本体判定：本体里没有运行任务就不保活。
 // 在 App（guest）进程里保活由该 App 自己播放，关掉该 App 即随进程停止，
 // guest 里不按任务数停（它自己就是那个任务）。
@@ -532,10 +619,21 @@ static BOOL FMKeepAlivePowerSaveShouldStop(void) {
         [LCOrbitMultitask runningTasks].count==0;
 }
 static void FMKeepAliveStart(void) {
+    if(!FMModuleEnabled()) { FMKeepAliveStop(); return; }
     if(!BoolPref(@"fmKeepAliveEnabled",YES)) return;
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) return;
+    // 系统低电量模式下不保活（省电优先于防回收）。
+    if(NSProcessInfo.processInfo.lowPowerModeEnabled) return;
     if(FMKeepAlivePowerSaveShouldStop()) return;
     if(FMKeepAlivePlayer.isPlaying) return;
+    // 默认 60 分钟；存过的值（含用户自己设的 0=无限）不覆盖，
+    // FloatPref 只在从未存过时才用默认值。
+    CGFloat keepAliveMinutes=FloatPref(@"fmKeepAliveMinutes",60);
+    if(keepAliveMinutes>0 && FMKeepAliveSessionStartedAt &&
+       [[NSDate date] timeIntervalSinceDate:FMKeepAliveSessionStartedAt]>=keepAliveMinutes*60) {
+        FMKeepAliveSessionStartedAt=nil;
+        return;
+    }
     AVAudioSession *session=[AVAudioSession sharedInstance];
     [session setCategory:AVAudioSessionCategoryPlayback
              withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
@@ -547,18 +645,28 @@ static void FMKeepAliveStart(void) {
     FMKeepAlivePlayer.volume=0.01;
     [FMKeepAlivePlayer prepareToPlay];
     if(![FMKeepAlivePlayer play]) { FMLog(@"fm-keepalive-failed",@"play"); FMKeepAlivePlayer=nil; return; }
-    FMKeepAliveStartedAt=[NSDate date];
+    if(!FMKeepAliveSessionStartedAt) FMKeepAliveSessionStartedAt=[NSDate date];
+    FMKeepAliveStartedAt=FMKeepAliveSessionStartedAt;
     [FMKeepAliveTimer invalidate];
     FMKeepAliveTimer=[NSTimer scheduledTimerWithTimeInterval:30 repeats:YES block:^(NSTimer *timer) {
+        if(!FMModuleEnabled() || !BoolPref(@"fmKeepAliveEnabled",YES)) {
+            FMKeepAliveStop();
+            return;
+        }
         // 任务在后台被关完（原生任务等不走配置通知的路径）时兜底停播。
+        if(NSProcessInfo.processInfo.lowPowerModeEnabled) {
+            FMLog(@"fm-keepalive-lowpower-stop",@"timer");
+            FMKeepAliveStopForLowPower();
+            return;
+        }
         if(FMKeepAlivePowerSaveShouldStop()) {
             FMLog(@"fm-keepalive-powersave-stop",@"timer");
             FMKeepAliveStop();
             return;
         }
-        CGFloat minutes=FloatPref(@"fmKeepAliveMinutes",0);
-        if(minutes>0 && FMKeepAliveStartedAt &&
-           [[NSDate date] timeIntervalSinceDate:FMKeepAliveStartedAt]>=minutes*60) {
+        CGFloat minutes=FloatPref(@"fmKeepAliveMinutes",60);
+        if(minutes>0 && FMKeepAliveSessionStartedAt &&
+           [[NSDate date] timeIntervalSinceDate:FMKeepAliveSessionStartedAt]>=minutes*60) {
             FMLog(@"fm-keepalive-expired",[NSString stringWithFormat:@"%.0fmin",minutes]);
             FMKeepAliveStop();
         } else if(!FMKeepAlivePlayer.isPlaying) {
@@ -568,7 +676,7 @@ static void FMKeepAliveStart(void) {
     FMLog(@"fm-keepalive-start",nil);
 }
 static void FMKeepAliveSync(void) {
-    if(!BoolPref(@"fmKeepAliveEnabled",YES)) { FMKeepAliveStop(); return; }
+    if(!FMModuleEnabled() || !BoolPref(@"fmKeepAliveEnabled",YES)) { FMKeepAliveStop(); return; }
     if(UIApplication.sharedApplication.applicationState==UIApplicationStateActive) FMKeepAliveStop();
     else FMKeepAliveStart();
 }
@@ -578,6 +686,11 @@ static NSString *StringPref(NSString *key,NSString *def) {
 }
 static void SetPref(NSString *key,id value) {
     [HostDefaults() setObject:value forKey:Pref(key)];
+    if([key isEqualToString:@"fmShakeToggle"]) {
+        FMCachedShakeToggle=[value boolValue]; FMCachedPrefsLoaded=YES;
+    } else if([key isEqualToString:@"fmReturnAppTab"]) {
+        FMCachedReturnAppTab=[value boolValue]; FMCachedPrefsLoaded=YES;
+    }
     if([key isEqualToString:@"unlockOrientation"] ||
        [key isEqualToString:@"lockBanRightLandscape"] ||
        [key isEqualToString:@"keepScreenAwake"]) {
@@ -1336,8 +1449,14 @@ static void FMSwizzle(Class cls, SEL orig, SEL swiz) {
     }
 }
 
+static BOOL FMScreenAwakeEnforced=NO;
+static void FMClearEnforcedScreenAwake(void) {
+    if(!FMScreenAwakeEnforced) return;
+    FMScreenAwakeEnforced=NO;
+    UIApplication.sharedApplication.idleTimerDisabled=NO;
+}
 static BOOL FMShouldEnforceScreenAwake(void) {
-    if(!FMKeepScreenAwake()) return NO;
+    if(!FMModuleEnabled() || !FMKeepScreenAwake()) return NO;
     if(UIApplication.sharedApplication.applicationState != UIApplicationStateActive) return NO;
     if(@available(iOS 13.0, *)) {
         for(UIScene *s in UIApplication.sharedApplication.connectedScenes) {
@@ -2084,7 +2203,6 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,assign) BOOL appsScrollRestorePending;
 @property(nonatomic,assign) BOOL appsRefreshScheduled;
 @property(nonatomic,assign) BOOL inventoryRefreshPending;
-@property(nonatomic,assign) NSUInteger morphGeneration;
 @property(nonatomic,assign) NSUInteger launchGeneration;
 @property(nonatomic,assign) BOOL launchPending;
 @property(nonatomic,assign) BOOL launchMultitaskMode;
@@ -2129,6 +2247,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)syncAutomaticUpdateTimer;
 - (void)draw;
 - (void)startHostTabPollingIfNeeded;
+- (void)stopHostTabPolling;
 - (void)refreshSystemAppearance;
 - (void)scheduleAppearanceCheck;
 - (void)cancelAppearanceCheck;
@@ -2223,11 +2342,12 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 新增多任务新布局：顶部任务卡片、中间大窗口、底部应用栏。\n",
-            @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，长按 iPad 布局。\n",
-            @"• 任务卡片显示应用图标与自身预览图。\n",
-            @"• 切换卡片不自动续播视频，点击中间大卡片进入应用才续播。\n",
-            @"• 默认开启多任务与应用栏。\n",
+            @"• 省电优化：轮询降频、闲置停动画、视频壁纸低电量暂停。\n",
+            @"• 保活默认 60 分钟，低电量模式自动暂停。\n",
+            @"• 修复关悬浮球后保活、常亮仍生效。\n",
+            @"• 修复摇一摇常开耗电。\n",
+            @"• 自更新失败自动恢复旧版，修复并发更新。\n",
+            @"• 代码清理与稳定性修复。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2258,7 +2378,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     // at, how much overshoot the transform already carries, and the tick itself.
     CFTimeInterval _morphFrameAt,_morphFrameTick;
     CGFloat _morphShownT;
-    CGFloat _morphBeadAlpha,_morphShadow,_morphElapsed,_panelDragStart;
+    CGFloat _morphBeadAlpha,_morphElapsed,_panelDragStart;
     CGFloat _morphScale,_morphOmega,_morphZeta;
     CFTimeInterval _morphTick;
     CADisplayLink *_morphLink;
@@ -2363,6 +2483,18 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             if([note.userInfo[AVAudioSessionInterruptionTypeKey] unsignedIntegerValue]==AVAudioSessionInterruptionTypeEnded)
                 FMKeepAliveSync();
         }];
+        // 系统低电量模式开关即时响应：开则停保活，关则按原条件
+        // （保活开着、在后台、有任务、未超时长）恢复。
+        [NSNotificationCenter.defaultCenter addObserverForName:NSProcessInfoPowerStateDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            if(NSProcessInfo.processInfo.lowPowerModeEnabled) {
+                if(FMKeepAlivePlayer.isPlaying) {
+                    FMLog(@"fm-keepalive-lowpower-stop",@"power-state");
+                    FMKeepAliveStopForLowPower();
+                }
+            } else {
+                FMKeepAliveSync();
+            }
+        }];
         // 任务关完立刻停保活（省电保护开时），不等 30 秒定时器兜底。
         [NSNotificationCenter.defaultCenter addObserverForName:LCOrbitMultitaskConfigurationChangedNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             if(FMKeepAlivePlayer.isPlaying && FMKeepAlivePowerSaveShouldStop()) {
@@ -2408,6 +2540,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(!FMScreenAwakeActiveObserver) {
         __weak typeof(self) weakSelf=self;
         FMScreenAwakeActiveObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            FMShakeSync();
             [weakSelf syncScreenAwakeState];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                 [weakSelf syncScreenAwakeState];
@@ -2416,12 +2549,14 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     }
     if(!FMScreenAwakeBackgroundObserver) {
         FMScreenAwakeBackgroundObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidEnterBackgroundNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
-            UIApplication.sharedApplication.idleTimerDisabled=NO;
+            FMClearEnforcedScreenAwake();
+            FMShakeStop();
         }];
     }
     if(!FMScreenAwakeResignObserver) {
         FMScreenAwakeResignObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationWillResignActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
-            UIApplication.sharedApplication.idleTimerDisabled=NO;
+            FMClearEnforcedScreenAwake();
+            FMShakeStop();
         }];
     }
     [self syncScreenAwakeState];
@@ -2438,8 +2573,12 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
 - (void)syncScreenAwakeState {
     BOOL shouldDisable=FMShouldEnforceScreenAwake();
     dispatch_async(dispatch_get_main_queue(), ^{
-        if(UIApplication.sharedApplication.isIdleTimerDisabled!=shouldDisable) {
-            UIApplication.sharedApplication.idleTimerDisabled=shouldDisable;
+        if(shouldDisable) {
+            FMScreenAwakeEnforced=YES;
+            UIApplication.sharedApplication.idleTimerDisabled=YES;
+        } else {
+            // 只撤销我们自己强制的常亮，不动 App 自己的 idleTimer 设置。
+            FMClearEnforcedScreenAwake();
         }
     });
 }
@@ -2637,7 +2776,6 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     // Whatever was animating this panel ends with it.
     [self endDrawerMorph];
     _drawDeferred=NO;
-    self.morphGeneration++;
     self.appsScroll=nil;
     self.appsScrollRestorePending=NO;
     _hiddenAppsExpanded=NO;
@@ -2651,8 +2789,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // 与下次 install 重试。标记在真正呈现完成后才写，避免没弹成就记已读。
 - (void)presentFirstUseGuideIfNeeded {
     static BOOL presenting=NO;
+    static BOOL versionChecked=NO;
     if(FMFirstUseGuideShownCached) return;
-    if([StringPref(@"fmFirstUseGuideShownVersion",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
+    if(!versionChecked) {
+        versionChecked=YES;
+        if([StringPref(@"fmFirstUseGuideShownVersion",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
+    }
     if(presenting || !FMHostUI()) return;
     if(self.settingsWindow || self.isOpen || self.launchPending ||
        UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
@@ -2872,6 +3014,32 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self.orbFadeTimer invalidate];
     self.orbFadeTimer=nil;
 }
+- (CALayer *)orbBlinkLayerIn:(CALayer *)layer {
+    if([layer.name isEqualToString:@"fm.orb.dot"]) return layer;
+    for(CALayer *sub in layer.sublayers) {
+        CALayer *found=[self orbBlinkLayerIn:sub];
+        if(found) return found;
+    }
+    return nil;
+}
+- (void)setOrbBlinkPaused:(BOOL)paused {
+    // 省电：闲置淡出后暂停中心点呼吸动画，唤醒时恢复相位。
+    CALayer *dot=[self orbBlinkLayerIn:self.orb.layer];
+    if(!dot) return;
+    if(paused) {
+        if(dot.speed==0) return;
+        CFTimeInterval pausedTime=[dot convertTime:CACurrentMediaTime() fromLayer:nil];
+        dot.speed=0;
+        dot.timeOffset=pausedTime;
+    } else {
+        if(dot.speed!=0) return;
+        CFTimeInterval pausedTime=dot.timeOffset;
+        dot.speed=1;
+        dot.timeOffset=0;
+        dot.beginTime=0;
+        dot.beginTime=[dot convertTime:CACurrentMediaTime() fromLayer:nil]-pausedTime;
+    }
+}
 - (void)fadeOrb {
     if(_morphActive || self.isOpen || !self.orb || self.orbFaded) return;
     self.orbFaded=YES;
@@ -2879,11 +3047,13 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [UIView animateWithDuration:0.45 delay:0 options:UIViewAnimationOptionCurveEaseInOut|UIViewAnimationOptionAllowUserInteraction animations:^{
         self.orb.alpha=FMOrbStyleValue(@"fadedOpacity");
     } completion:nil];
+    [self setOrbBlinkPaused:YES];
 }
 - (void)wakeOrb {
     if(!self.orb || self.isOpen || _morphActive) return;
     [self cancelOrbFade];
     BOOL wasFaded = self.orbFaded || self.orb.alpha < (self.orbNormalAlpha?:0.72) - 0.05;
+    [self setOrbBlinkPaused:NO];
     if(wasFaded) {
         self.orbFaded=NO;
         [self syncOrbHoldMovement];
@@ -3103,18 +3273,25 @@ static BOOL FMFirstUseGuideShownCached=NO;
     FMLog(@"settings-gesture",@"panel-long-press");
     [self openSettings];
 }
+- (void)stopHostTabPolling {
+    [self.hostTabPollTimer invalidate];
+    self.hostTabPollTimer=nil;
+    self.lastHostTabAllowsBead=-1;
+}
 - (void)startHostTabPollingIfNeeded {
-    if(self.hostTabPollTimer || !FMHostUI()) return;
+    if(self.hostTabPollTimer || !FMHostUI() || !FMModuleEnabled()) return;
     self.lastHostTabAllowsBead=-1;
     __weak typeof(self) weakSelf=self;
-    // 与源页协调器相同的 0.25s 轮询节奏；只在显隐状态变化时重绘。
-    self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.25 repeats:YES block:^(NSTimer *timer) {
+    // 省电：0.5s 轮询 + tolerance 合并唤醒；只在显隐状态变化时重绘。
+    self.hostTabPollTimer=[NSTimer scheduledTimerWithTimeInterval:0.5 repeats:YES block:^(NSTimer *timer) {
         __strong typeof(weakSelf) self=weakSelf;
-        if(!self || self.settingsWindow) return;
+        if(!self) return;
+        if(!FMModuleEnabled()) { [self stopHostTabPolling]; return; }
+        if(self.settingsWindow) return;
         // 经典单开从应用内点房子切回 LC 后，落到 APP 界面。意图只能
         // 在没有任务窗口盖着列表时消费：旧版窗口还盖着就选中页签并
         // 清意图，用户看到的仍是应用，表现为点房子没反应。
-        if(BoolPref(@"fmReturnAppTab",NO) && FMSelectAppTab() &&
+        if(FMReturnAppTabPending() && FMSelectAppTab() &&
            ![LCOrbitMultitask hasVisibleTaskWindow])
             SetPref(@"fmReturnAppTab",@NO);
         UIWindowScene *scene=self.window.windowScene ?: [self foregroundScene];
@@ -3125,6 +3302,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
             if(self.window) [self draw];
         }
     }];
+    self.hostTabPollTimer.tolerance=0.15;
 }
 - (void)draw {
     FMBeginPreferenceSnapshot();
@@ -3139,7 +3317,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(_morphActive) { _drawDeferred=YES; return; }
     if(_isPanning) return;
     if(self.settingsWindow) { [self updateSettingsContent]; return; }
-    FMShakeStart();
+    FMShakeSync();
     static dispatch_once_t shakeObs; dispatch_once(&shakeObs, ^{
         [[NSNotificationCenter defaultCenter] addObserverForName:@"FMShakeToggleNotification" object:nil queue:[NSOperationQueue mainQueue] usingBlock:^(NSNotification *n){ [self draw]; }];
     });
@@ -3168,7 +3346,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     // 判定旧版不带开关，两种口径都让残留坞收不掉。
     BOOL hasActiveGuest=[LCOrbitMultitask hasVisibleTaskWindow];
     if(FMHostUI() && self.isOpen && !hasActiveGuest &&
-       (_dockSawActiveGuest || BoolPref(@"fmReturnAppTab",NO))) {
+       (_dockSawActiveGuest || FMReturnAppTabPending())) {
         self.isOpen=NO;
         _dockSawActiveGuest=NO;
     } else if(hasActiveGuest && self.isOpen) {
@@ -3420,7 +3598,6 @@ static BOOL FMFirstUseGuideShownCached=NO;
     _morphCompact=FMDockStyle();
     // Read the style once per transition; the preference store is a file.
     _morphDrawer=FMDrawerNotchParams(pw,ph,_morphCompact);
-    _morphShadow=panel.layer.shadowOpacity;
     // The inner edge moves linearly between these two screen positions, so a
     // finger that travels this far has taken the drawer from bead to fully open.
     _morphTravel=MAX(1,self.left?CGRectGetMaxX(rest)-CGRectGetMaxX(bead):CGRectGetMinX(bead)-CGRectGetMinX(rest));
@@ -5063,9 +5240,9 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
         if(rotCard) [s addArrangedSubview:rotCard];
         [self note:@"LiveContainer 右横屏有 BUG：左横屏自适应本身就不进右横屏；自适应关时也可单独开锁定禁右横屏。" in:s];
         [self spacer:s size:14];
-        [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。时长 0 为无限。最小化省电保护在 LC 本体判定：任务关完自动停保活；在 App 内（guest）保活由该 App 进程播放，关掉该 App 即停止。" in:s];
+        [self section:@"后台保活" sub:@"进后台播放无声音频防回收，回前台自动停播且不打断音乐。默认 60 分钟，时长 0 为无限；系统低电量模式下自动暂停保活。最小化省电保护在 LC 本体判定：任务关完自动停保活；在 App 内（guest）保活由该 App 进程播放，关掉该 App 即停止。" in:s];
         [self settingSwitch:s title:@"后台保活（无声音频）" key:@"fmKeepAliveEnabled" defaultValue:YES tag:42];
-        [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:0 tag:114];
+        [self settingSlider:s title:@"保活时长（分钟，0=无限）" key:@"fmKeepAliveMinutes" min:0 max:480 def:60 tag:114];
         [self settingSwitch:s title:@"最小化省电保护" key:@"fmKeepAlivePowerSave" defaultValue:YES tag:43];
         [self spacer:s size:14];
         [self section:@"悬浮球管理" sub:nil in:s];
@@ -5214,6 +5391,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     });
 }
 - (void)detachFromScene {
+    [self stopHostTabPolling];
+    FMShakeStop();
     _transitionToLandscape=NO;
     _isPanning=NO;
     _panOrb=nil;
@@ -5263,8 +5442,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     l.minimumScaleFactor=.79;
     [row addSubview:l];
     UISwitch *sw=[UISwitch new]; sw.on=BoolPref(key,def); sw.tag=tag;
-    if(tag==47) sw.on=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-    if(tag==19) sw.enabled=FMHostUI() && [[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
     sw.translatesAutoresizingMaskIntoConstraints=NO;
     sw.onTintColor=FMSwitchGreen();
     [sw addTarget:self action:@selector(switchChanged:) forControlEvents:UIControlEventValueChanged];
@@ -6377,6 +6554,13 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(sw.tag==26) {
         FMLog(@"auto-launch-last-app",sw.isOn?@"on":@"off");
     }
+    if(sw.tag==42 || sw.tag==43) {
+        FMKeepAliveSync();
+    }
+    if(sw.tag==44) {
+        FMShakeSync();
+        [self draw];
+    }
     if(sw.tag==23) {
         [self syncScreenAwakeState];
         FMLog(@"keep-screen-awake",sw.isOn?@"on":@"off");
@@ -6535,7 +6719,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"fmHideInLandscape",@YES);
     SetPref(@"fmShakeToggle",@YES);
     SetPref(@"fmKeepAliveEnabled",@YES);
-    SetPref(@"fmKeepAliveMinutes",@0);
+    SetPref(@"fmKeepAliveMinutes",@60);
     SetPref(@"fmKeepAlivePowerSave",@YES);
     SetPref(@"recentAppsFirst",@YES); // 打开的app置顶默认开启，恢复默认也回到开启
     SetPref(@"autoLaunchLastApp",@NO);
@@ -6645,7 +6829,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         // 到位后由 launchApp 的定时收起；回列表/关当前走
         // closeDockImmediately 直达，不受此保留影响。
         // 房子回家意图在时立即收坞，保留期不能拦（回列表坞还展开）。
-        if(CACurrentMediaTime()<self.dockHoldUntil && !BoolPref(@"fmReturnAppTab",NO)) {
+        if(CACurrentMediaTime()<self.dockHoldUntil && !FMReturnAppTabPending()) {
             // 目标窗已开始激活：坞保留到滑入到位（约 .5 秒）再收，
             // 冷开等 guest 出画面期间坞不提前消失。
             self.dockHoldUntil=CACurrentMediaTime()+.5;
@@ -7578,7 +7762,8 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if([event isEqualToString:UIApplicationDidEnterBackgroundNotification] ||
        [event isEqualToString:UIApplicationWillResignActiveNotification] ||
        [event isEqualToString:UISceneWillDeactivateNotification]) {
-        UIApplication.sharedApplication.idleTimerDisabled=NO;
+        FMClearEnforcedScreenAwake();
+        FMShakeStop();
         if(!scene || scene==manager.window.windowScene || scene==manager.settingsWindow.windowScene) {
             [manager invalidatePendingLaunch];
             if(manager.appsScroll) [manager persistAppsScroll];
@@ -7628,6 +7813,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         self.launchFailureObserver=nil;
     }
     FMManager *manager=[FMManager shared];
+    [manager stopHostTabPolling];
+    FMShakeStop();
+    FMKeepAliveStop();
+    FMClearEnforcedScreenAwake();
     if(FMHostUI()) {
         // Core has already persisted module=off. Restore native presentation
         // without erasing the user's saved multitask/menu preferences.

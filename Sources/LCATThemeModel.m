@@ -35,8 +35,6 @@
             p.canvasBottomHex = cBot;
             p.cardTintHex = cardTint;
             p.cardBorderHex = border;
-            p.defaultButtonStyle = btn;
-            p.defaultPopupStyle = pop;
             p.decorMotif = motif;
             p.defaultGlowRadius = glow;
             return p;
@@ -984,35 +982,6 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     return @"iOS 桌面网格";
 }
 
-+ (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy {
-    switch (policy) {
-        case LCATLandscapePolicyFollowMain: return @"跟随当前布局";
-        case LCATLandscapePolicyIndependent: return @"横屏独立布局";
-        case LCATLandscapePolicyConsole: return @"横屏游戏主机模式";
-    }
-    return @"跟随当前布局";
-}
-
-+ (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density {
-    switch (density) {
-        case LCATLayoutDensityStandard: return @"标准";
-        case LCATLayoutDensityCompact: return @"紧凑";
-        case LCATLayoutDensitySpacious: return @"宽松";
-    }
-    return @"标准";
-}
-
-+ (NSString *)nameForCornerStyle:(LCATCornerStyle)style {
-    switch (style) {
-        case LCATCornerStyleSystemSquircle: return @"系统拟合 (iOS Squircle)";
-        case LCATCornerStyleLight: return @"轻圆角";
-        case LCATCornerStyleSoft: return @"柔和圆角";
-        case LCATCornerStyleExtraRounded: return @"超圆角";
-        case LCATCornerStyleCircle: return @"圆形图标";
-        case LCATCornerStyleCustom: return @"自定义滑块";
-    }
-    return @"系统拟合 (iOS Squircle)";
-}
 
 + (NSString *)nameForSortMode:(LCATSortMode)mode {
     switch (mode) {

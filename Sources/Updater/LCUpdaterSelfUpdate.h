@@ -5,7 +5,6 @@
 
 // LC-SanHeYi: this is the unified update channel (module settings,
 // floating-bead manual check and the Tweaks-list self entry all use it).
-#define LCUPDATER_SELF_UPDATE_DISABLED 0
 
 NS_ASSUME_NONNULL_BEGIN
 

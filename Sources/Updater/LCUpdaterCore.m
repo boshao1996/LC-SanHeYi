@@ -98,13 +98,6 @@ UIViewController *LCUpdaterHostTopViewController(void) {
     return controller;
 }
 
-NSString *LCUpdaterHostURLScheme(void) {
-    id scheme = LCCallClass([NSUserDefaults class], NSSelectorFromString(@"lcAppUrlScheme"));
-    if ([scheme isKindOfClass:[NSString class]] && [(NSString *)scheme length] > 0) {
-        return (NSString *)scheme;
-    }
-    return @"livecontainer";
-}
 
 NSString *LCUpdaterAppGroupPath(void) {
     id path = LCCallClass([NSUserDefaults class], NSSelectorFromString(@"lcAppGroupPath"));

@@ -1,5 +1,4 @@
 #import "LCOrbitGitHub.h"
-#import "LCOrbitHost.h"
 
 static NSError *GHError(NSInteger code,NSString *message) {
     return [NSError errorWithDomain:@"LCOrbit.GitHub" code:code

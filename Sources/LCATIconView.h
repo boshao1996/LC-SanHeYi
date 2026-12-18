@@ -25,7 +25,6 @@ NS_ASSUME_NONNULL_BEGIN
 
 - (void)setPressed:(BOOL)pressed animated:(BOOL)animated;
 - (void)resetPressStateImmediately;
-- (CGFloat)currentCornerRadius;
 
 @end
 

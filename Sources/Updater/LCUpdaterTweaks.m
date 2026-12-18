@@ -8,7 +8,6 @@
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterMachO.h"
 #import "LCUpdaterModel.h"
-#import "LCUpdaterService.h"
 #import <dlfcn.h>
 #import <mach-o/loader.h>
 #import <objc/message.h>
@@ -678,9 +677,6 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
         });
     };
     Class utils = NSClassFromString(@"LCUtils");
-    Class shared = NSClassFromString(@"LCSharedUtils");
-    // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
-    // (manual-signing fallback test). Revert after testing.
     SEL signSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
     if (!utils || ![utils respondsToSelector:signSel]) {
         signSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
@@ -693,7 +689,6 @@ static NSString * const LCUpdaterTweakOriginalSHA256DefaultsKey = @"LCAppUpdater
         done(NO, LCLocalized(@"当前 LiveContainer 没有可用的签名证书或 ZSign 接口。请先在 LC 中配置证书。"));
         return;
     }
-    (void)shared;
     @try {
         ((LCTweakSignFilesImp)objc_msgSend)(utils, signSel, urls, ^(BOOL success, NSError *signError) {
             if (success) {

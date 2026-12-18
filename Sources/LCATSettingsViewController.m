@@ -7,7 +7,6 @@
 #import "LCATEmbeddedAssets.h"
 #import "LCATImageCropViewController.h"
 #import <PhotosUI/PhotosUI.h>
-#import <objc/message.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 typedef NS_ENUM(NSInteger, LCATPickerTarget) {
@@ -598,11 +597,6 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         case 131: s.openDetailOnTap = on; break;
         case 132: s.showStatusPill = on; break;
         case 134: s.gameControllerEnabled = on; break;
-        case 135: s.iconNaturalShadowEnabled = on; break;
-        case 136: s.iconHighlightEnabled = on; break;
-        case 137: s.smartIconNormalizeEnabled = on; break;
-        case 138: s.minimalDotBadgeEnabled = on; break;
-        case 139: s.complexBgReadabilityEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];

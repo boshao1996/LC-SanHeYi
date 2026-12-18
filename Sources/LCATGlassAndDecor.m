@@ -380,7 +380,6 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
 @property (nonatomic, strong) UIImageView *topLeftEmblem;
 @property (nonatomic, strong) UIImageView *topRightEmblem;
 @property (nonatomic, strong) UIImageView *bottomCornerEmblem;
-@property (nonatomic) LCATDecorMotif currentMotif;
 @property (nonatomic) BOOL currentRanaMode;
 @property (nonatomic, strong) UIColor *currentAccent;
 @end
@@ -485,7 +484,6 @@ void LCATStyleButton(UIButton *button, LCATButtonStyle style, UIColor *primary, 
 }
 
 - (void)applyPreset:(LCATThemePreset *)preset accentColor:(UIColor *)accentColor ranaDecorMode:(BOOL)ranaDecorMode {
-    self.currentMotif = preset.decorMotif;
     self.currentRanaMode = ranaDecorMode;
     self.currentAccent = accentColor ?: preset.primaryColor;
 

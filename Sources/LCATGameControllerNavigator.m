@@ -1,5 +1,4 @@
 #import "LCATGameControllerNavigator.h"
-#import "LCATCommon.h"
 #import <GameController/GameController.h>
 #import <QuartzCore/QuartzCore.h>
 

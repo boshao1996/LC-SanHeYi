@@ -3,7 +3,6 @@
 #import "LCATThemeModel.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
-#import "LCATEmbeddedAssets.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -616,7 +615,6 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (!window || !window.rootViewController) return;
     BOOL barEnable = [self shouldThemeBarsNow];
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
     UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {
         window.overrideUserInterfaceStyle = winStyle;
@@ -634,7 +632,6 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     BOOL barEnable = [self shouldThemeBarsNow];
     BOOL enable = [self shouldBeautifyNow];
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
 
     UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {

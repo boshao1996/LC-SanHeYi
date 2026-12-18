@@ -5,7 +5,6 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
 #import "LCDownloadProgressUI.h"
-#import "LCATSpringBoardUI.h"
 #import <Security/Security.h>
 #import <UIKit/UIKit.h>
 
@@ -579,19 +578,6 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
           defaultsKey:LCUpdaterDisabledGitHubReposDefaultsKey];
 }
 
-- (LCSourceStatus *)cachedDisplayStatusForJSONSourceURL:(NSURL *)url {
-    return url ? [self cachedStatusForJSONSource:url] : nil;
-}
-
-- (LCSourceStatus *)cachedDisplayStatusForGitHubRepo:(LCGitHubRepo *)repo {
-    if (!repo) {
-        return nil;
-    }
-    NSArray<LCInstalledApp *> *installed =
-        self.latestSnapshot.installedApps.count ? self.latestSnapshot.installedApps
-                                               : [self scanInstalledApps];
-    return [self cachedStatusForGitHubRepo:repo installed:installed];
-}
 
 + (BOOL)inputLooksLikeGitHubRepo:(NSString *)input {
     NSString *owner = nil;
@@ -2168,7 +2154,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     dispatch_group_t group = dispatch_group_create();
     NSObject *lock = [[NSObject alloc] init];
     __block NSDate *lastPublish = nil;
-    __block NSUInteger pendingFetches = 0;
 
     // Publishes the current keyed state as the latest snapshot and tells
     // open pages. Throttled: assembling a snapshot is O(library), so a
@@ -2238,7 +2223,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 continue;
             }
         }
-        pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
             [self loadJSONSource:url status:status forceNetwork:forced];
@@ -2259,7 +2243,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                 continue;
             }
         }
-        pendingFetches++;
         dispatch_group_async(group, dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
             LCSourceStatus *status = [[LCSourceStatus alloc] init];
             [self loadGitHubRepo:repo installed:installed status:status forceNetwork:forced];
@@ -2267,7 +2250,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             publishIntermediate();
         });
     }
-    (void)pendingFetches;
     dispatch_group_wait(group, DISPATCH_TIME_FOREVER);
 
     // Stored (user-arranged) order: drag-reorder persists there.
