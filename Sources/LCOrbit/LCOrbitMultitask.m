@@ -164,6 +164,16 @@ static void PauseAllGuestVideo(void) {
 static NSString *LastActiveNativeKey;
 static void CheckNativeActiveTransition(void) {
     if(![LCOrbitMultitask isUserMultitaskEnabled]) return;
+    // Switcher live previews unhide every task window; visibility
+    // there is not entry. Without this, the first-visible poll below
+    // sent "playing" to a background task (e.g. Douyin) and its
+    // video started in the preview. Baselines stay at their
+    // pre-switcher values; genuine entry resumes via the activation
+    // paths, and cancelling restores the same visible window.
+    Class switcher=NSClassFromString(@"LCOrbitTaskSwitcher");
+    SEL presenting=NSSelectorFromString(@"isPresenting");
+    if([switcher respondsToSelector:presenting] &&
+       ((BOOL(*)(id,SEL))objc_msgSend)(switcher,presenting)) return;
     NSString *key=nil;
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
@@ -234,22 +244,14 @@ static void InstallAppLifecycleVideoSignals(void) {
 }
 @implementation LCOrbitMultitask
 + (void)pauseActiveGuestVideoForTaskSwitcher {
-    // Only the task the switcher opened over; background tasks were
-    // already paused when they were hidden. Active PiP is deliberate
-    // floating video; never pause under it. The guest keeps the saved
-    // rate until an explicit "playing" signal, so cancelling the
-    // switcher leaves the video paused, as requested.
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI] || [self isPiPActive]) return;
-    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
-        if(entry.window && entry.window==ActiveWindow) {
-            SignalGuestVideo(@"background",entry.bundle,entry.container);
-            return;
-        }
-    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
-    if([nativeTasks isKindOfClass:NSArray.class])
-        for(id task in nativeTasks)
-            if([task isKindOfClass:NSDictionary.class] && [task[@"active"] boolValue])
-                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
+    // Every task the switcher previews, not only the active one:
+    // live previews unhide background windows too, and each Guest
+    // must be home-paused so its own autoplay stays blocked until
+    // genuine entry. Active PiP is deliberate floating video; never
+    // pause under it (SignalAllGuestVideo guards that). Cancelling
+    // the switcher leaves videos paused, as requested.
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
+    SignalAllGuestVideo(@"background");
 }
 + (void)resumeActiveGuestVideo {
     // Entering the already-current task from the dock: its window is
@@ -345,7 +347,7 @@ static void InstallAppLifecycleVideoSignals(void) {
 }
 + (NSInteger)taskSwitcherPresentation {
     id presentation=[[LCOrbitStorage preferences] objectForKey:SwitcherPresentationKey];
-    if(presentation) { NSInteger v=[presentation integerValue]; return (v==1||v==2)?v:0; }
+    if(presentation) return [presentation integerValue]==1?1:0;
     // Existing installs keep device-based behavior until the user chooses.
     Class device=NSClassFromString(@"UIDevice");
     id current=[device respondsToSelector:@selector(currentDevice)]?((id(*)(id,SEL))objc_msgSend)(device,@selector(currentDevice)):nil;
@@ -354,7 +356,7 @@ static void InstallAppLifecycleVideoSignals(void) {
     return idiom==1?1:0;
 }
 + (BOOL)setTaskSwitcherPresentation:(NSInteger)presentation error:(NSError **)error {
-    if(presentation!=0&&presentation!=1&&presentation!=2) return Fail(error,@"未知的任务切换呈现方式。");
+    if(presentation!=0&&presentation!=1) return Fail(error,@"未知的任务切换呈现方式。");
     if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return Fail(error,@"请在 LC 主界面选择任务切换呈现方式。");
     [[LCOrbitStorage preferences] setInteger:presentation forKey:SwitcherPresentationKey];
     NSError *writeError=[LCOrbitStorage lastError];
@@ -739,6 +741,12 @@ static void InstallAppLifecycleVideoSignals(void) {
     ActiveWindow=nil;
     DockSingleWindowMode=NO;
     RefreshAutomaticPiP();
+    // 回列表通知主题桌面恢复背景：多任务窗口盖着列表时启动器没走
+    // viewDidDisappear/viewWillAppear，启动应用时挂起剥掉的自定义
+    // 背景没人恢复，切换器点空白回列表就只剩主题画布。只通知，
+    // 不碰切换预览与进入应用路径。
+    [NSNotificationCenter.defaultCenter
+        postNotificationName:@"LC-SanHeYi.ReturnedHome" object:nil];
 }
 + (BOOL)isRunningGuest:(NSDictionary *)guest {
     if(!NSThread.isMainThread || ![guest isKindOfClass:NSDictionary.class] ||

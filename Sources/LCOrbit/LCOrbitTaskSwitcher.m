@@ -174,7 +174,6 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic) CGFloat dockIconSize;
 @property(nonatomic) CGFloat dockBottomGap;
 @property(nonatomic) BOOL gridPresentation;
-@property(nonatomic) BOOL topRowPresentation; // 三击新布局：顶部横排卡片+底部坞
 @property(nonatomic) BOOL activePreviewOnly;
 @property(nonatomic) BOOL initialDockVisible;
 @property(nonatomic) BOOL dockEnabled;
@@ -450,18 +449,18 @@ static UIWindow *WindowSwitchWindow;
     CGFloat cardBottom=(self.dock && !self.dock.hidden)?dockTop-28:height-safe.bottom-16;
     CGFloat availableHeight=MAX(35,cardBottom-safe.top);
     self.emptyLabel.frame=CGRectMake(0,safe.top,width,availableHeight);
-    NSUInteger columns=self.topRowPresentation?4:(self.gridPresentation?(width>height?3:2):1);
-    self.cardsPerPage=self.topRowPresentation?columns:(self.gridPresentation?columns*2:1);
+    NSUInteger columns=self.gridPresentation?(width>height?3:2):1;
+    self.cardsPerPage=self.gridPresentation?columns*2:1;
     CGFloat gridInset=MAX(safe.left,safe.right)+16;
     CGFloat cellWidth=(width-2*gridInset)/columns;
-    CGFloat cellHeight=self.topRowPresentation?availableHeight*0.38:availableHeight/2;
-    CGFloat previewHeight=(self.gridPresentation||self.topRowPresentation)?MAX(1,cellHeight-46):MAX(1,MIN(height*.70,availableHeight-60));
-    CGFloat maxCardWidth=(self.gridPresentation||self.topRowPresentation)?MAX(1,cellWidth-12):(width>height?previewHeight*.78:width*.72);
+    CGFloat cellHeight=availableHeight/2;
+    CGFloat previewHeight=self.gridPresentation?MAX(1,cellHeight-46):MAX(1,MIN(height*.70,availableHeight-60));
+    CGFloat maxCardWidth=self.gridPresentation?MAX(1,cellWidth-12):(width>height?previewHeight*.78:width*.72);
     CGFloat deckCenterX=width/2+(self.cards.count>1?maxCardWidth*.125:0);
     NSUInteger selectedIndex=self.selectedIndex;
     NSUInteger lastPage=self.cards.count?(self.cards.count-1)/self.cardsPerPage:0;
     self.pages.frame=bounds;
-    self.stride=(self.gridPresentation||self.topRowPresentation)?width:maxCardWidth*.77;
+    self.stride=self.gridPresentation?width:maxCardWidth*.77;
     self.pages.contentSize=CGSizeMake(width+self.stride*lastPage,height);
     for(NSUInteger index=0;index<self.cards.count;index++) {
         LCOrbitTaskCard *card=self.cards[index];
@@ -469,12 +468,12 @@ static UIWindow *WindowSwitchWindow;
         CGFloat aspect=source.height>0&&source.width>0?source.width/source.height:maxCardWidth/previewHeight;
         CGFloat cardWidth=MIN(maxCardWidth,previewHeight*aspect),cardHeight=MIN(previewHeight,maxCardWidth/aspect);
         NSUInteger slot=index%self.cardsPerPage;
-        CGFloat centerX=(self.gridPresentation||self.topRowPresentation)?gridInset+(slot%columns+.5)*cellWidth:deckCenterX;
-        CGFloat centerY=safe.top+(self.topRowPresentation?cellHeight*.5:(self.gridPresentation?(slot/columns+.5)*cellHeight:availableHeight*.52));
+        CGFloat centerX=self.gridPresentation?gridInset+(slot%columns+.5)*cellWidth:deckCenterX;
+        CGFloat centerY=safe.top+(self.gridPresentation?(slot/columns+.5)*cellHeight:availableHeight*.52);
         // The preview begins 34pt below the card top, so its bottom is
         // centerY + 17 + cardHeight/2. Account for the deck's 1.018x
         // scale to keep even a non-focused card clear of the Dock.
-        CGFloat maxDeckScale=(self.gridPresentation||self.topRowPresentation)?1:1.018;
+        CGFloat maxDeckScale=self.gridPresentation?1:1.018;
         centerY=MIN(centerY,cardBottom-maxDeckScale*(17+cardHeight*.5));
         card.transform=CGAffineTransformIdentity;
         card.bounds=CGRectMake(0,0,cardWidth,cardHeight+34);
@@ -556,7 +555,7 @@ static UIWindow *WindowSwitchWindow;
     for(LCOrbitTaskCard *card in self.cards) {
         if(scrolling&&!CGRectIntersectsRect(card.frame,nearby))continue;
         card.restingTransform=CGAffineTransformIdentity;
-        if(!self.gridPresentation&&!self.topRowPresentation) {
+        if(!self.gridPresentation) {
             CGFloat distance=(CGFloat)card.index-pagePosition;
             CGFloat pageX=distance*self.stride;
             // Earlier cards compress behind the focal card, with matching scroll speed at the focal point.
@@ -579,14 +578,14 @@ static UIWindow *WindowSwitchWindow;
         CGRect cardFrame=card.frame;
         CGFloat left=MAX(leftEdge+12,CGRectGetMinX(cardFrame));
         CGFloat right=MIN(rightEdge-12,CGRectGetMaxX(cardFrame));
-        if(!self.gridPresentation&&!self.topRowPresentation&&card.index+1<self.cards.count)
+        if(!self.gridPresentation&&card.index+1<self.cards.count)
             right=MIN(right,CGRectGetMinX(self.cards[card.index+1].frame)-5);
         CGFloat iconX=[card convertPoint:CGPointMake(left,0) fromView:self.pages].x;
         card.icon.alpha=MAX(0,MIN(1,(right-left-16)/9));
         card.icon.frame=CGRectMake(iconX,0,25,25);
         CGFloat titleWidth=MAX(0,(right-left)/card.transform.a-33);
         card.name.frame=CGRectMake(iconX+33,1,titleWidth,24);
-        CGFloat titleVisibility=(self.gridPresentation||self.topRowPresentation)?(titleWidth>=26):MAX(0,MIN(1,(titleWidth-48)/20));
+        CGFloat titleVisibility=self.gridPresentation?(titleWidth>=26):MAX(0,MIN(1,(titleWidth-48)/20));
         card.name.alpha=titleVisibility*card.icon.alpha;
     }
 }
@@ -1192,10 +1191,9 @@ static UIWindow *WindowSwitchWindow;
     }
     LCOrbitTaskOverviewController *controller=[LCOrbitTaskOverviewController new];controller.hostScene=scene;controller.tasks=tasks;controller.apps=[apps copy];controller.launchHandler=handler;controller.placements=placements;controller.sceneBounds=scene.coordinateSpace.bounds;
     controller.gridPresentation=[LCOrbitMultitask taskSwitcherPresentation]==1;
-    controller.topRowPresentation=[LCOrbitMultitask taskSwitcherPresentation]==2;
     controller.activePreviewOnly=activePreviewOnly;
-    controller.dockEnabled=controller.topRowPresentation||TaskShowDock();
-    controller.initialDockVisible=(restoredDock||controller.topRowPresentation) && controller.dockEnabled;
+    controller.dockEnabled=TaskShowDock();
+    controller.initialDockVisible=restoredDock && controller.dockEnabled;
     controller.dockIconSize=MIN(50,MAX(24,size));
     controller.dockBottomGap=4;
     controller.iconProvider=provider;
@@ -1305,6 +1303,7 @@ static UIWindow *WindowSwitchWindow;
         [self dismiss];[LCOrbitMultitask showHome];
     }];
 }
++ (BOOL)isPresenting { return CurrentOverview!=nil; }
 + (BOOL)isPresentingWindow:(UIViewController *)window {
     if(!window)return NO;
     // Icon-only cards are still part of the overview even though they don't
