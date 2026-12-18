@@ -5,8 +5,11 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
 #import "LCUpdaterEntry.h"
+#import "LCATCommon.h"
 #import <objc/message.h>
+#import <objc/runtime.h>
 
+static void LCInstallAppBundleRemoveGuard(void);
 typedef id (*LCIdImp)(id, SEL);
 typedef bool (*LCBoolImp)(id, SEL);
 
@@ -98,6 +101,13 @@ UIViewController *LCUpdaterHostTopViewController(void) {
     return controller;
 }
 
+NSString *LCUpdaterHostURLScheme(void) {
+    id scheme = LCCallClass([NSUserDefaults class], NSSelectorFromString(@"lcAppUrlScheme"));
+    if ([scheme isKindOfClass:[NSString class]] && [(NSString *)scheme length] > 0) {
+        return (NSString *)scheme;
+    }
+    return @"livecontainer";
+}
 
 NSString *LCUpdaterAppGroupPath(void) {
     id path = LCCallClass([NSUserDefaults class], NSSelectorFromString(@"lcAppGroupPath"));
@@ -150,6 +160,7 @@ NSString *LCUpdaterHomePath(void) {
         return;
     }
     _started = YES;
+    LCInstallAppBundleRemoveGuard();
     // 1.3.0: the pill can no longer be hidden, so a stale OFF can never lock
     // the user out again. Delete the old key on every start (cheap, idempotent).
     LCUpdaterClearLegacyFloatingButtonPreference();
@@ -219,6 +230,83 @@ NSString *LCUpdaterHomePath(void) {
 
 @end
 
+// LiveContainer replace path (LCAppListView installIpaFile): when the
+// chosen option is replace it does try fm.removeItem(at: outputFolder)
+// and any throw aborts the whole install with “未能移除 <bundle>.app”.
+// Two real cases throw even though replacing is correct:
+//  1. Plugin uninstall deleted the bundle files but LC's in-memory app
+//     list still holds the old app, so reinstall picks replace and tries
+//     to remove a folder that no longer exists.
+//  2. The old bundle is still there but IPA contents are read-only
+//     (0555/0444), so plain removeItem cannot unlink children.
+// Narrow guard, only for <something>.app directly under an Applications
+// folder: already-gone counts as removed; on failure make the tree
+// owner-writable and retry the original implementation once.
+typedef BOOL (*LCRemoveItemIMP)(id, SEL, id, NSError **);
+static LCRemoveItemIMP LCOriginalRemoveItemAtURL = NULL;
+static LCRemoveItemIMP LCOriginalRemoveItemAtPath = NULL;
+
+static BOOL LCIsInstalledAppBundlePath(NSString *path) {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) return NO;
+    if ([path.pathExtension caseInsensitiveCompare:@"app"] != NSOrderedSame) return NO;
+    NSString *parent = path.stringByDeletingLastPathComponent.lastPathComponent;
+    return [parent caseInsensitiveCompare:@"Applications"] == NSOrderedSame;
+}
+
+static BOOL LCRemoveInstalledAppBundle(id fm, SEL sel, id target,
+                                       NSString *path, NSError **error,
+                                       LCRemoveItemIMP original) {
+    if (!LCIsInstalledAppBundlePath(path)) {
+        return original(fm, sel, target, error);
+    }
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        if (error) *error = nil;
+        return YES;
+    }
+    NSError *firstError = nil;
+    if (original(fm, sel, target, &firstError)) return YES;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        if (error) *error = nil;
+        return YES;
+    }
+    LCATMakeTreeOwnerWritable(path);
+    NSError *retryError = nil;
+    if (original(fm, sel, target, &retryError)) return YES;
+    if (![[NSFileManager defaultManager] fileExistsAtPath:path]) {
+        if (error) *error = nil;
+        return YES;
+    }
+    if (error) *error = retryError ?: firstError;
+    return NO;
+}
+
+static BOOL LCRemoveItemAtURLHook(id fm, SEL sel, NSURL *url, NSError **error) {
+    return LCRemoveInstalledAppBundle(fm, sel, url,
+                                      [url isKindOfClass:NSURL.class] ? url.path : nil,
+                                      error, LCOriginalRemoveItemAtURL);
+}
+static BOOL LCRemoveItemAtPathHook(id fm, SEL sel, NSString *path, NSError **error) {
+    return LCRemoveInstalledAppBundle(fm, sel, path, path,
+                                      error, LCOriginalRemoveItemAtPath);
+}
+
+static void LCInstallAppBundleRemoveGuard(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        Class cls = [NSFileManager class];
+        Method urlMethod = class_getInstanceMethod(cls, @selector(removeItemAtURL:error:));
+        Method pathMethod = class_getInstanceMethod(cls, @selector(removeItemAtPath:error:));
+        if (urlMethod) {
+            LCOriginalRemoveItemAtURL = (LCRemoveItemIMP)method_getImplementation(urlMethod);
+            method_setImplementation(urlMethod, (IMP)LCRemoveItemAtURLHook);
+        }
+        if (pathMethod) {
+            LCOriginalRemoveItemAtPath = (LCRemoveItemIMP)method_getImplementation(pathMethod);
+            method_setImplementation(pathMethod, (IMP)LCRemoveItemAtPathHook);
+        }
+    });
+}
+
 // LCStrengthen 合并：旧插件同时加载时，整个 dylib 保持停用，避免重复 Hook 递归。
 extern BOOL LCStrengthenConflictDetected(void);
 
@@ -230,6 +318,7 @@ static void LCAppUpdaterEntry(void) {
     if (!LCUpdaterIsHostUI()) {
         return;
     }
+    LCInstallAppBundleRemoveGuard();
     // Remove the old virtual .app before LiveContainer scans Documents/Applications.
     // The always-on floating Apps-page button is the entry now (1.3.0).
     LCUpdaterClearLegacyFloatingButtonPreference();

@@ -2638,35 +2638,64 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // prompt. Baseline: autoReplace stays NO so the same-bundle
     // prompt behaves exactly as before.
     (void)preferURLScheme;
-    // Clear invalid residue at the install destination: a half-deleted
-    // <bundleID>.app skeleton (no/invalid Info.plist) is invisible to the
-    // installed scan yet blocks LC's move/replace ("未能移除…"). Only
-    // remove when no valid installed app with this bundleID exists, and
-    // only skeletons whose identity is missing or matches; a valid other
-    // app is never touched. Data containers are left alone (keep-data
-    // reinstall must reuse them).
-    if (!alreadyInstalled && effectiveBundleID.length &&
+    NSString *effectiveName = givenName.length ? givenName : matched.name;
+    // Prepare every possible replace destination before LC downloads.
+    // Device-confirmed failure after uninstall+reinstall: no prompt any
+    // more, but install still aborted with “未能移除 <bundle>.app”.
+    // LC's replace step is try removeItem(outputFolder); it throws both
+    // when plugin uninstall already deleted the files while LC's
+    // in-memory list still selects replace (missing folder), and when a
+    // leftover valid bundle is read-only. The remove guard in
+    // LCUpdaterCore covers the missing case; here both roots are swept
+    // for exact / timestamped (<bundleID>_<ts>.app) / identity-matching
+    // (Info.plist or LCOrignalBundleIdentifier) / same-name bundles:
+    // invalid skeletons are force-removed, valid bundles are only made
+    // owner-writable (never deleted before the download succeeds, so a
+    // failed download cannot strand the user without the old app).
+    // Data containers are left alone (keep-data reinstall reuses them).
+    if (sourcePage && effectiveBundleID.length &&
         ![effectiveBundleID containsString:@"/"]) {
         NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:
             [LCUpdaterHomePath() stringByAppendingPathComponent:@"Documents/Applications"]];
         NSString *group = LCUpdaterAppGroupPath();
         if (group.length) [roots addObject:[[group stringByAppendingPathComponent:@"LiveContainer"]
                                               stringByAppendingPathComponent:@"Applications"]];
-        NSString *folder = [effectiveBundleID stringByAppendingPathExtension:@"app"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSString *timestampPrefix = [effectiveBundleID stringByAppendingString:@"_"];
         for (NSString *root in roots) {
-            NSString *dest = [root stringByAppendingPathComponent:folder];
-            if (![[NSFileManager defaultManager] fileExistsAtPath:dest]) continue;
-            NSDictionary *info = [NSDictionary dictionaryWithContentsOfFile:
-                [dest stringByAppendingPathComponent:@"Info.plist"]];
-            NSString *bid = LCSafeString(LCSafeDictionary(info)[@"CFBundleIdentifier"]);
-            if (!bid.length || [bid caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) {
-                LCATRemoveItemForcefully(dest, nil);
+            for (NSString *entry in [fm contentsOfDirectoryAtPath:root error:nil] ?: @[]) {
+                if (![entry isKindOfClass:NSString.class] ||
+                    [entry.pathExtension caseInsensitiveCompare:@"app"] != NSOrderedSame ||
+                    [entry hasPrefix:@"."] || [entry containsString:@"/"]) continue;
+                NSString *stem = entry.stringByDeletingPathExtension;
+                BOOL exactFolder = [stem caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame;
+                BOOL timestampFolder = [stem.lowercaseString hasPrefix:timestampPrefix.lowercaseString];
+                NSString *dest = [root stringByAppendingPathComponent:entry];
+                NSDictionary *info = LCSafeDictionary([NSDictionary dictionaryWithContentsOfFile:
+                    [dest stringByAppendingPathComponent:@"Info.plist"]]);
+                NSString *bid = LCSafeString(info[@"CFBundleIdentifier"]);
+                NSDictionary *lcInfo = LCSafeDictionary([NSDictionary dictionaryWithContentsOfFile:
+                    [dest stringByAppendingPathComponent:@"LCAppInfo.plist"]]);
+                NSString *originalBid = LCSafeString(lcInfo[@"LCOrignalBundleIdentifier"]);
+                BOOL identityMatch = exactFolder || timestampFolder ||
+                    (bid.length && [bid caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) ||
+                    (originalBid.length &&
+                     [originalBid caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame);
+                NSString *displayName = LCSafeString(info[@"CFBundleDisplayName"]);
+                if (!displayName.length) displayName = LCSafeString(info[@"CFBundleName"]);
+                BOOL nameMatch = effectiveName.length && displayName.length &&
+                    [displayName caseInsensitiveCompare:effectiveName] == NSOrderedSame;
+                if (!identityMatch && !nameMatch) continue;
+                if (!info && (exactFolder || timestampFolder)) {
+                    LCATRemoveItemForcefully(dest, nil);
+                } else {
+                    LCATMakeTreeOwnerWritable(dest);
+                }
             }
         }
     }
     NSMutableDictionary *payload = [@{@"url": downloadURL,
                                       @"autoReplace": @(sourcePage || alreadyInstalled)} mutableCopy];
-    NSString *effectiveName = givenName.length ? givenName : matched.name;
     if (effectiveName.length) { payload[@"name"] = effectiveName; }
     NSURL *effectiveIcon = givenIconURL ?: matched.iconURL;
     if (effectiveIcon) { payload[@"iconURL"] = effectiveIcon; }

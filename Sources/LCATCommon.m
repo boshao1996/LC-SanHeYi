@@ -109,7 +109,8 @@ NSString *LCATLoadedDylibName(void) {
     return @"LCAnimeTheme.dylib";
 }
 
-static void LCATMakeTreeOwnerWritable(NSString *path) {
+void LCATMakeTreeOwnerWritable(NSString *path) {
+    if (![path isKindOfClass:NSString.class] || path.length == 0) return;
     NSFileManager *fm = NSFileManager.defaultManager;
     NSMutableArray<NSString *> *all = [NSMutableArray arrayWithObject:path];
     NSDirectoryEnumerator<NSString *> *en = [fm enumeratorAtPath:path];
