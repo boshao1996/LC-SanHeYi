@@ -2584,13 +2584,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         if (matched) { break; }
     }
     if (!matched) { matched = fileMatched; matchedVersion = fileMatchedVersion; }
-    // autoReplace must reflect reality, not the entry point: source-page
-    // installs used to force YES, so reinstalling after deleting the app
-    // (keep-data or thorough) told LC to replace a bundle that no longer
-    // exists and the install failed. Fresh scan is authoritative when the
-    // bundleID is known; snapshot/name matches below only fill in when it
-    // is not. Source-page update of an installed app still overwrites
-    // directly with no prompt.
+    // Source-page rule (user, repeated): reinstall/update from a source
+    // overwrites directly, never the same-bundle choice prompt. The
+    // fresh-scan gate below still missed real cases (scan bundle ID
+    // rewritten by LC signing, placeholder source bundle IDs, residue
+    // folders the scan cannot see), so autoReplace was NO and LC
+    // prompted after download. Source-page installs therefore always
+    // send autoReplace=YES; LC installs normally when no old bundle
+    // exists, and the residue cleanup below clears skeletons first.
+    // Non-source paths keep the scan-based value.
     NSString *effectiveBundleID = givenBundleID.length ? givenBundleID : matched.bundleIdentifier;
     BOOL alreadyInstalled = NO;
     BOOL freshScanDecided = NO;
@@ -2602,7 +2604,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             }
         }
     }
-    (void)sourcePage;
 #if (LC_BATCH_MASK & 2)
     for (LCInstalledApp *app in (freshScanDecided ? @[] : (snapshot.installedApps ?: @[]))) {
         if (matched.bundleIdentifier.length &&
@@ -2664,7 +2665,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         }
     }
     NSMutableDictionary *payload = [@{@"url": downloadURL,
-                                      @"autoReplace": @(alreadyInstalled)} mutableCopy];
+                                      @"autoReplace": @(sourcePage || alreadyInstalled)} mutableCopy];
     NSString *effectiveName = givenName.length ? givenName : matched.name;
     if (effectiveName.length) { payload[@"name"] = effectiveName; }
     NSURL *effectiveIcon = givenIconURL ?: matched.iconURL;

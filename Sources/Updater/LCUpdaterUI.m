@@ -24,6 +24,7 @@ extern NSString *LCStrengthenCurrentVersion(void);
 
 #pragma mark - Helpers
 
+static const void *kLCVersionAssocKey = &kLCVersionAssocKey;
 
 static NSString *LCFormatDate(NSDate *date) {
     if (!date) {
@@ -278,7 +279,7 @@ static NSDictionary *LCUpdaterPendingInstallDict(NSString *name, NSString *bundl
              @"to": to ?: @"", @"url": url.absoluteString, @"attempts": @0};
 }
 
-static void LCDismissAndInstall(UIViewController *from, NSURL *url);
+static void LCDismissAndInstallApp(UIViewController *from, NSURL *url, NSString *bundleID, NSString *name, NSURL *iconURL, NSString *version);
 static void LCUpdaterChainEnsureWatcher(void);
 void LCUpdaterResumeAutoInstallChainIfNeeded(void);
 static NSTimer *LCUpdaterChainTimer = nil;
@@ -540,9 +541,15 @@ static void LCUpdaterChainStartNext(UIViewController *dismissFrom) {
                       LCSafeString(active[@"from"]) ?: @"?",
                       LCSafeString(active[@"to"]) ?: @"?", url.absoluteString);
     if (dismissFrom) {
-        LCDismissAndInstall(dismissFrom, url);
+        LCDismissAndInstallApp(dismissFrom, url, LCSafeString(active[@"bundle"]),
+                               LCSafeString(active[@"name"]), nil,
+                               LCSafeString(active[@"to"]));
     } else {
-        [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES];
+        [[LCUpdaterService sharedService] triggerSourceInstallOfURL:url
+                                                           bundleID:LCSafeString(active[@"bundle"])
+                                                               name:LCSafeString(active[@"name"])
+                                                            iconURL:nil
+                                                            version:LCSafeString(active[@"to"])];
     }
     LCUpdaterChainEnsureWatcher();
 }
@@ -660,7 +667,13 @@ void LCUpdaterResumeAutoInstallChainIfNeeded(void) {
         retry[@"startedAt"] = @([[NSDate date] timeIntervalSince1970]);
         LCUpdaterSaveActiveInstall(retry);
         NSURL *url = [NSURL URLWithString:LCSafeString(retry[@"url"]) ?: @""];
-        if (url) { [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES]; }
+        if (url) {
+            [[LCUpdaterService sharedService] triggerSourceInstallOfURL:url
+                                                               bundleID:LCSafeString(retry[@"bundle"])
+                                                                   name:LCSafeString(retry[@"name"])
+                                                                iconURL:nil
+                                                                version:LCSafeString(retry[@"to"])];
+        }
     }
     LCUpdaterChainEnsureWatcher();
 }
@@ -1241,7 +1254,13 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
 
 @end
 
-static void LCDismissAndInstall(UIViewController *from, NSURL *url) {
+// Every manager install (source browse, updates, reinstall, update-all
+// chain) is a source install: carry identity and let the service send
+// autoReplace=YES so LC overwrites directly with no same-bundle prompt.
+// Passing only the URL lost bundleID whenever URL matching missed.
+static void LCDismissAndInstallApp(UIViewController *from, NSURL *url,
+                                   NSString *bundleID, NSString *name,
+                                   NSURL *iconURL, NSString *version) {
     if (!url) {
         return;
     }
@@ -1256,7 +1275,11 @@ static void LCDismissAndInstall(UIViewController *from, NSURL *url) {
     UIViewController *toDismiss = modal.presentingViewController ? modal : from;
     [toDismiss dismissViewControllerAnimated:YES completion:^{
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-            [[LCUpdaterService sharedService] triggerInstallOfURL:url preferURLScheme:YES];
+            [[LCUpdaterService sharedService] triggerSourceInstallOfURL:url
+                                                               bundleID:bundleID
+                                                                   name:name
+                                                                iconURL:iconURL
+                                                                version:version];
         });
     }];
 }
@@ -2481,7 +2504,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                                 picked,
                                 current ? LCLocalized(@"重装") : LCLocalized(@"安装"),
                                 ^{
-            LCDismissAndInstall(controller, picked.downloadURL);
+            LCDismissAndInstallApp(controller, picked.downloadURL,
+                                   _bundleIdentifier,
+                                   _installed.displayName.length ? _installed.displayName : _pageTitle,
+                                   nil, picked.displayVersion);
         });
     };
     return cell;
@@ -2712,7 +2738,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         LCUpdaterChainLog(@"banner re-hand active %@ (%@)",
                           LCSafeString(retry[@"name"]) ?: @"?", url.absoluteString ?: @"invalid");
         if (url) {
-            LCDismissAndInstall(self, url);
+            LCDismissAndInstallApp(self, url, LCSafeString(retry[@"bundle"]),
+                                   LCSafeString(retry[@"name"]), nil,
+                                   LCSafeString(retry[@"to"]));
             LCUpdaterChainEnsureWatcher();
         } else {
             LCUpdaterChainFailActive(retry, LCLocalized(@"下载链接无效"));
@@ -2824,7 +2852,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                                 latest,
                                 match.hasUpdate ? LCLocalized(@"更新") : LCLocalized(@"重装"),
                                 ^{
-            LCDismissAndInstall(controller, latest.downloadURL);
+            LCDismissAndInstallApp(controller, latest.downloadURL,
+                                   match.installed.bundleIdentifier.length ? match.installed.bundleIdentifier : match.sourceApp.bundleIdentifier,
+                                   match.installed.displayName,
+                                   match.sourceApp.iconURL, latest.displayVersion);
         });
     };
     cell.accessoryType = UITableViewCellAccessoryNone;
@@ -3624,7 +3655,9 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
                                     version.displayVersion, version, action, ^{
                 LCUpdaterInstalledManageViewController *controller = weakSelf;
                 if (controller) {
-                    LCDismissAndInstall(controller, version.downloadURL);
+                    LCDismissAndInstallApp(controller, version.downloadURL,
+                                           _app.bundleIdentifier, _app.displayName,
+                                           nil, version.displayVersion);
                 }
             });
             return;
@@ -4187,7 +4220,9 @@ static void LCUpdaterConfigureSourceAppCell(LCUpdaterSourceCardCell *cell,
         UIViewController *host = weakController;
         if (!host || !latest.downloadURL) { return; }
         LCUpdaterConfirmInstall(host, app.name, installed.version, latest.displayVersion, latest, actionTitle, ^{
-            LCDismissAndInstall(host, latest.downloadURL);
+            LCDismissAndInstallApp(host, latest.downloadURL,
+                                   app.bundleIdentifier, app.name,
+                                   app.iconURL, latest.displayVersion);
         });
     };
 }
@@ -4236,7 +4271,9 @@ static void LCUpdaterConfigureLegacySourceAppCell(LCUpdaterAppCell *cell,
         UIViewController *host = weakController;
         if (!host || !latest.downloadURL) { return; }
         LCUpdaterConfirmInstall(host, app.name, installed.version, latest.displayVersion, latest, actionTitle, ^{
-            LCDismissAndInstall(host, latest.downloadURL);
+            LCDismissAndInstallApp(host, latest.downloadURL,
+                                   app.bundleIdentifier, app.name,
+                                   app.iconURL, latest.displayVersion);
         });
     };
 }
@@ -6618,6 +6655,36 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     }
 }
 
+- (void)presentSourcesPage {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [self presentSourcesPage];
+        });
+        return;
+    }
+    if (!LCUpdaterIsHostUI()) {
+        return;
+    }
+    UIViewController *host = LCUpdaterHostTopViewController();
+    if (!host) {
+        return;
+    }
+    if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||
+        [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
+        return;
+    }
+    LCUpdaterBrowseViewController *browse =
+        [[LCUpdaterBrowseViewController alloc] initWithStyle:UITableViewStyleInsetGrouped];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:browse];
+    nav.modalPresentationStyle = UIModalPresentationPageSheet;
+    if (@available(iOS 15.0, *)) {
+        if (nav.sheetPresentationController) {
+            nav.sheetPresentationController.detents = @[UISheetPresentationControllerDetent.largeDetent];
+            nav.sheetPresentationController.prefersGrabberVisible = YES;
+        }
+    }
+    [host presentViewController:nav animated:YES completion:nil];
+}
 
 - (UITabBarController *)makeTabBar {
     UITabBarController *tabs = [[UITabBarController alloc] init];
