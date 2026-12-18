@@ -346,12 +346,9 @@ static void InstallAppLifecycleVideoSignals(void) {
 + (NSInteger)taskSwitcherPresentation {
     id presentation=[[LCOrbitStorage preferences] objectForKey:SwitcherPresentationKey];
     if(presentation) { NSInteger v=[presentation integerValue]; return (v==1||v==2)?v:0; }
-    // Existing installs keep device-based behavior until the user chooses.
-    Class device=NSClassFromString(@"UIDevice");
-    id current=[device respondsToSelector:@selector(currentDevice)]?((id(*)(id,SEL))objc_msgSend)(device,@selector(currentDevice)):nil;
-    NSInteger idiom=[current respondsToSelector:@selector(userInterfaceIdiom)]?
-        ((NSInteger(*)(id,SEL))objc_msgSend)(current,@selector(userInterfaceIdiom)):0;
-    return idiom==1?1:0;
+    // 开启多任务时默认进新布局（顶部横排小卡+中间大窗口+底部坞）；
+    // 单击切 iPhone 布局、双击切 iPad 布局的逻辑不变，选择后才存储。
+    return 2;
 }
 + (BOOL)setTaskSwitcherPresentation:(NSInteger)presentation error:(NSError **)error {
     if(presentation!=0&&presentation!=1&&presentation!=2) return Fail(error,@"未知的任务切换呈现方式。");

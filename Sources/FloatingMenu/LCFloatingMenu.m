@@ -2933,7 +2933,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     BOOL antiMistouch=BoolPref([@"override." stringByAppendingString:GuestID()],NO) &&
         BoolPref([@"doubleTap." stringByAppendingString:GuestID()],NO);
     button.accessibilityHint=antiMistouch?@"双击展开，未淡化时长按进入菜单设置，淡化后长按拖动移动":
-        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，未淡化时长按进入菜单设置，淡化后长按拖动移动":
+        ([LCOrbitMultitask isEnabled]?@"轻触以 iPhone 布局展开，双击切换 iPad 布局，三击进入新布局，未淡化时长按进入菜单设置，淡化后长按拖动移动":
          @"轻触打开悬浮坞，双击或未淡化时长按进入菜单设置，淡化后长按拖动移动");
     button.accessibilityTraits=UIAccessibilityTraitButton;
     // No TouchDown wake target: waking/scheduling idle fade on touch-down
@@ -2991,7 +2991,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if([LCOrbitMultitask taskSwitcherPresentation]==presentation) return;
     NSError *error=nil;
     if([LCOrbitMultitask setTaskSwitcherPresentation:presentation error:&error])
-        FMLog(@"multitask-presentation",presentation==1?@"ipad":@"iphone");
+        FMLog(@"multitask-presentation",presentation==2?@"top-row":(presentation==1?@"ipad":@"iphone"));
     else
         FMLog(@"multitask-presentation-failed",error.localizedDescription?:@"unknown");
 }
@@ -4948,7 +4948,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if([category isEqualToString:@"behavior"]) {
         {
             BOOL moduleOn=[[LCOrbitCore sharedCore] isModuleEnabled:@"FloatingMenu"];
-            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时单击切 iPhone 布局、双击切 iPad 布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置时吸附进边缘一半，左滑恢复完整按钮。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
+            [self section:@"多任务" sub:@"默认关闭：严格单任务，切换时只保留当前任务。开启后保留其他任务。开启时默认新布局（顶部横排小卡+中间大窗口+底部坞），单击切 iPhone 布局、双击切 iPad 布局、三击回新布局、长按进设置；未开启时单击开悬浮坞、双击或长按进设置。闲置时吸附进边缘一半，左滑恢复完整按钮。显示应用栏只控制多任务切换器底部的应用栏，不控制单任务悬浮坞。" in:s];
             UIView *mt1=[self switchColumnWithTitle:@"开启多任务" key:@"fullscreenMultitask" defaultValue:NO tag:19];
             UIView *mt2=[self switchColumnWithTitle:@"显示应用栏" key:@"fmShowDock" defaultValue:NO tag:45];
             UIView *mt3=[self switchColumnWithTitle:@"悬浮球开关" key:@"__moduleFloatingMenu" defaultValue:moduleOn tag:47];
