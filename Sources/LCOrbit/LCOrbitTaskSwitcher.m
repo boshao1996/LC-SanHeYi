@@ -190,8 +190,7 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic,strong) UIView *tile; // 新布局顶部小卡底板
 @property(nonatomic,strong) UIView *topPreview; // 新布局顶部小卡：各自软件预览快照
 @property(nonatomic,strong) UIView *topHeader; // 新布局小卡顶部图标+名称底衬
-@property(nonatomic,strong) UIView *topPreviewClip; // 新布局小卡内容预览裁切容器（名称下方）
-@property(nonatomic,strong) UIView *topPlaceholder; // 无预览时参照图式灰条占位
+@property(nonatomic,strong) UIView *topPreviewClip; // 新布局小卡内容预览裁切容器（图标下方，无标题）
 @property(nonatomic) CGSize topPreviewSourceSize;
 @property(nonatomic,strong) LCOrbitTaskPlacement *placement;
 @property(nonatomic) CGAffineTransform restingTransform;
@@ -439,16 +438,7 @@ static UIWindow *WindowSwitchWindow;
             card.topPreviewClip.clipsToBounds=YES;
             card.topPreviewClip.layer.cornerRadius=10;card.topPreviewClip.layer.cornerCurve=kCACornerCurveContinuous;
             card.topPreviewClip.userInteractionEnabled=NO;[card addSubview:card.topPreviewClip];
-            // 无预览兜底：参照图三条灰色占位线。
-            card.topPlaceholder=[UIView new];
-            card.topPlaceholder.userInteractionEnabled=NO;
-            for(int i=0;i<3;i++) {
-                UIView *bar=[UIView new];
-                bar.backgroundColor=[UIColor colorWithWhite:.86 alpha:1];
-                bar.layer.cornerRadius=5;bar.layer.cornerCurve=kCACornerCurveContinuous;
-                bar.tag=100+i;[card.topPlaceholder addSubview:bar];
-            }
-            [card addSubview:card.topPlaceholder];
+            // 无预览时只留白卡+图标，不放占位条纹。
         }
         card.icon=[[UIImageView alloc] initWithImage:TaskIcon(task)?:[UIImage systemImageNamed:@"app.fill"]];card.icon.accessibilityIdentifier=[@"orbit.task.icon." stringByAppendingString:token];card.icon.contentMode=UIViewContentModeScaleAspectFit;card.icon.layer.cornerRadius=6;card.icon.clipsToBounds=YES;card.icon.tintColor=UIColor.whiteColor;[card addSubview:card.icon];
         card.name=[UILabel new];card.name.text=card.accessibilityLabel;card.name.font=[UIFont systemFontOfSize:self.topRowPresentation?13:14 weight:UIFontWeightSemibold];card.name.textColor=UIColor.whiteColor;card.name.numberOfLines=1;card.name.lineBreakMode=NSLineBreakByTruncatingTail;card.name.accessibilityIdentifier=[@"orbit.task.name." stringByAppendingString:token];[card addSubview:card.name];
@@ -531,15 +521,10 @@ static UIWindow *WindowSwitchWindow;
                 card.topPreview.layer.cornerCurve=kCACornerCurveContinuous;
                 [card.topPreviewClip addSubview:card.topPreview];
             }
-            // 小卡恢复图标+名称（参照图有图标）：有预览时叠在顶部，
-            // 无预览/黑图时图标放大居中兜底（布局见 viewDidLayoutSubviews）。
-            card.icon.hidden=NO;card.name.hidden=NO;
-            card.name.layer.shadowColor=UIColor.blackColor.CGColor;
-            card.name.layer.shadowOpacity=.6;card.name.layer.shadowRadius=2;
-            card.name.layer.shadowOffset=CGSizeZero;
+            // 小卡只显示图标+各自预览图，不要标题（无障碍标签保留）。
+            card.icon.hidden=NO;card.name.hidden=YES;
             [card bringSubviewToFront:card.topHeader];
             [card bringSubviewToFront:card.icon];
-            [card bringSubviewToFront:card.name];
         }
         // The entire App-content rectangle belongs to task gestures, including
         // areas that depict buttons, lists, web views or a playing video.
@@ -859,29 +844,22 @@ static UIWindow *WindowSwitchWindow;
             card.bounds=CGRectMake(0,0,topCardWidth,topCardHeight);
             card.center=CGPointMake(centerX+(index/self.cardsPerPage)*self.stride,centerY);
             card.tile.frame=card.bounds;
-            // 参照图结构：左上小图标、名称在图标下方左对齐、
-            // 软件内容预览图填名称下方区域（等比裁切，不拉伸）。
+            // 参照图结构：左上小图标，软件自身预览图填图标下方
+            // 全部区域（等比裁切，不拉伸），不要标题、不要占位条纹。
             CGFloat iconSize=MIN(30,MAX(22,topCardWidth*.34));
             card.icon.hidden=NO;card.icon.alpha=1;
             card.icon.frame=CGRectMake(9,9,iconSize,iconSize);
             card.icon.layer.cornerRadius=iconSize*.24;
             card.icon.layer.cornerCurve=kCACornerCurveContinuous;
-            card.name.hidden=NO;card.name.alpha=1;
-            card.name.textColor=[UIColor colorWithWhite:.12 alpha:1];
-            card.name.layer.shadowOpacity=0;
-            card.name.textAlignment=NSTextAlignmentLeft;
-            card.name.font=[UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
-            card.name.frame=CGRectMake(9,9+iconSize+3,MAX(1,topCardWidth-18),18);
+            card.name.hidden=YES;card.name.alpha=0;
             card.topHeader.hidden=YES;
-            CGRect contentRect=CGRectMake(7,9+iconSize+24,
+            CGRect contentRect=CGRectMake(7,9+iconSize+6,
                 MAX(1,topCardWidth-14),
-                MAX(1,topCardHeight-(9+iconSize+24)-7));
+                MAX(1,topCardHeight-(9+iconSize+6)-7));
             card.topPreviewClip.frame=contentRect;
-            card.topPlaceholder.frame=contentRect;
             BOOL hasPreview=card.topPreview&&card.topPreviewSourceSize.width>0&&
                 card.topPreviewSourceSize.height>0;
             card.topPreviewClip.hidden=!hasPreview;
-            card.topPlaceholder.hidden=hasPreview;
             if(hasPreview) {
                 CGFloat scale=MAX(contentRect.size.width/card.topPreviewSourceSize.width,
                                   contentRect.size.height/card.topPreviewSourceSize.height);
@@ -890,13 +868,6 @@ static UIWindow *WindowSwitchWindow;
                 card.topPreview.center=CGPointMake(contentRect.size.width*.5,
                                                    contentRect.size.height*.5);
                 card.topPreview.transform=CGAffineTransformMakeScale(scale,scale);
-            } else {
-                CGFloat barH=10,barGap=7;
-                for(int i=0;i<3;i++) {
-                    UIView *bar=[card.topPlaceholder viewWithTag:100+i];
-                    bar.frame=CGRectMake(2,2+i*(barH+barGap),
-                        MAX(1,contentRect.size.width-4),barH);
-                }
             }
             card.preview.frame=CGRectMake(8,8,MAX(1,topCardWidth-16),MAX(1,topCardHeight-16));
             card.touchShield.frame=card.bounds;
@@ -1078,8 +1049,8 @@ static UIWindow *WindowSwitchWindow;
         if(self.topRowPresentation) {
             if(card.icon.alpha!=1)card.icon.alpha=1;
             if(card.icon.hidden)card.icon.hidden=NO;
-            if(card.name.alpha!=1)card.name.alpha=1;
-            if(card.name.hidden)card.name.hidden=NO;
+            if(card.name.alpha!=0)card.name.alpha=0;
+            if(!card.name.hidden)card.name.hidden=YES;
             continue;
         }
         CGRect cardFrame=card.frame;
