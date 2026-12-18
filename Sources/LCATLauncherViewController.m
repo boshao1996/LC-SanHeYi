@@ -1577,13 +1577,10 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     LCATLayoutMode layout = [self effectiveLayoutMode];
     BOOL isDarkWall = self.backgroundEngine.effectiveBackgroundIsDark;
     BOOL needsTextShadow = self.backgroundEngine.effectiveBackgroundNeedsTextShadow;
-    BOOL isPad = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad);
-
     if (layout == LCATLayoutModeCollectionFolders && indexPath.item < (NSInteger)self.folderBuckets.count) {
         LCATFolderCell *fcell = [collectionView dequeueReusableCellWithReuseIdentifier:@"folder" forIndexPath:indexPath];
         NSDictionary *bucket = self.folderBuckets[(NSUInteger)indexPath.item];
         NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
-        fcell.folderKey = bucket[@"key"];
         NSMutableArray<UIImage *> *miniIcons = [NSMutableArray array];
         NSUInteger maxPreview = MIN((NSUInteger)4, bEntries.count);
         for (NSUInteger i = 0; i < maxPreview; i++) {
@@ -1613,18 +1610,6 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     if (coverPath) {
         cover = [self.customAssetCache objectForKey:coverPath];
         if (!cover) [self loadCustomImageAtPath:coverPath maxPx:900.0 forStorageKey:entry.storageKey isCover:YES];
-    }
-
-    cell.darkWallContext = isDarkWall;
-    cell.needsTextShadowContext = needsTextShadow;
-    BOOL usesGridMetrics = (layout == LCATLayoutModeDesktopGrid ||
-                            layout == LCATLayoutModeMinimalIcon ||
-                            (layout == LCATLayoutModeFeaturedGrid && indexPath.section == 1));
-    if (usesGridMetrics) {
-        LCATGridMetrics m = LCATComputeGridMetrics(collectionView.bounds.size, isPad, (layout == LCATLayoutModeMinimalIcon), s);
-        cell.targetIconSizeOverride = m.iconSize;
-    } else {
-        cell.targetIconSizeOverride = 0.0;
     }
 
     BOOL isFocused = (layout == LCATLayoutModeHorizontalCover && indexPath.item == self.focusedIndex);
