@@ -2171,8 +2171,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     UIDeferredMenuElement *deferred =
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
-        // 菜单与主题管理共用倒序清单：精选混合桌面在最上，
-        // 原版列表（宿主托管时为桌面网格）在最下。
+        // UIMenu 代码倒序喂（精选→原版），真机显示正序：
+        // 原版列表（宿主托管时为桌面网格）在最上、精选混合桌面在最下。
+        // 勿改成正序喂，否则真机显示就反了。
         for (NSNumber *modeNum in [LCATSettingsStore layoutModesInDisplayOrderHostManaged:LCATIsBuiltInHostManagedMode()]) {
             NSInteger i = modeNum.integerValue;
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];

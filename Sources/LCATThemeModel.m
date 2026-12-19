@@ -1086,9 +1086,21 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 }
 
 + (NSArray<NSNumber *> *)layoutModesInDisplayOrderHostManaged:(BOOL)hostManaged {
+    // 仅供右下角 UIMenu：倒序喂，真机显示正序（原版最上、精选最下）。
     NSMutableArray<NSNumber *> *order = [NSMutableArray array];
     NSInteger startIdx = hostManaged ? LCATLayoutModeDesktopGrid : LCATLayoutModeNativeList;
     for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
+        [order addObject:@(i)];
+    }
+    return [order copy];
+}
+
++ (NSArray<NSNumber *> *)layoutModesInSettingsDisplayOrderHostManaged:(BOOL)hostManaged {
+    // 仅供主题管理选择器：action sheet 按数组顺序显示，故正序喂
+    // （原版列表→精选混合桌面），与右下角菜单真机显示一致。
+    NSMutableArray<NSNumber *> *order = [NSMutableArray array];
+    NSInteger startIdx = hostManaged ? LCATLayoutModeDesktopGrid : LCATLayoutModeNativeList;
+    for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
         [order addObject:@(i)];
     }
     return [order copy];

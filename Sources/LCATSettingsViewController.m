@@ -712,8 +712,9 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     } else if (sec == 2) {
         if (row == 0) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-            // 主题管理与右下角菜单共用倒序清单：精选混合桌面在最上。
-            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInDisplayOrderHostManaged:hostManaged];
+            // 选择器按数组顺序自上而下显示：正序清单，原版列表在最上、
+            // 精选混合桌面在最下，与右下角菜单真机显示一致。
+            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInSettingsDisplayOrderHostManaged:hostManaged];
             NSMutableArray *names = [NSMutableArray array];
             for (NSNumber *mode in order) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)mode.integerValue]];
@@ -747,8 +748,8 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             }];
         } else if (row == 19) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-            // 与主布局/右下角菜单共用倒序清单：精选混合桌面在最上。
-            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInDisplayOrderHostManaged:hostManaged];
+            // 与主布局共用正序清单：原版列表在最上、精选混合桌面在最下。
+            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInSettingsDisplayOrderHostManaged:hostManaged];
             NSMutableArray *names = [NSMutableArray array];
             for (NSNumber *mode in order) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)mode.integerValue]];

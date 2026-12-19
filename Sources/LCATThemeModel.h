@@ -284,9 +284,15 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 + (UIColor *)colorFromHex:(nullable NSString *)hex fallback:(UIColor *)fallback;
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
-// 布局选择统一倒序显示（精选混合桌面在最上）；宿主托管不含原版列表。
-// 右下角菜单、主题管理主布局与横屏独立布局共用此顺序，枚举值不变。
+// 右下角 UIMenu 喂入顺序：代码倒序喂（精选混合桌面→原版列表），
+// 真机菜单显示为正序（原版列表在最上、精选混合桌面在最下）。
+// 勿改成正序喂，否则真机显示就反了。宿主托管不含原版列表。
 + (NSArray<NSNumber *> *)layoutModesInDisplayOrderHostManaged:(BOOL)hostManaged;
+// 主题管理选择器显示顺序：action sheet 按数组顺序自上而下显示，
+// 故正序喂（原版列表在最上、精选混合桌面在最下），与右下角菜单
+// 真机显示一致。宿主托管不含原版列表（iOS 桌面网格在最上）。
+// 主题管理主布局与横屏独立布局共用此顺序，枚举值不变。
++ (NSArray<NSNumber *> *)layoutModesInSettingsDisplayOrderHostManaged:(BOOL)hostManaged;
 + (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy;
 + (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density;
 + (NSString *)nameForCornerStyle:(LCATCornerStyle)style;

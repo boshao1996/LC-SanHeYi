@@ -2263,7 +2263,6 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 新增自动翻译：更新说明与应用简介可翻译（自备 API Key）。\n",
             @"• 新增更新通知：有新版本时发系统通知（默认关，设置里开启）。\n",
             @"• 修复 App 列表长按错位选中别的软件。\n",
-            @"• 布局顺序统一倒序（精选在最上）；应用布局设置除每行数量、图标大小、卡片间距、文字大小按布局保存外，其余全局统一。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
