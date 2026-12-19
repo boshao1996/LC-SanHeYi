@@ -1154,10 +1154,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         _glassView.layer.borderWidth = 0; // 去描边
         _glassView.layer.borderColor = nil;
     }
-    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.18];
+    UIColor *actionTint = app.locked
+        ? [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+        : btn;
+    _installButton.backgroundColor = [actionTint colorWithAlphaComponent:app.locked ? 0.14 : 0.18];
     _installButton.layer.borderWidth = 0; // 去描边
     _installButton.layer.borderColor = nil;
-    [_installButton setTitleColor:btn forState:UIControlStateNormal];
+    [_installButton setTitleColor:actionTint forState:UIControlStateNormal];
+    [_installButton setTitleColor:actionTint forState:UIControlStateHighlighted];
     _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.15];
     _duplicateButton.tintColor = [btn colorWithAlphaComponent:0.85];
     _iconView.tintColor = btn;
@@ -1342,10 +1346,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         _glassView.layer.borderWidth = 0; // 去描边
         _glassView.layer.borderColor = nil;
     }
-    _installButton.backgroundColor = [btn colorWithAlphaComponent:0.18];
+    UIColor *actionTint = app.locked
+        ? [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+        : btn;
+    _installButton.backgroundColor = [actionTint colorWithAlphaComponent:app.locked ? 0.14 : 0.18];
     _installButton.layer.borderWidth = 0; // 去描边
     _installButton.layer.borderColor = nil;
-    [_installButton setTitleColor:btn forState:UIControlStateNormal];
+    [_installButton setTitleColor:actionTint forState:UIControlStateNormal];
+    [_installButton setTitleColor:actionTint forState:UIControlStateHighlighted];
     _sourcePillLabel.backgroundColor = [btn colorWithAlphaComponent:0.15];
     _sourcePillLabel.textColor = dark ? [UIColor whiteColor] : btn;
     _iconView.tintColor = btn;
@@ -1457,15 +1465,23 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSString *btnTitle = self.app.locked ? @"解锁"
         : (self.app.version.length > 0 ? [NSString stringWithFormat:@"安装 v%@", self.app.version] : @"立即安装");
     [installBtn setTitle:btnTitle forState:UIControlStateNormal];
-    [installBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    UIColor *unlockRed = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+    [installBtn setTitleColor:self.app.locked ? unlockRed : [UIColor whiteColor]
+                     forState:UIControlStateNormal];
+    [installBtn setTitleColor:self.app.locked ? unlockRed : [UIColor whiteColor]
+                     forState:UIControlStateHighlighted];
     installBtn.titleLabel.font = LCSGFont(15, UIFontWeightBold);
-    installBtn.backgroundColor = LCSGColorFromHex(self.app.tintColorHex) ?: [UIColor systemBlueColor];
+    installBtn.backgroundColor = self.app.locked
+        ? [unlockRed colorWithAlphaComponent:0.14]
+        : (LCSGColorFromHex(self.app.tintColorHex) ?: [UIColor systemBlueColor]);
     installBtn.layer.cornerRadius = 12;
     [installBtn.heightAnchor constraintEqualToConstant:44].active = YES;
     [installBtn addTarget:self action:@selector(tapInstallLatest) forControlEvents:UIControlEventTouchUpInside];
 
     UIButton *copyBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    [copyBtn setTitle:@"复制 IPA 直链" forState:UIControlStateNormal];
+    [copyBtn setTitle:self.app.downloadURL.length ? @"复制 IPA 直链" : @"暂无直链"
+             forState:UIControlStateNormal];
+    copyBtn.enabled = self.app.downloadURL.length > 0;
     copyBtn.titleLabel.font = LCSGFont(14, UIFontWeightSemibold);
     copyBtn.backgroundColor = [UIColor secondarySystemBackgroundColor];
     copyBtn.layer.cornerRadius = 12;
@@ -1518,7 +1534,13 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
             vLbl.translatesAutoresizingMaskIntoConstraints = NO;
 
             UIButton *vBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-            [vBtn setTitle:@"安装" forState:UIControlStateNormal];
+            BOOL versionLocked = self.app.locked && v.downloadURL.length == 0;
+            [vBtn setTitle:versionLocked ? @"解锁" : @"安装" forState:UIControlStateNormal];
+            if (versionLocked) {
+                UIColor *red = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+                [vBtn setTitleColor:red forState:UIControlStateNormal];
+                [vBtn setTitleColor:red forState:UIControlStateHighlighted];
+            }
             vBtn.titleLabel.font = LCSGFont(12, UIFontWeightBold);
             vBtn.tag = (NSInteger)i;
             [vBtn addTarget:self action:@selector(tapInstallVersion:) forControlEvents:UIControlEventTouchUpInside];
@@ -1539,12 +1561,20 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
 }
 
+- (void)presentUnlockAndDismissOnSuccess {
+    __weak typeof(self) weakSelf = self;
+    LCUpdaterPresentUnlock(self, self.app.name,
+        [NSURL URLWithString:self.app.unlockURL],
+        [NSURL URLWithString:self.app.payURL],
+        [NSURL URLWithString:self.app.sourceURL], ^(BOOL success) {
+            // 本页 app 是解锁前快照；成功后关详情，回到已刷新的源页，
+            // 避免继续显示红字「解锁」误以为没生效。
+            if (success) [weakSelf dismissViewControllerAnimated:YES completion:nil];
+        });
+}
 - (void)tapInstallLatest {
     if (self.app.locked && self.app.downloadURL.length == 0) {
-        LCUpdaterPresentUnlock(self, self.app.name,
-            [NSURL URLWithString:self.app.unlockURL],
-            [NSURL URLWithString:self.app.payURL],
-            [NSURL URLWithString:self.app.sourceURL], nil);
+        [self presentUnlockAndDismissOnSuccess];
         return;
     }
     [self dismissViewControllerAnimated:YES completion:^{
@@ -1556,6 +1586,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSInteger idx = sender.tag;
     if (idx >= 0 && (NSUInteger)idx < self.app.versions.count) {
         LCSGAppVersion *ver = self.app.versions[(NSUInteger)idx];
+        if (self.app.locked && ver.downloadURL.length == 0) {
+            [self presentUnlockAndDismissOnSuccess];
+            return;
+        }
+        if (ver.downloadURL.length == 0) return;
         [self dismissViewControllerAnimated:YES completion:^{
             [[LCSGSourceManager shared] installApp:self.app downloadURL:ver.downloadURL version:ver.version];
         }];
@@ -1563,7 +1598,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 }
 
 - (void)tapCopyURL {
-    [UIPasteboard generalPasteboard].string = self.app.downloadURL ?: @"";
+    if (self.app.downloadURL.length == 0) return;
+    [UIPasteboard generalPasteboard].string = self.app.downloadURL;
     LCATGlassAlertController *ok = [LCATGlassAlertController alertControllerWithTitle:@"已复制" message:self.app.downloadURL preferredStyle:LCATGlassAlertStyleAlert];
     [ok addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:ok animated:YES completion:nil];

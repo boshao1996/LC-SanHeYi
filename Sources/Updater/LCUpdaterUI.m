@@ -47,6 +47,18 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                             NSURL *sourceURL,
                             void (^completion)(BOOL success)) {
     if (!host) { if (completion) completion(NO); return; }
+    if (!LCUpdaterURLIsHTTPS(unlockURL)) {
+        LCATGlassAlertController *fail = [LCATGlassAlertController
+            alertControllerWithTitle:LCLocalized(@"解锁失败，请检查解锁码后重试。")
+            message:LCLocalized(@"解锁需要 HTTPS 地址。")
+            preferredStyle:LCATGlassAlertStyleAlert];
+        [fail addAction:[LCATGlassAlertAction
+            actionWithTitle:LCLocalized(@"好")
+            style:LCATGlassAlertActionStyleDefault handler:nil]];
+        [host presentViewController:fail animated:YES completion:nil];
+        if (completion) completion(NO);
+        return;
+    }
     LCATGlassAlertController *alert = [LCATGlassAlertController
         alertControllerWithTitle:appName.length
             ? [NSString stringWithFormat:@"%@ · %@", LCLocalized(@"解锁"), appName]
@@ -783,7 +795,8 @@ void LCUpdaterResumeAutoInstallChainIfNeeded(void) {
 typedef NS_ENUM(NSInteger, LCPillStyle) {
     LCPillStylePrimary = 0,
     LCPillStyleSecondary,
-    LCPillStyleNeutral
+    LCPillStyleNeutral,
+    LCPillStyleUnlock
 };
 
 // Fixed sizes (v1.2.1, restored in 1.3.1): action pills are 68x30,
@@ -1068,6 +1081,12 @@ static void LCStylePillButton(UIButton *button, NSString *title, LCPillStyle sty
         button.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.14];
         [button setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
         [button setTitleColor:[UIColor systemBlueColor] forState:UIControlStateHighlighted];
+    } else if (style == LCPillStyleUnlock) {
+        // 锁定源统一红字解锁：浅红底 + 红字，和获取/更新/重装区分。
+        UIColor *red = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+        button.backgroundColor = [red colorWithAlphaComponent:0.14];
+        [button setTitleColor:red forState:UIControlStateNormal];
+        [button setTitleColor:red forState:UIControlStateHighlighted];
     } else {
         button.backgroundColor = [UIColor tertiarySystemFillColor];
         [button setTitleColor:[UIColor labelColor] forState:UIControlStateNormal];
@@ -1762,6 +1781,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
 @property (nonatomic, strong) UILabel *metaLabel; // size · date · notes first line
 // 来源详情页原样行（非卡片）：三页不设此项，保持彩色卡片。
 @property (nonatomic, assign) BOOL plainStyle;
+@property (nonatomic, assign) BOOL actionIsUnlock;
 #if (LC_BATCH_MASK & 2)
 @property (nonatomic, strong) LCDownloadRingView *ringView;
 @property (nonatomic, copy) NSString *downloadBundleID;
@@ -1949,9 +1969,17 @@ static UIView *LCMakeTabHeader(CGFloat width,
     _versionLabel.textColor = secondary;
     _subtitleLabel.textColor = secondary;
     _metaLabel.textColor = secondary;
-    if (self.buttonTint) {
+    if (self.actionIsUnlock) {
+        UIColor *red = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+        _actionButton.backgroundColor = [red colorWithAlphaComponent:dark ? 0.30 : 0.14];
+        [_actionButton setTitleColor:red forState:UIControlStateNormal];
+        [_actionButton setTitleColor:red forState:UIControlStateHighlighted];
+    } else if (self.buttonTint) {
         _actionButton.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.30 : 0.18];
         [_actionButton setTitleColor:self.buttonTint forState:UIControlStateNormal];
+        [_actionButton setTitleColor:self.buttonTint forState:UIControlStateHighlighted];
+    }
+    if (self.buttonTint) {
         _sourceLabel.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.28 : 0.15];
         _iconView.tintColor = self.buttonTint;
     }
@@ -2068,6 +2096,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
     }];
 }
 - (void)setActionTitle:(NSString *)title style:(LCPillStyle)style {
+    self.actionIsUnlock = style == LCPillStyleUnlock;
     LCStylePillButton(self.actionButton, title, style);
     self.actionButton.layer.cornerRadius = self.plainStyle ? kActionPillRadius : 16;
     [self applyCardColors];
@@ -2111,6 +2140,7 @@ static UIView *LCMakeTabHeader(CGFloat width,
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.actionHandler = nil;
+    self.actionIsUnlock = NO;
 #if (LC_BATCH_MASK & 2)
     self.downloadBundleID = nil;
     self.metaText = nil;
@@ -2385,6 +2415,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSourceHealth) {
                         match:(LCAppUpdateMatch * _Nullable)match
            bundleIdentifier:(NSString * _Nullable)bundleIdentifier
                       iconURL:(NSURL * _Nullable)iconURL;
+- (void)refreshAfterUnlock;
 @end
 
 @interface LCUpdaterAddSourceViewController : UITableViewController
@@ -2564,6 +2595,28 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                                              _iconURL,
                                              _versions));
 }
+- (void)refreshAfterUnlock {
+    // 解锁成功后 refreshAll 已换新 snapshot；本页 _versions/_match 还是
+    // 解锁前的旧对象，只 reloadData 会继续显示红字「解锁」。按包名 +
+    // 原来源从新 library 换回同一应用，再刷新表头与列表。
+    LCUpdaterSnapshot *snapshot = [LCUpdaterService sharedService].latestSnapshot;
+    LCSourceApp *fresh = nil;
+    NSURL *sourceURL = _match.sourceApp.sourceURL;
+    for (LCSourceApp *app in snapshot.library ?: @[]) {
+        if ([app.bundleIdentifier caseInsensitiveCompare:_bundleIdentifier ?: @""] != NSOrderedSame) continue;
+        if (!fresh) fresh = app;
+        if (sourceURL && [app.sourceURL isEqual:sourceURL]) { fresh = app; break; }
+    }
+    if (fresh) {
+        _versions = [fresh.versions copy] ?: @[];
+        if (!_match) _match = [[LCAppUpdateMatch alloc] init];
+        _match.installed = _installed;
+        _match.sourceApp = fresh;
+        _match.allVersions = _versions;
+        [self reloadAppHeader];
+    }
+    [self.tableView reloadData];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     // 1.5.1: section 1 is the copy-bundle-ID row (moved out of the
     // Manage sheet to keep it compact). Only when we know the bundle ID.
@@ -2645,10 +2698,15 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     LCStylePillButton(cell.actionButton,
         lockedNoDownload ? LCLocalized(@"解锁")
             : (current ? LCLocalized(@"重装") : LCLocalized(@"安装")),
-        current ? LCPillStyleSecondary : LCPillStylePrimary);
+        lockedNoDownload ? LCPillStyleUnlock
+            : (current ? LCPillStyleSecondary : LCPillStylePrimary));
     cell.actionButton.accessibilityLabel = LCLocalizedFormat(@"%@ %@",
-        current ? LCLocalized(@"重装") : LCLocalized(@"安装"), version.displayVersion);
-    cell.actionButton.accessibilityHint = LCLocalized(@"点按后会先确认，再交给 LiveContainer 安装");
+        lockedNoDownload ? LCLocalized(@"解锁")
+            : (current ? LCLocalized(@"重装") : LCLocalized(@"安装")),
+        version.displayVersion);
+    cell.actionButton.accessibilityHint = lockedNoDownload
+        ? LCLocalized(@"输入 UDID 和解锁码兑换，成功后刷新源并可直接安装。UDID 只会通过 HTTPS 发给这个源。")
+        : LCLocalized(@"点按后会先确认，再交给 LiveContainer 安装");
     __weak typeof(self) weakSelf = self;
     LCSourceVersion *picked = version;
     // Capture value copies only: reading _installed/_pageTitle/
@@ -2669,7 +2727,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                 LCUpdaterPresentUnlock(controller, appName,
                     lockedApp.unlockURL, lockedApp.payURL,
                     lockedApp.sourceURL, ^(BOOL success) {
-                        if (success) [controller.tableView reloadData];
+                        if (success) [controller refreshAfterUnlock];
                     });
             }
             return;
@@ -4142,6 +4200,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 @property (nonatomic, copy) NSString *linkCopyText;
 @property (nonatomic, strong) UIColor *cardTint;
 @property (nonatomic, strong) UIColor *buttonTint;
+@property (nonatomic, assign) BOOL actionIsUnlock;
 - (void)applyIcon:(UIImage *)icon;
 - (void)applyIconURL:(NSURL *)iconURL;
 - (void)configureApp:(LCSourceApp *)app
@@ -4307,9 +4366,17 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     _metaLabel.textColor = secondary;
     _descLabel.textColor = secondary;
     _versionLabel.textColor = secondary;
-    if (self.buttonTint) {
+    if (self.actionIsUnlock) {
+        UIColor *red = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+        _actionButton.backgroundColor = [red colorWithAlphaComponent:dark ? 0.30 : 0.14];
+        [_actionButton setTitleColor:red forState:UIControlStateNormal];
+        [_actionButton setTitleColor:red forState:UIControlStateHighlighted];
+    } else if (self.buttonTint) {
         _actionButton.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.30 : 0.18];
         [_actionButton setTitleColor:self.buttonTint forState:UIControlStateNormal];
+        [_actionButton setTitleColor:self.buttonTint forState:UIControlStateHighlighted];
+    }
+    if (self.buttonTint) {
         _sourcePillLabel.backgroundColor = [self.buttonTint colorWithAlphaComponent:dark ? 0.28 : 0.15];
         _linkCopyButton.tintColor = [self.buttonTint colorWithAlphaComponent:0.85];
         _iconView.tintColor = self.buttonTint;
@@ -4358,7 +4425,9 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
     [_linkCopyButton setImage:[UIImage systemImageNamed:@"doc.on.doc"] forState:UIControlStateNormal];
     _linkCopyButton.hidden = self.linkCopyText.length == 0;
     BOOL hasAction = actionTitle.length > 0;
+    self.actionIsUnlock = hasAction && app.locked && !latest.downloadURL;
     [_actionButton setTitle:actionTitle forState:UIControlStateNormal];
+    [_actionButton setTitle:actionTitle forState:UIControlStateHighlighted];
     _actionButton.hidden = !hasAction;
     _actionButton.enabled = hasAction;
     _versionLabel.hidden = !hasAction;
@@ -4374,6 +4443,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 - (void)prepareForReuse {
     [super prepareForReuse];
     self.actionHandler = nil;
+    self.actionIsUnlock = NO;
     self.iconToken = nil;
     self.linkCopyText = nil;
     self.iconView.image = nil;
@@ -4452,6 +4522,7 @@ static void LCUpdaterConfigureLegacySourceAppCell(LCUpdaterAppCell *cell,
     LCPillStyle style = LCPillStylePrimary;
     if (!canInstall && app.locked) {
         actionTitle = LCLocalized(@"解锁");
+        style = LCPillStyleUnlock;
     } else if (canInstall) {
         if (match.hasUpdate) {
             actionTitle = LCLocalized(@"更新");
