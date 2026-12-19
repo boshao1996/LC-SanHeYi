@@ -619,7 +619,8 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
         [def configureWithDefaultBackground];
         bar.standardAppearance = def;
         bar.scrollEdgeAppearance = nil;
-        bar.tintColor = nil;
+        bar.tintColor = [LCATSettingsStore shared].applyGlobalBarTheming
+            ? [[LCATSettingsStore shared] resolvedPrimaryColor] : nil;
     }
     [self suspendForBackgroundOrMultitask:NO];
 }
@@ -1283,8 +1284,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             tbc.tabBar.overrideUserInterfaceStyle = targetStyle;
         }
         if (active) {
-            // 主题文字变色只针对 APP 界面：标签栏四页共享，保持系统色不染源/模块/设置标签
-            tbc.tabBar.tintColor = nil;
+            tbc.tabBar.tintColor = [s resolvedPrimaryColor]; // 底部导航跟主题主色
             // iOS 26/27 同样生效：透明外观但不叠旧式模糊带，保留系统液态玻璃底；
             // 旧系统用超薄材质模糊。安全范围内只动外观，不动布局/交互。
             UITabBarAppearance *ap = [UITabBarAppearance new];
@@ -1319,7 +1319,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
                                              NSFontAttributeName: [[LCATFontManager shared] fontOfSize:34.0 weight:UIFontWeightBold]};
             nav.navigationBar.standardAppearance = nap;
             nav.navigationBar.scrollEdgeAppearance = nap;
-            nav.navigationBar.tintColor = nil; // 导航栏按钮保持系统色
+            nav.navigationBar.tintColor = [s resolvedPrimaryColor]; // 右上图标跟主题主色
         } else {
             if (!LCATIsNativeLiquidGlassAvailable()) {
                 UINavigationBarAppearance *def = [UINavigationBarAppearance new];

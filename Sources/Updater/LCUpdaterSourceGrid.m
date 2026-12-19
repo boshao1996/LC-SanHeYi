@@ -1476,7 +1476,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     installBtn.titleLabel.font = LCSGFont(15, UIFontWeightBold);
     installBtn.backgroundColor = self.app.locked
         ? [unlockRed colorWithAlphaComponent:0.14]
-        : (LCSGColorFromHex(self.app.tintColorHex) ?: [UIColor systemBlueColor]);
+        : [[LCATSettingsStore shared] resolvedPrimaryColor]; // 详情下载按钮跟主题主色（列表获取按钮除外不改）
     installBtn.layer.cornerRadius = 12;
     [installBtn.heightAnchor constraintEqualToConstant:44].active = YES;
     [installBtn addTarget:self action:@selector(tapInstallLatest) forControlEvents:UIControlEventTouchUpInside];
@@ -1651,6 +1651,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @property (nonatomic, copy) NSString *pillSignature;
 #endif
 @property (nonatomic, strong, nullable) NSTimer *searchDebounceTimer;
+@property (nonatomic, strong, nullable) NSDate *lastAppearRefreshAt;
 @end
 
 @implementation LCSGOverlayViewController
@@ -1699,7 +1700,13 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     [super viewWillAppear:animated];
     [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
     __weak typeof(self) weakSelf = self;
-    [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+    // 切页回来别每次都强制全量刷新（网络+重建跟切换动画抢主线程，
+    // 画面卡顿/重叠感来源之一）：20 秒内回来只走缓存策略，
+    // 已安装状态仍按快照重建；手动下拉/点刷新仍是强制刷新。
+    BOOL forceRefresh = !self.lastAppearRefreshAt ||
+        [[NSDate date] timeIntervalSinceDate:self.lastAppearRefreshAt] > 20.0;
+    if (forceRefresh) self.lastAppearRefreshAt = [NSDate date];
+    void (^appearCompletion)(LCUpdaterSnapshot *) = ^(LCUpdaterSnapshot *snapshot) {
         [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
         [weakSelf refreshPluginSourcesBadge];
         // 不只刷角标：按新快照重建已安装状态（installedVersionByBundleID）
@@ -1709,7 +1716,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
                 [weakSelf rebuildDisplayedApps];
             }];
         }
-    }];
+    };
+    if (forceRefresh) {
+        [[LCUpdaterService sharedService] refreshAllWithCompletion:appearCompletion];
+    } else {
+        [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:appearCompletion];
+    }
 }
 
 - (void)refreshPluginSourcesBadge {
@@ -2487,7 +2499,10 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSTimer *_pollTimer;
     NSTimeInterval _pollInterval;
     BOOL _lifecycleObserversInstalled;
+    __weak UITabBarController *_observedTabBarController;
 }
+
+static void *LCSGTabSelectionContext = &LCSGTabSelectionContext;
 
 + (instancetype)shared {
     static LCSGHostCoordinator *inst;
@@ -2585,6 +2600,46 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     return nil;
 }
 
+/// 切 tab 立刻 tick，不等轮询：不在源页时轮询是 2s 省电间隔，
+/// 以前 App 页切回源页要等下一次 tick 才挂/显网格，原生源列表
+/// 先露出来再被网格盖上，就是真机看到的重叠闪烁+切换慢。
+- (void)observeTabSelectionOf:(UITabBarController *)tbc {
+    if (_observedTabBarController == tbc) return;
+    if (_observedTabBarController) {
+        [_observedTabBarController removeObserver:self
+                                       forKeyPath:@"selectedIndex"
+                                          context:LCSGTabSelectionContext];
+        [_observedTabBarController removeObserver:self
+                                       forKeyPath:@"selectedViewController"
+                                          context:LCSGTabSelectionContext];
+    }
+    _observedTabBarController = tbc;
+    if (tbc) {
+        [tbc addObserver:self forKeyPath:@"selectedIndex"
+                 options:NSKeyValueObservingOptionNew
+                 context:LCSGTabSelectionContext];
+        [tbc addObserver:self forKeyPath:@"selectedViewController"
+                 options:NSKeyValueObservingOptionNew
+                 context:LCSGTabSelectionContext];
+    }
+}
+
+- (void)observeValueForKeyPath:(NSString *)keyPath
+                      ofObject:(id)object
+                        change:(NSDictionary<NSKeyValueChangeKey, id> *)change
+                       context:(void *)context {
+    if (context != LCSGTabSelectionContext) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    // 延到本轮 runloop 末尾：不在 selectedIndex setter 中途改层级，
+    // 但仍赶在下一帧绘制前把网格/悬浮按钮状态同步好。
+    __weak typeof(self) weakSelf = self;
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [weakSelf tick];
+    });
+}
+
 - (BOOL)isOnSourcesTab:(UITabBarController *)tbc {
     if (!tbc) return NO;
     NSString *title = (tbc.tabBar.selectedItem.title ?: tbc.selectedViewController.tabBarItem.title ?: @"").lowercaseString;
@@ -2632,8 +2687,30 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
 }
 
-- (void)mountOverlayOnTabBarController:(UITabBarController *)tbc {
-    UIViewController *targetVC = tbc.selectedViewController;
+/// 源页 tab 的控制器：先按 tab 标题认，认不出再用 LC 固定顺序
+/// （0=源）。在源页时以 selectedViewController 为准兜底。
+- (UIViewController *)sourcesViewControllerIn:(UITabBarController *)tbc
+                                    onSources:(BOOL)onSources {
+    for (UIViewController *vc in tbc.viewControllers) {
+        NSString *title = (vc.tabBarItem.title ?: @"").lowercaseString;
+        if ([title isEqualToString:@"源"] || [title isEqualToString:@"sources"] ||
+            [title isEqualToString:@"repos"]) {
+            return vc;
+        }
+    }
+    if (tbc.viewControllers.count >= 4) return tbc.viewControllers[0];
+    return onSources ? tbc.selectedViewController : nil;
+}
+
+- (void)mountOverlayOnTabBarController:(UITabBarController *)tbc
+                             onSources:(BOOL)onSources {
+    // 预挂载：不在源页也先把网格挂到源页控制器上并保持显示，
+    // 切回源页那一帧网格已经在位，原生源列表不会先露出来
+    // 再被盖住（重叠闪烁根源）。在源页时目标就是当前页，
+    // 与以前一致。
+    UIViewController *targetVC = onSources
+        ? tbc.selectedViewController
+        : [self sourcesViewControllerIn:tbc onSources:NO];
     if (!targetVC) return;
 
     if (!self.overlayVC) {
@@ -2650,6 +2727,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         self.overlayVC.view.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
         [targetVC.view addSubview:self.overlayVC.view];
         [self.overlayVC didMoveToParentViewController:targetVC];
+    }
+    // 离屏预挂时 bounds 可能还是旧尺寸，切回来前先对齐，
+    // 免得首帧网格尺寸不对、原生列表从边上露出来。
+    if (!CGRectEqualToRect(self.overlayVC.view.frame, targetVC.view.bounds) &&
+        !CGRectIsEmpty(targetVC.view.bounds)) {
+        self.overlayVC.view.frame = targetVC.view.bounds;
     }
     self.overlayVC.view.hidden = NO;
     if (targetVC.view.subviews.lastObject != self.overlayVC.view) {
@@ -2693,10 +2776,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     if ([defaults objectForKey:kLCSGEnabledKey]) {
         self.overlayActive = [defaults boolForKey:kLCSGEnabledKey];
     }
-    // Inside a guest app the host UI is gone; keep our overlay and button off.
+    // Inside a guest app the host UI is gone; keep the floating button
+    // off. The overlay stays mounted/visible on the (offscreen) sources
+    // page so returning to the host doesn't flash the native list first.
     if (!LCUpdaterIsHostUI()) {
         [self schedulePollTimerWithInterval:2.0];
-        [self hideOverlay];
         self.floatingToggleButton.hidden = YES;
         return;
     }
@@ -2715,6 +2799,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [self schedulePollTimerWithInterval:2.0];
         return;
     }
+    [self observeTabSelectionOf:tbc];
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     [self schedulePollTimerWithInterval:onSources ? 0.5 : 2.0];
@@ -2722,8 +2807,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     [self ensureFloatingButtonInWindow:window];
     self.floatingToggleButton.hidden = (!onSources || hasModal);
-    if (onSources && self.overlayActive) {
-        [self mountOverlayOnTabBarController:tbc];
+    if (self.overlayActive) {
+        // 预挂载+不随切页隐藏：网格常驻源页，切页首帧即在位。
+        [self mountOverlayOnTabBarController:tbc onSources:onSources];
     } else {
         [self hideOverlay];
     }

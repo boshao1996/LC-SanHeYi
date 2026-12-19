@@ -10,6 +10,7 @@
 #import "LCUpdaterSelfUpdate.h"
 #import "LCOrbitStorage.h"
 #import "LCATGlassAndDecor.h"
+#import "LCATThemeModel.h"
 
 // 由网格模块提供：合并后更新通道统一由 LCStrengthen 负责。
 extern NSString *LCStrengthenCurrentVersion(void);
@@ -1149,14 +1150,15 @@ static void LCStylePillButton(UIButton *button, NSString *title, LCPillStyle sty
     button.titleLabel.adjustsFontForContentSizeCategory = YES;
     button.layer.cornerRadius = kActionPillRadius;
     button.clipsToBounds = YES;
+    UIColor *themePrimary = [[LCATSettingsStore shared] resolvedPrimaryColor];
     if (style == LCPillStylePrimary) {
-        button.backgroundColor = [UIColor systemBlueColor];
+        button.backgroundColor = themePrimary; // 下载/安装按钮跟主题主色
         [button setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
         [button setTitleColor:[UIColor whiteColor] forState:UIControlStateHighlighted];
     } else if (style == LCPillStyleSecondary) {
-        button.backgroundColor = [[UIColor systemBlueColor] colorWithAlphaComponent:0.14];
-        [button setTitleColor:[UIColor systemBlueColor] forState:UIControlStateNormal];
-        [button setTitleColor:[UIColor systemBlueColor] forState:UIControlStateHighlighted];
+        button.backgroundColor = [themePrimary colorWithAlphaComponent:0.14];
+        [button setTitleColor:themePrimary forState:UIControlStateNormal];
+        [button setTitleColor:themePrimary forState:UIControlStateHighlighted];
     } else if (style == LCPillStyleUnlock) {
         // 锁定源统一红字解锁：浅红底 + 红字，和获取/更新/重装区分。
         UIColor *red = [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];

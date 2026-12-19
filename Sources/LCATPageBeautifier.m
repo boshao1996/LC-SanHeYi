@@ -290,9 +290,9 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (nav.navigationBar.overrideUserInterfaceStyle != targetStyle) {
         nav.navigationBar.overrideUserInterfaceStyle = targetStyle;
     }
-    // 导航栏 tint 恒置系统色：主题色不染源/模块/设置导航按钮。
-    // （此前先写主题色、revision 命中又提前 return，nil 还原走不到。）
-    if (nav.navigationBar.tintColor != nil) nav.navigationBar.tintColor = nil;
+    // 导航栏按钮跟主题主色（源/模块/设置导航不再默认蓝）；
+    // 提前同步，revision 命中 return 前也要生效。关全局栏美化还原系统色。
+    nav.navigationBar.tintColor = active ? [s resolvedPrimaryColor] : nil;
 
     NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(nav, kLCATBarStyleRevisionKey);
@@ -304,8 +304,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         nav.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     if (enable && s.applyGlobalBarTheming) {
-        // 主题文字变色只针对 APP 界面：源/模块/设置导航栏文字与按钮保持系统色，不跟主题色
-        nav.navigationBar.tintColor = nil;
+        nav.navigationBar.tintColor = [s resolvedPrimaryColor];
         // iOS 26/27 同样生效：透明外观、不叠旧式模糊，保留系统液态玻璃；
         // 旧系统加超薄材质模糊。只动外观，不动布局/交互，安全范围。
         BOOL navDark = (nav.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
@@ -350,7 +349,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (tbc.tabBar.overrideUserInterfaceStyle != targetStyle) {
         tbc.tabBar.overrideUserInterfaceStyle = targetStyle;
     }
-    if (tbc.tabBar.tintColor != nil) tbc.tabBar.tintColor = nil; // 标签栏恒系统色
+    tbc.tabBar.tintColor = active ? [s resolvedPrimaryColor] : nil; // 底部导航选中态跟主题主色
 
     NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(tbc, kLCATBarStyleRevisionKey);
@@ -361,8 +360,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         tbc.overrideUserInterfaceStyle = UIUserInterfaceStyleUnspecified;
     }
     if (enable && s.applyGlobalBarTheming) {
-        // 标签栏四页共享，主题色会染到源/模块/设置标签文字，故保持系统色
-        tbc.tabBar.tintColor = nil;
+        tbc.tabBar.tintColor = [s resolvedPrimaryColor];
         // iOS 26/27 同样透明外观（不叠旧模糊，保留系统玻璃），旧系统加模糊
         UITabBarAppearance *ap = [UITabBarAppearance new];
         [ap configureWithTransparentBackground];
@@ -389,7 +387,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (!vc || !vc.isViewLoaded || !vc.view) return;
     objc_setAssociatedObject(vc, kLCATPluginPageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BOOL enable = [self shouldBeautifyNow];
-    if (vc.view.tintColor != nil) vc.view.tintColor = nil; // 源页控件保持系统色
+    vc.view.tintColor = [self shouldThemeBarsNow] ? [[LCATSettingsStore shared] resolvedPrimaryColor] : nil; // 源页右上四图标/返回导航跟主题主色
     if (enable) [self ensureSharedWallpaperLoaded];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
     // Same revision guard as the native-page path: viewWillAppear calls
@@ -475,8 +473,8 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         vc.overrideUserInterfaceStyle = targetStyle;
     }
 
-    // 只美化背景，源/模块/设置页面文字与控件保持系统色，不跟主题色。
-    if (vc.view.tintColor != nil) vc.view.tintColor = nil;
+    // 源/模块/设置页面控件跟主题主色（背景美化开启时）。
+    vc.view.tintColor = enable ? [[LCATSettingsStore shared] resolvedPrimaryColor] : nil;
     if (enable) {
 
         if (listScroll) {
@@ -544,7 +542,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     if ([vc isKindOfClass:UITabBarController.class]) {
         UITabBarController *tbc = (UITabBarController *)vc;
-        [self applyThemeToTabBarController:tbc enable:enable];
+        [self applyThemeToTabBarController:tbc enable:barEnable]; // 底部导航按栏美化开关，不受其他页美化开关牵连
         // 全部标签页都处理（不只当前选中页），切到源/模块/设置时外观已就位
         for (UIViewController *tabVC in tbc.viewControllers) {
             [self walkAndStyleController:tabVC skipping:skipVC barEnable:barEnable leafEnable:enable];

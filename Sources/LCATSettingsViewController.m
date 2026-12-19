@@ -260,7 +260,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         if (self.navigationController.navigationBar.overrideUserInterfaceStyle != targetStyle) {
             self.navigationController.navigationBar.overrideUserInterfaceStyle = targetStyle;
         }
-        self.navigationController.navigationBar.tintColor = nil; // 导航栏保持系统色，不染源/模块/设置
+        self.navigationController.navigationBar.tintColor = primary; // 导航栏跟主题主色
     }
     self.view.tintColor = primary;
     for (UITableViewCell *cell in self.tableView.visibleCells) {
