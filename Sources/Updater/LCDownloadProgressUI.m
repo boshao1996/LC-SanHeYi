@@ -5,6 +5,7 @@
 // circle pause/cancel buttons); state comes from this plugin's
 // own download-bar watch, no host code is hooked or transplanted.
 #import "LCDownloadProgressUI.h"
+#import "LCUpdaterModel.h" // LCSHA256Hex, for the icon disk cache key
 
 // Batch 2 (download progress) only. Without bit 2 of
 // LC_BATCH_MASK this whole file compiles to the inert stubs at
@@ -406,6 +407,7 @@ static NSString *LCNormalizedName(NSString *name) {
         _activeName = [name copy];
         _activeIconURL = iconURL;
         _activeIcon = nil;
+        _capsule.iconView.image = nil; // not the previous job's icon
         _barLastSeen = nil;
 #if LC_DL_CAPSULE_ENABLED
         [self loadActiveIcon];
@@ -420,9 +422,48 @@ static NSString *LCNormalizedName(NSString *name) {
     [self refreshStatusText];
     [self broadcastIfChanged];
 }
+/// Synchronous disk-cache hit from the manager / source-grid icon
+/// caches (192px thumbnails), same keys those loaders write. The
+/// capsule used to fetch from the network every job, so the arrow
+/// placeholder flashed until the fetch landed even though the list
+/// page had just shown -- and cached -- that exact icon.
+- (UIImage *)cachedActiveIcon {
+    NSString *key = _activeIconURL.absoluteString;
+    if (!key.length) return nil;
+    NSString *caches = NSSearchPathForDirectoriesInDomains(
+        NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    if (!caches.length) return nil;
+    NSUInteger h = 5381; // djb2, same as LCSGHashString
+    const char *cstr = key.UTF8String;
+    if (cstr) while (*cstr) h = ((h << 5) + h) + (unsigned char)(*cstr++);
+    NSArray<NSString *> *paths = @[
+        [[caches stringByAppendingPathComponent:@"LC-SanHeYi/icons"]
+            stringByAppendingPathComponent:
+                [LCSHA256Hex(key) stringByAppendingString:@".img"]],
+        [[caches stringByAppendingPathComponent:
+                @"LC-SanHeYi/source-grid-icons"]
+            stringByAppendingPathComponent:
+                [[NSString stringWithFormat:@"%016lx", (unsigned long)h]
+                    stringByAppendingString:@".img"]]];
+    for (NSString *path in paths) {
+        NSDictionary *attrs = [[NSFileManager defaultManager]
+            attributesOfItemAtPath:path error:nil];
+        unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+        if (!size || size > 1024 * 1024) continue;
+        UIImage *image = [UIImage imageWithContentsOfFile:path];
+        if (image) return image;
+    }
+    return nil;
+}
 - (void)loadActiveIcon {
     NSURL *url = _activeIconURL;
     if (!url) return;
+    UIImage *cached = [self cachedActiveIcon];
+    if (cached) {
+        _activeIcon = cached;
+        [self updateCapsule];
+        return;
+    }
     NSString *bid = _activeBundleID;
     [[[NSURLSession sharedSession] dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
@@ -462,6 +503,7 @@ static NSString *LCNormalizedName(NSString *name) {
     _activeName = next ? _namesByBundleID[next] : nil;
     _activeIcon = nil;
     _activeIconURL = nil;
+    _capsule.iconView.image = nil;
     _barLastSeen = nil;
     _activePhase = next ? LCDownloadPhaseQueued : LCDownloadPhaseNone;
     _queuedSince = next ? [NSDate date] : nil;
@@ -849,7 +891,9 @@ static NSString *LCNormalizedName(NSString *name) {
     _capsule.pauseButton.accessibilityLabel =
         _paused ? @"继续下载" : @"暂停下载";
     if (_activeIcon) {
-        _capsule.iconView.image = _activeIcon;
+        if (_capsule.iconView.image != _activeIcon) {
+            _capsule.iconView.image = _activeIcon;
+        }
     } else if (!_capsule.iconView.image) {
         _capsule.iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     }

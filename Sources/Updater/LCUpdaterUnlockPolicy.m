@@ -10,8 +10,15 @@ static BOOL LCUpdaterLockValueIsTrue(id value) {
     if ([value isKindOfClass:[NSString class]]) {
         NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:
             [NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
-        return [text isEqualToString:@"1"] || [text isEqualToString:@"true"] ||
-               [text isEqualToString:@"yes"];
+        if ([@[@"1", @"true", @"yes", @"y", @"on", @"lock", @"locked",
+               @"是", @"锁定", @"已锁定", @"需要解锁"] containsObject:text]) {
+            return YES;
+        }
+        // Numeric strings above zero ("2", …) count as locked too;
+        // "0" / "false" / "否" stay unlocked.
+        NSScanner *scanner = [NSScanner scannerWithString:text];
+        double number = 0;
+        return [scanner scanDouble:&number] && scanner.atEnd && number > 0;
     }
     return NO;
 }
@@ -20,9 +27,19 @@ BOOL LCUpdaterSourceAppIsLocked(NSDictionary *appDictionary) {
     if (![appDictionary isKindOfClass:[NSDictionary class]]) {
         return NO;
     }
-    for (NSString *key in @[@"lock", @"locked", @"islock", @"isLocked", @"is_locked"]) {
-        if (appDictionary[key] != nil) {
-            return LCUpdaterLockValueIsTrue(appDictionary[key]);
+    // Key spelling varies by source backend (lock / isLock / IS_LOCKED /
+    // needUnlock …): match case-insensitively, and any true marker wins
+    // over a stale false one (lock=0 next to isLocked=1 is still locked;
+    // the caller additionally requires an empty downloadURL).
+    NSSet<NSString *> *lockKeys = [NSSet setWithArray:@[
+        @"lock", @"locked", @"islock", @"is_locked", @"needunlock",
+        @"need_unlock", @"unlockrequired", @"unlock_required",
+        @"isvip", @"vip"]];
+    for (id rawKey in appDictionary) {
+        if (![rawKey isKindOfClass:[NSString class]]) continue;
+        if ([lockKeys containsObject:[(NSString *)rawKey lowercaseString]] &&
+            LCUpdaterLockValueIsTrue(appDictionary[rawKey])) {
+            return YES;
         }
     }
     return NO;

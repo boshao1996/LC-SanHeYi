@@ -148,6 +148,7 @@ static NSString *LCSGHashString(NSString *str) {
 /// version of every app up front.
 @property (nonatomic, strong) LCSourceApp *sourceApp;
 @property (nonatomic, assign) BOOL locked;
+@property (nonatomic, copy) NSString *category;
 @property (nonatomic, copy) NSString *unlockURL;
 @property (nonatomic, copy) NSString *payURL;
 @property (nonatomic, copy) NSString *searchIndexText;
@@ -202,6 +203,10 @@ static NSString *LCSGHashString(NSString *str) {
 
 @interface LCSGImageLoader : NSObject
 + (instancetype)shared;
+/// Synchronous memory-cache peek (nil on miss): configure shows the
+/// real icon in the same turn instead of flashing the placeholder
+/// on every reload/refresh during a download.
+- (UIImage * _Nullable)cachedImageForURLString:(NSString * _Nullable)urlString;
 - (void)loadImageURL:(NSString *)urlString completion:(void (^)(UIImage * _Nullable image, NSString *urlString))completion;
 @end
 
@@ -258,6 +263,11 @@ static NSString *LCSGHashString(NSString *str) {
     UIImage *image = [UIImage imageWithCGImage:thumb];
     CGImageRelease(thumb);
     return image;
+}
+
+- (UIImage *)cachedImageForURLString:(NSString *)urlString {
+    if (!urlString.length) return nil;
+    return [_memCache objectForKey:urlString];
 }
 
 - (void)loadImageURL:(NSString *)urlString completion:(void (^)(UIImage *, NSString *))completion {
@@ -410,10 +420,12 @@ static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
     item.sourceURL = app.sourceURL.absoluteString ?: @"";
     item.sourceApp = app; // versions map lazily from here
     item.locked = app.locked;
+    item.category = app.category ?: @"";
     item.unlockURL = app.unlockURL.absoluteString ?: @"";
     item.payURL = app.payURL.absoluteString ?: @"";
     item.searchIndexText = app.searchIndexText
-        ?: [[@[item.name, item.bundleIdentifier, item.subtitle, item.sourceName]
+        ?: [[@[item.name, item.bundleIdentifier, item.subtitle, item.sourceName,
+               item.category]
              componentsJoinedByString:@"\n"] lowercaseString];
     return item;
 }
@@ -774,10 +786,13 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
 
     self.currentIconURL = repo.iconURL;
-    _iconView.image = [UIImage systemImageNamed:@"books.vertical.fill"];
+    UIImage *cachedIcon = [[LCSGImageLoader shared]
+        cachedImageForURLString:repo.iconURL];
+    _iconView.image = cachedIcon
+        ?: [UIImage systemImageNamed:@"books.vertical.fill"];
     _iconView.tintColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
 
-    if (repo.iconURL.length > 0) {
+    if (!cachedIcon && repo.iconURL.length > 0) {
         NSString *targetURL = repo.iconURL;
         __weak typeof(self) weakSelf = self;
         [[LCSGImageLoader shared] loadImageURL:targetURL completion:^(UIImage *image, NSString *u) {
@@ -852,10 +867,13 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     _versionLabel.text = app.version.length > 0 ? [NSString stringWithFormat:@"v%@", app.version] : app.sourceName;
 
     self.currentIconURL = app.iconURL;
-    _iconView.image = [UIImage systemImageNamed:@"app.fill"];
+    UIImage *cachedIcon = [[LCSGImageLoader shared]
+        cachedImageForURLString:app.iconURL];
+    _iconView.image = cachedIcon
+        ?: [UIImage systemImageNamed:@"app.fill"];
     _iconView.tintColor = LCSGColorFromHex(app.tintColorHex) ?: [UIColor systemGray3Color];
 
-    if (app.iconURL.length > 0) {
+    if (!cachedIcon && app.iconURL.length > 0) {
         NSString *targetURL = app.iconURL;
         __weak typeof(self) weakSelf = self;
         [[LCSGImageLoader shared] loadImageURL:targetURL completion:^(UIImage *image, NSString *u) {
@@ -1149,8 +1167,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 #endif
 
     self.currentIconURL = app.iconURL;
-    _iconView.image = [UIImage systemImageNamed:@"app.fill"];
-    if (app.iconURL.length > 0) {
+    UIImage *cachedIcon = [[LCSGImageLoader shared]
+        cachedImageForURLString:app.iconURL];
+    _iconView.image = cachedIcon
+        ?: [UIImage systemImageNamed:@"app.fill"];
+    if (!cachedIcon && app.iconURL.length > 0) {
         NSString *targetURL = app.iconURL;
         __weak typeof(self) weakSelf = self;
         [[LCSGImageLoader shared] loadImageURL:targetURL completion:^(UIImage *image, NSString *u) {
@@ -1330,8 +1351,11 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     _iconView.tintColor = btn;
 
     self.currentIconURL = app.iconURL;
-    _iconView.image = [UIImage systemImageNamed:@"app.fill"];
-    if (app.iconURL.length > 0) {
+    UIImage *cachedIcon = [[LCSGImageLoader shared]
+        cachedImageForURLString:app.iconURL];
+    _iconView.image = cachedIcon
+        ?: [UIImage systemImageNamed:@"app.fill"];
+    if (!cachedIcon && app.iconURL.length > 0) {
         NSString *targetURL = app.iconURL;
         __weak typeof(self) weakSelf = self;
         [[LCSGImageLoader shared] loadImageURL:targetURL completion:^(UIImage *image, NSString *u) {
@@ -1388,11 +1412,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     iconView.layer.cornerRadius = 16;
     iconView.layer.masksToBounds = YES;
     iconView.backgroundColor = [UIColor secondarySystemBackgroundColor];
-    iconView.image = [UIImage systemImageNamed:@"app.fill"];
+    UIImage *cachedIcon = [[LCSGImageLoader shared]
+        cachedImageForURLString:self.app.iconURL];
+    iconView.image = cachedIcon
+        ?: [UIImage systemImageNamed:@"app.fill"];
     iconView.translatesAutoresizingMaskIntoConstraints = NO;
     [iconView.widthAnchor constraintEqualToConstant:68].active = YES;
     [iconView.heightAnchor constraintEqualToConstant:68].active = YES;
-    if (self.app.iconURL.length > 0) {
+    if (!cachedIcon && self.app.iconURL.length > 0) {
         [[LCSGImageLoader shared] loadImageURL:self.app.iconURL completion:^(UIImage *image, NSString *u) {
             if (image) iconView.image = image;
         }];

@@ -5,7 +5,7 @@
 //    are taken over; anything else returns NO and no callback is invoked, so
 //    the caller keeps using its original download path.
 //  * A 1-byte Range probe decides the strategy: HTTP 206 with a total size
-//    over 8 MB downloads with 8 parallel workers pulling dynamic small
+//    over 8 MB downloads with 16 parallel workers pulling dynamic small
 //    blocks (1-8 MB, scaled to the file size; a worker that finishes a
 //    block immediately takes the next unassigned one, so a slow connection
 //    only holds up one small block). A block that still fails after

@@ -1204,6 +1204,11 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
 
 @interface LCUpdaterIconLoader : NSObject
 + (instancetype)sharedLoader;
+/// Synchronous memory-cache peek (nil on miss). Cells use this so a
+/// reconfigure during download/update refresh shows the real icon in
+/// the same turn instead of flashing the placeholder while the async
+/// load round-trips through the loader queue.
+- (UIImage * _Nullable)cachedIconForURL:(NSURL * _Nullable)url;
 - (void)loadIconURL:(NSURL *)url completion:(void (^)(UIImage * _Nullable image))completion;
 @end
 
@@ -1304,6 +1309,13 @@ static void LCApplyIcon(UIImageView *view, UIImage *icon) {
         [self->_pending removeObjectForKey:key];
         [self deliverImage:image toBlocks:blocks ?: @[]];
     });
+}
+
+- (UIImage *)cachedIconForURL:(NSURL *)url {
+    if (![url isKindOfClass:[NSURL class]] || !url.absoluteString.length) {
+        return nil;
+    }
+    return [_memory objectForKey:url.absoluteString];
 }
 
 - (void)loadIconURL:(NSURL *)url completion:(void (^)(UIImage *))completion {
@@ -2029,8 +2041,20 @@ static UIView *LCMakeTabHeader(CGFloat width,
 }
 - (void)applyIconURL:(NSURL *)iconURL {
     NSString *token = iconURL.absoluteString;
+    BOOL sameIcon = [token isEqualToString:self.iconToken];
     self.iconToken = token;
-    LCApplyIcon(self.iconView, nil);
+    UIImage *cached = [[LCUpdaterIconLoader sharedLoader]
+        cachedIconForURL:iconURL];
+    if (cached) {
+        LCApplyIcon(self.iconView, cached);
+        return;
+    }
+    // Same icon already on screen: keep it while the load runs
+    // instead of resetting to the placeholder (the flash seen on
+    // every refresh tick during an update download).
+    if (!sameIcon || !self.iconView.image) {
+        LCApplyIcon(self.iconView, nil);
+    }
     if (token.length == 0) {
         return;
     }
@@ -4246,8 +4270,17 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
 }
 - (void)applyIconURL:(NSURL *)iconURL {
     NSString *token = iconURL.absoluteString;
+    BOOL sameIcon = [token isEqualToString:self.iconToken];
     self.iconToken = token;
-    LCApplyIcon(self.iconView, nil);
+    UIImage *cached = [[LCUpdaterIconLoader sharedLoader]
+        cachedIconForURL:iconURL];
+    if (cached) {
+        LCApplyIcon(self.iconView, cached);
+        return;
+    }
+    if (!sameIcon || !self.iconView.image) {
+        LCApplyIcon(self.iconView, nil);
+    }
     if (!token.length) { return; }
     __weak typeof(self) weakSelf = self;
     [[LCUpdaterIconLoader sharedLoader] loadIconURL:iconURL completion:^(UIImage *image) {

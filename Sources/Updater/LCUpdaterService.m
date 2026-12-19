@@ -85,7 +85,7 @@ static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 /// format was supported, which parsed to a correct name and zero apps)
 /// must miss and re-parse the raw bytes instead of pinning the empty
 /// result for the whole TTL window. Version 1 was implicit (no key).
-static const NSInteger kParsedCacheVersion = 3;
+static const NSInteger kParsedCacheVersion = 4;
 static NSString * const kDeviceUDIDKey = @"LCAppUpdaterDeviceUDID";
 static NSString * const kUnlockedSourcesKey = @"LCAppUpdaterUnlockedSources";
 static NSString * const kEncryptedSourceUserAgent = @"esign/LCSign/CFNetwork";
@@ -1669,6 +1669,75 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     return versions;
 }
 
+/// First usable URL among spelling variants (unlockURL / unlockUrl /
+/// unlock_url …): backends disagree on casing, and a missed variant
+/// silently drops the whole unlock entry.
+static NSURL *LCSourceURLForKeys(NSDictionary *dict, NSArray<NSString *> *keys, NSURL *baseURL) {
+    for (NSString *key in keys) {
+        NSURL *url = LCSafeURL(dict[key], baseURL);
+        if (url) return url;
+    }
+    return nil;
+}
+
+/// Category name from one raw value: plain string, {name/title/label}
+/// object, or an array of either (joined). Numeric ids resolve through
+/// the source's top-level category table when present; an unmapped
+/// numeric id yields nil instead of polluting search with "1".
+static NSString *LCSourceCategoryName(id value, NSDictionary<NSString *, NSString *> *table) {
+    if ([value isKindOfClass:[NSArray class]]) {
+        NSMutableArray<NSString *> *names = [NSMutableArray array];
+        for (id item in (NSArray *)value) {
+            NSString *name = LCSourceCategoryName(item, table);
+            if (name.length && ![names containsObject:name]) [names addObject:name];
+        }
+        return names.count ? [names componentsJoinedByString:@" "] : nil;
+    }
+    if ([value isKindOfClass:[NSDictionary class]]) {
+        NSDictionary *dict = (NSDictionary *)value;
+        for (NSString *key in @[@"name", @"title", @"label", @"typeName", @"categoryName"]) {
+            NSString *name = LCSourceCategoryName(dict[key], table);
+            if (name.length) return name;
+        }
+        return LCSourceCategoryName(dict[@"id"] ?: dict[@"type"] ?: dict[@"value"], table);
+    }
+    NSString *text = [LCSafeString(value) stringByTrimmingCharactersInSet:
+                      [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if (!text.length) return nil;
+    NSString *mapped = table[text];
+    if (mapped.length) return mapped;
+    NSScanner *scanner = [NSScanner scannerWithString:text];
+    double number = 0;
+    if ([scanner scanDouble:&number] && scanner.atEnd) return nil;
+    return text;
+}
+
+/// id -> name table from a top-level categories/types list (array of
+/// {id, name} objects) or mapping dictionary; empty when absent.
+static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary *json) {
+    NSMutableDictionary<NSString *, NSString *> *table = [NSMutableDictionary dictionary];
+    for (NSString *key in @[@"categories", @"categoryList", @"types", @"typeList"]) {
+        id raw = json[key];
+        if ([raw isKindOfClass:[NSDictionary class]]) {
+            for (id itemKey in (NSDictionary *)raw) {
+                NSString *name = LCSourceCategoryName(((NSDictionary *)raw)[itemKey], nil);
+                NSString *ident = LCSafeString(itemKey);
+                if (ident.length && name.length) table[ident] = name;
+            }
+        }
+        for (id item in LCSafeArray(raw) ?: @[]) {
+            NSDictionary *dict = LCSafeDictionary(item);
+            if (!dict) continue;
+            NSString *ident = LCSafeString(dict[@"id"] ?: dict[@"type"] ?: dict[@"value"] ?: dict[@"key"]);
+            NSString *name = LCSourceCategoryName(
+                dict[@"name"] ?: dict[@"title"] ?: dict[@"label"] ?: dict[@"typeName"], nil);
+            if (ident.length && name.length) table[ident] = name;
+        }
+        if (table.count) break;
+    }
+    return table;
+}
+
 - (NSArray<LCSourceApp *> *)appsFromSourceJSON:(NSDictionary *)json baseURL:(NSURL *)baseURL identityURL:(NSURL *)identityURL status:(LCSourceStatus *)status {
     NSString *name = LCSafeString(json[@"name"]);
     if (name.length == 0) {
@@ -1678,11 +1747,13 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // AltStore sources use iconURL; 全能签/LCSign uses sourceicon.
     status.iconURL = LCSafeURL(json[@"iconURL"], baseURL)
         ?: LCSafeURL(json[@"sourceicon"], baseURL);
-    NSURL *unlockURL = LCSafeURL(json[@"unlockURL"], baseURL);
-    NSURL *payURL = LCSafeURL(json[@"payURL"], baseURL)
-        ?: LCSafeURL(json[@"buyUrl"], baseURL);
+    NSURL *unlockURL = LCSourceURLForKeys(json,
+        @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink"], baseURL);
+    NSURL *payURL = LCSourceURLForKeys(json,
+        @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url"], baseURL);
     status.unlockURL = unlockURL;
     status.payURL = payURL;
+    NSDictionary<NSString *, NSString *> *categoryTable = LCSourceCategoryTable(json);
     NSArray *rawApps = LCSafeArray(json[@"apps"]);
     // Aggregated sources run to tens of thousands of entries; size once.
     NSMutableArray<LCSourceApp *> *apps =
@@ -1704,7 +1775,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         // that have neither a bundle ID nor a flat version stay skipped,
         // exactly as before.
         BOOL converted = NO;
-        BOOL locked = LCUpdaterSourceAppIsLocked(dict);
+        NSURL *appUnlockURL = LCSourceURLForKeys(dict,
+            @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink"], baseURL)
+            ?: unlockURL;
+        // Locked identification: an explicit lock marker, or no marker
+        // but an unlock endpoint exists (per-app or top-level) — those
+        // entries ship an empty downloadURL and must show 解锁 instead
+        // of a dead 获取. The downloadURL check below still decides:
+        // an entry that actually carries a download is never locked.
+        BOOL locked = LCUpdaterSourceAppIsLocked(dict) || appUnlockURL != nil;
         if (bundle.length == 0) {
             if (LCSafeString(dict[@"version"]).length == 0 ||
                 (!locked && !LCSafeURL(dict[@"downloadURL"], baseURL))) {
@@ -1725,7 +1804,15 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         app.bundleIdentifier = bundle;
         app.developerName = LCSafeString(dict[@"developerName"]) ?: (converted ? name : nil);
         app.subtitle = LCSafeString(dict[@"subtitle"]) ?: LCSafeString(dict[@"localizedDescription"]);
-        app.category = LCSafeString(dict[@"type"]);
+        // Category spelling/shape varies: type (全能签), category,
+        // categoryName, classify …; value may be a name, an object,
+        // an array, or a numeric id into the top-level table.
+        for (NSString *key in @[@"type", @"category", @"categoryName",
+                                @"typeName", @"classify", @"classification",
+                                @"genre", @"categoryId", @"typeId"]) {
+            app.category = LCSourceCategoryName(dict[key], categoryTable);
+            if (app.category.length) break;
+        }
         app.tintColorHex = LCSafeString(dict[@"tintColor"]);
         app.iconURL = LCSafeURL(dict[@"iconURL"], baseURL);
         app.versions = versions;
@@ -1734,8 +1821,10 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         app.sourceURL = identityURL;
         app.isGitHub = NO;
         app.locked = locked && !app.latestVersion.downloadURL;
-        app.unlockURL = unlockURL;
-        app.payURL = LCSafeURL(dict[@"payURL"], baseURL) ?: payURL;
+        app.unlockURL = appUnlockURL;
+        app.payURL = LCSourceURLForKeys(dict,
+            @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url"],
+            baseURL) ?: payURL;
         [apps addObject:app];
     }
     status.appCount = apps.count;

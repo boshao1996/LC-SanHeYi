@@ -11,7 +11,7 @@
 NSErrorDomain const LCUpdaterMultiDownloadErrorDomain = @"LCUpdaterMultiDownloadErrorDomain";
 
 static const int64_t kLCMultiDownloadThresholdBytes = 8 * 1024 * 1024;
-static const NSInteger kLCMultiDownloadFirstWorkerCount = 8;
+static const NSInteger kLCMultiDownloadFirstWorkerCount = 16;
 static const NSInteger kLCMultiDownloadSecondWorkerCount = 4;
 static const NSInteger kLCMultiDownloadBlockMaxRetries = 2;
 // Dynamic small blocks: workers pull the next unassigned block as soon as
