@@ -15,6 +15,8 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 + (instancetype)sharedService;
 
 @property (atomic, strong, nullable, readonly) LCUpdaterSnapshot *latestSnapshot;
+/// Upstream 1.5.23 notification evaluation: a refresh leg is running.
+@property (atomic, assign, readonly) BOOL refreshInFlight;
 
 - (NSArray<LCInstalledApp *> *)scanInstalledApps;
 
@@ -73,6 +75,19 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 
 /// Auto-detect: GitHub repo URL / `owner/repo` → GitHub source; otherwise JSON.
 - (nullable NSError *)addSourceFromInput:(NSString *)input;
+
+/// Upstream 1.5.23: stored device UDID for locked-source unlocking
+/// (sent only over HTTPS, only to the exact source URL redeemed).
+- (nullable NSString *)deviceUDID;
+- (BOOL)isUnlockedJSONSource:(NSURL *)url;
+/// Redeem unlock code: GET unlockURL + udid + code (HTTPS only,
+/// redirect-guarded). On success the exact sourceURL is authorized
+/// for ?udid= refreshes and the locked cache is dropped.
+- (void)redeemUnlockCode:(NSString *)code
+                    udid:(NSString *)udid
+               unlockURL:(NSURL *)unlockURL
+               sourceURL:(NSURL *)sourceURL
+              completion:(void (^)(BOOL success, NSString * _Nullable message))completion;
 
 - (void)refreshAllWithCompletion:(void (^)(LCUpdaterSnapshot *snapshot))completion;
 

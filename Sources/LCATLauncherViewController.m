@@ -2079,8 +2079,10 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [collectionView reloadData];
         return;
     }
-    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效
-    self.focusedIndex = indexPath.item;
+    // 其他布局点选同样记为选中/聚焦，自动切换背景主题色随之生效；
+    // focusedIndex 是 filtered 扁平下标，精选布局第二段不能直接用 item。
+    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
+    if (flatIdx != NSNotFound) self.focusedIndex = (NSInteger)flatIdx;
     [self updateConsoleDockForFocusedIndex];
     if ([LCATSettingsStore shared].openDetailOnTap) {
         [self openGameDetailSheetForEntry:entry];
@@ -2593,13 +2595,24 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                contextMenuConfigurationForItemAtIndexPath:(NSIndexPath *)indexPath
                                                     point:(CGPoint)point {
     if (self.jiggleEditMode) return nil;
-    if (indexPath.item < 0 || indexPath.item >= (NSInteger)self.filtered.count) return nil;
-    LCATAppEntry *entry = self.filtered[(NSUInteger)indexPath.item];
-    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）
-    self.focusedIndex = indexPath.item;
-    [self updateConsoleDockForFocusedIndex];
+    // 必须走 entryForIndexPath 的统一映射：精选布局第二段的 item 从 0 重计，
+    // 直接拿 item 当 filtered 下标会长按到错位的应用（菜单/预览都偏前几个）；
+    // 文件夹布局的 item 是文件夹，entryForIndexPath 返回 nil，不弹应用菜单。
+    LCATAppEntry *entry = [self entryForIndexPath:indexPath];
+    if (!entry) return nil;
+    // 长按聚焦同样触发选中游戏自动切换背景主题色（全部布局）；
+    // focusedIndex 是 filtered 的扁平下标，不能直接用 indexPath.item。
+    NSUInteger flatIdx = [self.filtered indexOfObject:entry];
+    if (flatIdx != NSNotFound) {
+        self.focusedIndex = (NSInteger)flatIdx;
+        [self updateConsoleDockForFocusedIndex];
+    }
     __weak typeof(self) weakSelf = self;
-    return [UIContextMenuConfiguration configurationWithIdentifier:entry.storageKey
+    // identifier 带上确切 indexPath，预览按位置取 cell，
+    // 不再按 storageKey 扫 visibleCells（同 key 多 cell 时会选中错位的那张）。
+    NSString *identifier = [NSString stringWithFormat:@"%ld|%ld|%@",
+                            (long)indexPath.section, (long)indexPath.item, entry.storageKey ?: @""];
+    return [UIContextMenuConfiguration configurationWithIdentifier:identifier
                                                    previewProvider:nil
                                                     actionProvider:^UIMenu * _Nullable(NSArray<UIMenuElement *> *suggestedActions) {
         return [weakSelf buildContextMenuForEntry:entry inDock:NO];
@@ -2608,21 +2621,29 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (nullable UITargetedPreview *)targetedContextPreviewForConfiguration:(UIContextMenuConfiguration *)configuration {
     id rawId = configuration.identifier;
-    NSString *key = [rawId isKindOfClass:NSString.class] ? (NSString *)rawId : nil;
-    if (key.length == 0) return nil;
-    for (UICollectionViewCell *c in self.collectionView.visibleCells) {
-        if ([c isKindOfClass:LCATBaseAppCell.class] && [((LCATBaseAppCell *)c).representedKey isEqualToString:key]) {
-            LCATBaseAppCell *cell = (LCATBaseAppCell *)c;
-            UIView *target = [cell contextMenuPreviewTargetView];
-            if (!target.window) return nil;
-            UIPreviewParameters *params = [UIPreviewParameters new];
-            params.backgroundColor = UIColor.clearColor;
-            params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:target.bounds
-                                                            cornerRadius:[cell contextMenuPreviewCornerRadius]];
-            return [[UITargetedPreview alloc] initWithView:target parameters:params];
-        }
-    }
-    return nil;
+    NSString *identifier = [rawId isKindOfClass:NSString.class] ? (NSString *)rawId : nil;
+    if (identifier.length == 0) return nil;
+    // identifier 格式 section|item|storageKey（storageKey 本身可含 |，只切前两段）
+    NSArray<NSString *> *parts = [identifier componentsSeparatedByString:@"|"];
+    if (parts.count < 3) return nil;
+    NSIndexPath *indexPath = [NSIndexPath indexPathForItem:parts[1].integerValue
+                                                 inSection:parts[0].integerValue];
+    NSString *key = [[parts subarrayWithRange:NSMakeRange(2, parts.count - 2)]
+                     componentsJoinedByString:@"|"];
+    // 按长按的确切位置取 cell，预览必然落在被按的那张卡上；
+    // cell 已复用/数据已变（key 对不上）就放弃预览，宁可系统默认也不错位。
+    UICollectionViewCell *c = [self.collectionView cellForItemAtIndexPath:indexPath];
+    if (![c isKindOfClass:LCATBaseAppCell.class]) return nil;
+    LCATBaseAppCell *cell = (LCATBaseAppCell *)c;
+    if (key.length && ![cell.representedKey isEqualToString:key]) return nil;
+    [cell layoutIfNeeded];
+    UIView *target = [cell contextMenuPreviewTargetView];
+    if (!target.window || CGRectIsEmpty(target.bounds)) return nil;
+    UIPreviewParameters *params = [UIPreviewParameters new];
+    params.backgroundColor = UIColor.clearColor;
+    params.visiblePath = [UIBezierPath bezierPathWithRoundedRect:target.bounds
+                                                    cornerRadius:[cell contextMenuPreviewCornerRadius]];
+    return [[UITargetedPreview alloc] initWithView:target parameters:params];
 }
 
 - (nullable UITargetedPreview *)collectionView:(UICollectionView *)collectionView
@@ -3053,9 +3074,15 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (BOOL)canDragReorderNow {
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    LCATLayoutMode mode = [self effectiveLayoutMode];
+    // 精选布局两段 item 各自从 0 重计，performDrop 按 item 当 filtered 下标
+    // 会拖错应用，跨段移动还会让段内计数与数据源对不上；文件夹布局拖的
+    // 是文件夹不是应用。两种布局都不开长按拖动排序，长按菜单不受影响。
     return self.searchField.text.length == 0 &&
            (!s.showCategoryBar || [s.selectedCategoryKey isEqualToString:@"__all__"]) &&
-           [self effectiveLayoutMode] != LCATLayoutModeHorizontalCover;
+           mode != LCATLayoutModeHorizontalCover &&
+           mode != LCATLayoutModeFeaturedGrid &&
+           mode != LCATLayoutModeCollectionFolders;
 }
 
 - (NSArray<UIDragItem *> *)collectionView:(UICollectionView *)collectionView

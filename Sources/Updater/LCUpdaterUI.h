@@ -16,6 +16,9 @@ NS_ASSUME_NONNULL_BEGIN
 extern NSNotificationName const LCUpdaterBadgeDidChangeNotification;
 - (void)presentManager;
 
+/// 1.5.19: present just the Sources page (the "软件源" tab content) in its
+/// own sheet. Used by the grid overlay's header button.
+- (void)presentSourcesPage;
 @end
 
 /// Resume an interrupted Update-All auto-install chain (host restart /
@@ -41,5 +44,18 @@ void LCUpdaterRefreshPreviousVersion(void (^ _Nullable completion)(void));
 /// if needed, confirms 当前 → 上一版本， then downloads/verifies/backups/
 /// replaces/signs through the unified pipeline and offers a restart.
 void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
+
+/// Upstream 1.5.23 locked-source unlock prompt (UDID + code, optional
+/// pay entry). Completion(YES) after redeem + source refresh.
+void LCUpdaterPresentUnlock(UIViewController * _Nullable host,
+                            NSString * _Nullable appName,
+                            NSURL * _Nullable unlockURL,
+                            NSURL * _Nullable payURL,
+                            NSURL * _Nullable sourceURL,
+                            void (^ _Nullable completion)(BOOL success));
+/// Upstream 1.5.23 auto-translation: completion(translated) only when
+/// a key is configured and text language differs from UI language.
+void LCUpdaterMaybeTranslateText(NSString * _Nullable text,
+                                 void (^completion)(NSString *translated));
 
 NS_ASSUME_NONNULL_END

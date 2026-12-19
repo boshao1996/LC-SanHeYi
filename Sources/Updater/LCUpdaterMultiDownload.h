@@ -1,0 +1,76 @@
+// LC-SanHeYi — multi-connection IPA downloader.
+//
+// Behaviour summary:
+//  * Only http/https URLs whose path extension is "ipa" (any case) or empty
+//    are taken over; anything else returns NO and no callback is invoked, so
+//    the caller keeps using its original download path.
+//  * A 1-byte Range probe decides the strategy: HTTP 206 with a total size
+//    over 8 MB downloads in 8 parallel Range segments (a segment that still
+//    fails after 2 retries degrades the whole job to 4 segments, then to a
+//    single connection). Non-206 / unknown-size responses use a single
+//    connection. Either way the result is a local file.
+//  * The finished file is validated (exact size when known + PK zip magic)
+//    and placed in Documents/LC-SanHeYi/downloads/ under a unique name.
+//    Ownership passes to the caller, who should delete it after installing.
+//  * On failure the partial file is removed and completion receives an
+//    error; the caller is expected to fall back to its original path.
+//  * Progress is monotonic (never goes backwards, even across retries or
+//    degradation), throttled to one callback per 0.25 s, and both progress
+//    and completion are always delivered on the main queue.
+//  * Concurrent requests for the same URL are de-duplicated: extra callers
+//    just attach their callbacks to the in-flight job. Cancelling a URL
+//    therefore cancels it for every attached caller.
+//  * A small capsule at the bottom of the screen shows name + percentage +
+//    progress bar while downloading and disappears when done.
+
+#import <Foundation/Foundation.h>
+
+NS_ASSUME_NONNULL_BEGIN
+
+/// progress: 0.0–1.0, monotonic. statusText: e.g. @"45% · 12.3 MB/s",
+/// or @"已下载 123.4 MB" when the total size is unknown.
+typedef void (^LCUpdaterMultiDownloadProgressBlock)(double progress, NSString *statusText);
+
+/// Exactly one of localFile / error is non-nil.
+typedef void (^LCUpdaterMultiDownloadCompletionBlock)(NSURL * _Nullable localFile,
+                                                       NSError * _Nullable error);
+
+extern NSErrorDomain const LCUpdaterMultiDownloadErrorDomain;
+
+typedef NS_ENUM(NSInteger, LCUpdaterMultiDownloadErrorCode) {
+    LCUpdaterMultiDownloadErrorCodeInvalidURL = 1,
+    LCUpdaterMultiDownloadErrorCodeHTTPStatus = 2,
+    LCUpdaterMultiDownloadErrorCodeInvalidRangeResponse = 3,
+    LCUpdaterMultiDownloadErrorCodeSizeMismatch = 4,
+    LCUpdaterMultiDownloadErrorCodeInvalidFile = 5,
+    LCUpdaterMultiDownloadErrorCodeInsufficientSpace = 6,
+    LCUpdaterMultiDownloadErrorCodeFileIO = 7,
+};
+
+@interface LCUpdaterMultiDownload : NSObject
+
++ (instancetype)sharedDownloader;
+
+/// Starts (or attaches to) a download. Returns YES when this downloader has
+/// taken over — completion will then be called exactly once on the main
+/// queue. Returns NO for non-http/https URLs or a path extension other than
+/// "ipa"/empty; in that case neither block is called and the caller should
+/// use its original path. name/iconURL only feed the capsule UI and the
+/// generated file name; both may be nil.
+- (BOOL)downloadURL:(NSURL * _Nullable)url
+               name:(NSString * _Nullable)name
+            iconURL:(NSURL * _Nullable)iconURL
+           progress:(LCUpdaterMultiDownloadProgressBlock _Nullable)progress
+         completion:(LCUpdaterMultiDownloadCompletionBlock _Nullable)completion;
+
+/// Cancels the in-flight job for url (all attached callers receive an
+/// NSURLErrorCancelled completion). No-op when nothing is downloading.
+- (void)cancelDownloadForURL:(NSURL * _Nullable)url;
+
+- (void)cancelAllDownloads;
+
+- (BOOL)isDownloadingURL:(NSURL * _Nullable)url;
+
+@end
+
+NS_ASSUME_NONNULL_END

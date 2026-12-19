@@ -31,7 +31,7 @@ build_one() {
     -framework PhotosUI -framework LocalAuthentication \
     -framework ImageIO -framework AVFoundation -framework CoreMotion \
     -framework CoreText -framework CoreMedia \
-    -framework GameController \
+    -framework GameController -framework UserNotifications \
     -framework UniformTypeIdentifiers -lz \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${OUT_NAME}.dylib" \

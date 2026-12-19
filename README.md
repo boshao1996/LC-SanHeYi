@@ -21,7 +21,7 @@ LiveContainer 里有三件事一直别扭：
 | 模块 | 负责 | 生效位置 |
 | --- | --- | --- |
 | **悬浮微珠模块**（`FM*` / `LCOrbit*`，来自 LCFloatingMenu，作者 dompling） | 贴边微珠、悬浮坞、回 APP 界面/关闭任务、收藏、后台保活、共享插件管理 | LC 宿主与游客应用 |
-| **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater（原作者 RainHuih，经 wdlaoshu fork 取得，1.5.20 为 fork 版本）） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
+| **更新模块**（`LCUpdater*` / `LCS*`，来自 LCAppUpdater（原作者 RainHuih，经 wdlaoshu fork 取得，1.5.20 为 fork 版本，另选择性同步 RainHuih 原版 1.5.23 的加密/锁定源解锁、翻译、更新通知与相关修复（下载相关未同步））） | 应用更新、已安装列表、软件源管理、插件导入与更新、源页网格 | LC 宿主主进程 |
 | **美化模块**（`LCAT*`，来自 LCAnimeTheme 1.4.1 基底 + 1.4.2/1.4.3 第 2、4–7 项 + 1.4.4 选择性同步） | 二次元液态玻璃主题启动器、九套内置主题 | LC 宿主主进程 |
 
 ---
@@ -122,7 +122,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 与原版的区别
 
-本版由三个模块融合而成：RainHuih/LCAppUpdater 管理与更新（经 wdlaoshu fork 取得，1.5.20 为 fork 版本）、dompling/LCFloatingMenu 悬浮微珠、123huaiyy/LCAnimeTheme 桌面网格布局主题（`Sources/LCAT*.m`，v1.4.1 基底 + 选择性同步 v1.4.2/v1.4.3 第 2、4–7 项 + v1.4.4（以现有插件为准：冲突处保留本地代码，只同步不冲突的新项——横屏独立布局策略、图标圆角去白边、背景裁剪、液态玻璃色彩同步；搜索框等已删功能不带回））。旧插件冲突检测、版本号接口由 `Sources/LCNoGridCompat.m` 提供。
+本版由三个模块融合而成：RainHuih/LCAppUpdater 管理与更新（经 wdlaoshu fork 取得，1.5.20 为 fork 版本，另选择性同步 RainHuih 原版 1.5.23 的加密/锁定源解锁、翻译、更新通知与相关修复（下载相关未同步））、dompling/LCFloatingMenu 悬浮微珠、123huaiyy/LCAnimeTheme 桌面网格布局主题（`Sources/LCAT*.m`，v1.4.1 基底 + 选择性同步 v1.4.2/v1.4.3 第 2、4–7 项 + v1.4.4（以现有插件为准：冲突处保留本地代码，只同步不冲突的新项——横屏独立布局策略、图标圆角去白边、背景裁剪、液态玻璃色彩同步；搜索框等已删功能不带回））。旧插件冲突检测、版本号接口由 `Sources/LCNoGridCompat.m` 提供。
 
 ---
 
@@ -147,7 +147,7 @@ VERSION                   版本号（决定产物文件名）
 
 - **LCFloatingMenu** — 悬浮微珠切换模块。作者 dompling（[dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)），AGPL-3.0；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
-- **LCAppUpdater** — 更新与源管理模块（[RainHuih/LCAppUpdater](https://github.com/RainHuih/LCAppUpdater)，经 wdlaoshu fork 取得，1.5.20 为 fork 版本），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
+- **LCAppUpdater** — 更新与源管理模块（[RainHuih/LCAppUpdater](https://github.com/RainHuih/LCAppUpdater)，经 wdlaoshu fork 取得，1.5.20 为 fork 版本，另选择性同步 RainHuih 原版 1.5.23 的加密/锁定源解锁、翻译、更新通知与相关修复（下载相关未同步）），MIT；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 
 - **LCAnimeTheme** — 桌面网格布局主题（美化）模块。作者 123huaiyy（[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme)），MIT（见 `LICENSE-LCAnimeTheme`）；融合基底为 v1.4.1，另选择性同步 v1.4.2/v1.4.3 第 2、4–7 项与 v1.4.4 不冲突新项（冲突保留本地，搜索框等已删功能不带回）（未同步第 1 项长按多任务/启动；第 3 项原生应用设置入口因无桥兜底与「游戏详情与设置」重复已去掉；未实现 `LCBuiltInThemeHostBridge` 桥类，相关功能走独立模式兜底）；合并后整体按 AGPL-3.0 分发，原作者署名保留。
 

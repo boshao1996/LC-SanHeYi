@@ -147,6 +147,9 @@ static NSString *LCSGHashString(NSString *str) {
 /// (detail sheet), so rebuilding the grid no longer copies every
 /// version of every app up front.
 @property (nonatomic, strong) LCSourceApp *sourceApp;
+@property (nonatomic, assign) BOOL locked;
+@property (nonatomic, copy) NSString *unlockURL;
+@property (nonatomic, copy) NSString *payURL;
 @property (nonatomic, copy) NSString *searchIndexText;
 @end
 
@@ -388,7 +391,7 @@ static NSString *LCSGVersionText(NSString *raw) {
 
 static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
     LCSourceVersion *latest = app.latestVersion; // nil = only pre-releases; not pushed
-    if (!latest || !latest.downloadURL) {
+    if (!latest || (!latest.downloadURL && !app.locked)) {
         return nil;
     }
     LCSGAppItem *item = [[LCSGAppItem alloc] init];
@@ -401,11 +404,14 @@ static LCSGAppItem *LCSGAppFromSourceApp(LCSourceApp *app) {
     item.iconURL = app.iconURL.absoluteString ?: @"";
     item.version = LCSGVersionText(latest.version);
     item.versionDate = LCSGISO8601(latest.releaseDate);
-    item.downloadURL = latest.downloadURL.absoluteString;
+    item.downloadURL = latest.downloadURL.absoluteString ?: @"";
     item.size = latest.size.longLongValue;
     item.sourceName = app.sourceName ?: @"";
     item.sourceURL = app.sourceURL.absoluteString ?: @"";
     item.sourceApp = app; // versions map lazily from here
+    item.locked = app.locked;
+    item.unlockURL = app.unlockURL.absoluteString ?: @"";
+    item.payURL = app.payURL.absoluteString ?: @"";
     item.searchIndexText = app.searchIndexText
         ?: [[@[item.name, item.bundleIdentifier, item.subtitle, item.sourceName]
              componentsJoinedByString:@"\n"] lowercaseString];
@@ -1117,7 +1123,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     BOOL hasUpdate = installedVersion.length && app.version.length &&
         LCVersionIsOlder(installedVersion, nil, app.version, nil);
-    [_installButton setTitle:hasUpdate ? @"更新" : @"获取" forState:UIControlStateNormal];
+    [_installButton setTitle:app.locked ? @"解锁" : (hasUpdate ? @"更新" : @"获取") forState:UIControlStateNormal];
 
     UIColor *bg = nil, *btn = nil;
     LCSGCardPalette(app.bundleIdentifier, app.tintColorHex, &bg, &btn);
@@ -1296,7 +1302,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     BOOL hasUpdate = installedVersion.length && app.version.length &&
         LCVersionIsOlder(installedVersion, nil, app.version, nil);
-    [_installButton setTitle:hasUpdate ? @"更新" : @"获取" forState:UIControlStateNormal];
+    [_installButton setTitle:app.locked ? @"解锁" : (hasUpdate ? @"更新" : @"获取") forState:UIControlStateNormal];
 
     UIColor *bg = nil, *btn = nil;
     LCSGCardPalette(app.bundleIdentifier, app.tintColorHex, &bg, &btn);
@@ -1421,7 +1427,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     btnRow.distribution = UIStackViewDistributionFillEqually;
 
     UIButton *installBtn = [UIButton buttonWithType:UIButtonTypeSystem];
-    NSString *btnTitle = self.app.version.length > 0 ? [NSString stringWithFormat:@"安装 v%@", self.app.version] : @"立即安装";
+    NSString *btnTitle = self.app.locked ? @"解锁"
+        : (self.app.version.length > 0 ? [NSString stringWithFormat:@"安装 v%@", self.app.version] : @"立即安装");
     [installBtn setTitle:btnTitle forState:UIControlStateNormal];
     [installBtn setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     installBtn.titleLabel.font = LCSGFont(15, UIFontWeightBold);
@@ -1452,6 +1459,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
         UILabel *descLbl = [[UILabel alloc] init];
         descLbl.text = descText;
+        LCUpdaterMaybeTranslateText(descText, ^(NSString *translated) {
+            descLbl.text = translated;
+        });
         descLbl.font = LCSGFont(14, UIFontWeightRegular);
         descLbl.textColor = [UIColor secondaryLabelColor];
         descLbl.numberOfLines = 0;
@@ -1503,6 +1513,13 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 }
 
 - (void)tapInstallLatest {
+    if (self.app.locked && self.app.downloadURL.length == 0) {
+        LCUpdaterPresentUnlock(self, self.app.name,
+            [NSURL URLWithString:self.app.unlockURL],
+            [NSURL URLWithString:self.app.payURL],
+            [NSURL URLWithString:self.app.sourceURL], nil);
+        return;
+    }
     [self dismissViewControllerAnimated:YES completion:^{
         [[LCSGSourceManager shared] installApp:self.app downloadURL:self.app.downloadURL version:self.app.version];
     }];
@@ -2247,7 +2264,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [cell configureWithApp:app installedVersion:[LCSGSourceManager shared].installedVersionByBundleID[app.bundleIdentifier ?: @""]];
         __weak typeof(self) weakSelf = self;
         cell.onInstallTap = ^{
-            [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
+            if (app.locked && app.downloadURL.length == 0) {
+                LCUpdaterPresentUnlock(weakSelf, app.name,
+                    [NSURL URLWithString:app.unlockURL],
+                    [NSURL URLWithString:app.payURL],
+                    [NSURL URLWithString:app.sourceURL], nil);
+            } else {
+                [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
+            }
         };
         return cell;
     } else if (self.layoutMode == LCSGLayoutModeGrid3) {
@@ -2255,7 +2279,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         [cell configureWithApp:app installedVersion:[LCSGSourceManager shared].installedVersionByBundleID[app.bundleIdentifier ?: @""]];
         __weak typeof(self) weakSelf = self;
         cell.onInstallTap = ^{
-            [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
+            if (app.locked && app.downloadURL.length == 0) {
+                LCUpdaterPresentUnlock(weakSelf, app.name,
+                    [NSURL URLWithString:app.unlockURL],
+                    [NSURL URLWithString:app.payURL],
+                    [NSURL URLWithString:app.sourceURL], nil);
+            } else {
+                [[LCSGSourceManager shared] installApp:app downloadURL:app.downloadURL version:app.version];
+            }
         };
         return cell;
     } else {

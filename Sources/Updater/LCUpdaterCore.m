@@ -5,6 +5,7 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterUI.h"
 #import "LCUpdaterEntry.h"
+#import "LCUpdaterNotifications.h"
 #import "LCATCommon.h"
 #import <objc/message.h>
 #import <objc/runtime.h>
@@ -225,6 +226,7 @@ NSString *LCUpdaterHomePath(void) {
             return;
         }
         [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+        LCUpdaterEvaluateUpdateNotification();
     }];
 }
 

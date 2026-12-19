@@ -101,6 +101,11 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, strong, nullable) NSURL *sourceURL;
 @property (nonatomic, assign) BOOL isGitHub;
 @property (nonatomic, copy, nullable) NSString *gitHubFullName;
+/// Upstream 1.5.23: locked (paid) source app — downloadURL stays
+/// empty until redeemed for this device UDID; UI shows 解锁.
+@property (nonatomic, assign) BOOL locked;
+@property (nonatomic, strong, nullable) NSURL *unlockURL;
+@property (nonatomic, strong, nullable) NSURL *payURL;
 /// Lowercase name/bundle/source/developer/subtitle joined once on a
 /// background queue when the snapshot is built, so source-page search
 /// is a single containsString: per app instead of lowercasing fields
@@ -135,6 +140,11 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 @property (nonatomic, copy, nullable) NSString *boundBundleIdentifier;
 /// Source-level icon (top-level iconURL / sourceicon), for source rows.
 @property (nonatomic, strong, nullable) NSURL *iconURL;
+/// Upstream 1.5.23 locked-source redeem / purchase entries.
+@property (nonatomic, strong, nullable) NSURL *unlockURL;
+@property (nonatomic, strong, nullable) NSURL *payURL;
+/// YES when fetched (or read from unlocked cache) with device UDID.
+@property (nonatomic, assign) BOOL unlockedFetch;
 @end
 
 @interface LCGitHubRepo : NSObject

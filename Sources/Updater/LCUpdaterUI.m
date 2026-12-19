@@ -14,6 +14,9 @@
 // 由网格模块提供：合并后更新通道统一由 LCStrengthen 负责。
 extern NSString *LCStrengthenCurrentVersion(void);
 #import "LCUpdaterTweaks.h"
+#import "LCUpdaterNotifications.h"
+#import "LCUpdaterTranslation.h"
+#import "LCUpdaterUnlockPolicy.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -23,6 +26,105 @@ extern NSString *LCStrengthenCurrentVersion(void);
 // plus the long-press tab-bar fallback. No floating pill on the Apps page.
 
 #pragma mark - Helpers
+
+void LCUpdaterMaybeTranslateText(NSString *text,
+                                 void (^completion)(NSString *translated)) {
+    if (!text.length || !completion) return;
+    NSString *target = LCUpdaterUsesEnglish() ? @"en" : @"zh";
+    if (!LCUpdaterTranslationAPIKeyRead().length ||
+        !LCUpdaterTextNeedsTranslation(text, target)) return;
+    NSString *cached = LCUpdaterTranslationCached(text, target);
+    if (cached.length) { completion(cached); return; }
+    LCUpdaterTranslateText(text, target,
+        ^(NSString *translated, NSString *errorMessage) {
+            (void)errorMessage;
+            if (translated.length) completion(translated);
+        });
+}
+
+void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
+                            NSURL *unlockURL, NSURL *payURL,
+                            NSURL *sourceURL,
+                            void (^completion)(BOOL success)) {
+    if (!host) { if (completion) completion(NO); return; }
+    LCATGlassAlertController *alert = [LCATGlassAlertController
+        alertControllerWithTitle:appName.length
+            ? [NSString stringWithFormat:@"%@ · %@", LCLocalized(@"解锁"), appName]
+            : LCLocalized(@"解锁应用")
+        message:LCLocalized(@"输入 UDID 和解锁码兑换，成功后刷新源并可直接安装。UDID 只会通过 HTTPS 发给这个源。")
+        preferredStyle:LCATGlassAlertStyleAlert];
+    NSString *storedUDID = [LCUpdaterService sharedService].deviceUDID;
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = @"UDID";
+        field.text = storedUDID;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.placeholder = LCLocalized(@"解锁码");
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak UIViewController *weakHost = host;
+    if (LCUpdaterPayURLIsAllowed(payURL)) {
+        [alert addAction:[LCATGlassAlertAction
+            actionWithTitle:LCLocalized(@"购买解锁码")
+            style:LCATGlassAlertActionStyleDefault
+            handler:^(__unused LCATGlassAlertAction *action) {
+                [UIApplication.sharedApplication openURL:payURL
+                    options:@{} completionHandler:nil];
+                if (completion) completion(NO);
+            }]];
+    }
+    [alert addAction:[LCATGlassAlertAction
+        actionWithTitle:LCLocalized(@"取消")
+        style:LCATGlassAlertActionStyleCancel
+        handler:^(__unused LCATGlassAlertAction *action) {
+            if (completion) completion(NO);
+        }]];
+    LCATGlassAlertAction *redeem = [LCATGlassAlertAction
+        actionWithTitle:LCLocalized(@"兑换")
+        style:LCATGlassAlertActionStyleDefault
+        handler:^(__unused LCATGlassAlertAction *action) {
+            NSString *udid = alert.textFields.count > 0
+                ? alert.textFields[0].text : @"";
+            NSString *code = alert.textFields.count > 1
+                ? alert.textFields[1].text : @"";
+            [[LCUpdaterService sharedService]
+                redeemUnlockCode:code udid:udid
+                       unlockURL:unlockURL sourceURL:sourceURL
+                      completion:^(BOOL success, NSString *message) {
+                UIViewController *presenter = weakHost;
+                if (!success) {
+                    if (presenter) {
+                        LCATGlassAlertController *fail = [LCATGlassAlertController
+                            alertControllerWithTitle:LCLocalized(@"解锁失败，请检查解锁码后重试。")
+                            message:message
+                            preferredStyle:LCATGlassAlertStyleAlert];
+                        [fail addAction:[LCATGlassAlertAction
+                            actionWithTitle:LCLocalized(@"好")
+                            style:LCATGlassAlertActionStyleDefault handler:nil]];
+                        [presenter presentViewController:fail animated:YES completion:nil];
+                    }
+                    if (completion) completion(NO);
+                    return;
+                }
+                [[LCUpdaterService sharedService]
+                    refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+                    [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+                    [[NSNotificationCenter defaultCenter]
+                        postNotificationName:LCUpdaterSnapshotDidRefreshNotification
+                                      object:snapshot];
+                    if (completion) completion(YES);
+                }];
+            }];
+        }];
+    [alert addAction:redeem];
+    alert.preferredAction = redeem;
+    [host presentViewController:alert animated:YES completion:nil];
+}
 
 static const void *kLCVersionAssocKey = &kLCVersionAssocKey;
 
@@ -1383,6 +1485,24 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
 static void LCUpdaterPresentFullNotes(UIViewController *host, NSString *title, NSString *notes, BOOL markdown) {
     UIViewController *presenter = host ?: LCUpdaterHostTopViewController();
     if (!presenter) { return; }
+    // Upstream 1.5.23: auto-translate full notes when configured.
+    NSString *target = LCUpdaterUsesEnglish() ? @"en" : @"zh";
+    if (notes.length && LCUpdaterTranslationAPIKeyRead().length &&
+        LCUpdaterTextNeedsTranslation(notes, target)) {
+        NSString *cached = LCUpdaterTranslationCached(notes, target);
+        if (cached.length) {
+            notes = cached;
+        } else {
+            __weak UIViewController *weakPresenter = presenter;
+            LCUpdaterTranslateText(notes, target,
+                ^(NSString *translated, NSString *errorMessage) {
+                    (void)errorMessage;
+                    LCUpdaterPresentFullNotes(weakPresenter, title,
+                        translated.length ? translated : notes, markdown);
+                });
+            return;
+        }
+    }
     NSString *plain = notes.length ? notes : LCLocalized(@"该版本没有提供更新说明。");
     NSAttributedString *parsed = markdown ? LCMarkdownAttributedString(plain, 0, [UIColor colorWithWhite:1.0 alpha:0.88]) : nil;
     // 统一图三样式：居中深色玻璃卡片，正文可滚动，不再全屏白页。
@@ -2485,8 +2605,23 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     NSAttributedString *notes = LCNotesAttributedString(version.localizedDescription);
     cell.notesLabel.attributedText = notes;
     cell.notesLabel.hidden = notes.length == 0;
-    cell.actionButton.hidden = version.downloadURL == nil;
-    LCStylePillButton(cell.actionButton, current ? LCLocalized(@"重装") : LCLocalized(@"安装"), current ? LCPillStyleSecondary : LCPillStylePrimary);
+    if (version.localizedDescription.length) {
+        __weak LCUpdaterVersionCell *weakCell = cell;
+        NSString *originalNotes = version.localizedDescription;
+        LCUpdaterMaybeTranslateText(originalNotes, ^(NSString *translated) {
+            LCUpdaterVersionCell *strongCell = weakCell;
+            if (!strongCell) return;
+            NSAttributedString *rendered = LCNotesAttributedString(translated);
+            strongCell.notesLabel.attributedText = rendered;
+            strongCell.notesLabel.hidden = rendered.length == 0;
+        });
+    }
+    BOOL lockedNoDownload = version.downloadURL == nil && _match.sourceApp.locked;
+    cell.actionButton.hidden = version.downloadURL == nil && !lockedNoDownload;
+    LCStylePillButton(cell.actionButton,
+        lockedNoDownload ? LCLocalized(@"解锁")
+            : (current ? LCLocalized(@"重装") : LCLocalized(@"安装")),
+        current ? LCPillStyleSecondary : LCPillStylePrimary);
     cell.actionButton.accessibilityLabel = LCLocalizedFormat(@"%@ %@",
         current ? LCLocalized(@"重装") : LCLocalized(@"安装"), version.displayVersion);
     cell.actionButton.accessibilityHint = LCLocalized(@"点按后会先确认，再交给 LiveContainer 安装");
@@ -2499,9 +2634,20 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     NSString *appName = _installed.displayName.length ? _installed.displayName : _pageTitle;
     NSString *installedVersion = _installed.version;
     NSString *bundleIdentifier = _bundleIdentifier;
+    LCSourceApp *lockedApp = _match.sourceApp;
     cell.actionHandler = ^{
         LCUpdaterVersionsViewController *controller = weakSelf;
-        if (!controller || !picked.downloadURL) {
+        if (!controller) {
+            return;
+        }
+        if (!picked.downloadURL) {
+            if (lockedApp.locked) {
+                LCUpdaterPresentUnlock(controller, appName,
+                    lockedApp.unlockURL, lockedApp.payURL,
+                    lockedApp.sourceURL, ^(BOOL success) {
+                        if (success) [controller.tableView reloadData];
+                    });
+            }
             return;
         }
         LCUpdaterConfirmInstall(controller,
@@ -4209,7 +4355,9 @@ static void LCUpdaterConfigureSourceAppCell(LCUpdaterSourceCardCell *cell,
     }
     BOOL canInstall = app.latestVersion.downloadURL != nil;
     NSString *actionTitle = nil;
-    if (canInstall) {
+    if (!canInstall && app.locked) {
+        actionTitle = LCLocalized(@"解锁");
+    } else if (canInstall) {
         if (match.hasUpdate) {
             actionTitle = LCLocalized(@"更新");
         } else if (installed) {
@@ -4225,7 +4373,14 @@ static void LCUpdaterConfigureSourceAppCell(LCUpdaterSourceCardCell *cell,
     LCSourceVersion *latest = app.latestVersion;
     cell.actionHandler = ^{
         UIViewController *host = weakController;
-        if (!host || !latest.downloadURL) { return; }
+        if (!host) { return; }
+        if (!latest.downloadURL) {
+            if (app.locked) {
+                LCUpdaterPresentUnlock(host, app.name, app.unlockURL,
+                    app.payURL, app.sourceURL, nil);
+            }
+            return;
+        }
         LCUpdaterConfirmInstall(host, app.name, installed.version, latest.displayVersion, latest, actionTitle, ^{
             LCDismissAndInstallApp(host, latest.downloadURL,
                                    app.bundleIdentifier, app.name,
@@ -4252,7 +4407,9 @@ static void LCUpdaterConfigureLegacySourceAppCell(LCUpdaterAppCell *cell,
     BOOL canInstall = app.latestVersion.downloadURL != nil;
     NSString *actionTitle = nil;
     LCPillStyle style = LCPillStylePrimary;
-    if (canInstall) {
+    if (!canInstall && app.locked) {
+        actionTitle = LCLocalized(@"解锁");
+    } else if (canInstall) {
         if (match.hasUpdate) {
             actionTitle = LCLocalized(@"更新");
         } else if (installed) {
@@ -4276,7 +4433,14 @@ static void LCUpdaterConfigureLegacySourceAppCell(LCUpdaterAppCell *cell,
     LCSourceVersion *latest = app.latestVersion;
     cell.actionHandler = ^{
         UIViewController *host = weakController;
-        if (!host || !latest.downloadURL) { return; }
+        if (!host) { return; }
+        if (!latest.downloadURL) {
+            if (app.locked) {
+                LCUpdaterPresentUnlock(host, app.name, app.unlockURL,
+                    app.payURL, app.sourceURL, nil);
+            }
+            return;
+        }
         LCUpdaterConfirmInstall(host, app.name, installed.version, latest.displayVersion, latest, actionTitle, ^{
             LCDismissAndInstallApp(host, latest.downloadURL,
                                    app.bundleIdentifier, app.name,
@@ -5301,6 +5465,162 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     return wrap;
 }
 
+/// Upstream 1.5.23 translation settings (own API key, Keychain).
+@interface LCUpdaterTranslationSettingsViewController : UITableViewController
+@end
+@implementation LCUpdaterTranslationSettingsViewController
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = LCLocalized(@"翻译");
+}
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 5; }
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    return LCLocalized(@"更新说明与应用简介自动翻译（自备 API Key）");
+}
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tr"];
+    if (!cell) {
+        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"tr"];
+    }
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.textLabel.textColor = [UIColor labelColor];
+    switch (indexPath.row) {
+        case 0: {
+            cell.textLabel.text = LCLocalized(@"服务商");
+            NSString *provider = LCUpdaterTranslationProvider();
+            cell.detailTextLabel.text = [provider isEqualToString:@"custom"]
+                ? LCLocalized(@"自定义") : provider;
+            break;
+        }
+        case 1:
+            cell.textLabel.text = LCLocalized(@"模型");
+            cell.detailTextLabel.text = LCUpdaterTranslationModel() ?: LCLocalized(@"未设置");
+            break;
+        case 2:
+            cell.textLabel.text = LCLocalized(@"接口地址");
+            cell.detailTextLabel.text = LCUpdaterTranslationBaseURL() ?: LCLocalized(@"未设置");
+            break;
+        case 3:
+            cell.textLabel.text = @"API Key";
+            cell.detailTextLabel.text = LCUpdaterTranslationAPIKeyRead().length
+                ? @"••••••••" : LCLocalized(@"未设置");
+            break;
+        default:
+            cell.textLabel.text = LCLocalized(@"清除翻译缓存");
+            cell.textLabel.textColor = [UIColor systemRedColor];
+            cell.detailTextLabel.text = nil;
+            cell.accessoryType = UITableViewCellAccessoryNone;
+            break;
+    }
+    return cell;
+}
+- (void)promptTitle:(NSString *)title value:(NSString *)value
+             secure:(BOOL)secure handler:(void (^)(NSString *))handler {
+    LCATGlassAlertController *alert = [LCATGlassAlertController
+        alertControllerWithTitle:title message:nil
+        preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
+        field.text = value;
+        field.secureTextEntry = secure;
+        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        field.autocorrectionType = UITextAutocorrectionTypeNo;
+        field.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+        style:LCATGlassAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertAction *save = [LCATGlassAlertAction
+        actionWithTitle:LCLocalized(@"保存")
+        style:LCATGlassAlertActionStyleDefault
+        handler:^(__unused LCATGlassAlertAction *action) {
+            handler(alert.textFields.firstObject.text ?: @"");
+            [self.tableView reloadData];
+        }];
+    [alert addAction:save];
+    alert.preferredAction = save;
+    [self presentViewController:alert animated:YES completion:nil];
+}
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    __weak typeof(self) weakSelf = self;
+    switch (indexPath.row) {
+        case 0: {
+            LCATGlassAlertController *sheet = [LCATGlassAlertController
+                alertControllerWithTitle:LCLocalized(@"服务商") message:nil
+                preferredStyle:LCATGlassAlertStyleActionSheet];
+            for (NSString *provider in @[@"openai", @"deepseek", @"qwen", @"custom"]) {
+                NSString *title = [provider isEqualToString:@"custom"]
+                    ? LCLocalized(@"自定义") : provider;
+                [sheet addAction:[LCATGlassAlertAction actionWithTitle:title
+                    style:LCATGlassAlertActionStyleDefault
+                    handler:^(__unused LCATGlassAlertAction *action) {
+                        LCUpdaterTranslationSetProvider(provider);
+                        [weakSelf.tableView reloadData];
+                    }]];
+            }
+            [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                style:LCATGlassAlertActionStyleCancel handler:nil]];
+            [self presentViewController:sheet animated:YES completion:nil];
+            break;
+        }
+        case 1: {
+            // Fetch model list when a key exists; manual entry otherwise.
+            if (LCUpdaterTranslationAPIKeyRead().length) {
+                LCUpdaterTranslationFetchModels(
+                    ^(NSArray<NSString *> *models, NSString *errorMessage) {
+                    if (!models.count) {
+                        [weakSelf promptTitle:LCLocalized(@"模型")
+                            value:LCUpdaterTranslationModel() secure:NO
+                            handler:^(NSString *value) {
+                                LCUpdaterTranslationSetModel(value);
+                            }];
+                        return;
+                    }
+                    LCATGlassAlertController *sheet = [LCATGlassAlertController
+                        alertControllerWithTitle:LCLocalized(@"选择模型") message:nil
+                        preferredStyle:LCATGlassAlertStyleActionSheet];
+                    for (NSString *model in models) {
+                        [sheet addAction:[LCATGlassAlertAction actionWithTitle:model
+                            style:LCATGlassAlertActionStyleDefault
+                            handler:^(__unused LCATGlassAlertAction *action) {
+                                LCUpdaterTranslationSetModel(model);
+                                [weakSelf.tableView reloadData];
+                            }]];
+                    }
+                    [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                        style:LCATGlassAlertActionStyleCancel handler:nil]];
+                    [weakSelf presentViewController:sheet animated:YES completion:nil];
+                });
+            } else {
+                [self promptTitle:LCLocalized(@"模型")
+                    value:LCUpdaterTranslationModel() secure:NO
+                    handler:^(NSString *value) {
+                        LCUpdaterTranslationSetModel(value);
+                    }];
+            }
+            break;
+        }
+        case 2:
+            [self promptTitle:LCLocalized(@"接口地址")
+                value:LCUpdaterTranslationBaseURL() secure:NO
+                handler:^(NSString *value) {
+                    LCUpdaterTranslationSetBaseURL(value);
+                }];
+            break;
+        case 3:
+            [self promptTitle:@"API Key" value:nil secure:YES
+                handler:^(NSString *value) {
+                    LCUpdaterTranslationAPIKeyWrite(value);
+                }];
+            break;
+        default:
+            LCUpdaterTranslationClearCache();
+            [self.tableView reloadData];
+            break;
+    }
+}
+@end
+
 typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowCheck = 0,
     LCUpdaterSettingsRowAutoCheck,
@@ -5309,6 +5629,8 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowRepo,
     LCUpdaterSettingsRowCopyright,
     LCUpdaterSettingsRowNotes,
+    LCUpdaterSettingsRowNotify,
+    LCUpdaterSettingsRowTranslation,
 };
 
 @implementation LCUpdaterSettingsViewController {
@@ -5444,7 +5766,8 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
 }
 - (NSArray<NSNumber *> *)settingsUpdateRows {
     NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
-        @(LCUpdaterSettingsRowCheck), @(LCUpdaterSettingsRowAutoCheck), nil];
+        @(LCUpdaterSettingsRowCheck), @(LCUpdaterSettingsRowAutoCheck),
+        @(LCUpdaterSettingsRowNotify), @(LCUpdaterSettingsRowTranslation), nil];
     if (LCUpdaterSkippedVersion()) {
         [rows addObject:@(LCUpdaterSettingsRowUnskip)];
     }
@@ -5541,6 +5864,39 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     if (indexPath.section == 1) {
         LCUpdaterSettingsUpdateRow kind =
             (LCUpdaterSettingsUpdateRow)[self settingsUpdateRows][indexPath.row].integerValue;
+        if (kind == LCUpdaterSettingsRowNotify) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"notify"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"notify"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"bell.badge" tint:[UIColor systemOrangeColor]];
+            cell.textLabel.text = LCLocalized(@"更新通知");
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCLocalized(@"有应用、插件或 LC三合一 更新时发系统通知，同一组更新只通知一次");
+            UISwitch *toggle = [[UISwitch alloc] init];
+            toggle.on = LCUpdaterNotifyUpdatesEnabled();
+            [toggle addTarget:self action:@selector(toggleNotifyUpdates:)
+             forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        if (kind == LCUpdaterSettingsRowTranslation) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"translation"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"translation"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"character.bubble" tint:[UIColor systemBlueColor]];
+            cell.accessoryView = nil;
+            cell.textLabel.text = LCLocalized(@"翻译");
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCLocalized(@"更新说明与应用简介自动翻译（自备 API Key）");
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
         if (kind == LCUpdaterSettingsRowAutoCheck) {
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"autocheck"];
             if (!cell) {
@@ -5596,7 +5952,14 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             cell.selectionStyle = _checkingUpdate ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        if (kind == LCUpdaterSettingsRowRestore) {
+        if (kind == LCUpdaterSettingsRowTranslation) {
+        LCUpdaterTranslationSettingsViewController *page =
+            [[LCUpdaterTranslationSettingsViewController alloc]
+                initWithStyle:UITableViewStyleInsetGrouped];
+        [self.navigationController pushViewController:page animated:YES];
+        return;
+    }
+    if (kind == LCUpdaterSettingsRowRestore) {
             // 恢复上一版本(vX.X), directly below Check for Updates,
             // mirroring the FloatingMenu settings row.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"restore"];
@@ -5744,6 +6107,28 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     [LCOrbitStorage setObject:@(toggle.on) forKey:@"autoCheckUpdate" module:@"LCFloatingMenu"];
     [[NSNotificationCenter defaultCenter]
         postNotificationName:LCUpdaterSelfUpdateDidChangeNotification object:nil];
+}
+- (void)toggleNotifyUpdates:(UISwitch *)toggle {
+    if (!toggle.on) {
+        LCUpdaterSetNotifyUpdatesEnabled(NO);
+        return;
+    }
+    __weak typeof(self) weakSelf = self;
+    LCUpdaterRequestUpdateNotificationPermission(^(BOOL granted) {
+        LCUpdaterSetNotifyUpdatesEnabled(granted);
+        [weakSelf.tableView reloadData];
+        if (granted) {
+            LCUpdaterEvaluateUpdateNotification();
+        } else if (weakSelf) {
+            LCATGlassAlertController *alert = [LCATGlassAlertController
+                alertControllerWithTitle:LCLocalized(@"更新通知")
+                message:LCLocalized(@"通知权限未开启，可在系统设置里打开")
+                preferredStyle:LCATGlassAlertStyleAlert];
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
+                style:LCATGlassAlertActionStyleDefault handler:nil]];
+            [weakSelf presentViewController:alert animated:YES completion:nil];
+        }
+    });
 }
 - (void)toggleSourceGrid:(UISwitch *)toggle {
     [[NSUserDefaults standardUserDefaults] setBool:toggle.on
@@ -6554,6 +6939,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
         + [LCUpdaterTweakManager sharedManager].availableTweakUpdateCount
         + ([LCUpdaterSelfUpdate sharedUpdater].latestInfo.isNewer ? 1 : 0);
     _badgeCount = total;
+    LCUpdaterEvaluateUpdateNotification();
     [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterBadgeDidChangeNotification object:nil];
     NSString *badge = total ? (total > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)total]) : nil;
     for (UIWindow *window in UIApplication.sharedApplication.windows) {
