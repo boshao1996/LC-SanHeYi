@@ -2172,7 +2172,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-        for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+        // 菜单倒序显示：精选混合桌面在最上，原版列表（宿主托管时为桌面网格）在最下。
+        for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
             NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
             UIAction *act = [UIAction actionWithTitle:title

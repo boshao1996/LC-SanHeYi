@@ -714,11 +714,12 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+            // 设置页倒序显示：精选混合桌面在最上；下标映射回枚举值不变。
+            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
             }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
-                s.layoutMode = (LCATLayoutMode)(idx + startIdx);
+                s.layoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
@@ -748,11 +749,12 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
             NSInteger startIdx = hostManaged ? 1 : 0;
             NSMutableArray *names = [NSMutableArray array];
-            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+            // 与主布局一致倒序显示：精选混合桌面在最上；下标映射回枚举值不变。
+            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
                 [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
             }
             [self showOptionsTitle:@"横屏独立布局（选中即启用独立策略）" items:names handler:^(NSInteger idx) {
-                s.landscapeLayoutMode = (LCATLayoutMode)(idx + startIdx);
+                s.landscapeLayoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
                 s.landscapePolicy = LCATLandscapePolicyIndependent;
                 s.autoLandscapeConsoleMode = NO;
                 [s saveAndNotify];
