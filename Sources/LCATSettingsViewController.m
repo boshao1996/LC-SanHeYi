@@ -348,7 +348,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     switch (section) {
         case 0: return @"内置二次元主题";
         case 1: return @"自定义背景与视差（PNG/JPEG/HEIC/GIF/MP4）";
-        case 2: return @"应用布局、图标与字体（按布局分别保存，JIT 标记除外）";
+        case 2: return @"应用布局、图标与字体（四项按布局，其余全局）";
         case 3: return @"液态玻璃与界面样式";
         case 4: return @"性能优化、兼容性与维护";
         default: return nil;
@@ -357,9 +357,9 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
 
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
     switch (section) {
-        case 0: return @"自动识别日夜关闭时，选日间/夜间主题即立即应用。全局文字颜色作用于 APP 界面与各布局应用文字（布局独立文字色优先）；源/模块/设置页保持系统色。要乐奈装饰关闭时显示各主题的预设图案。";
+        case 0: return @"自动识别日夜关闭时，选日间/夜间主题即立即应用。全局文字颜色作用于 APP 界面与各布局应用文字（应用文字颜色优先）；源/模块/设置页保持系统色。要乐奈装饰关闭时显示各主题的预设图案。";
         case 1: return @"铺满裁剪：居中铺满，忽略缩放/偏移。完整适应：整图居中。自由偏移：才应用上方缩放与偏移滑杆。低功耗/极简零动画时 GIF 与视频壁纸只显示静态帧。";
-        case 2: return @"列数/图标大小/间距滑杆拖到 0 为自动（该布局默认值），1 列可直接选。横屏策略选独立后用横屏独立布局；圆角预设优先于圆角滑杆，动滑杆切回自定义、选系统拟合清当前布局滑杆。密度标准档不改现有外观。除 JIT 标记为全局一份外，其余按布局模式分别保存。排序关系：隐藏应用沉底，置顶应用排在非置顶之前，其余再按所选排序方式（自定义/最近游玩/次数/名称）。封面与简介在卡片/横向封面/海报与详情页显示；桌面网格与极简模式只显示图标和名称。极简模式显示名称时出名称标签（文字大小/颜色生效）；极简无卡片，卡片透明度对它不生效。关显示名称时副标题/简介/元信息一并隐藏。";
+        case 2: return @"列数/图标大小/间距滑杆拖到 0 为自动（该布局默认值），1 列可直接选。横屏策略选独立后用横屏独立布局；圆角预设优先于圆角滑杆，动滑杆切回自定义、选系统拟合清全局圆角滑杆。密度标准档不改现有外观。本块只有每行应用数量/应用图标大小/应用卡片间距/文字大小四项按布局模式分别保存；其余全部为全局一份、不按布局分别保存（图标圆角/描边边框/柔和发光/卡片透明度/显示应用名称/应用文字颜色/全局字体/JIT 标记/选中游戏自动切换/排序方式/分类筛选栏/自动取色光效/轻点打开详情/横屏策略与独立布局/布局密度/圆角样式/自然阴影/高光/智能去白边/极简小圆点/复杂背景可读性），改一处所有布局生效。排序关系：隐藏应用沉底，置顶应用排在非置顶之前，其余再按所选排序方式（自定义/最近游玩/次数/名称）。封面与简介在卡片/横向封面/海报与详情页显示；桌面网格与极简模式只显示图标和名称。极简模式显示名称时出名称标签（文字大小/颜色生效）；极简无卡片，卡片透明度对它不生效。关显示名称时副标题/简介/元信息一并隐藏。";
         case 3: return @"液态玻璃总开关关闭时卡片与选中分类胶囊为非玻璃实底外观。底部状态小胶囊关闭时手柄连接也不强制显示。";
         default: return nil;
     }
@@ -509,9 +509,9 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         if (row == 6) return [self switchCellTitle:@"图标柔和发光效果" value:s.iconGlowEnabled tag:103 action:@selector(switchChanged:)];
         if (row == 7) return [self sliderCellTitle:@"游戏卡片透明度" valueString:[NSString stringWithFormat:@"%d%%", (int)lround(s.cardOpacity * 100)] value:(float)s.cardOpacity min:0.12f max:1.0f tag:214];
         if (row == 8) return [self switchCellTitle:@"显示应用名称" value:s.showAppNames tag:104 action:@selector(switchChanged:)];
-        if (row == 9) return [self valueCellTitle:@"文字颜色（当前模式）" detail:s.appTextColorHex ?: @"跟随主题" colorDot:[s resolvedAppTextColorForMode:s.layoutMode fallback:[s resolvedTextColor]]];
+        if (row == 9) return [self valueCellTitle:@"文字颜色（全局）" detail:s.appTextColorHex ?: @"跟随主题" colorDot:[s resolvedAppTextColorForMode:s.layoutMode fallback:[s resolvedTextColor]]];
         if (row == 10) return [self valueCellTitle:@"全局字体（支持导入 TTF/OTF）" detail:s.fontStyleKey colorDot:nil];
-        if (row == 11) return [self sliderCellTitle:@"文字大小（当前模式）" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
+        if (row == 11) return [self sliderCellTitle:@"文字大小（当前布局）" valueString:[NSString stringWithFormat:@"%.1f pt", s.fontSize] value:(float)s.fontSize min:10 max:20 tag:215];
         if (row == 12) return [self switchCellTitle:@"显示 JIT 状态标记（全局）" value:s.showJITBadge tag:105 action:@selector(switchChanged:)];
         if (row == 13) return [self switchCellTitle:@"选中游戏自动切换背景与主题色" value:s.autoSwitchThemePerGame tag:106 action:@selector(switchChanged:)];
         if (row == 14) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
@@ -712,19 +712,19 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     } else if (sec == 2) {
         if (row == 0) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-            NSInteger startIdx = hostManaged ? 1 : 0;
+            // 主题管理与右下角菜单共用倒序清单：精选混合桌面在最上。
+            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInDisplayOrderHostManaged:hostManaged];
             NSMutableArray *names = [NSMutableArray array];
-            // 设置页倒序显示：精选混合桌面在最上；下标映射回枚举值不变。
-            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
-                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            for (NSNumber *mode in order) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)mode.integerValue]];
             }
             [self showOptionsTitle:@"选择应用展示布局" items:names handler:^(NSInteger idx) {
-                s.layoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
+                s.layoutMode = (LCATLayoutMode)order[(NSUInteger)idx].integerValue;
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
         } else if (row == 9) {
-            [self pickColorForTarget:LCATColorTargetAppText title:@"文字颜色（当前模式）"];
+            [self pickColorForTarget:LCATColorTargetAppText title:@"文字颜色（全局）"];
         } else if (row == 10) {
             [self showFontPicker];
         } else if (row == 14) {
@@ -747,14 +747,14 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             }];
         } else if (row == 19) {
             BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
-            NSInteger startIdx = hostManaged ? 1 : 0;
+            // 与主布局/右下角菜单共用倒序清单：精选混合桌面在最上。
+            NSArray<NSNumber *> *order = [LCATSettingsStore layoutModesInDisplayOrderHostManaged:hostManaged];
             NSMutableArray *names = [NSMutableArray array];
-            // 与主布局一致倒序显示：精选混合桌面在最上；下标映射回枚举值不变。
-            for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
-                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            for (NSNumber *mode in order) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)mode.integerValue]];
             }
             [self showOptionsTitle:@"横屏独立布局（选中即启用独立策略）" items:names handler:^(NSInteger idx) {
-                s.landscapeLayoutMode = (LCATLayoutMode)(LCATLayoutModeFeaturedGrid - idx);
+                s.landscapeLayoutMode = (LCATLayoutMode)order[(NSUInteger)idx].integerValue;
                 s.landscapePolicy = LCATLandscapePolicyIndependent;
                 s.autoLandscapeConsoleMode = NO;
                 [s saveAndNotify];
@@ -774,7 +774,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             [self showOptionsTitle:@"图标圆角样式" items:items handler:^(NSInteger idx) {
                 s.iconCornerStyle = (LCATCornerStyle)idx;
                 if (s.iconCornerStyle == LCATCornerStyleSystemSquircle) {
-                    s.iconCornerRadius = 0; // 系统拟合清当前布局滑杆
+                    s.iconCornerRadius = 0; // 系统拟合清全局圆角滑杆
                 } else if (s.iconCornerStyle == LCATCornerStyleCustom && s.iconCornerRadius < 0.5) {
                     s.iconCornerRadius = round([s currentLayoutConfig].effectiveIconSize * 0.2237);
                 }

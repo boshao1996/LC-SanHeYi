@@ -310,10 +310,17 @@
 @property (nonatomic, copy, nullable) NSString *lastEffectivePresetId;
 @property (nonatomic, strong, nullable) NSTimer *dayNightBoundaryTimer;
 - (void)scheduleDayNightBoundaryTimer;
+- (void)syncGlobalLayoutStyleToConfigs;
 @end
 
 @implementation LCATSettingsStore
 @synthesize showJITBadge = _showJITBadge;
+@synthesize iconCornerRadius = _iconCornerRadius;
+@synthesize iconBorderEnabled = _iconBorderEnabled;
+@synthesize iconGlowEnabled = _iconGlowEnabled;
+@synthesize cardOpacity = _cardOpacity;
+@synthesize showAppNames = _showAppNames;
+@synthesize appTextColorHex = _appTextColorHex;
 
 + (instancetype)shared {
     static LCATSettingsStore *instance = nil;
@@ -337,25 +344,38 @@
 }
 - (LCATLayoutConfig *)currentLayoutConfig { return [self layoutConfigForMode:self.layoutMode]; }
 
-// Current-mode delegating accessors (settings UI edits the selected mode only)
+// Per-layout accessors delegate to the selected mode; the style accessors
+// below are one global value each, synced into every layout config so
+// consumers reading cfg.* see the same value in all 9 layouts.
+- (void)syncGlobalLayoutStyleToConfigs {
+    for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
+        LCATLayoutConfig *c = [self layoutConfigForMode:(LCATLayoutMode)m];
+        c.iconCornerRadius = _iconCornerRadius;
+        c.iconBorderEnabled = _iconBorderEnabled;
+        c.iconGlowEnabled = _iconGlowEnabled;
+        c.cardOpacity = _cardOpacity;
+        c.showAppNames = _showAppNames;
+        c.appTextColorHex = _appTextColorHex;
+    }
+}
 - (NSInteger)columnsPerRow { return self.currentLayoutConfig.columnsPerRow; }
 - (void)setColumnsPerRow:(NSInteger)v { self.currentLayoutConfig.columnsPerRow = v; }
 - (CGFloat)iconSize { return self.currentLayoutConfig.iconSize; }
 - (void)setIconSize:(CGFloat)v { self.currentLayoutConfig.iconSize = v; }
 - (CGFloat)itemSpacing { return self.currentLayoutConfig.itemSpacing; }
 - (void)setItemSpacing:(CGFloat)v { self.currentLayoutConfig.itemSpacing = v; }
-- (CGFloat)iconCornerRadius { return self.currentLayoutConfig.iconCornerRadius; }
-- (void)setIconCornerRadius:(CGFloat)v { self.currentLayoutConfig.iconCornerRadius = v; }
-- (BOOL)iconBorderEnabled { return self.currentLayoutConfig.iconBorderEnabled; }
-- (void)setIconBorderEnabled:(BOOL)v { self.currentLayoutConfig.iconBorderEnabled = v; }
-- (BOOL)iconGlowEnabled { return self.currentLayoutConfig.iconGlowEnabled; }
-- (void)setIconGlowEnabled:(BOOL)v { self.currentLayoutConfig.iconGlowEnabled = v; }
-- (CGFloat)cardOpacity { return self.currentLayoutConfig.cardOpacity; }
-- (void)setCardOpacity:(CGFloat)v { self.currentLayoutConfig.cardOpacity = v; }
-- (BOOL)showAppNames { return self.currentLayoutConfig.showAppNames; }
-- (void)setShowAppNames:(BOOL)v { self.currentLayoutConfig.showAppNames = v; }
-- (NSString *)appTextColorHex { return self.currentLayoutConfig.appTextColorHex; }
-- (void)setAppTextColorHex:(NSString *)v { self.currentLayoutConfig.appTextColorHex = v; }
+- (CGFloat)iconCornerRadius { return _iconCornerRadius; }
+- (void)setIconCornerRadius:(CGFloat)v { _iconCornerRadius = v; [self syncGlobalLayoutStyleToConfigs]; }
+- (BOOL)iconBorderEnabled { return _iconBorderEnabled; }
+- (void)setIconBorderEnabled:(BOOL)v { _iconBorderEnabled = v; [self syncGlobalLayoutStyleToConfigs]; }
+- (BOOL)iconGlowEnabled { return _iconGlowEnabled; }
+- (void)setIconGlowEnabled:(BOOL)v { _iconGlowEnabled = v; [self syncGlobalLayoutStyleToConfigs]; }
+- (CGFloat)cardOpacity { return _cardOpacity; }
+- (void)setCardOpacity:(CGFloat)v { _cardOpacity = v; [self syncGlobalLayoutStyleToConfigs]; }
+- (BOOL)showAppNames { return _showAppNames; }
+- (void)setShowAppNames:(BOOL)v { _showAppNames = v; [self syncGlobalLayoutStyleToConfigs]; }
+- (NSString *)appTextColorHex { return _appTextColorHex; }
+- (void)setAppTextColorHex:(NSString *)v { _appTextColorHex = [v copy]; [self syncGlobalLayoutStyleToConfigs]; }
 - (CGFloat)fontSize { return self.currentLayoutConfig.fontSize; }
 - (void)setFontSize:(CGFloat)v { self.currentLayoutConfig.fontSize = v; }
 // JIT 标记全局一份：不再按布局分别存。setter 同步到各布局配置，
@@ -411,6 +431,13 @@
     for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
         self.layoutConfigs[@(m)] = [LCATLayoutConfig defaultConfigForMode:(LCATLayoutMode)m];
     }
+    // 全局样式默认值取默认布局（桌面网格）那份，同步覆盖各布局配置。
+    self.iconCornerRadius = 0.0;
+    self.iconBorderEnabled = NO;
+    self.iconGlowEnabled = NO;
+    self.cardOpacity = 0.50;
+    self.showAppNames = YES;
+    self.appTextColorHex = nil;
     self.showJITBadge = YES;
     self.autoSwitchThemePerGame = NO;
     self.autoLandscapeConsoleMode = NO;
@@ -523,6 +550,32 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     // JIT 标记改全局一份：顶层键优先；旧配置只有按布局的值时取当前布局那份。
     if (d[@"showJITBadge"]) self.showJITBadge = LCATOptBool(d, @"showJITBadge", YES);
     else self.showJITBadge = [self layoutConfigForMode:self.layoutMode].showJITBadge;
+    // 圆角/描边/发光/卡片透明度/显示名称/应用文字色改全局一份：
+    // 新格式读 globalLayoutStyle；旧配置只有按布局的值时，统一值取
+    // 当前布局那份（不丢当前外观），再同步到所有布局。
+    if ([d[@"globalLayoutStyle"] isKindOfClass:NSDictionary.class]) {
+        LCATLayoutConfig *g = [LCATLayoutConfig defaultConfigForMode:LCATLayoutModeDesktopGrid];
+        [g applyDictionary:d[@"globalLayoutStyle"]];
+        self.iconCornerRadius = g.iconCornerRadius;
+        self.iconBorderEnabled = g.iconBorderEnabled;
+        self.iconGlowEnabled = g.iconGlowEnabled;
+        self.cardOpacity = g.cardOpacity;
+        self.showAppNames = g.showAppNames;
+        self.appTextColorHex = g.appTextColorHex;
+    } else {
+        LCATLayoutConfig *cur = [self layoutConfigForMode:self.layoutMode];
+        CGFloat radius = cur.iconCornerRadius;
+        BOOL border = cur.iconBorderEnabled, glow = cur.iconGlowEnabled;
+        CGFloat opacity = cur.cardOpacity;
+        BOOL names = cur.showAppNames;
+        NSString *textHex = cur.appTextColorHex;
+        self.iconCornerRadius = radius;
+        self.iconBorderEnabled = border;
+        self.iconGlowEnabled = glow;
+        self.cardOpacity = opacity;
+        self.showAppNames = names;
+        self.appTextColorHex = textHex;
+    }
     // iconCornerStyle was serialized but never read back. Old files
     // without it derive from the saved radius (slider semantics).
     self.iconCornerStyle = (LCATCornerStyle)LCATOptInt(d, @"iconCornerStyle",
@@ -593,11 +646,8 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
             }
             self.layoutMode = LCATLayoutModeDesktopGrid;
         }
-        for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
-            LCATLayoutConfig *lc = [self layoutConfigForMode:(LCATLayoutMode)m];
-            lc.iconBorderEnabled = NO;
-            lc.iconGlowEnabled = NO;
-        }
+        self.iconBorderEnabled = NO;
+        self.iconGlowEnabled = NO;
         self.autoGameAccentColor = NO;
         self.autoSwitchThemePerGame = NO;
         self.liquidGlassEnabled = NO;
@@ -661,6 +711,15 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     d[@"showAppNames"] = @(self.showAppNames);
     d[@"fontSize"] = @(self.fontSize);
     d[@"showJITBadge"] = @(self.showJITBadge);
+    NSMutableDictionary *globalStyle = [@{
+        @"iconCornerRadius": @(self.iconCornerRadius),
+        @"iconBorderEnabled": @(self.iconBorderEnabled),
+        @"iconGlowEnabled": @(self.iconGlowEnabled),
+        @"cardOpacity": @(self.cardOpacity),
+        @"showAppNames": @(self.showAppNames),
+    } mutableCopy];
+    if (self.appTextColorHex.length) globalStyle[@"appTextColorHex"] = self.appTextColorHex;
+    d[@"globalLayoutStyle"] = globalStyle;
     NSMutableDictionary *layoutConfigs = [NSMutableDictionary dictionary];
     for (NSInteger m = LCATLayoutModeNativeList; m <= LCATLayoutModeFeaturedGrid; m++) {
         layoutConfigs[[NSString stringWithFormat:@"%ld", (long)m]] =
@@ -890,10 +949,11 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
 }
 
 - (UIColor *)resolvedAppTextColorForMode:(LCATLayoutMode)mode fallback:(UIColor *)fallback {
-    NSString *hex = [self layoutConfigForMode:mode].appTextColorHex;
+    (void)mode; // 应用文字颜色已全局一份，不再按布局区分
+    NSString *hex = self.appTextColorHex;
     if (hex.length) return [LCATSettingsStore colorFromHex:hex fallback:fallback];
     // 全局文字颜色盖过各布局写死 fallback（桌面近黑/横向白字等）；
-    // 未设全局色时保持原 fallback 外观不变。布局独立色仍优先（上方）。
+    // 未设全局色时保持原 fallback 外观不变。应用文字色仍优先（上方）。
     if (self.customTextColorHex.length) return [self resolvedTextColor];
     return fallback;
 }
@@ -1023,6 +1083,15 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
         case LCATLayoutModeFeaturedGrid: return @"精选混合桌面";
     }
     return @"iOS 桌面网格";
+}
+
++ (NSArray<NSNumber *> *)layoutModesInDisplayOrderHostManaged:(BOOL)hostManaged {
+    NSMutableArray<NSNumber *> *order = [NSMutableArray array];
+    NSInteger startIdx = hostManaged ? LCATLayoutModeDesktopGrid : LCATLayoutModeNativeList;
+    for (NSInteger i = LCATLayoutModeFeaturedGrid; i >= startIdx; i--) {
+        [order addObject:@(i)];
+    }
+    return [order copy];
 }
 
 + (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy {

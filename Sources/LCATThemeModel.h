@@ -127,8 +127,10 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 - (nullable NSString *)fullPathForRelativeFile:(nullable NSString *)rel;
 @end
 
-// Per-layout-mode configuration: each of the 9 layout modes keeps its own
-// columns / icon size / spacing / corner radius / card opacity / font size etc.
+// Per-layout-mode configuration: only columns / icon size / spacing / font
+// size are kept per layout mode. The remaining fields mirror the store's
+// single global values (synced into every config) so existing consumers
+// reading cfg.* always see the global value.
 @interface LCATLayoutConfig : NSObject
 @property (nonatomic) LCATLayoutMode layoutMode;     // 本配置所属布局（取自动值默认值用）
 @property (nonatomic) NSInteger columnsPerRow;        // 0=自动（该布局默认值），1..6
@@ -167,8 +169,11 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy, nullable) NSString *customTextColorHex;
 @property (nonatomic, copy, nullable) NSString *customCardBorderColorHex;
 
-// Layout & Cards. The properties below delegate to the config of the
-// currently selected layoutMode; use layoutConfigForMode: for a specific mode.
+// Layout & Cards. columnsPerRow / iconSize / itemSpacing / fontSize delegate
+// to the config of the currently selected layoutMode (per-layout values);
+// iconCornerRadius / iconBorderEnabled / iconGlowEnabled / cardOpacity /
+// showAppNames / appTextColorHex / showJITBadge are one global value each,
+// synced into every layout config. Use layoutConfigForMode: for a mode.
 @property (nonatomic) LCATLayoutMode layoutMode;
 @property (nonatomic) LCATLayoutMode landscapeLayoutMode;
 @property (nonatomic) LCATLandscapePolicy landscapePolicy;
@@ -184,13 +189,13 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) NSInteger columnsPerRow;        // 0=自动，1..6
 @property (nonatomic) CGFloat iconSize;               // 0=自动，40..96
 @property (nonatomic) CGFloat itemSpacing;            // 0=自动，4..28
-@property (nonatomic) CGFloat iconCornerRadius;       // 0..48 (0 = adaptive squircle)
-@property (nonatomic) BOOL iconBorderEnabled;
-@property (nonatomic) BOOL iconGlowEnabled;
-@property (nonatomic) CGFloat cardOpacity;            // 0.12..1.0
-@property (nonatomic) BOOL showAppNames;
-@property (nonatomic, copy, nullable) NSString *appTextColorHex; // 当前模式应用文字颜色
-@property (nonatomic) CGFloat fontSize;               // 10..20
+@property (nonatomic) CGFloat iconCornerRadius;       // 全局一份，0..48 (0 = adaptive squircle)
+@property (nonatomic) BOOL iconBorderEnabled;         // 全局一份
+@property (nonatomic) BOOL iconGlowEnabled;           // 全局一份
+@property (nonatomic) CGFloat cardOpacity;            // 全局一份，0.12..1.0
+@property (nonatomic) BOOL showAppNames;              // 全局一份
+@property (nonatomic, copy, nullable) NSString *appTextColorHex; // 全局一份，应用文字颜色
+@property (nonatomic) CGFloat fontSize;               // 按布局分别保存，10..20
 @property (nonatomic) BOOL showJITBadge;              // 全局一份，不按布局分别保存
 @property (nonatomic) BOOL autoSwitchThemePerGame;
 @property (nonatomic) BOOL autoLandscapeConsoleMode;
@@ -279,6 +284,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 + (UIColor *)colorFromHex:(nullable NSString *)hex fallback:(UIColor *)fallback;
 + (NSString *)hexFromColor:(UIColor *)color;
 + (NSString *)nameForLayoutMode:(LCATLayoutMode)mode;
+// 布局选择统一倒序显示（精选混合桌面在最上）；宿主托管不含原版列表。
+// 右下角菜单、主题管理主布局与横屏独立布局共用此顺序，枚举值不变。
++ (NSArray<NSNumber *> *)layoutModesInDisplayOrderHostManaged:(BOOL)hostManaged;
 + (NSString *)nameForLandscapePolicy:(LCATLandscapePolicy)policy;
 + (NSString *)nameForLayoutDensity:(LCATLayoutDensity)density;
 + (NSString *)nameForCornerStyle:(LCATCornerStyle)style;

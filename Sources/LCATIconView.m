@@ -128,9 +128,9 @@
         case LCATCornerStyleCustom:
         case LCATCornerStyleSystemSquircle:
         default:
-            // 圆角滑杆按布局分别保存：当前布局滑杆 >0 就按滑杆值走，
+            // 圆角滑杆全局一份：滑杆 >0 就按滑杆值走，
             // 内层裁剪不再把滑杆封顶在系统拟合值；滑杆为 0 才自动拟合。
-            // 选「系统拟合」预设时设置页会把当前布局滑杆清 0。
+            // 选「系统拟合」预设时设置页会把全局滑杆清 0。
             if (self.customCornerRadius > 0.5) {
                 return MIN(self.customCornerRadius, size * 0.50);
             }
