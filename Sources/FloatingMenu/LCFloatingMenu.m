@@ -2262,7 +2262,6 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 新增加密/锁定源解锁：输入解锁码兑换后可直接安装。\n",
             @"• 新增自动翻译：更新说明与应用简介可翻译（自备 API Key）。\n",
             @"• 新增更新通知：有新版本时发系统通知（默认关，设置里开启）。\n",
-            @"• 修复 App 列表长按错位选中别的软件。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
