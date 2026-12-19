@@ -123,16 +123,6 @@ static NSString *LCMultiDownloadSanitizedBaseName(NSString * _Nullable name, NSU
     return base;
 }
 
-static UIFont *LCMultiDownloadRoundedFont(CGFloat size, UIFontWeight weight) {
-    UIFont *font = [UIFont systemFontOfSize:size weight:weight];
-    UIFontDescriptor *descriptor = [font.fontDescriptor
-        fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    if (descriptor) {
-        font = [UIFont fontWithDescriptor:descriptor size:size];
-    }
-    return font;
-}
-
 static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     UIWindow *fallback = nil;
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
@@ -157,13 +147,23 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
 
 #pragma mark - Capsule UI
 
-/// Bottom rounded bar: icon + name + percentage + progress bar.
-/// Non-interactive so it never blocks touches underneath.
+/// Original (host) download capsule style, matching LCDownloadCapsuleView:
+/// system-material card, 20pt continuous corners, 34pt icon (radius 8),
+/// subheadline semibold name + caption size on the first line, 4pt bar,
+/// caption status under it, 26pt tertiary-fill circle pause/close
+/// buttons. Only the two buttons take touches (see hitTest); the body
+/// lets touches pass through so it never blocks icons underneath.
 @interface LCUpdaterMultiDownloadCapsuleView : UIView
 @property (nonatomic, copy, nullable) NSString *jobKey;
+@property (nonatomic, copy, nullable) void (^onPause)(void);
+@property (nonatomic, copy, nullable) void (^onClose)(void);
+/// progress < 0 = indeterminate (connecting / unknown size): bar shows
+/// the original capsule's 30% placeholder fill.
 - (void)updateWithName:(NSString *)name
-               percent:(double)percent
+              sizeText:(NSString *)sizeText
+            statusText:(NSString *)statusText
               progress:(double)progress
+                paused:(BOOL)paused
                iconURL:(NSURL * _Nullable)iconURL
                 jobKey:(NSString *)jobKey;
 @end
@@ -172,8 +172,13 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     UIVisualEffectView *_blurView;
     UIImageView *_iconView;
     UILabel *_nameLabel;
-    UILabel *_percentLabel;
-    UIProgressView *_progressView;
+    UILabel *_sizeLabel;
+    UILabel *_statusLabel;
+    UIView *_barTrack;
+    UIView *_barFill;
+    double _progressValue;
+    UIButton *_pauseButton;
+    UIButton *_closeButton;
     NSURLSessionDataTask *_iconTask;
     NSString *_iconToken;
 }
@@ -183,52 +188,112 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     if (!self) {
         return nil;
     }
-    self.userInteractionEnabled = NO;
     self.backgroundColor = [UIColor clearColor];
     self.layer.shadowColor = [UIColor blackColor].CGColor;
-    self.layer.shadowOpacity = 0.18;
+    self.layer.shadowOpacity = 0.15;
     self.layer.shadowRadius = 12.0;
     self.layer.shadowOffset = CGSizeMake(0.0, 4.0);
 
     _blurView = [[UIVisualEffectView alloc] initWithEffect:
                  [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemMaterial]];
-    _blurView.layer.cornerRadius = 24.0;
+    _blurView.layer.cornerRadius = 20.0;
+    _blurView.layer.cornerCurve = kCACornerCurveContinuous;
     _blurView.layer.masksToBounds = YES;
-    _blurView.layer.borderWidth = 0.5;
-    _blurView.layer.borderColor = [UIColor separatorColor].CGColor;
     [self addSubview:_blurView];
 
     _iconView = [[UIImageView alloc] initWithFrame:CGRectZero];
     _iconView.contentMode = UIViewContentModeScaleAspectFill;
     _iconView.layer.cornerRadius = 8.0;
     _iconView.layer.masksToBounds = YES;
+    _iconView.backgroundColor = [UIColor tertiarySystemFillColor];
     _iconView.tintColor = [UIColor secondaryLabelColor];
-    _iconView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
+    _iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     [_blurView.contentView addSubview:_iconView];
 
     _nameLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _nameLabel.font = LCMultiDownloadRoundedFont(15.0, UIFontWeightSemibold);
-    _nameLabel.textColor = [UIColor labelColor];
+    _nameLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleSubheadline];
+    _nameLabel.font = [UIFont systemFontOfSize:_nameLabel.font.pointSize
+                                        weight:UIFontWeightSemibold];
+    _nameLabel.numberOfLines = 1;
     _nameLabel.lineBreakMode = NSLineBreakByTruncatingTail;
     [_blurView.contentView addSubview:_nameLabel];
 
-    _percentLabel = [[UILabel alloc] initWithFrame:CGRectZero];
-    _percentLabel.font = [UIFont monospacedDigitSystemFontOfSize:14.0
-                                                           weight:UIFontWeightSemibold];
-    _percentLabel.textColor = [UIColor secondaryLabelColor];
-    _percentLabel.textAlignment = NSTextAlignmentRight;
-    [_blurView.contentView addSubview:_percentLabel];
+    _sizeLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _sizeLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    _sizeLabel.textColor = [UIColor secondaryLabelColor];
+    _sizeLabel.numberOfLines = 1;
+    [_blurView.contentView addSubview:_sizeLabel];
 
-    _progressView = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
-    _progressView.progressTintColor = [UIColor systemBlueColor];
-    _progressView.trackTintColor = [UIColor secondarySystemFillColor];
-    [_blurView.contentView addSubview:_progressView];
+    _barTrack = [[UIView alloc] initWithFrame:CGRectZero];
+    _barTrack.backgroundColor = [[UIColor secondaryLabelColor]
+        colorWithAlphaComponent:0.2];
+    _barTrack.layer.cornerRadius = 2.0;
+    _barTrack.layer.masksToBounds = YES;
+    [_blurView.contentView addSubview:_barTrack];
+
+    _barFill = [[UIView alloc] initWithFrame:CGRectZero];
+    _barFill.backgroundColor = [UIColor systemBlueColor];
+    _barFill.layer.cornerRadius = 2.0;
+    [_barTrack addSubview:_barFill];
+
+    _statusLabel = [[UILabel alloc] initWithFrame:CGRectZero];
+    _statusLabel.font = [UIFont preferredFontForTextStyle:UIFontTextStyleCaption1];
+    _statusLabel.textColor = [UIColor secondaryLabelColor];
+    _statusLabel.numberOfLines = 1;
+    _statusLabel.lineBreakMode = NSLineBreakByTruncatingTail;
+    [_blurView.contentView addSubview:_statusLabel];
+
+    _pauseButton = [self circleButtonWithSymbol:@"pause.fill" label:@"暂停下载"];
+    [_pauseButton addTarget:self action:@selector(pauseTapped)
+           forControlEvents:UIControlEventTouchUpInside];
+    [_blurView.contentView addSubview:_pauseButton];
+
+    _closeButton = [self circleButtonWithSymbol:@"xmark" label:@"关闭下载"];
+    [_closeButton addTarget:self action:@selector(closeTapped)
+           forControlEvents:UIControlEventTouchUpInside];
+    [_blurView.contentView addSubview:_closeButton];
     return self;
 }
 
-- (void)traitCollectionDidChange:(UITraitCollection * _Nullable)previousTraitCollection {
-    [super traitCollectionDidChange:previousTraitCollection];
-    _blurView.layer.borderColor = [UIColor separatorColor].CGColor;
+- (UIButton *)circleButtonWithSymbol:(NSString *)symbol label:(NSString *)label {
+    UIButton *button = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
+        configurationWithPointSize:11.0 weight:UIImageSymbolWeightBold];
+    [button setImage:[UIImage systemImageNamed:symbol withConfiguration:config]
+            forState:UIControlStateNormal];
+    button.tintColor = [UIColor secondaryLabelColor];
+    button.backgroundColor = [UIColor tertiarySystemFillColor];
+    button.layer.cornerRadius = 13.0;
+    button.accessibilityLabel = label;
+    return button;
+}
+
+- (void)pauseTapped {
+    if (self.onPause) {
+        self.onPause();
+    }
+}
+
+- (void)closeTapped {
+    if (self.onClose) {
+        self.onClose();
+    }
+}
+
+/// Only the pause/close buttons intercept touches; everything else
+/// falls through to whatever is under the capsule.
+- (UIView * _Nullable)hitTest:(CGPoint)point withEvent:(UIEvent * _Nullable)event {
+    if (self.hidden || self.alpha <= 0.01 || !self.userInteractionEnabled) {
+        return nil;
+    }
+    CGPoint inContent = [self convertPoint:point toView:_blurView.contentView];
+    for (UIButton *button in @[_closeButton, _pauseButton]) {
+        // Slightly enlarged target: 26pt visual, ~40pt touch area.
+        if (CGRectContainsPoint(CGRectInset(button.frame, -7.0, -7.0), inContent)) {
+            return button;
+        }
+    }
+    return nil;
 }
 
 - (void)layoutSubviews {
@@ -236,29 +301,70 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     CGRect bounds = self.bounds;
     _blurView.frame = bounds;
     self.layer.shadowPath = [UIBezierPath bezierPathWithRoundedRect:bounds
-                                                       cornerRadius:24.0].CGPath;
-    CGFloat iconSize = 36.0;
-    _iconView.frame = CGRectMake(11.0, (bounds.size.height - iconSize) / 2.0,
+                                                       cornerRadius:20.0].CGPath;
+    // Original capsule geometry: icon 34 leading 12 centred, text column
+    // at icon+10, buttons 26 centred with 8 spacing, trailing 12.
+    CGFloat iconSize = 34.0;
+    _iconView.frame = CGRectMake(12.0, (bounds.size.height - iconSize) / 2.0,
                                  iconSize, iconSize);
-    CGFloat percentWidth = 54.0;
+    CGFloat buttonSize = 26.0;
+    CGFloat buttonY = (bounds.size.height - buttonSize) / 2.0;
+    _closeButton.frame = CGRectMake(bounds.size.width - buttonSize - 12.0,
+                                    buttonY, buttonSize, buttonSize);
+    _pauseButton.frame = CGRectMake(CGRectGetMinX(_closeButton.frame) - buttonSize - 8.0,
+                                    buttonY, buttonSize, buttonSize);
+    CGFloat buttonsX = CGRectGetMinX(_pauseButton.frame);
     CGFloat textX = CGRectGetMaxX(_iconView.frame) + 10.0;
-    CGFloat textWidth = MAX(bounds.size.width - textX - percentWidth - 14.0, 40.0);
-    _nameLabel.frame = CGRectMake(textX, 10.0, textWidth, 20.0);
-    _percentLabel.frame = CGRectMake(bounds.size.width - percentWidth - 14.0,
-                                     10.0, percentWidth, 20.0);
-    _progressView.frame = CGRectMake(textX, 38.0,
-                                     bounds.size.width - textX - 14.0, 4.0);
+    CGFloat textRight = buttonsX - 10.0;
+    [_sizeLabel sizeToFit];
+    CGFloat sizeWidth = MIN(_sizeLabel.bounds.size.width, 120.0);
+    _sizeLabel.frame = CGRectMake(textRight - sizeWidth, 12.0, sizeWidth, 16.0);
+    _nameLabel.frame = CGRectMake(textX, 10.0,
+                                  MAX(textRight - sizeWidth - 8.0 - textX, 40.0), 20.0);
+    _barTrack.frame = CGRectMake(textX, 34.0, MAX(textRight - textX, 40.0), 4.0);
+    _statusLabel.frame = CGRectMake(textX, 42.0, MAX(textRight - textX, 40.0), 16.0);
+    [self layoutBarFillAnimated:NO];
+}
+
+- (void)layoutBarFillAnimated:(BOOL)animated {
+    CGFloat width = _barTrack.bounds.size.width;
+    double fraction = _progressValue < 0 ? 0.3
+        : MIN(MAX(_progressValue, 0.0), 1.0);
+    CGRect target = CGRectMake(0.0, 0.0, width * (CGFloat)fraction,
+                               _barTrack.bounds.size.height);
+    if (animated && width > 0) {
+        [UIView animateWithDuration:0.3 delay:0.0
+                            options:UIViewAnimationOptionCurveEaseOut |
+                                    UIViewAnimationOptionBeginFromCurrentState
+                         animations:^{
+            self->_barFill.frame = target;
+        } completion:nil];
+    } else {
+        _barFill.frame = target;
+    }
 }
 
 - (void)updateWithName:(NSString *)name
-               percent:(double)percent
+              sizeText:(NSString *)sizeText
+            statusText:(NSString *)statusText
               progress:(double)progress
+                paused:(BOOL)paused
                iconURL:(NSURL * _Nullable)iconURL
                 jobKey:(NSString *)jobKey {
     self.jobKey = jobKey;
     _nameLabel.text = name.length > 0 ? name : @"正在下载";
-    _percentLabel.text = [NSString stringWithFormat:@"%.0f%%", percent];
-    [_progressView setProgress:(float)MIN(MAX(progress, 0.0), 1.0) animated:YES];
+    _sizeLabel.text = sizeText ?: @"";
+    _statusLabel.text = statusText.length > 0 ? statusText : @"连接中";
+    _progressValue = progress;
+    [self setNeedsLayout];
+    [self layoutIfNeeded];
+    [self layoutBarFillAnimated:YES];
+    UIImageSymbolConfiguration *config = [UIImageSymbolConfiguration
+        configurationWithPointSize:11.0 weight:UIImageSymbolWeightBold];
+    [_pauseButton setImage:[UIImage systemImageNamed:paused ? @"play.fill" : @"pause.fill"
+                                   withConfiguration:config]
+                  forState:UIControlStateNormal];
+    _pauseButton.accessibilityLabel = paused ? @"继续下载" : @"暂停下载";
 
     NSString *token = [NSString stringWithFormat:@"%@|%@",
                        jobKey ?: @"", iconURL.absoluteString ?: @""];
@@ -268,7 +374,7 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     _iconToken = [token copy];
     [_iconTask cancel];
     _iconTask = nil;
-    _iconView.image = [UIImage systemImageNamed:@"arrow.down.circle.fill"];
+    _iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     NSString *scheme = iconURL.scheme.lowercaseString;
     if (!iconURL || (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])) {
         return;
@@ -315,7 +421,11 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
 @property (nonatomic, copy, nullable) NSString *capsuleJobKey;
 - (void)jobDidFinish:(LCUpdaterMultiDownloadJob *)job;
 /// Must be called on the main queue.
-- (void)capsuleUpdateOnMainForJob:(LCUpdaterMultiDownloadJob *)job progress:(double)progress;
+- (void)capsuleUpdateOnMainForJob:(LCUpdaterMultiDownloadJob *)job
+                         progress:(double)progress
+                         sizeText:(NSString *)sizeText
+                       statusText:(NSString *)statusText
+                           paused:(BOOL)paused;
 @end
 
 typedef NS_ENUM(NSInteger, LCMultiDownloadStage) {
@@ -353,7 +463,12 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @property (nonatomic, copy, readonly, nullable) NSString *name;
 @property (nonatomic, strong, readonly, nullable) NSURL *iconURL;
 @property (atomic, assign) double lastReportedProgress;
+@property (atomic, copy, nullable) NSString *lastCapsuleStatus;
+@property (atomic, copy, nullable) NSString *lastCapsuleSize;
+@property (atomic, assign) double lastCapsuleProgress; // <0 = indeterminate
 @property (atomic, assign) BOOL cancelled;
+@property (atomic, assign) BOOL paused;
+@property (atomic, assign) BOOL finishedMirror;
 - (instancetype)initWithURL:(NSURL *)url
                        name:(NSString * _Nullable)name
                     iconURL:(NSURL * _Nullable)iconURL
@@ -363,6 +478,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 - (BOOL)appendProgress:(LCUpdaterMultiDownloadProgressBlock _Nullable)progress
             completion:(LCUpdaterMultiDownloadCompletionBlock _Nullable)completion;
 - (void)start;
+- (void)togglePause;
 - (void)cancel;
 @end
 
@@ -374,6 +490,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     dispatch_queue_t _fileQueue;
     NSURLSession *_session;
     NSMutableDictionary<NSNumber *, LCUpdaterMultiDownloadContext *> *_contexts;
+    NSMutableSet<LCUpdaterMultiDownloadContext *> *_pendingRetryContexts;
     NSMutableArray<LCUpdaterMultiDownloadProgressBlock> *_progressBlocks;
     NSMutableArray<LCUpdaterMultiDownloadCompletionBlock> *_completionBlocks;
     NSLock *_callbackLock;
@@ -417,6 +534,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _fileQueue = dispatch_queue_create("LCUpdaterMultiDownload.file",
                                        DISPATCH_QUEUE_SERIAL);
     _contexts = [NSMutableDictionary dictionary];
+    _pendingRetryContexts = [NSMutableSet set];
     _progressBlocks = [NSMutableArray array];
     _completionBlocks = [NSMutableArray array];
     _callbackLock = [[NSLock alloc] init];
@@ -424,6 +542,8 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _totalLength = -1;
     _knownTotalLength = -1;
     _lastReportedProgress = 0.0;
+    _lastCapsuleProgress = -1.0;
+    _lastCapsuleStatus = @"连接中";
     return self;
 }
 
@@ -460,6 +580,49 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
                        error:[NSError errorWithDomain:NSURLErrorDomain
                                                  code:NSURLErrorCancelled
                                              userInfo:@{NSLocalizedDescriptionKey: @"下载已取消"}]];
+    });
+}
+
+/// Pause/resume every in-flight task together. Tasks created while
+/// paused are left un-resumed (see startTaskForContext) and segment
+/// retries that come due while paused wait in _pendingRetryContexts;
+/// resume starts both groups. Serialized on the job queue with all
+/// other state changes, so it cannot race degradation or finishing.
+- (void)togglePause {
+    dispatch_async(_jobQueue, ^{
+        if (self->_finished || self.cancelled) {
+            return;
+        }
+        self.paused = !self.paused;
+        // Speed readout must not span the paused interval.
+        self->_lastSpeedTime = 0;
+        self->_lastSpeedBytes = self->_cumulativeBytes;
+        self->_currentSpeed = 0;
+        if (self.paused) {
+            for (LCUpdaterMultiDownloadContext *context in self->_contexts.allValues) {
+                if (context.task.state == NSURLSessionTaskStateRunning) {
+                    [context.task suspend];
+                }
+            }
+        } else {
+            for (LCUpdaterMultiDownloadContext *context in self->_contexts.allValues) {
+                [context.task resume];
+            }
+            NSArray<LCUpdaterMultiDownloadContext *> *pending =
+                self->_pendingRetryContexts.allObjects;
+            [self->_pendingRetryContexts removeAllObjects];
+            for (LCUpdaterMultiDownloadContext *context in pending) {
+                if (context.generation != self->_generation) {
+                    continue; // degraded/cancelled while waiting
+                }
+                NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
+                                   (long long)context.start, (long long)context.end];
+                [self startTaskForContext:context
+                                  request:[self requestWithURL:self->_effectiveURL
+                                                         range:range]];
+            }
+        }
+        [self reportProgressForce:YES final:NO];
     });
 }
 
@@ -552,7 +715,9 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     context.task = task;
     context.generation = _generation;
     _contexts[@(task.taskIdentifier)] = context;
-    [task resume];
+    if (!self.paused) {
+        [task resume];
+    } // else: togglePause resumes it with the rest
 }
 
 - (void)startProbe {
@@ -560,8 +725,11 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     LCUpdaterMultiDownloadContext *context = [[LCUpdaterMultiDownloadContext alloc] init];
     context.kind = LCMultiDownloadContextKindProbe;
     context.expectedLength = 1;
-    [self startTaskForContext:context
-                      request:[self requestWithURL:_url range:@"bytes=0-0"]];
+    NSMutableURLRequest *probe = [self requestWithURL:_url range:@"bytes=0-0"];
+    // A stalled probe must not pin the capsule at 连接中 for a minute:
+    // time out sooner and let the single-connection path try.
+    probe.timeoutInterval = 20.0;
+    [self startTaskForContext:context request:probe];
 }
 
 - (BOOL)hasEnoughSpaceForBytes:(int64_t)bytes {
@@ -929,11 +1097,20 @@ didCompleteWithError:(NSError * _Nullable)error {
         context.retryCount++;
         NSUInteger generation = _generation;
         NSTimeInterval delay = 0.5 * (NSTimeInterval)context.retryCount;
+        [_pendingRetryContexts addObject:context];
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(delay * NSEC_PER_SEC)),
                        _jobQueue, ^{
             if (generation != self->_generation || self->_finished || self.cancelled) {
+                [self->_pendingRetryContexts removeObject:context];
                 return;
             }
+            if (self.paused) {
+                return; // stays pending; togglePause restarts it on resume
+            }
+            if (![self->_pendingRetryContexts containsObject:context]) {
+                return; // resume already restarted it before the delay fired
+            }
+            [self->_pendingRetryContexts removeObject:context];
             NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
                                (long long)context.start, (long long)context.end];
             [self startTaskForContext:context
@@ -947,6 +1124,7 @@ didCompleteWithError:(NSError * _Nullable)error {
 - (void)degradeOrFailWithError:(NSError *)error {
     // Invalidate every other in-flight segment of this attempt.
     _generation++;
+    [_pendingRetryContexts removeAllObjects];
     NSArray<LCUpdaterMultiDownloadContext *> *inFlight = _contexts.allValues;
     [_contexts removeAllObjects];
     for (LCUpdaterMultiDownloadContext *context in inFlight) {
@@ -1027,12 +1205,14 @@ didCompleteWithError:(NSError * _Nullable)error {
         return;
     }
     _finished = YES;
+    self.finishedMirror = YES;
     NSArray<LCUpdaterMultiDownloadCompletionBlock> *completions = [_completionBlocks copy];
     [_progressBlocks removeAllObjects];
     [_completionBlocks removeAllObjects];
     [_callbackLock unlock];
 
     _generation++; // stale tasks / pending retries become no-ops
+    [_pendingRetryContexts removeAllObjects];
     NSArray<LCUpdaterMultiDownloadContext *> *inFlight = _contexts.allValues;
     [_contexts removeAllObjects];
     for (LCUpdaterMultiDownloadContext *context in inFlight) {
@@ -1112,12 +1292,53 @@ didCompleteWithError:(NSError * _Nullable)error {
                   LCMultiDownloadFormatBytes((double)_downloadedBytes)];
     }
 
+    // Capsule wording mirrors the original capsule's status line
+    // (下载中 45% / 已暂停 / 连接中), never a bare stuck 0%: connecting
+    // until the first byte, downloaded bytes when the size is unknown.
+    BOOL paused = self.paused;
+    NSString *capsuleStatus;
+    NSString *capsuleSize;
+    double capsuleProgress;
+    if (final) {
+        capsuleStatus = @"下载中 100%";
+        capsuleSize = LCMultiDownloadFormatBytes((double)MAX(_totalLength, _downloadedBytes));
+        capsuleProgress = 1.0;
+    } else if (_downloadedBytes <= 0) {
+        capsuleStatus = paused ? @"已暂停" : @"连接中";
+        capsuleSize = _totalLength > 0
+            ? LCMultiDownloadFormatBytes((double)_totalLength) : @"";
+        capsuleProgress = -1.0;
+    } else if (_totalLength > 0) {
+        capsuleStatus = paused
+            ? [NSString stringWithFormat:@"已暂停 %.0f%%", progress * 100.0]
+            : (_currentSpeed > 0
+               ? [NSString stringWithFormat:@"下载中 %.0f%% · %@/s",
+                  progress * 100.0, LCMultiDownloadFormatBytes(_currentSpeed)]
+               : [NSString stringWithFormat:@"下载中 %.0f%%", progress * 100.0]);
+        capsuleSize = [NSString stringWithFormat:@"%@ / %@",
+                       LCMultiDownloadFormatBytes((double)_downloadedBytes),
+                       LCMultiDownloadFormatBytes((double)_totalLength)];
+        capsuleProgress = progress;
+    } else {
+        capsuleStatus = paused ? @"已暂停" : @"下载中";
+        capsuleSize = [NSString stringWithFormat:@"已下载 %@",
+                       LCMultiDownloadFormatBytes((double)_downloadedBytes)];
+        capsuleProgress = -1.0;
+    }
+    self.lastCapsuleStatus = capsuleStatus;
+    self.lastCapsuleSize = capsuleSize;
+    self.lastCapsuleProgress = capsuleProgress;
+
     [_callbackLock lock];
     NSArray<LCUpdaterMultiDownloadProgressBlock> *blocks = [_progressBlocks copy];
     [_callbackLock unlock];
     LCUpdaterMultiDownload *owner = _owner;
     dispatch_async(dispatch_get_main_queue(), ^{
-        [owner capsuleUpdateOnMainForJob:self progress:progress];
+        [owner capsuleUpdateOnMainForJob:self
+                                progress:capsuleProgress
+                                sizeText:capsuleSize
+                              statusText:capsuleStatus
+                                  paused:paused];
         for (LCUpdaterMultiDownloadProgressBlock block in blocks) {
             block(progress, status);
         }
@@ -1187,6 +1408,26 @@ didCompleteWithError:(NSError * _Nullable)error {
     return YES;
 }
 
+- (void)togglePauseForURL:(NSURL * _Nullable)url {
+    if (![url isKindOfClass:[NSURL class]]) {
+        return;
+    }
+    LCUpdaterMultiDownloadJob *job = nil;
+    @synchronized (self) {
+        job = _jobs[url.absoluteString];
+    }
+    [job togglePause];
+}
+
+- (BOOL)isPausedURL:(NSURL * _Nullable)url {
+    if (![url isKindOfClass:[NSURL class]]) {
+        return NO;
+    }
+    @synchronized (self) {
+        return _jobs[url.absoluteString].paused;
+    }
+}
+
 - (void)cancelDownloadForURL:(NSURL * _Nullable)url {
     if (![url isKindOfClass:[NSURL class]]) {
         return;
@@ -1236,7 +1477,11 @@ didCompleteWithError:(NSError * _Nullable)error {
             next = self.jobs.allValues.firstObject;
         }
         if (next) {
-            [self capsuleUpdateOnMainForJob:next progress:next.lastReportedProgress];
+            [self capsuleUpdateOnMainForJob:next
+                                   progress:next.lastCapsuleProgress
+                                   sizeText:next.lastCapsuleSize ?: @""
+                                 statusText:next.lastCapsuleStatus ?: @"连接中"
+                                     paused:next.paused];
         } else {
             [self capsuleHideOnMain];
         }
@@ -1244,7 +1489,13 @@ didCompleteWithError:(NSError * _Nullable)error {
 }
 
 - (void)capsuleUpdateOnMainForJob:(LCUpdaterMultiDownloadJob *)job
-                         progress:(double)progress {
+                         progress:(double)progress
+                         sizeText:(NSString *)sizeText
+                       statusText:(NSString *)statusText
+                           paused:(BOOL)paused {
+    if (job.finishedMirror) {
+        return; // stale progress tick after finishing must not re-show it
+    }
     if (self.capsuleJobKey && ![self.capsuleJobKey isEqualToString:job.key]) {
         return; // capsule is showing another job
     }
@@ -1257,31 +1508,41 @@ didCompleteWithError:(NSError * _Nullable)error {
         _capsuleView = [[LCUpdaterMultiDownloadCapsuleView alloc] initWithFrame:CGRectZero];
         _capsuleView.translatesAutoresizingMaskIntoConstraints = NO;
         _capsuleView.alpha = 0.0;
+        __weak typeof(self) weakSelf = self;
+        _capsuleView.onPause = ^{
+            [weakSelf capsulePauseTapped];
+        };
+        _capsuleView.onClose = ^{
+            [weakSelf capsuleCloseTapped];
+        };
     }
     if (_capsuleView.superview != window) {
         [_capsuleView removeFromSuperview];
         [window addSubview:_capsuleView];
         UILayoutGuide *safeArea = window.safeAreaLayoutGuide;
-        NSLayoutConstraint *preferredWidth =
-            [_capsuleView.widthAnchor constraintEqualToAnchor:safeArea.widthAnchor
-                                                     constant:-32.0];
-        preferredWidth.priority = UILayoutPriorityDefaultHigh;
+        // Original capsule size, but placed clear of the bottom menu:
+        // above the tab bar (49pt + gap) and left of the source page's
+        // floating menu button (48pt at trailing -18, bottom -68), so
+        // neither the tab icons nor the menu icon are covered.
+        NSLayoutConstraint *trailing =
+            [_capsuleView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor
+                                                        constant:-74.0];
+        trailing.priority = UILayoutPriorityDefaultHigh;
         [NSLayoutConstraint activateConstraints:@[
-            [_capsuleView.centerXAnchor constraintEqualToAnchor:window.centerXAnchor],
+            [_capsuleView.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor
+                                                       constant:12.0],
+            trailing,
             [_capsuleView.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor
-                                                      constant:-14.0],
-            [_capsuleView.heightAnchor constraintEqualToConstant:58.0],
-            [_capsuleView.leadingAnchor constraintGreaterThanOrEqualToAnchor:safeArea.leadingAnchor
-                                                                     constant:16.0],
-            [_capsuleView.trailingAnchor constraintLessThanOrEqualToAnchor:safeArea.trailingAnchor
-                                                                   constant:-16.0],
+                                                      constant:-62.0],
+            [_capsuleView.heightAnchor constraintEqualToConstant:68.0],
             [_capsuleView.widthAnchor constraintLessThanOrEqualToConstant:520.0],
-            preferredWidth,
         ]];
     }
     [_capsuleView updateWithName:job.name ?: @"正在下载"
-                         percent:progress * 100.0
+                        sizeText:sizeText ?: @""
+                      statusText:statusText ?: @"连接中"
                         progress:progress
+                          paused:paused
                          iconURL:job.iconURL
                           jobKey:job.key];
     if (_capsuleView.alpha < 1.0) {
@@ -1289,6 +1550,26 @@ didCompleteWithError:(NSError * _Nullable)error {
             self->_capsuleView.alpha = 1.0;
         }];
     }
+}
+
+- (LCUpdaterMultiDownloadJob * _Nullable)capsuleJob {
+    if (!self.capsuleJobKey) {
+        return nil;
+    }
+    @synchronized (self) {
+        return _jobs[self.capsuleJobKey];
+    }
+}
+
+- (void)capsulePauseTapped {
+    [[self capsuleJob] togglePause];
+}
+
+- (void)capsuleCloseTapped {
+    // Cancel only: jobDidFinish hides the capsule (or hands it to the
+    // next job). The NSURLErrorCancelled completion must not fall back
+    // to the host download — see LCUpdaterService.
+    [[self capsuleJob] cancel];
 }
 
 - (void)capsuleHideOnMain {

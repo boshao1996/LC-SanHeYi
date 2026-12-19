@@ -20,8 +20,13 @@
 //  * Concurrent requests for the same URL are de-duplicated: extra callers
 //    just attach their callbacks to the in-flight job. Cancelling a URL
 //    therefore cancels it for every attached caller.
-//  * A small capsule at the bottom of the screen shows name + percentage +
-//    progress bar while downloading and disappears when done.
+//  * The original (host) style download capsule, placed above the tab
+//    bar and clear of the source page's floating menu button, shows
+//    icon + name + size + progress bar + status while downloading and
+//    disappears when done. Its pause/resume and close
+//    (cancel) buttons are the only touch targets; the capsule body lets
+//    touches pass through. Unknown-size downloads show downloaded bytes
+//    instead of a stuck 0%, and the connecting phase shows 连接中.
 
 #import <Foundation/Foundation.h>
 
@@ -63,8 +68,17 @@ typedef NS_ENUM(NSInteger, LCUpdaterMultiDownloadErrorCode) {
            progress:(LCUpdaterMultiDownloadProgressBlock _Nullable)progress
          completion:(LCUpdaterMultiDownloadCompletionBlock _Nullable)completion;
 
+/// Pauses the in-flight job for url, or resumes it when already paused
+/// (all segment/single tasks suspend or resume together). No-op when
+/// nothing is downloading.
+- (void)togglePauseForURL:(NSURL * _Nullable)url;
+
+- (BOOL)isPausedURL:(NSURL * _Nullable)url;
+
 /// Cancels the in-flight job for url (all attached callers receive an
 /// NSURLErrorCancelled completion). No-op when nothing is downloading.
+/// Callers must not treat NSURLErrorCancelled as a failure worth falling
+/// back from: it means the user closed the download on purpose.
 - (void)cancelDownloadForURL:(NSURL * _Nullable)url;
 
 - (void)cancelAllDownloads;

@@ -3018,7 +3018,9 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     // InstallAppNotification payload (host installFromUrl installs file
     // URLs directly; name/icon/bundleID/version/autoReplace unchanged).
     // Any download failure falls back to the original remote-URL payload,
-    // so the host's own download path remains the safety net.
+    // so the host's own download path remains the safety net — except a
+    // user cancel from the capsule's close button, which must stop the
+    // install entirely instead of restarting it as a host download.
     NSDictionary *remotePayload = [payload copy];
     BOOL takenOver = [[LCUpdaterMultiDownload sharedDownloader]
         downloadURL:downloadURL
@@ -3026,6 +3028,10 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             iconURL:effectiveIcon
            progress:nil
          completion:^(NSURL * _Nullable localFile, NSError * _Nullable error) {
+        if (error && [error.domain isEqualToString:NSURLErrorDomain] &&
+            error.code == NSURLErrorCancelled) {
+            return;
+        }
         NSMutableDictionary *finalPayload = [remotePayload mutableCopy];
         if (localFile && !error) {
             finalPayload[@"url"] = localFile;
