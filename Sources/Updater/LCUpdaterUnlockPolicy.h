@@ -53,19 +53,21 @@ NSURL * _Nullable LCUpdaterURLByAppendingUDID(NSURL * _Nullable url,
                                              NSString * _Nullable udid);
 
 /// Redirect guard for requests carrying the UDID / unlock code:
-/// an https->http downgrade is refused whenever the original URL
-/// carries a udid or code item, and a redeem (code item) may not
-/// redirect cross-host at all — the disclosed unlock host is the
-/// only host that receives the code. Other redirects pass.
+/// an https->http downgrade and any cross-host redirect are refused
+/// whenever the original URL carries a udid or code item — the
+/// authorization covers exactly the configured host. Other
+/// redirects pass.
 BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL * _Nullable originalURL,
                                       NSURL * _Nullable redirectURL);
 
 /// Parse a redeem response with its HTTP status. Success requires a
-/// 2xx status AND an explicit success code (1 / "1"), or — when the
-/// server sends no code at all — an anchored exact success message
-/// ("解锁成功", "success", …). Negations such as 不成功 / 未成功 /
-/// unsuccessful never count, and a non-1 code always fails.
-/// message receives the server msg (or nil) either way.
+/// 2xx status AND an explicit success code (1 / "1" / 200, possibly
+/// nested under data, or a success flag), or — when the server
+/// sends no code at all — an anchored exact success message
+/// ("解锁成功", "success", …, JSON msg or plain text). Negations
+/// such as 不成功 / 未成功 / unsuccessful never count, and any
+/// other explicit code always fails. message receives the server
+/// msg (or nil) either way.
 BOOL LCUpdaterParseUnlockResponseWithStatus(NSData * _Nullable data,
                                             NSInteger statusCode,
                                             NSString * _Nullable * _Nullable message);

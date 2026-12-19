@@ -160,7 +160,10 @@ static NSString *LCSGHashString(NSString *str) {
         NSMutableArray<LCSGAppVersion *> *mapped = [NSMutableArray array];
         for (LCSourceVersion *version in _sourceApp.versions) {
             LCSGAppVersion *item = nil;
-            if (version.downloadURL) {
+            // Locked versions stay listed (red 解锁 row) instead of
+            // vanishing: the detail sheet is where users check
+            // which versions the unlock will open up.
+            if (version.downloadURL || _sourceApp.locked) {
                 item = [[LCSGAppVersion alloc] init];
                 NSString *raw = version.version ?: @"";
                 if (raw.length > 1 && ([raw hasPrefix:@"v"] || [raw hasPrefix:@"V"])) {
@@ -173,7 +176,7 @@ static NSString *LCSGHashString(NSString *str) {
                                                     timeZone:[NSTimeZone timeZoneForSecondsFromGMT:0]
                                                formatOptions:NSISO8601DateFormatWithInternetDateTime]
                     : @"";
-                item.downloadURL = version.downloadURL.absoluteString;
+                item.downloadURL = version.downloadURL.absoluteString ?: @"";
                 item.localizedDescription = version.localizedDescription ?: @"";
                 item.size = version.size.longLongValue;
             }

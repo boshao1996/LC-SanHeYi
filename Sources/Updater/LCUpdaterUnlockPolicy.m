@@ -11,7 +11,7 @@ static BOOL LCUpdaterLockValueIsTrue(id value) {
         NSString *text = [(NSString *)value stringByTrimmingCharactersInSet:
             [NSCharacterSet whitespaceAndNewlineCharacterSet]].lowercaseString;
         if ([@[@"1", @"true", @"yes", @"y", @"on", @"lock", @"locked",
-               @"是", @"锁定", @"已锁定", @"需要解锁"] containsObject:text]) {
+               @"是", @"锁定", @"已锁定", @"需要解锁", @"paid", @"vip"] containsObject:text]) {
             return YES;
         }
         // Numeric strings above zero ("2", …) count as locked too;
@@ -34,7 +34,8 @@ BOOL LCUpdaterSourceAppIsLocked(NSDictionary *appDictionary) {
     NSSet<NSString *> *lockKeys = [NSSet setWithArray:@[
         @"lock", @"locked", @"islock", @"is_locked", @"needunlock",
         @"need_unlock", @"unlockrequired", @"unlock_required",
-        @"isvip", @"vip"]];
+        @"requiresunlock", @"requires_unlock", @"needpay", @"need_pay",
+        @"ispaid", @"is_paid", @"paid", @"isvip", @"vip"]];
     for (id rawKey in appDictionary) {
         if (![rawKey isKindOfClass:[NSString class]]) continue;
         if ([lockKeys containsObject:[(NSString *)rawKey lowercaseString]] &&
@@ -53,8 +54,13 @@ static NSString *LCUpdaterTrimmed(NSString *value) {
 }
 
 BOOL LCUpdaterURLIsHTTPS(NSURL *url) {
+    // Userinfo is refused outright: an unlock/pay/source URL carrying
+    // embedded credentials is never a legitimate manifest entry, and
+    // accepting it would leak those credentials to the endpoint and
+    // (for a source) silently fail authorization-key derivation.
     return [url.scheme.lowercaseString isEqualToString:@"https"] &&
-           url.host.length > 0;
+           url.host.length > 0 && url.user.length == 0 &&
+           url.password.length == 0;
 }
 
 BOOL LCUpdaterPayURLIsAllowed(NSURL *url) {
@@ -80,13 +86,49 @@ NSString *LCUpdaterUnlockAuthorizationKey(NSURL *url) {
     if (host.length == 0) {
         return nil;
     }
+    NSString *hostForKey = [host containsString:@":"]
+        ? [NSString stringWithFormat:@"[%@]", host] : host;
     NSMutableString *key =
-        [NSMutableString stringWithFormat:@"unlock:v1:https://%@", host];
+        [NSMutableString stringWithFormat:@"unlock:v1:https://%@", hostForKey];
     NSInteger port = components.port.integerValue;
     if (port > 0 && port != 443) {
         [key appendFormat:@":%ld", (long)port];
     }
     NSString *path = components.percentEncodedPath ?: @"";
+    // Normalize percent-encoded unreserved characters (%61 -> a) and
+    // uppercase remaining hex, and drop trailing slashes: /appstore,
+    // /appstore/ and /%61ppstore are the same endpoint, and a user
+    // re-adding the source with a trailing slash must not silently
+    // lose the unlock authorization (and re-consume a code).
+    {
+        NSMutableString *norm = [NSMutableString stringWithCapacity:path.length];
+        for (NSUInteger i = 0; i < path.length; i++) {
+            unichar c = [path characterAtIndex:i];
+            if (c == '%' && i + 2 < path.length) {
+                NSString *hex = [path substringWithRange:NSMakeRange(i + 1, 2)];
+                NSScanner *scan = [NSScanner scannerWithString:hex];
+                unsigned int byte = 0;
+                if ([scan scanHexInt:&byte] && scan.atEnd) {
+                    BOOL unreserved = (byte >= 'A' && byte <= 'Z') ||
+                        (byte >= 'a' && byte <= 'z') ||
+                        (byte >= '0' && byte <= '9') || byte == '-' ||
+                        byte == '.' || byte == '_' || byte == '~';
+                    if (unreserved) {
+                        [norm appendFormat:@"%c", (char)byte];
+                    } else {
+                        [norm appendFormat:@"%%%02X", byte];
+                    }
+                    i += 2;
+                    continue;
+                }
+            }
+            [norm appendFormat:@"%C", c];
+        }
+        path = norm;
+        while (path.length > 1 && [path hasSuffix:@"/"]) {
+            path = [path substringToIndex:path.length - 1];
+        }
+    }
     [key appendString:path.length ? path : @"/"];
     NSString *query = components.percentEncodedQuery ?: @"";
     if (query.length) {
@@ -186,10 +228,48 @@ static NSURL *LCUpdaterURLBySettingQueryItems(NSURL *url,
         [NSString stringWithFormat:@"%@?%@%@", base, query, fragment]];
 }
 
+/// Some manifests template the endpoint as …/{udid}/… or
+/// …?u={udid}&c={code} instead of a bare udid= item. Substitute the
+/// strict-encoded values; returns nil when no placeholder is present.
+static NSURL *LCUpdaterURLBySubstitutingPlaceholders(NSURL *url,
+                                                     NSString *udid,
+                                                     NSString *code) {
+    NSString *absolute = url.absoluteString ?: @"";
+    NSString *lower = absolute.lowercaseString;
+    BOOL hasUDID = [lower containsString:@"{udid}"] ||
+                   [lower containsString:@"%7budid%7d"];
+    BOOL hasCode = code.length &&
+                   ([lower containsString:@"{code}"] ||
+                    [lower containsString:@"%7bcode%7d"]);
+    if (!hasUDID && !hasCode) {
+        return nil;
+    }
+    NSMutableString *out = [absolute mutableCopy];
+    for (NSString *token in @[@"{udid}", @"{UDID}", @"%7Budid%7D",
+                              @"%7BUDID%7D", @"%7budid%7d"]) {
+        [out replaceOccurrencesOfString:token
+                             withString:LCUpdaterStrictQueryEncode(udid ?: @"")
+                                options:0 range:NSMakeRange(0, out.length)];
+    }
+    if (code.length) {
+        for (NSString *token in @[@"{code}", @"{CODE}", @"%7Bcode%7D",
+                                  @"%7BCODE%7D", @"%7bcode%7d"]) {
+            [out replaceOccurrencesOfString:token
+                                 withString:LCUpdaterStrictQueryEncode(code)
+                                    options:0 range:NSMakeRange(0, out.length)];
+        }
+    }
+    return [NSURL URLWithString:out];
+}
+
 NSURL *LCUpdaterURLByAppendingUDID(NSURL *url, NSString *udid) {
     NSString *trimmed = LCUpdaterTrimmed(udid);
     if (!url || trimmed.length == 0) {
         return url;
+    }
+    NSURL *templated = LCUpdaterURLBySubstitutingPlaceholders(url, trimmed, nil);
+    if (templated) {
+        return templated;
     }
     // Replace, never keep: an empty or stale udid already in the
     // configured URL must not shadow the stored device UDID.
@@ -204,6 +284,13 @@ NSURL *LCUpdaterUnlockRedeemURL(NSURL *unlockURL, NSString *udid, NSString *code
         trimmedCode.length == 0) {
         // HTTPS only: the UDID and unlock code never travel in clear.
         return nil;
+    }
+    NSURL *templated = LCUpdaterURLBySubstitutingPlaceholders(
+        unlockURL, trimmedUDID, trimmedCode);
+    if (templated &&
+        ![templated.absoluteString.lowercaseString containsString:@"{code}"] &&
+        ![templated.absoluteString.lowercaseString containsString:@"{udid}"]) {
+        return templated;
     }
     // Manifest shape "unlock.php?udid=": the empty value is filled;
     // a pre-filled udid/code is replaced by the entered one.
@@ -232,9 +319,21 @@ BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL *originalURL, NSURL *redirectURL) {
     if (!LCUpdaterURLIsHTTPS(redirectURL)) {
         return NO;
     }
-    if (hasCode &&
-        [redirectURL.host.lowercaseString
-            compare:originalURL.host.lowercaseString ?: @"" ] != NSOrderedSame) {
+    // The authorization covers exactly the configured source host:
+    // a cross-host redirect (www variant, CDN, tracker) must not
+    // receive the UDID either, not just the unlock code.
+    NSString *fromHost = originalURL.host.lowercaseString ?: @"";
+    NSString *toHost = redirectURL.host.lowercaseString ?: @"";
+    while ([fromHost hasSuffix:@"."]) {
+        fromHost = [fromHost substringToIndex:fromHost.length - 1];
+    }
+    while ([toHost hasSuffix:@"."]) {
+        toHost = [toHost substringToIndex:toHost.length - 1];
+    }
+    if ([toHost compare:fromHost] != NSOrderedSame) {
+        return NO;
+    }
+    if (redirectURL.user.length || redirectURL.password.length) {
         return NO;
     }
     return YES;
@@ -243,9 +342,11 @@ BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL *originalURL, NSURL *redirectURL) {
 static BOOL LCUpdaterUnlockMessageIsNegated(NSString *message) {
     NSString *lower = message.lowercaseString ?: @"";
     for (NSString *negation in @[@"不成功", @"未成功", @"没有成功",
-                                 @"解锁失败", @"兑换失败", @"激活失败",
+                                 @"失败", @"不存在", @"无效", @"已过期",
+                                 @"未解锁", @"没有解锁",
                                  @"unsuccessful", @"not successful",
-                                 @"failed", @"failure"]) {
+                                 @"failed", @"failure", @"invalid",
+                                 @"expired", @"not unlocked"]) {
         if ([lower containsString:negation]) {
             return YES;
         }
@@ -281,25 +382,67 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
         ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil]
         : nil;
     NSDictionary *dict = [json isKindOfClass:[NSDictionary class]] ? json : nil;
-    NSString *msg = [dict[@"msg"] isKindOfClass:[NSString class]] ? dict[@"msg"] : nil;
-    if (msg.length == 0) {
-        msg = [dict[@"message"] isKindOfClass:[NSString class]] ? dict[@"message"] : nil;
+    // Some backends nest the verdict: {"data":{"code":1,"msg":"…"}}.
+    NSDictionary *nested = [dict[@"data"] isKindOfClass:[NSDictionary class]]
+        ? dict[@"data"] : nil;
+    NSString *msg = nil;
+    for (NSDictionary *candidate in @[dict ?: @{}, nested ?: @{}]) {
+        for (NSString *key in @[@"msg", @"message", @"info", @"error"]) {
+            if ([candidate[key] isKindOfClass:[NSString class]] &&
+                [candidate[key] length]) {
+                msg = candidate[key];
+                break;
+            }
+        }
+        if (msg.length) break;
     }
     BOOL success = NO;
-    if (statusCode >= 200 && statusCode < 300 && dict) {
-        id code = dict[@"code"];
-        if (code != nil && ![code isKindOfClass:[NSNull class]]) {
-            // An explicit code decides: only 1 / "1" succeeds, and a
-            // negated message overrides even that contradiction.
-            BOOL codeSuccess = NO;
-            if ([code isKindOfClass:[NSNumber class]]) {
-                codeSuccess = [(NSNumber *)code integerValue] == 1;
-            } else if ([code isKindOfClass:[NSString class]]) {
-                codeSuccess = [LCUpdaterTrimmed(code) isEqualToString:@"1"];
+    if (statusCode >= 200 && statusCode < 300) {
+        if (!dict) {
+            // Plain-text verdicts ("解锁成功" / "success") from
+            // minimal PHP endpoints: anchored exact match only.
+            NSString *text = data.length
+                ? [[NSString alloc] initWithData:data
+                                        encoding:NSUTF8StringEncoding]
+                : nil;
+            success = LCUpdaterUnlockMessageIsExactSuccess(text);
+            if (!msg.length && text.length && text.length <= 200) {
+                msg = LCUpdaterTrimmed(text);
             }
-            success = codeSuccess && !LCUpdaterUnlockMessageIsNegated(msg);
         } else {
-            success = LCUpdaterUnlockMessageIsExactSuccess(msg);
+            id code = dict[@"code"] ?: nested[@"code"];
+            id flag = dict[@"success"] ?: nested[@"success"];
+            if (code != nil && ![code isKindOfClass:[NSNull class]]) {
+                // An explicit code decides. The verified esign
+                // protocol is 1 = success / 0 = failure; 200 is
+                // accepted for HTTP-style backends. A fractional
+                // number (1.5) never counts, and a negated message
+                // overrides even a success code.
+                BOOL codeSuccess = NO;
+                if ([code isKindOfClass:[NSNumber class]]) {
+                    double value = [(NSNumber *)code doubleValue];
+                    codeSuccess = value == 1.0 || value == 200.0;
+                } else if ([code isKindOfClass:[NSString class]]) {
+                    NSString *text = LCUpdaterTrimmed(code);
+                    codeSuccess = [text isEqualToString:@"1"] ||
+                                  [text isEqualToString:@"200"];
+                }
+                success = codeSuccess &&
+                          !LCUpdaterUnlockMessageIsNegated(msg);
+            } else if (flag != nil && ![flag isKindOfClass:[NSNull class]]) {
+                BOOL flagSuccess = NO;
+                if ([flag isKindOfClass:[NSNumber class]]) {
+                    flagSuccess = [(NSNumber *)flag boolValue];
+                } else if ([flag isKindOfClass:[NSString class]]) {
+                    NSString *text = LCUpdaterTrimmed(flag).lowercaseString;
+                    flagSuccess = [@[@"1", @"true", @"yes"]
+                                      containsObject:text];
+                }
+                success = flagSuccess &&
+                          !LCUpdaterUnlockMessageIsNegated(msg);
+            } else {
+                success = LCUpdaterUnlockMessageIsExactSuccess(msg);
+            }
         }
     }
     if (message) {

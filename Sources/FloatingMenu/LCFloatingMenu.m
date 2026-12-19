@@ -2255,13 +2255,11 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 新增多任务新布局：顶部任务卡片、中间大窗口、底部应用栏。\n",
-            @"• 单击打开悬浮坞，双击进入新布局，三击 iPhone 布局，长按 iPad 布局。\n",
-            @"• 任务卡片显示应用图标与自身预览图；切换卡片不自动续播视频。\n",
-            @"• 默认开启多任务、应用栏与打开的app置顶。\n",
-            @"• 自动签名优先，失败才手动签名；数据统一到 LC-SanHeYi 文件夹。\n",
-            @"• 省电优化：轮询降频、闲置停动画、保活默认60分钟。\n",
-            @"• 修复源页覆盖、删除后重装与游戏横屏方向。\n",
+            @"• 新增多线程下载：大文件分段并行下载，不支持时自动切回单连接。\n",
+            @"• 新增加密/锁定源解锁：输入解锁码兑换后可直接安装。\n",
+            @"• 新增自动翻译：更新说明与应用简介可翻译（自备 API Key）。\n",
+            @"• 新增更新通知：有新版本时发系统通知（默认关，设置里开启）。\n",
+            @"• 修复 App 列表长按错位选中别的软件。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

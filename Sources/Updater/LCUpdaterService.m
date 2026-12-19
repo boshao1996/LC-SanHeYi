@@ -85,9 +85,13 @@ static const NSTimeInterval kSourceCacheTTL = 15 * 60;
 /// format was supported, which parsed to a correct name and zero apps)
 /// must miss and re-parse the raw bytes instead of pinning the empty
 /// result for the whole TTL window. Version 1 was implicit (no key).
-static const NSInteger kParsedCacheVersion = 4;
+static const NSInteger kParsedCacheVersion = 5;
 static NSString * const kDeviceUDIDKey = @"LCAppUpdaterDeviceUDID";
 static NSString * const kUnlockedSourcesKey = @"LCAppUpdaterUnlockedSources";
+/// Per-source redeemed UDID (authorization key -> UDID). A single
+/// global UDID meant redeeming source B with a different UDID
+/// silently re-pointed source A at the wrong UDID and re-locked it.
+static NSString * const kUnlockedSourceUDIDsKey = @"LCAppUpdaterUnlockedSourceUDIDs";
 static NSString * const kEncryptedSourceUserAgent = @"esign/LCSign/CFNetwork";
 
 /// Latest = first non-prerelease version (versions arrive newest-first).
@@ -516,9 +520,13 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 
 - (NSString *)deviceUDID {
     NSString *stored = LCSafeString([[self defaults] stringForKey:kDeviceUDIDKey]);
+    stored = [stored stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (stored.length) { return stored; }
     for (NSString *key in @[@"LCUDID", @"UDID", @"DeviceUDID", @"deviceUDID"]) {
-        NSString *value = LCSafeString([[self defaults] stringForKey:key]);
+        NSString *value = [LCSafeString([[self defaults] stringForKey:key])
+            stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (value.length >= 20) { return value; }
     }
     return nil;
@@ -532,9 +540,34 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
     return keys;
 }
+- (NSMutableDictionary<NSString *, NSString *> *)unlockedSourceUDIDs {
+    NSDictionary *stored = LCSafeDictionary(
+        [[self defaults] dictionaryForKey:kUnlockedSourceUDIDsKey]);
+    NSMutableDictionary<NSString *, NSString *> *map = [NSMutableDictionary dictionary];
+    for (id rawKey in stored ?: @{}) {
+        NSString *key = LCSafeString(rawKey);
+        NSString *udid = [LCSafeString(stored[rawKey])
+            stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if ([key hasPrefix:@"unlock:v1:"] && udid.length) {
+            map[key] = udid;
+        }
+    }
+    return map;
+}
 - (BOOL)isUnlockedJSONSource:(NSURL *)url {
     NSString *key = LCUpdaterUnlockAuthorizationKey(url);
     return key.length && [[self unlockedSourceKeys] containsObject:key];
+}
+/// UDID redeemed for this exact source; legacy authorizations
+/// (before per-source storage) fall back to the global UDID.
+- (NSString *)deviceUDIDForSourceURL:(NSURL *)url {
+    NSString *key = LCUpdaterUnlockAuthorizationKey(url);
+    if (key.length) {
+        NSString *perSource = [self unlockedSourceUDIDs][key];
+        if (perSource.length) { return perSource; }
+    }
+    return [self deviceUDID];
 }
 - (void)clearUnlockAuthorizationsForURLs:(NSArray<NSURL *> *)urls {
     NSMutableSet<NSString *> *drop = [NSMutableSet set];
@@ -544,30 +577,47 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
     if (!drop.count) return;
     // 清除解锁连带删解锁版载荷缓存：只删授权标记的话，解锁后的源内容
-    // 还留在 |lc-unlocked 缓存文件里，重新添加源会被当成已解锁内容读回。
+    // 还留在解锁缓存文件里，重新添加源会被当成已解锁内容读回。
+    // HTTP validators from the unlocked payload must go too, or a
+    // later locked fetch revalidates against the unlocked ETag and
+    // a 304 pins the locked cache as current.
     for (NSURL *url in urls) {
         NSURL *unlockedCache = [self cacheFileURLForJSONSource:url unlocked:YES];
         if (unlockedCache) {
             [[NSFileManager defaultManager] removeItemAtURL:unlockedCache error:nil];
         }
+        NSString *parsedKey = [@"json:" stringByAppendingString:url.absoluteString ?: @""];
+        NSURL *meta = [self parsedCacheFileURLForKey:parsedKey suffix:@"meta"];
+        if (meta) {
+            [[NSFileManager defaultManager] removeItemAtURL:meta error:nil];
+        }
     }
     @synchronized (_persistLock) {
         NSMutableSet<NSString *> *keys = [[self unlockedSourceKeys] mutableCopy];
-        NSUInteger before = keys.count;
+        NSMutableDictionary<NSString *, NSString *> *udids =
+            [self unlockedSourceUDIDs];
+        NSUInteger before = keys.count + udids.count;
         [keys minusSet:drop];
-        if (keys.count != before) {
+        [udids removeObjectsForKeys:drop.allObjects];
+        if (keys.count + udids.count != before) {
             if (keys.count) {
                 [[self defaults] setObject:keys.allObjects forKey:kUnlockedSourcesKey];
             } else {
                 [[self defaults] removeObjectForKey:kUnlockedSourcesKey];
+            }
+            if (udids.count) {
+                [[self defaults] setObject:udids forKey:kUnlockedSourceUDIDsKey];
+            } else {
+                [[self defaults] removeObjectForKey:kUnlockedSourceUDIDsKey];
             }
             [[self defaults] synchronize];
         }
     }
 }
 - (NSURL *)fetchURLForJSONSource:(NSURL *)url {
-    NSString *udid = [self deviceUDID];
-    if (!udid.length || ![self isUnlockedJSONSource:url]) return url;
+    if (![self isUnlockedJSONSource:url]) return url;
+    NSString *udid = [self deviceUDIDForSourceURL:url];
+    if (!udid.length) return url;
     return LCUpdaterURLByAppendingUDID(url, udid) ?: url;
 }
 - (void)redeemUnlockCode:(NSString *)code
@@ -584,6 +634,26 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         done(NO, LCLocalized(@"解锁需要 HTTPS 地址。"));
         return;
     }
+    // Pre-checks BEFORE the code is consumed: redeeming against a
+    // source that can never be authorized (http / userinfo / not
+    // added / disabled) used to report success, burn the code, and
+    // leave the source locked forever.
+    NSString *authKey = LCUpdaterUnlockAuthorizationKey(sourceURL);
+    if (!authKey.length) {
+        done(NO, LCLocalized(@"解锁需要 HTTPS 地址。"));
+        return;
+    }
+    BOOL configured = NO;
+    for (NSURL *item in [self jsonSourceURLs]) {
+        if ([item.absoluteString isEqualToString:sourceURL.absoluteString]) {
+            configured = YES;
+            break;
+        }
+    }
+    if (!configured || ![self isJSONSourceEnabled:sourceURL]) {
+        done(NO, LCLocalized(@"这个源未添加或已停用，请先添加并启用后再解锁。"));
+        return;
+    }
     NSURL *redeemURL = LCUpdaterUnlockRedeemURL(unlockURL, udid, code);
     if (!redeemURL) {
         done(NO, LCLocalized(@"请输入 UDID 和解锁码。"));
@@ -591,6 +661,24 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
     NSString *trimmedUDID = [udid stringByTrimmingCharactersInSet:
         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    // One redeem per source at a time: the alert dismisses
+    // immediately, so a second tap used to redeem the same code
+    // twice while the first request was still in flight.
+    static NSMutableSet<NSString *> *inFlight;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ inFlight = [NSMutableSet set]; });
+    @synchronized (inFlight) {
+        if ([inFlight containsObject:authKey]) {
+            done(NO, LCLocalized(@"正在兑换，请稍候。"));
+            return;
+        }
+        [inFlight addObject:authKey];
+    }
+    // Capture pre-redeem cache files: the unlocked cache identity
+    // is UDID-scoped, so after persisting the new UDID the old
+    // file would be orphaned and could be served as stale
+    // unlocked content on a later network failure.
+    NSURL *oldUnlockedCache = [self cacheFileURLForJSONSource:sourceURL unlocked:YES];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSHTTPURLResponse *response = nil;
         NSError *error = nil;
@@ -606,29 +694,52 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                 ? error.localizedDescription
                 : LCLocalized(@"解锁失败，请检查解锁码后重试。");
         }
+        if (message.length > 300) {
+            message = [message substringToIndex:300];
+        }
         if (success) {
             @synchronized (self->_persistLock) {
-                [[self defaults] setObject:trimmedUDID forKey:kDeviceUDIDKey];
-                NSString *key = LCUpdaterUnlockAuthorizationKey(sourceURL);
                 NSMutableSet<NSString *> *keys = [[self unlockedSourceKeys] mutableCopy];
-                if (key.length) [keys addObject:key];
-                if (keys.count) {
-                    [[self defaults] setObject:keys.allObjects forKey:kUnlockedSourcesKey];
-                } else {
-                    [[self defaults] removeObjectForKey:kUnlockedSourcesKey];
+                NSMutableDictionary<NSString *, NSString *> *udids =
+                    [self unlockedSourceUDIDs];
+                // Backfill legacy authorizations with the previous
+                // global UDID before overwriting it, so redeeming
+                // this source with a different UDID does not
+                // re-point (and re-lock) every other source.
+                NSString *previousGlobal = LCSafeString(
+                    [[self defaults] stringForKey:kDeviceUDIDKey]);
+                if (previousGlobal.length) {
+                    for (NSString *key in keys) {
+                        if (!udids[key].length) {
+                            udids[key] = previousGlobal;
+                        }
+                    }
                 }
+                [keys addObject:authKey];
+                udids[authKey] = trimmedUDID;
+                [[self defaults] setObject:trimmedUDID forKey:kDeviceUDIDKey];
+                [[self defaults] setObject:keys.allObjects forKey:kUnlockedSourcesKey];
+                [[self defaults] setObject:udids forKey:kUnlockedSourceUDIDsKey];
                 [[self defaults] synchronize];
             }
+            NSFileManager *fm = [NSFileManager defaultManager];
             NSURL *lockedCache = [self cacheFileURLForJSONSource:sourceURL unlocked:NO];
             if (lockedCache) {
-                [[NSFileManager defaultManager] removeItemAtURL:lockedCache error:nil];
+                [fm removeItemAtURL:lockedCache error:nil];
             }
-            // Parsed cache of the locked payload must not pin locked apps.
+            if (oldUnlockedCache) {
+                [fm removeItemAtURL:oldUnlockedCache error:nil];
+            }
+            // Parsed cache + validators of the locked payload must
+            // not pin locked apps or revalidate the unlocked fetch.
             NSString *parsedKey = [@"json:" stringByAppendingString:sourceURL.absoluteString ?: @""];
             for (NSString *suffix in @[@"plist", @"meta"]) {
                 NSURL *file = [self parsedCacheFileURLForKey:parsedKey suffix:suffix];
-                if (file) [[NSFileManager defaultManager] removeItemAtURL:file error:nil];
+                if (file) [fm removeItemAtURL:file error:nil];
             }
+        }
+        @synchronized (inFlight) {
+            [inFlight removeObject:authKey];
         }
         done(success, message);
     });
@@ -822,10 +933,15 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 }
 
 - (void)removeJSONSourceURL:(NSURL *)url {
-    [self clearUnlockAuthorizationsForURLs:url ? @[url] : @[]];
     if (!url) {
         return;
     }
+    // Capture cache files before clearing authorization: the
+    // unlocked identity is UDID-scoped, and after the per-source
+    // UDID is dropped the same call resolves to a different file.
+    NSURL *lockedCache = [self cacheFileURLForJSONSource:url unlocked:NO];
+    NSURL *unlockedCache = [self cacheFileURLForJSONSource:url unlocked:YES];
+    [self clearUnlockAuthorizationsForURLs:@[url]];
     NSMutableArray<NSURL *> *next = [NSMutableArray array];
     for (NSURL *item in [self jsonSourceURLs]) {
         if (![item.absoluteString isEqualToString:url.absoluteString]) {
@@ -836,9 +952,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     [self setJSONSource:url enabled:YES];
     // 锁定/解锁两份载荷缓存都删（上面 clearUnlock 已删解锁份，这里
     // 显式再删两份，不依赖调用顺序推导当前是哪一份）。
-    for (NSNumber *unlocked in @[@NO, @YES]) {
-        NSURL *cache = [self cacheFileURLForJSONSource:url unlocked:unlocked.boolValue];
-        if (cache) {
+    for (id cache in @[lockedCache ?: [NSNull null],
+                           unlockedCache ?: [NSNull null]]) {
+        if ([cache isKindOfClass:[NSURL class]]) {
             [[NSFileManager defaultManager] removeItemAtURL:cache error:nil];
         }
     }
@@ -997,9 +1113,14 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
     // Locked/unlocked payloads cache separately (upstream 1.5.23):
     // a pre-unlock cache is never served as post-unlock result.
-    NSString *identity = unlocked
-        ? [url.absoluteString stringByAppendingString:@"|lc-unlocked"]
-        : url.absoluteString;
+    // The unlocked identity is also UDID-scoped: payloads redeemed
+    // for a different UDID must never be served for this one.
+    NSString *identity = url.absoluteString;
+    if (unlocked) {
+        NSString *udid = [self deviceUDIDForSourceURL:url] ?: @"";
+        identity = [NSString stringWithFormat:@"%@|lc-unlocked|%@",
+                    url.absoluteString, LCSHA256Hex(udid)];
+    }
     NSString *name = [NSString stringWithFormat:@"%@.json", LCSHA256Hex(identity)];
     return [dir URLByAppendingPathComponent:name];
 }
@@ -1056,6 +1177,10 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         }
         [self saveParsedStatus:status key:parsedKey rawData:data];
     }
+    // Parsed-cache unlockedFetch is historical; current
+    // authorization + per-source UDID decide.
+    status.unlockedFetch = [self isUnlockedJSONSource:url] &&
+                           [self deviceUDIDForSourceURL:url].length > 0;
     status.usedCache = NO;
     status.lastRefresh = [self modificationDateOfFileAtURL:cacheURL] ?: [NSDate date];
     return status;
@@ -1097,6 +1222,10 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         return nil;
     }
     [self saveParsedStatus:status key:parsedKey rawData:data];
+    // Parsed-cache unlockedFetch is historical; current
+    // authorization + per-source UDID decide.
+    status.unlockedFetch = [self isUnlockedJSONSource:url] &&
+                           [self deviceUDIDForSourceURL:url].length > 0;
     status.usedCache = NO;
     status.lastRefresh = [self modificationDateOfFileAtURL:cacheURL] ?: [NSDate date];
     return status;
@@ -1537,18 +1666,43 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 #pragma mark - Networking
 
 - (NSData *)sendRequest:(NSURLRequest *)request returningResponse:(NSHTTPURLResponse **)outResponse error:(NSError **)outError {
-    __block NSData *data = nil;
-    __block NSURLResponse *response = nil;
-    __block NSError *error = nil;
+    // Synchronized box: on timeout the task is cancelled, but its
+    // completion can still land after we return; it must never
+    // write into variables the caller is already reading (a redeem
+    // that timed out locally could otherwise flip state later).
+    NSMutableDictionary *box = [NSMutableDictionary dictionary];
     dispatch_semaphore_t sem = dispatch_semaphore_create(0);
     NSURLSessionDataTask *task = [_session dataTaskWithRequest:request completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
-        data = d;
-        response = r;
-        error = e;
+        @synchronized (box) {
+            if (d) box[@"data"] = d;
+            if (r) box[@"response"] = r;
+            if (e) box[@"error"] = e;
+            box[@"done"] = @YES;
+        }
         dispatch_semaphore_signal(sem);
     }];
     [task resume];
-    dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kRequestTimeout + 10) * NSEC_PER_SEC)));
+    long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kRequestTimeout + 10) * NSEC_PER_SEC)));
+    if (waited != 0) {
+        [task cancel];
+        // Give the cancellation completion a brief chance to land
+        // so the result is the real cancelled error, not a guess.
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+    }
+    NSData *data = nil;
+    NSURLResponse *response = nil;
+    NSError *error = nil;
+    @synchronized (box) {
+        data = box[@"data"];
+        response = box[@"response"];
+        error = box[@"error"];
+        if (![box[@"done"] boolValue] && !error) {
+            error = [NSError errorWithDomain:NSURLErrorDomain
+                                        code:NSURLErrorTimedOut
+                                    userInfo:@{NSLocalizedDescriptionKey: LCLocalized(@"请求超时，请稍后再试。")}];
+            data = nil;
+        }
+    }
     if (outResponse && [response isKindOfClass:[NSHTTPURLResponse class]]) {
         *outResponse = (NSHTTPURLResponse *)response;
     } else if (outResponse) {
@@ -1614,6 +1768,38 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 
 #pragma mark - JSON source parsing
 
+/// First usable URL among spelling variants (unlockURL / unlockUrl /
+/// unlock_url …): backends disagree on casing, and a missed variant
+/// silently drops the whole unlock entry.
+static NSURL *LCSourceURLForKeys(NSDictionary *dict, NSArray<NSString *> *keys, NSURL *baseURL) {
+    for (NSString *key in keys) {
+        NSURL *url = LCSafeURL(dict[key], baseURL);
+        if (url) return url;
+    }
+    // Case-insensitive fallback: UnlockURL / UNLOCK_URL / PayUrl …
+    // must not silently drop the whole unlock entry.
+    NSMutableSet<NSString *> *wanted = [NSMutableSet set];
+    for (NSString *key in keys) {
+        [wanted addObject:[key lowercaseString]];
+    }
+    for (id rawKey in dict ?: @{}) {
+        if (![rawKey isKindOfClass:[NSString class]]) continue;
+        if ([wanted containsObject:[(NSString *)rawKey lowercaseString]]) {
+            NSURL *url = LCSafeURL(dict[rawKey], baseURL);
+            if (url) return url;
+        }
+    }
+    return nil;
+}
+
+/// Download URL spelling variants: a locked app that unlocks into
+/// download_url / ipaURL must not stay empty (and locked) forever.
+static NSURL *LCSourceDownloadURL(NSDictionary *dict, NSURL *baseURL) {
+    return LCSourceURLForKeys(dict,
+        @[@"downloadURL", @"downloadUrl", @"download_url",
+          @"ipaURL", @"ipaUrl", @"ipa_url"], baseURL);
+}
+
 - (NSArray<LCSourceVersion *> *)versionsFromAppResponse:(NSDictionary *)response baseURL:(NSURL *)baseURL sourceName:(NSString *)sourceName sourceURL:(NSURL *)sourceURL {
     NSMutableArray<LCSourceVersion *> *versions = [NSMutableArray array];
     NSArray *raw = LCSafeArray(response[@"versions"]);
@@ -1623,7 +1809,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             continue;
         }
         NSString *version = LCSafeString(dict[@"version"]);
-        NSURL *download = LCSafeURL(dict[@"downloadURL"], baseURL);
+        NSURL *download = LCSourceDownloadURL(dict, baseURL);
         if (version.length == 0) {
             continue;
         }
@@ -1640,7 +1826,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
     }
     if (versions.count == 0) {
         NSString *version = LCSafeString(response[@"version"]);
-        NSURL *download = LCSafeURL(response[@"downloadURL"], baseURL);
+        NSURL *download = LCSourceDownloadURL(response, baseURL);
         if (version.length) {
             LCSourceVersion *entry = [[LCSourceVersion alloc] init];
             entry.version = version;
@@ -1667,17 +1853,6 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         return LCCompareVersions(b.version, b.buildVersion, a.version, a.buildVersion);
     }];
     return versions;
-}
-
-/// First usable URL among spelling variants (unlockURL / unlockUrl /
-/// unlock_url …): backends disagree on casing, and a missed variant
-/// silently drops the whole unlock entry.
-static NSURL *LCSourceURLForKeys(NSDictionary *dict, NSArray<NSString *> *keys, NSURL *baseURL) {
-    for (NSString *key in keys) {
-        NSURL *url = LCSafeURL(dict[key], baseURL);
-        if (url) return url;
-    }
-    return nil;
 }
 
 /// Category name from one raw value: plain string, {name/title/label}
@@ -1748,9 +1923,12 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     status.iconURL = LCSafeURL(json[@"iconURL"], baseURL)
         ?: LCSafeURL(json[@"sourceicon"], baseURL);
     NSURL *unlockURL = LCSourceURLForKeys(json,
-        @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink"], baseURL);
+        @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink",
+          @"unlock", @"redeemURL", @"redeem_url",
+          @"activationURL", @"activation_url"], baseURL);
     NSURL *payURL = LCSourceURLForKeys(json,
-        @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url"], baseURL);
+        @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url",
+          @"payLink", @"purchaseURL", @"purchase_url"], baseURL);
     status.unlockURL = unlockURL;
     status.payURL = payURL;
     NSDictionary<NSString *, NSString *> *categoryTable = LCSourceCategoryTable(json);
@@ -1776,7 +1954,9 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         // exactly as before.
         BOOL converted = NO;
         NSURL *appUnlockURL = LCSourceURLForKeys(dict,
-            @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink"], baseURL)
+            @[@"unlockURL", @"unlockUrl", @"unlock_url", @"unlockLink",
+          @"unlock", @"redeemURL", @"redeem_url",
+          @"activationURL", @"activation_url"], baseURL)
             ?: unlockURL;
         // Locked identification: an explicit lock marker, or no marker
         // but an unlock endpoint exists (per-app or top-level) — those
@@ -1786,7 +1966,7 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         BOOL locked = LCUpdaterSourceAppIsLocked(dict) || appUnlockURL != nil;
         if (bundle.length == 0) {
             if (LCSafeString(dict[@"version"]).length == 0 ||
-                (!locked && !LCSafeURL(dict[@"downloadURL"], baseURL))) {
+                (!locked && !LCSourceDownloadURL(dict, baseURL))) {
                 continue;
             }
             NSString *seed = [NSString stringWithFormat:@"%@\n%@",
@@ -1823,7 +2003,8 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         app.locked = locked && !app.latestVersion.downloadURL;
         app.unlockURL = appUnlockURL;
         app.payURL = LCSourceURLForKeys(dict,
-            @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url"],
+            @[@"payURL", @"payUrl", @"pay_url", @"buyURL", @"buyUrl", @"buy_url",
+          @"payLink", @"purchaseURL", @"purchase_url"],
             baseURL) ?: payURL;
         [apps addObject:app];
     }
@@ -1847,7 +2028,8 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     BOOL haveCache = cacheURL && [[NSFileManager defaultManager] fileExistsAtPath:cacheURL.path];
     NSHTTPURLResponse *response = nil;
     NSError *error = nil;
-    BOOL unlocked = [self isUnlockedJSONSource:url] && [self deviceUDID].length > 0;
+    BOOL unlocked = [self isUnlockedJSONSource:url] &&
+                    [self deviceUDIDForSourceURL:url].length > 0;
     NSData *data = [self fetchJSONSourceURL:[self fetchURLForJSONSource:url]
                                     headers:(haveCache && !forceNetwork && !unlocked) ? [self validatorsForKey:parsedKey] : nil
                                 cachePolicy:unlocked ? NSURLRequestReloadIgnoringLocalCacheData
@@ -1900,9 +2082,16 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                     : LCLocalized(@"无法去掉签名重新获取这个包装源。");
                 break;
             }
+            if (unlocked && !LCUpdaterURLIsHTTPS(refetch)) {
+                // Refetching without the UDID would return the
+                // locked payload and cache it as the unlocked one.
+                decodeFailure = LCLocalized(@"无法去掉签名重新获取这个包装源。");
+                break;
+            }
             NSURL *refetchURL = refetch;
-            if (unlocked && LCUpdaterURLIsHTTPS(refetch)) {
-                refetchURL = LCUpdaterURLByAppendingUDID(refetch, [self deviceUDID]) ?: refetch;
+            if (unlocked) {
+                refetchURL = LCUpdaterURLByAppendingUDID(
+                    refetch, [self deviceUDIDForSourceURL:url]) ?: refetch;
             }
             NSHTTPURLResponse *reResponse = nil; NSError *reError = nil;
             NSData *reData = [self fetchJSONSourceURL:refetchURL headers:nil
@@ -1946,6 +2135,7 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     }
     status.unlockedFetch = unlocked;
     if (fromCache && [self loadParsedStatus:status key:parsedKey rawData:(rawDataForCache ?: data)]) {
+        status.unlockedFetch = unlocked;
         status.usedCache = !revalidated;
         status.lastRefresh = [NSDate date];
         if (error) {
@@ -1973,7 +2163,11 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     }
     if (!fromCache && cacheURL && rawDataForCache.length) {
         [rawDataForCache writeToURL:cacheURL atomically:YES];
-        [self saveValidatorsFromResponse:response key:parsedKey];
+        if (!unlocked) {
+            // Unlocked validators must not be replayed by a later
+            // locked fetch (304 would pin the locked cache).
+            [self saveValidatorsFromResponse:response key:parsedKey];
+        }
     }
     status.usedCache = fromCache && !revalidated;
     status.lastRefresh = [NSDate date];
@@ -2002,7 +2196,8 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     }
     status.url = url;
     status.isGitHub = NO;
-    status.unlockedFetch = [self isUnlockedJSONSource:url];
+    status.unlockedFetch = [self isUnlockedJSONSource:url] &&
+                           [self deviceUDIDForSourceURL:url].length > 0;
     if (!status.name.length) {
         status.name = url.host.length ? url.host : (url.absoluteString ?: LCLocalized(@"JSON 源"));
     }
@@ -2273,7 +2468,11 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
             [self->_refreshWaiters addObject:[completion copy]];
         }
         if (self->_refreshing) {
-            if (forced && !self->_refreshingForced) {
+            if (forced) {
+                // Even when the running build is itself forced: it
+                // may have started before an unlock landed, and
+                // handing its pre-unlock snapshot to the unlock
+                // completion would leave the UI showing 解锁.
                 self->_pendingForced = YES;
             }
             return;
@@ -2894,12 +3093,17 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                 done(nil, nil, [self errorWithCode:6 message:status.errorMessage]);
                 return;
             }
-            if (apps.count == 0) {
+            if (apps.count == 0 && !status.unlockURL) {
                 done(nil, nil, [self errorWithCode:7 message:LCLocalized(@"源里没有可识别的应用，请确认源地址完整（带参数的链接不要截断）。")]);
                 return;
             }
+            // A locked source whose apps all parse away (no version
+            // fields yet) must still be addable: the source-detail
+            // unlock entry is how the user redeems it.
             done(status.name.length ? status.name : url.host,
-                 LCLocalizedFormat(@"JSON 源 · %lu 个应用", (unsigned long)apps.count), nil);
+                 apps.count
+                     ? LCLocalizedFormat(@"JSON 源 · %lu 个应用", (unsigned long)apps.count)
+                     : LCLocalized(@"锁定源 · 兑换后显示下载地址"), nil);
         }
     });
 }

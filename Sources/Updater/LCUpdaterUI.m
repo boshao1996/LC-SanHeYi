@@ -42,20 +42,53 @@ void LCUpdaterMaybeTranslateText(NSString *text,
         });
 }
 
+/// Topmost presented controller under host, or nil when host is
+/// not in a window / is mid-dismissal. Presenting on a host that
+/// already presents something silently drops the alert (and its
+/// completion), which read as "tap 解锁, nothing happens".
+static UIViewController *LCUpdaterUnlockPresenter(UIViewController *host) {
+    if (!host || !host.view.window || host.isBeingDismissed) {
+        return nil;
+    }
+    UIViewController *top = host;
+    while (top.presentedViewController &&
+           !top.presentedViewController.isBeingDismissed) {
+        top = top.presentedViewController;
+    }
+    return top;
+}
+
 void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                             NSURL *unlockURL, NSURL *payURL,
                             NSURL *sourceURL,
                             void (^completion)(BOOL success)) {
-    if (!host) { if (completion) completion(NO); return; }
+    UIViewController *presenter = LCUpdaterUnlockPresenter(host);
+    if (!presenter ||
+        [NSStringFromClass([presenter class]) hasPrefix:@"LCATGlassAlert"]) {
+        // Already showing an alert (double-tap) or host is gone.
+        if (completion) completion(NO);
+        return;
+    }
     if (!LCUpdaterURLIsHTTPS(unlockURL)) {
+        // Marker-only locked apps may carry just a purchase link:
+        // offer it instead of a dead-end HTTPS error.
         LCATGlassAlertController *fail = [LCATGlassAlertController
             alertControllerWithTitle:LCLocalized(@"解锁失败，请检查解锁码后重试。")
             message:LCLocalized(@"解锁需要 HTTPS 地址。")
             preferredStyle:LCATGlassAlertStyleAlert];
+        if (LCUpdaterPayURLIsAllowed(payURL)) {
+            [fail addAction:[LCATGlassAlertAction
+                actionWithTitle:LCLocalized(@"购买解锁码")
+                style:LCATGlassAlertActionStyleDefault
+                handler:^(__unused LCATGlassAlertAction *action) {
+                    [UIApplication.sharedApplication openURL:payURL
+                        options:@{} completionHandler:nil];
+                }]];
+        }
         [fail addAction:[LCATGlassAlertAction
             actionWithTitle:LCLocalized(@"好")
             style:LCATGlassAlertActionStyleDefault handler:nil]];
-        [host presentViewController:fail animated:YES completion:nil];
+        [presenter presentViewController:fail animated:YES completion:nil];
         if (completion) completion(NO);
         return;
     }
@@ -65,7 +98,8 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
             : LCLocalized(@"解锁应用")
         message:LCLocalized(@"输入 UDID 和解锁码兑换，成功后刷新源并可直接安装。UDID 只会通过 HTTPS 发给这个源。")
         preferredStyle:LCATGlassAlertStyleAlert];
-    NSString *storedUDID = [LCUpdaterService sharedService].deviceUDID;
+    NSString *storedUDID = [[LCUpdaterService sharedService]
+        deviceUDIDForSourceURL:sourceURL];
     [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
         field.placeholder = @"UDID";
         field.text = storedUDID;
@@ -96,21 +130,24 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
         handler:^(__unused LCATGlassAlertAction *action) {
             if (completion) completion(NO);
         }]];
+    __weak LCATGlassAlertController *weakAlert = alert;
     LCATGlassAlertAction *redeem = [LCATGlassAlertAction
         actionWithTitle:LCLocalized(@"兑换")
         style:LCATGlassAlertActionStyleDefault
         handler:^(__unused LCATGlassAlertAction *action) {
-            NSString *udid = alert.textFields.count > 0
-                ? alert.textFields[0].text : @"";
-            NSString *code = alert.textFields.count > 1
-                ? alert.textFields[1].text : @"";
+            LCATGlassAlertController *strongAlert = weakAlert;
+            NSString *udid = strongAlert.textFields.count > 0
+                ? strongAlert.textFields[0].text : @"";
+            NSString *code = strongAlert.textFields.count > 1
+                ? strongAlert.textFields[1].text : @"";
             [[LCUpdaterService sharedService]
                 redeemUnlockCode:code udid:udid
                        unlockURL:unlockURL sourceURL:sourceURL
                       completion:^(BOOL success, NSString *message) {
-                UIViewController *presenter = weakHost;
                 if (!success) {
-                    if (presenter) {
+                    UIViewController *failPresenter =
+                        LCUpdaterUnlockPresenter(weakHost);
+                    if (failPresenter) {
                         LCATGlassAlertController *fail = [LCATGlassAlertController
                             alertControllerWithTitle:LCLocalized(@"解锁失败，请检查解锁码后重试。")
                             message:message
@@ -118,7 +155,8 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                         [fail addAction:[LCATGlassAlertAction
                             actionWithTitle:LCLocalized(@"好")
                             style:LCATGlassAlertActionStyleDefault handler:nil]];
-                        [presenter presentViewController:fail animated:YES completion:nil];
+                        [failPresenter presentViewController:fail
+                                                    animated:YES completion:nil];
                     }
                     if (completion) completion(NO);
                     return;
@@ -129,13 +167,51 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     [[NSNotificationCenter defaultCenter]
                         postNotificationName:LCUpdaterSnapshotDidRefreshNotification
                                       object:snapshot];
+                    // Redeem succeeded but the refreshed source
+                    // still returns no download links (server
+                    // delay, UDID mismatch, source error): say so
+                    // instead of silently leaving red 解锁 buttons
+                    // that read as "the code did nothing".
+                    LCSourceStatus *status = nil;
+                    for (LCSourceStatus *item in snapshot.jsonStatuses ?: @[]) {
+                        if ([item.url.absoluteString
+                                isEqualToString:sourceURL.absoluteString]) {
+                            status = item;
+                            break;
+                        }
+                    }
+                    BOOL anyLocked = NO;
+                    for (LCSourceApp *app in status.apps ?: @[]) {
+                        if (app.locked) anyLocked = YES;
+                    }
+                    if (!status || anyLocked || status.apps.count == 0 ||
+                        status.errorMessage.length) {
+                        UIViewController *notePresenter =
+                            LCUpdaterUnlockPresenter(weakHost);
+                        if (notePresenter) {
+                            LCATGlassAlertController *note =
+                                [LCATGlassAlertController
+                                    alertControllerWithTitle:LCLocalized(@"解锁成功")
+                                    message:status.errorMessage.length
+                                        ? status.errorMessage
+                                        : LCLocalized(@"兑换成功，但源仍未返回下载地址，请稍后刷新源。")
+                                    preferredStyle:LCATGlassAlertStyleAlert];
+                            [note addAction:[LCATGlassAlertAction
+                                actionWithTitle:LCLocalized(@"好")
+                                style:LCATGlassAlertActionStyleDefault
+                                handler:nil]];
+                            [notePresenter presentViewController:note
+                                                        animated:YES
+                                                      completion:nil];
+                        }
+                    }
                     if (completion) completion(YES);
                 }];
             }];
         }];
     [alert addAction:redeem];
     alert.preferredAction = redeem;
-    [host presentViewController:alert animated:YES completion:nil];
+    [presenter presentViewController:alert animated:YES completion:nil];
 }
 
 static const void *kLCVersionAssocKey = &kLCVersionAssocKey;
@@ -6852,6 +6928,11 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         [controller applySnapshot:snapshot];
     }];
 }
+- (BOOL)hasUnlockRow {
+    // Source-level unlock entry: a locked source whose apps all
+    // parse away (or are all locked) must still be redeemable.
+    return !_status.isGitHub && LCUpdaterURLIsHTTPS(_status.unlockURL);
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return 3;
 }
@@ -6860,7 +6941,8 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return 2;
     }
     if (section == 1) {
-        return _status.isGitHub ? 3 : 2; // Bind (GitHub only) + Retry + Delete
+        // GitHub: Bind + Retry + Delete. JSON: [Unlock] + Retry + Delete.
+        return _status.isGitHub ? 3 : (2 + ([self hasUnlockRow] ? 1 : 0));
     }
     return _status.apps.count > 0 ? (NSInteger)_status.apps.count : 1;
 }
@@ -6919,8 +7001,18 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         cell.detailTextLabel.text = nil;
         cell.accessoryType = UITableViewCellAccessoryNone;
         BOOL isBindRow = _status.isGitHub && indexPath.row == 0;
-        BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1) : (indexPath.row == 0);
-        if (isBindRow) {
+        BOOL isUnlockRow = [self hasUnlockRow] && indexPath.row == 0;
+        BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1)
+            : (indexPath.row == ([self hasUnlockRow] ? 1 : 0));
+        if (isUnlockRow) {
+            cell.textLabel.text = _status.unlockedFetch
+                ? LCLocalized(@"重新解锁") : LCLocalized(@"解锁此源");
+            cell.textLabel.textColor =
+                [UIColor colorWithRed:224/255.0 green:49/255.0
+                                 blue:49/255.0 alpha:1.0];
+            cell.detailTextLabel.text =
+                LCLocalized(@"锁定源 · 兑换后显示下载地址");
+        } else if (isBindRow) {
             cell.textLabel.text = LCLocalized(@"绑定已安装应用");
             cell.textLabel.textColor = [UIColor systemBlueColor];
             cell.detailTextLabel.text = _repo.bundleIdentifier.length ? _repo.bundleIdentifier : LCLocalized(@"未绑定");
@@ -6953,7 +7045,14 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
 - (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
     [tableView deselectRowAtIndexPath:indexPath animated:YES];
     if (indexPath.section == 1) {
-        BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1) : (indexPath.row == 0);
+        if ([self hasUnlockRow] && indexPath.row == 0) {
+            LCUpdaterLightHaptic();
+            LCUpdaterPresentUnlock(self, _status.name, _status.unlockURL,
+                                   _status.payURL, _status.url, nil);
+            return;
+        }
+        BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1)
+            : (indexPath.row == ([self hasUnlockRow] ? 1 : 0));
         if (isRetryRow) {
             LCUpdaterLightHaptic();
             [self retrySingleSource];

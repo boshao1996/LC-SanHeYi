@@ -79,6 +79,9 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 /// Upstream 1.5.23: stored device UDID for locked-source unlocking
 /// (sent only over HTTPS, only to the exact source URL redeemed).
 - (nullable NSString *)deviceUDID;
+/// UDID redeemed for this exact source (per-source storage;
+/// legacy authorizations fall back to the global UDID).
+- (nullable NSString *)deviceUDIDForSourceURL:(NSURL *)url;
 - (BOOL)isUnlockedJSONSource:(NSURL *)url;
 /// Redeem unlock code: GET unlockURL + udid + code (HTTPS only,
 /// redirect-guarded). On success the exact sourceURL is authorized
