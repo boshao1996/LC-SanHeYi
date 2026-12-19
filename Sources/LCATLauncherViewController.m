@@ -44,6 +44,9 @@ static NSString *LCATLayoutIconName(LCATLayoutMode mode) {
         case LCATLayoutModeHorizontalCover: return @"rectangle.split.3x1.fill";
         case LCATLayoutModeLargePoster: return @"photo.fill";
         case LCATLayoutModeMinimalIcon: return @"circle.grid.3x3.fill";
+        case LCATLayoutModeBannerTiles: return @"rectangle.split.2x1.fill";
+        case LCATLayoutModeCollectionFolders: return @"folder.fill";
+        case LCATLayoutModeFeaturedGrid: return @"sparkles.rectangle.stack.fill";
     }
     return @"square.grid.3x3.fill";
 }
@@ -1263,16 +1266,13 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     UIWindow *win = self.view.window ?: tbc.view.window ?: nav.view.window;
     LCATThemePreset *preset = [s activePreset];
     UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified;
-    UIColor *primary = active ? [s resolvedPrimaryColor] : nil;
-
     if (win) {
         if (win.overrideUserInterfaceStyle != targetStyle) {
             win.overrideUserInterfaceStyle = targetStyle;
         }
-        if ((primary == nil && win.tintColor != nil) ||
-            (primary != nil && ![win.tintColor isEqual:primary])) {
-            win.tintColor = primary;
-        }
+        // window 是四页共享：tint 置系统色，主题色只留在 APP 页自身控件上，
+        // 不染源/模块/设置。
+        if (win.tintColor != nil) win.tintColor = nil;
     }
 
     if (tbc && tbc.tabBar) {
@@ -1319,7 +1319,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
                                              NSFontAttributeName: [[LCATFontManager shared] fontOfSize:34.0 weight:UIFontWeightBold]};
             nav.navigationBar.standardAppearance = nap;
             nav.navigationBar.scrollEdgeAppearance = nap;
-            nav.navigationBar.tintColor = [s resolvedPrimaryColor];
+            nav.navigationBar.tintColor = nil; // 导航栏按钮保持系统色
         } else {
             if (!LCATIsNativeLiquidGlassAvailable()) {
                 UINavigationBarAppearance *def = [UINavigationBarAppearance new];
@@ -1589,6 +1589,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
             UIImage *img = [self resolveCellIconForEntry:e gameConfig:cfg reloadOnAsyncLoad:YES];
             if (img) [miniIcons addObject:img];
         }
+        fcell.configLayoutMode = @(layout);
         [fcell configureWithTitle:bucket[@"title"] ?: @"文件夹"
                           entries:bEntries
                        iconImages:miniIcons
@@ -1613,6 +1614,9 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 
     BOOL isFocused = (layout == LCATLayoutModeHorizontalCover && indexPath.item == self.focusedIndex);
+    // 单元格读 effective 布局配置：精选两段都读精选、横幅读横幅/精选，
+    // 横屏独立/主机模式下不串回选中布局的配置。
+    cell.configLayoutMode = @(layout);
     [cell configureWithEntry:entry gameConfig:cfg icon:icon cover:cover settings:s isSelected:isFocused];
     __weak typeof(self) weakSelf = self;
     [cell setJiggleEditing:self.jiggleEditMode
@@ -1703,13 +1707,16 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumInteritemSpacingForSectionAtIndex:(NSInteger)section {
-    return [[LCATSettingsStore shared] layoutConfigForMode:[self effectiveLayoutMode]].itemSpacing;
+    LCATSettingsStore *s = [LCATSettingsStore shared];
+    return [s layoutConfigForMode:[self effectiveLayoutMode]].effectiveItemSpacing
+        * LCATLayoutDensitySpacingScale(s.layoutDensity);
 }
 
 - (CGFloat)collectionView:(UICollectionView *)collectionView layout:(UICollectionViewLayout *)layout minimumLineSpacingForSectionAtIndex:(NSInteger)section {
     LCATSettingsStore *s = [LCATSettingsStore shared];
     LCATLayoutMode mode = [self effectiveLayoutMode];
-    CGFloat sp = [[LCATSettingsStore shared] layoutConfigForMode:mode].itemSpacing;
+    CGFloat sp = [s layoutConfigForMode:mode].effectiveItemSpacing
+        * LCATLayoutDensitySpacingScale(s.layoutDensity);
     return mode == LCATLayoutModeDesktopGrid ? sp + 2.0 : sp;
 }
 
@@ -1722,19 +1729,21 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     LCATLayoutMode mode = [self effectiveLayoutMode];
     CGFloat availW = MAX(100.0, collectionView.bounds.size.width - 24.0);
     LCATLayoutConfig *cfg = [s layoutConfigForMode:mode];
-    CGFloat sp = cfg.itemSpacing;
+    // 自动值（0）解析为该布局默认值；密度标准档缩放为 1，不改视觉默认。
+    CGFloat sp = cfg.effectiveItemSpacing * LCATLayoutDensitySpacingScale(s.layoutDensity);
+    CGFloat effIcon = cfg.effectiveIconSize * LCATLayoutDensityIconScale(s.layoutDensity);
     switch (mode) {
         case LCATLayoutModeDesktopGrid: {
             CGFloat deskW = MAX(100.0, collectionView.bounds.size.width - 32.0);
             // 每行数量按滑杆原值（横屏不再偷偷 +1 顶到上限），图标大小全程有效：卡高随图标走
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
+            NSInteger cols = cfg.effectiveColumnsPerRow;
             CGFloat w = floor((deskW - sp * (cols - 1)) / cols);
-            return CGSizeMake(w, MAX(92.0, cfg.iconSize + 24.0));
+            return CGSizeMake(w, MAX(92.0, effIcon + 24.0));
         }
         case LCATLayoutModeAnimeCard: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
+            NSInteger cols = cfg.effectiveColumnsPerRow;
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
-            return CGSizeMake(MAX(60.0, w), MAX(144.0, cfg.iconSize + 58.0));
+            return CGSizeMake(MAX(60.0, w), MAX(144.0, effIcon + 58.0));
         }
         case LCATLayoutModeHorizontalCover: {
             CGFloat w = [self horizontalCoverWidthForBounds:collectionView.bounds];
@@ -1742,15 +1751,33 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             return CGSizeMake(w, h);
         }
         case LCATLayoutModeLargePoster: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
+            NSInteger cols = cfg.effectiveColumnsPerRow;
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             return CGSizeMake(MAX(60.0, w), MIN(360.0, MAX(60.0, w) * 1.38));
         }
         case LCATLayoutModeMinimalIcon: {
-            NSInteger cols = MAX(1, MIN(6, cfg.columnsPerRow));
+            NSInteger cols = cfg.effectiveColumnsPerRow;
             CGFloat w = floor((availW - sp * (cols - 1)) / cols);
             CGFloat nameH = cfg.showAppNames ? cfg.fontSize + 8.0 : 0.0;
-            return CGSizeMake(MAX(50.0, w), MAX(52.0, cfg.iconSize + 10.0 + nameH));
+            return CGSizeMake(MAX(50.0, w), MAX(52.0, effIcon + 10.0 + nameH));
+        }
+        case LCATLayoutModeBannerTiles: {
+            NSInteger cols = cfg.effectiveColumnsPerRow;
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            return CGSizeMake(MAX(60.0, w), MAX(84.0, MAX(60.0, w) / 2.8));
+        }
+        case LCATLayoutModeCollectionFolders: {
+            NSInteger cols = cfg.effectiveColumnsPerRow;
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            return CGSizeMake(MAX(60.0, w), MAX(60.0, w) + (cfg.showAppNames ? 26.0 : 4.0));
+        }
+        case LCATLayoutModeFeaturedGrid: {
+            NSInteger cols = cfg.effectiveColumnsPerRow;
+            CGFloat w = floor((availW - sp * (cols - 1)) / cols);
+            if (indexPath.section == 0) {
+                return CGSizeMake(MAX(60.0, w), MAX(84.0, MAX(60.0, w) / 2.8));
+            }
+            return CGSizeMake(MAX(60.0, w), MAX(92.0, effIcon + 24.0));
         }
         case LCATLayoutModeNativeList:
         default:
@@ -1985,8 +2012,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
                               cacheKey:entry.storageKey
                                 accent:accent
                               settings:s
+                          layoutConfig:[s layoutConfigForMode:LCATLayoutModeCollectionFolders]
                             isDarkWall:preset.isDark
-                              needsJIT:(entry.isJITNeeded && s.showJITBadge)
+                              needsJIT:entry.isJITNeeded
                               isLocked:entry.isLocked
                            minimalMode:NO];
                 [tile addSubview:iv];
@@ -2125,27 +2153,27 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     // 勾选必须每次打开菜单时按当前 layoutMode 现算：UIMenu 是不可变
     // 快照，只建一次再原地改 UIAction.state，系统呈现的仍是建菜单
     // 那刻的勾选（真机：选了大型海报，√ 还打在建菜单时的桌面网格）。
-    // 用不缓存的延迟元素，打开时现建六个动作，勾选与枚举值一一对应；
+    // 用不缓存的延迟元素，打开时现建九个动作，勾选与枚举值一一对应；
     // 关闭动画中途不替换菜单，图标覆盖层也不受影响。
     UIDeferredMenuElement *deferred =
         [UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
         NSMutableArray<UIAction *> *actions = [NSMutableArray array];
         NSInteger startIdx = LCATIsBuiltInHostManagedMode() ? 1 : 0;
-        for (NSInteger i = startIdx; i <= 5; i++) {
+        for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
             NSString *title = [LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i];
             NSString *iconName = LCATLayoutIconName((LCATLayoutMode)i);
             UIAction *act = [UIAction actionWithTitle:title
                                                 image:[UIImage systemImageNamed:iconName]
                                            identifier:nil
                                               handler:^(UIAction *a) {
-                LCATSettingsStore *st = [LCATSettingsStore shared];
-                st.layoutMode = (LCATLayoutMode)i;
+
                 // 先当帧换图标并提交上屏，再广播整页刷新：广播同步重排
                 // 整页，若图标改动压在同一帧事务里等它跑完才呈现，
                 // 就会先空圆、过几秒才出图标。
                 LCATUpdateLayoutButtonIcon(weakSelf.layoutIconView, weakSelf.layoutButton, (LCATLayoutMode)i);
                 [CATransaction flush];
-                [st saveAndNotify];
+                // 横屏独立布局时写 landscapeLayoutMode，否则选了不生效
+                [weakSelf applyUserSelectedLayoutMode:(LCATLayoutMode)i];
                 if (i != LCATLayoutModeNativeList) {
                     [LCATToastBannerView showInView:weakSelf.view symbolName:iconName message:[NSString stringWithFormat:@"已切换为%@", title]];
                 }
@@ -2460,7 +2488,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (self.filtered.count == 0) return;
     NSInteger count = (NSInteger)self.filtered.count;
     NSInteger cols = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover)
-        ? 1 : MAX(1, [s layoutConfigForMode:[self effectiveLayoutMode]].columnsPerRow);
+        ? 1 : [s layoutConfigForMode:[self effectiveLayoutMode]].effectiveColumnsPerRow;
 
     if (action == LCATGamepadActionLeft) self.focusedIndex = MAX(0, self.focusedIndex - 1);
     else if (action == LCATGamepadActionRight) self.focusedIndex = MIN(count - 1, self.focusedIndex + 1);

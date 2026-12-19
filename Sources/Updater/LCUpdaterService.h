@@ -83,6 +83,10 @@ FOUNDATION_EXPORT NSString * const LCUpdaterSnapshotDidRefreshNotification;
 /// legacy authorizations fall back to the global UDID).
 - (nullable NSString *)deviceUDIDForSourceURL:(NSURL *)url;
 - (BOOL)isUnlockedJSONSource:(NSURL *)url;
+/// Clear only this source's unlock authorization (per-source UDID entry
+/// included) plus its unlocked-payload and parsed caches. The source
+/// itself, the global device UDID and other sources are untouched.
+- (void)clearUnlockAuthorizationForSourceURL:(NSURL *)url;
 /// Redeem unlock code: GET unlockURL + udid + code (HTTPS only,
 /// redirect-guarded). On success the exact sourceURL is authorized
 /// for ?udid= refreshes and the locked cache is dropped.

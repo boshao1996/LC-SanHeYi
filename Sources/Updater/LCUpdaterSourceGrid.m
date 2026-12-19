@@ -1108,7 +1108,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
         }
         // 反馈：图标变勾，1.2 秒后恢复
         [_duplicateButton setImage:[UIImage systemImageNamed:@"checkmark"] forState:UIControlStateNormal];
-        _duplicateButton.accessibilityLabel = @"已复制 IPA 直链";
+        _duplicateButton.accessibilityLabel = @"已复制";
         NSString *copied = self.duplicateText;
         __weak typeof(self) weakSelf = self;
         dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(1.2 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
@@ -1603,7 +1603,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 - (void)tapCopyURL {
     if (self.app.downloadURL.length == 0) return;
     [UIPasteboard generalPasteboard].string = self.app.downloadURL;
-    LCATGlassAlertController *ok = [LCATGlassAlertController alertControllerWithTitle:@"已复制" message:self.app.downloadURL preferredStyle:LCATGlassAlertStyleAlert];
+    LCATGlassAlertController *ok = [LCATGlassAlertController alertControllerWithTitle:@"已复制" message:nil preferredStyle:LCATGlassAlertStyleAlert];
     [ok addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:ok animated:YES completion:nil];
 }
@@ -1698,9 +1698,17 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
     [[LCATPageBeautifier shared] applyBeautifyToPluginViewController:self];
+    __weak typeof(self) weakSelf = self;
     [[LCUpdaterService sharedService] refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
         [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
-        [self refreshPluginSourcesBadge];
+        [weakSelf refreshPluginSourcesBadge];
+        // 不只刷角标：按新快照重建已安装状态（installedVersionByBundleID）
+        // 并重排列表，装/卸/更新后回源页按钮态立刻跟上。
+        if (snapshot) {
+            [[LCSGSourceManager shared] rebuildFromSnapshotAsync:snapshot completion:^{
+                [weakSelf rebuildDisplayedApps];
+            }];
+        }
     }];
 }
 
@@ -1726,6 +1734,8 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 }
 - (void)handleSourceListLongPress:(UILongPressGestureRecognizer *)gr {
     if (gr.state != UIGestureRecognizerStateBegan) return;
+    // 只在源列表长按复制源地址；应用列表里同下标是应用不是源，误触发会复制错源。
+    if (![self isShowingSourceList]) return;
     NSIndexPath *ip = [self.mainCollectionView indexPathForItemAtPoint:[gr locationInView:self.mainCollectionView]];
     NSArray *repos = [self displayedRepos];
     if (ip && ip.item < (NSInteger)repos.count) [self copySourceURL:[repos[ip.item] url]];
@@ -2475,6 +2485,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 @implementation LCSGHostCoordinator {
     NSTimer *_pollTimer;
+    NSTimeInterval _pollInterval;
 }
 
 + (instancetype)shared {
@@ -2496,12 +2507,23 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
     dispatch_async(dispatch_get_main_queue(), ^{
-        self->_pollTimer = [NSTimer scheduledTimerWithTimeInterval:0.5 // 省电：轮询减半
-                                                            target:self
-                                                          selector:@selector(tick)
-                                                          userInfo:nil
-                                                           repeats:YES];
+        [self schedulePollTimerWithInterval:0.5];
+        [self tick];
     });
+}
+
+/// 自适应轮询：源页前台 0.5s 保响应，其余（其它 tab/客体 App/无宿主）
+/// 2s 省电。间隔没变不重建定时器。
+- (void)schedulePollTimerWithInterval:(NSTimeInterval)interval {
+    if (_pollTimer && fabs(_pollInterval - interval) < 0.01) return;
+    [_pollTimer invalidate];
+    _pollInterval = interval;
+    _pollTimer = [NSTimer scheduledTimerWithTimeInterval:interval
+                                                  target:self
+                                                selector:@selector(tick)
+                                                userInfo:nil
+                                                 repeats:YES];
+    _pollTimer.tolerance = interval * 0.2;
 }
 
 - (UIWindow *)activeKeyWindow {
@@ -2570,7 +2592,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     self.floatingToggleButton.backgroundColor = [[LCATSettingsStore shared] resolvedPrimaryColor];
     NSString *iconName = self.overlayActive ? @"list.bullet" : @"square.grid.2x2.fill";
     [self.floatingToggleButton setImage:[UIImage systemImageNamed:iconName] forState:UIControlStateNormal];
-    // tick runs every 0.25s; only restack when something actually covered it.
+    // tick polls adaptively (0.5s/2s); only restack when something actually covered it.
     if (window.subviews.lastObject != self.floatingToggleButton) {
         [window bringSubviewToFront:self.floatingToggleButton];
     }
@@ -2633,21 +2655,29 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     }
     // Inside a guest app the host UI is gone; keep our overlay and button off.
     if (!LCUpdaterIsHostUI()) {
+        [self schedulePollTimerWithInterval:2.0];
         [self hideOverlay];
         self.floatingToggleButton.hidden = YES;
         return;
     }
     UIWindow *window = [self activeKeyWindow];
-    if (!window) return;
+    if (!window) {
+        [self schedulePollTimerWithInterval:2.0];
+        return;
+    }
 
     UITabBarController *tbc = self.tabBarController;
     if (!tbc || tbc.view.window != window) {
         tbc = [self findTabBarControllerFrom:window.rootViewController];
         self.tabBarController = tbc;
     }
-    if (!tbc) return;
+    if (!tbc) {
+        [self schedulePollTimerWithInterval:2.0];
+        return;
+    }
 
     BOOL onSources = [self isOnSourcesTab:tbc];
+    [self schedulePollTimerWithInterval:onSources ? 0.5 : 2.0];
     BOOL hasModal = (tbc.presentedViewController != nil || self.overlayVC.presentedViewController != nil);
 
     [self ensureFloatingButtonInWindow:window];

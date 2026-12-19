@@ -2178,6 +2178,8 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)rememberCurrentApp;
 - (NSArray<NSDictionary *> *)orderedAppsForMenu;
 - (NSArray<NSDictionary *> *)orderedAppsForMenuWithRecent:(BOOL)recentFirst;
+- (NSArray<NSDictionary *> *)orderedAppsForMenuWithRecent:(BOOL)recentFirst
+                                            excludeBuiltin:(BOOL)excludeBuiltin;
 - (void)closeSettings;
 - (void)populateSettingsCategory:(NSString *)category stack:(UIStackView *)stack;
 - (void)compatibilityPage:(UIStackView *)stack;
@@ -2336,6 +2338,9 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,sideSel) ||
        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,procSel)) return;
     if(self.window && self.window.windowScene != scene) [self detachFromScene];
+    // detach 停了 tab 轮询；换 scene 继续安装时在此重启（模块关时
+    // startHostTabPollingIfNeeded 内的门控会挡住，不复活）。
+    [self startHostTabPollingIfNeeded];
     FMStyleScene=scene;
     [self observeAppearanceInScene:scene];
     if(self.window) {
@@ -2687,6 +2692,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
 // 与下次 install 重试。标记在真正呈现完成后才写，避免没弹成就记已读。
 - (void)presentFirstUseGuideIfNeeded {
     static BOOL presenting=NO;
+    // 关悬浮球模块时不弹首次说明，也不写已读标记；重开后照常弹。
+    if(!FMModuleEnabled()) return;
     if(FMFirstUseGuideShownCached) return;
     if([StringPref(@"fmFirstUseGuideShownVersion",@"") isEqualToString:FM_MENU_VERSION]) { FMFirstUseGuideShownCached=YES; return; }
     if(presenting || !FMHostUI()) return;
@@ -3141,7 +3148,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     [self openSettings];
 }
 - (void)startHostTabPollingIfNeeded {
-    if(self.hostTabPollTimer || !FMHostUI()) return;
+    // 模块关时不启动 tab 轮询（detach 已停的 timer 不被重装路径复活）。
+    if(self.hostTabPollTimer || !FMHostUI() || !FMModuleEnabled()) return;
     self.lastHostTabAllowsBead=-1;
     __weak typeof(self) weakSelf=self;
     // 省电：0.5s 轮询并设 tolerance；只在显隐状态变化时重绘。
@@ -4088,7 +4096,10 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(pw<=0) return;
     // A real side drawer: apps and actions share one continuous vertical
     // capsule. Heights depend on the number of visible guests and footer keys.
-    NSUInteger appCount=[self visibleApps].count;
+    // 坞高度按坞内实际显示数算：内置 SideStore 坞内隐藏，不占一行。
+    NSUInteger appCount=0;
+    for(NSDictionary *app in [self visibleApps])
+        if(![app[@"builtin"] boolValue]) appCount++;
     // 收藏区是坞列表顶部的纵向分区（宽度 80、图标 56 不变、逐个弹出），
     // 不再预留横向收藏条的高度；appPage 负责分隔线与星标。
     // Dock footer: house (回 APP 界面) first, then PiP stop while active.
@@ -4316,14 +4327,31 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     }
 }
 - (NSArray<NSDictionary *> *)orderedAppsForMenu {
-    return [self orderedAppsForMenuWithRecent:BoolPref(@"recentAppsFirst",YES)];
+    // 本入口只供坞面使用：经典坞（appPage）与任务切换器坞
+    // （presentAdaptiveDrawer 传给 TaskSwitcher 的 apps）。内置
+    // SideStore 在坞内隐藏（排序前过滤，不占收藏名额）；管理页
+    // 「应用列表」走 orderedAppsForMenuWithRecent:NO 全量清单，
+    // 仍正常显示它，收藏/排序存值也不因坞过滤丢失。
+    return [self orderedAppsForMenuWithRecent:BoolPref(@"recentAppsFirst",YES)
+                              excludeBuiltin:YES];
 }
 // 坞与管理页共用同一顺序口径：隐藏分区最后；收藏（最多 4 个、按收藏
 // 先后）在坞顶部优先；其后 recentFirst 开时按最近打开、关时严格按
 // 手动排序（当前/最近第一不再恒置顶，当前应用只保留绿点标识）。
-// 管理页传 recentFirst=NO 编辑手动序，与坞关置顶时完全一致。
+// 管理页传 recentFirst=NO 编辑手动序；坞面另传 excludeBuiltin=YES，
+// 其余顺序与管理页一致。
 - (NSArray<NSDictionary *> *)orderedAppsForMenuWithRecent:(BOOL)recentFirst {
+    return [self orderedAppsForMenuWithRecent:recentFirst excludeBuiltin:NO];
+}
+- (NSArray<NSDictionary *> *)orderedAppsForMenuWithRecent:(BOOL)recentFirst
+                                            excludeBuiltin:(BOOL)excludeBuiltin {
     NSArray<NSDictionary *> *apps=[self visibleApps];
+    if(excludeBuiltin) {
+        NSMutableArray<NSDictionary *> *filtered=[NSMutableArray arrayWithCapacity:apps.count];
+        for(NSDictionary *app in apps)
+            if(![app[@"builtin"] boolValue]) [filtered addObject:app];
+        apps=filtered;
+    }
     if(apps.count<2) return apps;
     NSArray<NSString *> *favorites=[self favorites];
     NSMutableDictionary<NSString *,NSNumber *> *favoriteRank=[NSMutableDictionary dictionary];
@@ -4688,14 +4716,15 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 }
 
 // 收藏区（坞顶部，最多 4 个、按收藏先后）：隐藏的收藏不进收藏区，
-// 仍留在隐藏分区；全部应用都收藏时也照常显示。
+// 仍留在隐藏分区；全部应用都收藏时也照常显示。内置 SideStore
+// 坞内隐藏，即使曾被收藏也不占收藏区名额（存值保留）。
 - (NSArray<NSDictionary *> *)pinnedApps {
     NSArray<NSDictionary *> *apps=[self visibleApps];
     NSMutableArray<NSDictionary *> *pinned=[NSMutableArray array];
     for(NSString *key in [self favorites]) {
         if(pinned.count>=4) break;
         for(NSDictionary *item in apps) {
-            if([item[@"hidden"] boolValue]) continue;
+            if([item[@"hidden"] boolValue] || [item[@"builtin"] boolValue]) continue;
             if([key isEqualToString:FMAppKey(item)] || [key isEqualToString:item[@"path"]]) {
                 if(![pinned containsObject:item]) [pinned addObject:item];
                 break;
@@ -5251,6 +5280,12 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     _transitionToLandscape=NO;
     _isPanning=NO;
     _panOrb=nil;
+    // 关模块（orbitWillStop）与 scene 断开都走 detach：tab 轮询一并停，
+    // 不再每 0.5s 空转调 presentFirstUseGuideIfNeeded/draw 判定。
+    // 换 scene 重装时 installIfPossible 会重新 start（模块开才启动）。
+    [self.hostTabPollTimer invalidate];
+    self.hostTabPollTimer=nil;
+    self.lastHostTabAllowsBead=-1;
     [self.orbUpdateTimer invalidate];
     self.orbUpdateTimer=nil;
     [self invalidatePendingLaunch];
@@ -7102,7 +7137,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     [UIPasteboard generalPasteboard].string=@"BoShao_Btc";
     NSURL *url=[NSURL URLWithString:@"weixin://"];
     BOOL canOpen=url && [UIApplication.sharedApplication canOpenURL:url];
-    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"已复制微信号"
+    LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"已复制"
         message:canOpen?@"BoShao_Btc，正在打开微信，添加朋友粘贴搜索":@"BoShao_Btc"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"好" style:LCATGlassAlertActionStyleDefault handler:nil]];

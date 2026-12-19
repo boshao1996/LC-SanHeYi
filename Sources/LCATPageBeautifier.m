@@ -3,6 +3,7 @@
 #import "LCATThemeModel.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATBackgroundEngine.h"
+#import "LCATEmbeddedAssets.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
 
@@ -289,11 +290,9 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (nav.navigationBar.overrideUserInterfaceStyle != targetStyle) {
         nav.navigationBar.overrideUserInterfaceStyle = targetStyle;
     }
-    UIColor *targetTint = active ? [s resolvedPrimaryColor] : nil;
-    if ((targetTint == nil && nav.navigationBar.tintColor != nil) ||
-        (targetTint != nil && ![nav.navigationBar.tintColor isEqual:targetTint])) {
-        nav.navigationBar.tintColor = targetTint;
-    }
+    // 导航栏 tint 恒置系统色：主题色不染源/模块/设置导航按钮。
+    // （此前先写主题色、revision 命中又提前 return，nil 还原走不到。）
+    if (nav.navigationBar.tintColor != nil) nav.navigationBar.tintColor = nil;
 
     NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(nav, kLCATBarStyleRevisionKey);
@@ -351,11 +350,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (tbc.tabBar.overrideUserInterfaceStyle != targetStyle) {
         tbc.tabBar.overrideUserInterfaceStyle = targetStyle;
     }
-    UIColor *targetTint = active ? [s resolvedPrimaryColor] : nil;
-    if ((targetTint == nil && tbc.tabBar.tintColor != nil) ||
-        (targetTint != nil && ![tbc.tabBar.tintColor isEqual:targetTint])) {
-        tbc.tabBar.tintColor = targetTint;
-    }
+    if (tbc.tabBar.tintColor != nil) tbc.tabBar.tintColor = nil; // 标签栏恒系统色
 
     NSNumber *token = @(self.styleRevision * 2 + (active ? 1 : 0));
     NSNumber *applied = objc_getAssociatedObject(tbc, kLCATBarStyleRevisionKey);
@@ -394,6 +389,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (!vc || !vc.isViewLoaded || !vc.view) return;
     objc_setAssociatedObject(vc, kLCATPluginPageKey, @YES, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     BOOL enable = [self shouldBeautifyNow];
+    if (vc.view.tintColor != nil) vc.view.tintColor = nil; // 源页控件保持系统色
     if (enable) [self ensureSharedWallpaperLoaded];
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
     // Same revision guard as the native-page path: viewWillAppear calls
@@ -474,23 +470,14 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 
     LCATSecondaryBackdropView *bg = objc_getAssociatedObject(vc, kLCATSecondaryBackdropKey);
 
-    LCATSettingsStore *s = [LCATSettingsStore shared];
-    LCATThemePreset *p = [s activePreset];
-    BOOL barEnable = [self shouldThemeBarsNow];
     UIUserInterfaceStyle targetStyle = UIUserInterfaceStyleUnspecified;
     if (vc.overrideUserInterfaceStyle != targetStyle) {
         vc.overrideUserInterfaceStyle = targetStyle;
     }
 
-    if (enable || barEnable) {
-        UIColor *targetTint = [s resolvedPrimaryColor];
-        if (![vc.view.tintColor isEqual:targetTint]) {
-            vc.view.tintColor = targetTint;
-        }
-    }
+    // 只美化背景，源/模块/设置页面文字与控件保持系统色，不跟主题色。
+    if (vc.view.tintColor != nil) vc.view.tintColor = nil;
     if (enable) {
-        // 只美化背景，源/模块/设置页面文字与控件保持系统色，不跟主题文字色
-        vc.view.tintColor = nil;
 
         if (listScroll) {
             if (!objc_getAssociatedObject(listScroll, kLCATOriginalScrollBgColorKey)) {
@@ -545,7 +532,7 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
             tv.backgroundColor = restoredColor;
         }
         objc_setAssociatedObject(vc, kLCATSecondaryBackdropKey, nil, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
-        vc.view.tintColor = [self shouldThemeBarsNow] ? [s resolvedPrimaryColor] : nil;
+        vc.view.tintColor = nil;
         state.appliedRevision = self.styleRevision;
         state.appliedEnabled = NO;
         state.mountRetries = 0;
@@ -614,16 +601,11 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
 - (void)syncBarsIfNeededInWindow:(UIWindow *)window {
     if (!window || !window.rootViewController) return;
     BOOL barEnable = [self shouldThemeBarsNow];
-    LCATSettingsStore *s = [LCATSettingsStore shared];
     UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {
         window.overrideUserInterfaceStyle = winStyle;
     }
-    UIColor *winTint = (barEnable || [self shouldBeautifyNow]) ? [s resolvedPrimaryColor] : nil;
-    if ((winTint == nil && window.tintColor != nil) ||
-        (winTint != nil && ![window.tintColor isEqual:winTint])) {
-        window.tintColor = winTint;
-    }
+    if (window.tintColor != nil) window.tintColor = nil; // window 共享四页，恒系统色
     [self syncBarsInControllerTree:window.rootViewController barEnable:barEnable];
 }
 
@@ -631,17 +613,12 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
     if (!window || !window.rootViewController) return;
     BOOL barEnable = [self shouldThemeBarsNow];
     BOOL enable = [self shouldBeautifyNow];
-    LCATSettingsStore *s = [LCATSettingsStore shared];
 
     UIUserInterfaceStyle winStyle = UIUserInterfaceStyleUnspecified;
     if (window.overrideUserInterfaceStyle != winStyle) {
         window.overrideUserInterfaceStyle = winStyle;
     }
-    UIColor *winTint = (barEnable || enable) ? [s resolvedPrimaryColor] : nil;
-    if ((winTint == nil && window.tintColor != nil) ||
-        (winTint != nil && ![window.tintColor isEqual:winTint])) {
-        window.tintColor = winTint;
-    }
+    if (window.tintColor != nil) window.tintColor = nil; // window 共享四页，恒系统色
 
     if (enable) [self ensureSharedWallpaperLoaded];
     [self walkAndStyleController:window.rootViewController skipping:skipVC barEnable:barEnable leafEnable:enable];

@@ -126,16 +126,22 @@
         case LCATCornerStyleExtraRounded: return size * 0.32;
         case LCATCornerStyleCircle: return size * 0.50;
         case LCATCornerStyleCustom:
+        case LCATCornerStyleSystemSquircle:
+        default:
+            // 圆角滑杆按布局分别保存：当前布局滑杆 >0 就按滑杆值走，
+            // 内层裁剪不再把滑杆封顶在系统拟合值；滑杆为 0 才自动拟合。
+            // 选「系统拟合」预设时设置页会把当前布局滑杆清 0。
             if (self.customCornerRadius > 0.5) {
                 return MIN(self.customCornerRadius, size * 0.50);
             }
             return size * 0.2237;
-        case LCATCornerStyleSystemSquircle:
-        default:
-            return size * 0.2237;
     }
 }
 
+- (CGFloat)currentCornerRadius {
+    CGFloat size = MIN(CGRectGetWidth(self.bounds), CGRectGetHeight(self.bounds));
+    return [self cornerRadiusForSize:size];
+}
 
 - (void)configureWithImage:(nullable UIImage *)image
                   cacheKey:(nullable NSString *)cacheKey
@@ -145,12 +151,27 @@
                   needsJIT:(BOOL)needsJIT
                   isLocked:(BOOL)isLocked
                minimalMode:(BOOL)minimalMode {
+    [self configureWithImage:image cacheKey:cacheKey accent:accent settings:settings
+                layoutConfig:nil isDarkWall:isDarkWall needsJIT:needsJIT
+                    isLocked:isLocked minimalMode:minimalMode];
+}
+
+- (void)configureWithImage:(nullable UIImage *)image
+                  cacheKey:(nullable NSString *)cacheKey
+                    accent:(UIColor *)accent
+                  settings:(LCATSettingsStore *)settings
+              layoutConfig:(nullable LCATLayoutConfig *)layoutConfig
+                isDarkWall:(BOOL)isDarkWall
+                  needsJIT:(BOOL)needsJIT
+                  isLocked:(BOOL)isLocked
+               minimalMode:(BOOL)minimalMode {
     self.cornerStyle = settings.iconCornerStyle;
-    self.customCornerRadius = settings.iconCornerRadius;
+    self.customCornerRadius = layoutConfig ? layoutConfig.iconCornerRadius : settings.iconCornerRadius;
     self.naturalShadowEnabled = !settings.ultraMinimalMode && settings.iconNaturalShadowEnabled;
-    self.adaptiveBorderEnabled = settings.iconBorderEnabled;
+    self.adaptiveBorderEnabled = layoutConfig ? layoutConfig.iconBorderEnabled : settings.iconBorderEnabled;
     self.highlightEnabled = !settings.ultraMinimalMode && !settings.lowPowerMode && settings.iconHighlightEnabled;
-    self.glowEnabled = !settings.ultraMinimalMode && !settings.lowPowerMode && settings.iconGlowEnabled;
+    self.glowEnabled = !settings.ultraMinimalMode && !settings.lowPowerMode &&
+        (layoutConfig ? layoutConfig.iconGlowEnabled : settings.iconGlowEnabled);
     self.minimalDotBadge = settings.minimalDotBadgeEnabled || minimalMode;
     self.smartNormalize = settings.smartIconNormalizeEnabled;
     self.darkWall = isDarkWall;

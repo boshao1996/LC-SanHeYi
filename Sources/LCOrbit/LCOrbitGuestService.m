@@ -145,6 +145,9 @@ static NSArray<NSDictionary *> *ScanInstalledApps(NSMutableArray<NSString *> *di
                 scope,entry,reason.length?reason:@"ready"]];
         }
     }
+    // 内置 SideStore 保留在全量清单里（应用列表正常显示）；经典坞与
+    // 任务切换器坞的隐藏由 FloatingMenu 的坞数据源过滤 builtin 完成，
+    // 不要在这里删，否则应用列表也看不到它。
     NSString *sideStore=SideStoreFramework();
     if(sideStore.length) [list addObject:@{@"path":@"builtinSideStore",@"title":@"SideStore",
         @"uuid":@"builtin",@"bundle":@"builtinSideStore",@"folder":sideStore,

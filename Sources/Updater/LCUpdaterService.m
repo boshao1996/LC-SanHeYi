@@ -587,9 +587,13 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             [[NSFileManager defaultManager] removeItemAtURL:unlockedCache error:nil];
         }
         NSString *parsedKey = [@"json:" stringByAppendingString:url.absoluteString ?: @""];
-        NSURL *meta = [self parsedCacheFileURLForKey:parsedKey suffix:@"meta"];
-        if (meta) {
-            [[NSFileManager defaultManager] removeItemAtURL:meta error:nil];
+        // 解析缓存（plist）与 validators（meta）一并清：只清 meta 的话
+        // 解锁版解析结果还会被读回，清除解锁等于没清。
+        for (NSString *suffix in @[@"plist", @"meta"]) {
+            NSURL *file = [self parsedCacheFileURLForKey:parsedKey suffix:suffix];
+            if (file) {
+                [[NSFileManager defaultManager] removeItemAtURL:file error:nil];
+            }
         }
     }
     @synchronized (_persistLock) {
@@ -613,6 +617,11 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             [[self defaults] synchronize];
         }
     }
+}
+- (void)clearUnlockAuthorizationForSourceURL:(NSURL *)url {
+    if (!url) return;
+    // 只清该源授权+解锁/解析缓存；不删源、不动全局 UDID 与其他源。
+    [self clearUnlockAuthorizationsForURLs:@[url]];
 }
 - (NSURL *)fetchURLForJSONSource:(NSURL *)url {
     if (![self isUnlockedJSONSource:url]) return url;

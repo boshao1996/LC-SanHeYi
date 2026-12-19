@@ -130,9 +130,10 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 // Per-layout-mode configuration: each of the 9 layout modes keeps its own
 // columns / icon size / spacing / corner radius / card opacity / font size etc.
 @interface LCATLayoutConfig : NSObject
-@property (nonatomic) NSInteger columnsPerRow;        // 1..6
-@property (nonatomic) CGFloat iconSize;               // 40..96
-@property (nonatomic) CGFloat itemSpacing;            // 4..28
+@property (nonatomic) LCATLayoutMode layoutMode;     // 本配置所属布局（取自动值默认值用）
+@property (nonatomic) NSInteger columnsPerRow;        // 0=自动（该布局默认值），1..6
+@property (nonatomic) CGFloat iconSize;               // 0=自动，40..96
+@property (nonatomic) CGFloat itemSpacing;            // 0=自动，4..28
 @property (nonatomic) CGFloat iconCornerRadius;       // 0..48 (0 = adaptive squircle)
 @property (nonatomic) BOOL iconBorderEnabled;
 @property (nonatomic) BOOL iconGlowEnabled;
@@ -142,6 +143,10 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) CGFloat fontSize;               // 10..20
 @property (nonatomic) BOOL showJITBadge;
 + (instancetype)defaultConfigForMode:(LCATLayoutMode)mode;
+// 自动值（0）解析为该布局的默认列数/图标大小/间距，消费方一律读这三个。
+- (NSInteger)effectiveColumnsPerRow;
+- (CGFloat)effectiveIconSize;
+- (CGFloat)effectiveItemSpacing;
 - (NSDictionary *)toDictionary;
 - (void)applyDictionary:(NSDictionary *)dict;
 @end
@@ -176,9 +181,9 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic) BOOL complexBgReadabilityEnabled;
 - (LCATLayoutConfig *)layoutConfigForMode:(LCATLayoutMode)mode;
 - (LCATLayoutConfig *)currentLayoutConfig;
-@property (nonatomic) NSInteger columnsPerRow;        // 2..6 (default 4 for grid, 2 for cards/posters)
-@property (nonatomic) CGFloat iconSize;               // 42..96
-@property (nonatomic) CGFloat itemSpacing;            // 4..28
+@property (nonatomic) NSInteger columnsPerRow;        // 0=自动，1..6
+@property (nonatomic) CGFloat iconSize;               // 0=自动，40..96
+@property (nonatomic) CGFloat itemSpacing;            // 0=自动，4..28
 @property (nonatomic) CGFloat iconCornerRadius;       // 0..48 (0 = adaptive squircle)
 @property (nonatomic) BOOL iconBorderEnabled;
 @property (nonatomic) BOOL iconGlowEnabled;

@@ -260,7 +260,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         if (self.navigationController.navigationBar.overrideUserInterfaceStyle != targetStyle) {
             self.navigationController.navigationBar.overrideUserInterfaceStyle = targetStyle;
         }
-        self.navigationController.navigationBar.tintColor = primary;
+        self.navigationController.navigationBar.tintColor = nil; // 导航栏保持系统色，不染源/模块/设置
     }
     self.view.tintColor = primary;
     for (UITableViewCell *cell in self.tableView.visibleCells) {
@@ -359,7 +359,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     switch (section) {
         case 0: return @"自动识别日夜关闭时，选日间/夜间主题即立即应用。全局文字颜色作用于 APP 界面与各布局应用文字（布局独立文字色优先）；源/模块/设置页保持系统色。要乐奈装饰关闭时显示各主题的预设图案。";
         case 1: return @"铺满裁剪：居中铺满，忽略缩放/偏移。完整适应：整图居中。自由偏移：才应用上方缩放与偏移滑杆。低功耗/极简零动画时 GIF 与视频壁纸只显示静态帧。";
-        case 2: return @"除 JIT 标记为全局一份外，其余按布局模式分别保存。排序关系：隐藏应用沉底，置顶应用排在非置顶之前，其余再按所选排序方式（自定义/最近游玩/次数/名称）。封面与简介在卡片/横向封面/海报与详情页显示；桌面网格与极简模式只显示图标和名称。极简模式显示名称时出名称标签（文字大小/颜色生效）；极简无卡片，卡片透明度对它不生效。关显示名称时副标题/简介/元信息一并隐藏。";
+        case 2: return @"列数/图标大小/间距滑杆拖到 0 为自动（该布局默认值），1 列可直接选。横屏策略选独立后用横屏独立布局；圆角预设优先于圆角滑杆，动滑杆切回自定义、选系统拟合清当前布局滑杆。密度标准档不改现有外观。除 JIT 标记为全局一份外，其余按布局模式分别保存。排序关系：隐藏应用沉底，置顶应用排在非置顶之前，其余再按所选排序方式（自定义/最近游玩/次数/名称）。封面与简介在卡片/横向封面/海报与详情页显示；桌面网格与极简模式只显示图标和名称。极简模式显示名称时出名称标签（文字大小/颜色生效）；极简无卡片，卡片透明度对它不生效。关显示名称时副标题/简介/元信息一并隐藏。";
         case 3: return @"液态玻璃总开关关闭时卡片与选中分类胶囊为非玻璃实底外观。底部状态小胶囊关闭时手柄连接也不强制显示。";
         default: return nil;
     }
@@ -370,7 +370,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         case 0: return [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"] ? 8 : 7;
             // (启用内置主题) / Auto day/night / Light / Dark / Primary / Text / Border / Rana
         case 1: return 11; // Portrait bg / Landscape bg / Blur / Brightness / Opacity / Scale / OffsetX / OffsetY / Crop / Parallax / Clear bg
-        case 2: return 18; // Layout / Columns / IconSize / Spacing / CornerRadius / IconBorder / IconGlow / CardOpacity / ShowNames / AppTextColor / FontFamily / FontSize / ShowJIT / PerGameAutoTheme / SortMode / CategoryBar / AutoAccent / OpenDetailOnTap
+        case 2: return 27; // 上 18 项 + 横屏策略/横屏独立布局/布局密度/圆角样式 + 自然阴影/高光/智能去白边/极简小圆点/复杂背景可读性
         case 3: return 9; // LiquidGlass / Native iOS26 Glass / Intensity / ButtonStyle / PopupStyle / GlobalBars / BeautifyOtherPages / AutoLandscapeConsole / StatusPill
         case 4: return 4;  // LowPower / UltraMinimal / GameController / ResetDefaults
         default: return 0;
@@ -501,9 +501,9 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     if (sec == 2) {
         BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
         if (row == 0) return [self valueCellTitle:(hostManaged ? @"应用展示布局模式（8 种）" : @"应用展示布局模式（9 种）") detail:[LCATSettingsStore nameForLayoutMode:s.layoutMode] colorDot:nil];
-        if (row == 1) return [self sliderCellTitle:@"每行应用数量（当前模式）" valueString:[NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:1 max:6 tag:210];
-        if (row == 2) return [self sliderCellTitle:@"应用图标大小" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:40 max:96 tag:211];
-        if (row == 3) return [self sliderCellTitle:@"应用卡片间距" valueString:[NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:4 max:28 tag:212];
+        if (row == 1) return [self sliderCellTitle:@"每行应用数量（0 为自动）" valueString:s.columnsPerRow <= 0 ? @"自动" : [NSString stringWithFormat:@"%ld 列", (long)s.columnsPerRow] value:(float)s.columnsPerRow min:0 max:6 tag:210];
+        if (row == 2) return [self sliderCellTitle:@"应用图标大小（0 为自动）" valueString:s.iconSize < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.iconSize)] value:(float)s.iconSize min:0 max:96 tag:211];
+        if (row == 3) return [self sliderCellTitle:@"应用卡片间距（0 为自动）" valueString:s.itemSpacing < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.itemSpacing)] value:(float)s.itemSpacing min:0 max:28 tag:212];
         if (row == 4) return [self sliderCellTitle:@"图标圆角（0 为 iOS 自动）" valueString:s.iconCornerRadius < 0.5 ? @"自动" : [NSString stringWithFormat:@"%d pt", (int)lround(s.iconCornerRadius)] value:(float)s.iconCornerRadius min:0 max:44 tag:213];
         if (row == 5) return [self switchCellTitle:@"图标描边边框" value:s.iconBorderEnabled tag:102 action:@selector(switchChanged:)];
         if (row == 6) return [self switchCellTitle:@"图标柔和发光效果" value:s.iconGlowEnabled tag:103 action:@selector(switchChanged:)];
@@ -517,7 +517,16 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         if (row == 14) return [self valueCellTitle:@"应用排序方式" detail:[LCATSettingsStore nameForSortMode:s.sortMode] colorDot:nil];
         if (row == 15) return [self switchCellTitle:@"显示游戏分类筛选栏" value:s.showCategoryBar tag:129 action:@selector(switchChanged:)];
         if (row == 16) return [self switchCellTitle:@"智能图标/封面自动取色光效" value:s.autoGameAccentColor tag:130 action:@selector(switchChanged:)];
-        return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
+        if (row == 17) return [self switchCellTitle:@"轻点游戏先打开详情页" value:s.openDetailOnTap tag:131 action:@selector(switchChanged:)];
+        if (row == 18) return [self valueCellTitle:@"横屏布局策略" detail:[LCATSettingsStore nameForLandscapePolicy:s.landscapePolicy] colorDot:nil];
+        if (row == 19) return [self valueCellTitle:@"横屏独立布局" detail:[LCATSettingsStore nameForLayoutMode:s.landscapeLayoutMode] colorDot:nil];
+        if (row == 20) return [self valueCellTitle:@"布局密度" detail:[LCATSettingsStore nameForLayoutDensity:s.layoutDensity] colorDot:nil];
+        if (row == 21) return [self valueCellTitle:@"图标圆角样式" detail:[LCATSettingsStore nameForCornerStyle:s.iconCornerStyle] colorDot:nil];
+        if (row == 22) return [self switchCellTitle:@"图标自然阴影" value:s.iconNaturalShadowEnabled tag:140 action:@selector(switchChanged:)];
+        if (row == 23) return [self switchCellTitle:@"图标高光" value:s.iconHighlightEnabled tag:141 action:@selector(switchChanged:)];
+        if (row == 24) return [self switchCellTitle:@"智能去白边" value:s.smartIconNormalizeEnabled tag:142 action:@selector(switchChanged:)];
+        if (row == 25) return [self switchCellTitle:@"极简小圆点标记" value:s.minimalDotBadgeEnabled tag:143 action:@selector(switchChanged:)];
+        return [self switchCellTitle:@"复杂背景可读性" value:s.complexBgReadabilityEnabled tag:144 action:@selector(switchChanged:)];
     }
     if (sec == 3) {
         if (row == 0) return [self switchCellTitle:@"启用 iOS 液态玻璃材质" value:s.liquidGlassEnabled tag:107 action:@selector(switchChanged:)];
@@ -598,11 +607,12 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         case 131: s.openDetailOnTap = on; break;
         case 132: s.showStatusPill = on; break;
         case 134: s.gameControllerEnabled = on; break;
-        case 135: s.iconNaturalShadowEnabled = on; break;
-        case 136: s.iconHighlightEnabled = on; break;
-        case 137: s.smartIconNormalizeEnabled = on; break;
-        case 138: s.minimalDotBadgeEnabled = on; break;
-        case 139: s.complexBgReadabilityEnabled = on; break;
+        // 140-144 与自动识别日夜(135)/启用内置主题(136)分开，不再撞 tag 被提前 return 吃掉。
+        case 140: s.iconNaturalShadowEnabled = on; break;
+        case 141: s.iconHighlightEnabled = on; break;
+        case 142: s.smartIconNormalizeEnabled = on; break;
+        case 143: s.minimalDotBadgeEnabled = on; break;
+        case 144: s.complexBgReadabilityEnabled = on; break;
         default: break;
     }
     [s saveAndNotify];
@@ -622,7 +632,8 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         case 205: s.backgroundOffsetY = v; fmt = [NSString stringWithFormat:@"%+d%%", (int)lround(v * 100)]; break;
         case 210: {
             NSInteger cols = lround(v);
-            if (cols <= 1) cols = 0;
+            if (cols < 0) cols = 0; // 0=自动，1 列可直接选
+            if (cols > 6) cols = 6;
             s.columnsPerRow = cols;
             sl.value = (float)cols;
             fmt = cols <= 0 ? @"自动" : [NSString stringWithFormat:@"%ld 列", (long)cols];
@@ -720,6 +731,51 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
             for (NSInteger i = 0; i <= 3; i++) [modes addObject:[LCATSettingsStore nameForSortMode:(LCATSortMode)i]];
             [self showOptionsTitle:@"选择应用排序方式" items:modes handler:^(NSInteger idx) {
                 s.sortMode = (LCATSortMode)idx;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 18) {
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSInteger i = 0; i <= 2; i++) [items addObject:[LCATSettingsStore nameForLandscapePolicy:(LCATLandscapePolicy)i]];
+            [self showOptionsTitle:@"横屏布局策略" items:items handler:^(NSInteger idx) {
+                s.landscapePolicy = (LCATLandscapePolicy)idx;
+                // 选跟随/独立时清掉旧的横屏主机开关，避免它继续盖过策略。
+                if (s.landscapePolicy != LCATLandscapePolicyConsole) s.autoLandscapeConsoleMode = NO;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 19) {
+            BOOL hostManaged = [NSUserDefaults.standardUserDefaults boolForKey:@"LCUltimateBuiltInHostManaged"];
+            NSInteger startIdx = hostManaged ? 1 : 0;
+            NSMutableArray *names = [NSMutableArray array];
+            for (NSInteger i = startIdx; i <= LCATLayoutModeFeaturedGrid; i++) {
+                [names addObject:[LCATSettingsStore nameForLayoutMode:(LCATLayoutMode)i]];
+            }
+            [self showOptionsTitle:@"横屏独立布局（选中即启用独立策略）" items:names handler:^(NSInteger idx) {
+                s.landscapeLayoutMode = (LCATLayoutMode)(idx + startIdx);
+                s.landscapePolicy = LCATLandscapePolicyIndependent;
+                s.autoLandscapeConsoleMode = NO;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 20) {
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSInteger i = 0; i <= 2; i++) [items addObject:[LCATSettingsStore nameForLayoutDensity:(LCATLayoutDensity)i]];
+            [self showOptionsTitle:@"布局密度" items:items handler:^(NSInteger idx) {
+                s.layoutDensity = (LCATLayoutDensity)idx;
+                [s saveAndNotify];
+                [self.tableView reloadData];
+            }];
+        } else if (row == 21) {
+            NSMutableArray *items = [NSMutableArray array];
+            for (NSInteger i = 0; i <= 5; i++) [items addObject:[LCATSettingsStore nameForCornerStyle:(LCATCornerStyle)i]];
+            [self showOptionsTitle:@"图标圆角样式" items:items handler:^(NSInteger idx) {
+                s.iconCornerStyle = (LCATCornerStyle)idx;
+                if (s.iconCornerStyle == LCATCornerStyleSystemSquircle) {
+                    s.iconCornerRadius = 0; // 系统拟合清当前布局滑杆
+                } else if (s.iconCornerStyle == LCATCornerStyleCustom && s.iconCornerRadius < 0.5) {
+                    s.iconCornerRadius = round([s currentLayoutConfig].effectiveIconSize * 0.2237);
+                }
                 [s saveAndNotify];
                 [self.tableView reloadData];
             }];
@@ -1008,6 +1064,13 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         [prov loadObjectOfClass:UIImage.class completionHandler:^(id<NSItemProviderReading> obj, NSError *err) {
             UIImage *img = [obj isKindOfClass:UIImage.class] ? (UIImage *)obj : nil;
             if (!img) return;
+            // 相册选静态背景图与文件导入一致，先走裁剪器。
+            if (target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    [weakSelf presentCropperForImage:img target:target];
+                });
+                return;
+            }
             NSData *data = UIImageJPEGRepresentation(img, 0.90);
             NSString *tmp = [NSTemporaryDirectory() stringByAppendingPathComponent:[NSString stringWithFormat:@"lcat_img_%lld.jpg", (long long)NSDate.date.timeIntervalSince1970]];
             if (data && [data writeToFile:tmp atomically:YES]) {

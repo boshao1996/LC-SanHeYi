@@ -1612,6 +1612,17 @@ static void LCUpdaterPresentFullNotes(UIViewController *host, NSString *title, N
     }
     NSString *plain = notes.length ? notes : LCLocalized(@"该版本没有提供更新说明。");
     NSAttributedString *parsed = markdown ? LCMarkdownAttributedString(plain, 0, [UIColor colorWithWhite:1.0 alpha:0.88]) : nil;
+    if (parsed.length) {
+        // 查看完整说明正文全红 224/49/49：先在呈现层染红，弹窗模板
+        // 含「本版更新：」早退到 NormalizedText 时也不会退回灰/黑；
+        // 走模板时 bodyRed 同样全红。链接/加粗属性保留。
+        NSMutableAttributedString *redNotes = [parsed mutableCopy];
+        [redNotes addAttribute:NSForegroundColorAttributeName
+                         value:[UIColor colorWithRed:224/255.0 green:49/255.0
+                                                blue:49/255.0 alpha:1.0]
+                         range:NSMakeRange(0, redNotes.length)];
+        parsed = redNotes;
+    }
     // 统一图三样式：居中深色玻璃卡片，正文可滚动，不再全屏白页。
     LCATGlassAlertController *page = [LCATGlassAlertController
         notesControllerWithTitle:title.length ? title : LCLocalized(@"更新说明")
@@ -2830,7 +2841,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     }
     [UIPasteboard generalPasteboard].string = _bundleIdentifier;
     LCATGlassAlertController *done = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制")
-                                                                  message:_bundleIdentifier
+                                                                  message:nil
                                                            preferredStyle:LCATGlassAlertStyleAlert];
     [done addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
     [self presentViewController:done animated:YES completion:nil];
@@ -4000,7 +4011,7 @@ static void LCUpdaterStyleManageCell(UITableViewCell *cell,
         case LCUpdaterManageSectionInfo:
             [UIPasteboard generalPasteboard].string = _app.bundleIdentifier;
             [self showManageAlertWithTitle:LCLocalized(@"已复制")
-                                   message:_app.bundleIdentifier
+                                   message:nil
                                       popOnOK:NO];
             return;
         case LCUpdaterManageSectionDanger:
@@ -5336,6 +5347,59 @@ static UIViewController *LCUpdaterPreferredPresenter(UIViewController *host) {
     return LCUpdaterHostTopViewController() ?: host;
 }
 
+/// 恢复上一版/手动签名结果红字（呈现层 attributedMessage，不靠弹窗
+/// 模板猜）：「请打开…」到「签名完成前，新版本不会被加载。」整段红
+/// 224/49/49 在前，备份段常色在后；红段前的说明句常色保留。无红段
+/// 标记（自动签名成功/失败文案）返回 nil，调用方保持纯文本。
+static NSAttributedString *LCUpdaterManualSignAttributedMessage(NSString *message) {
+    NSRange redStart = [message rangeOfString:@"请打开"];
+    if (redStart.location == NSNotFound) return nil;
+    NSString *endMark = @"签名完成前，新版本不会被加载。";
+    NSRange end = [message rangeOfString:endMark];
+    if (end.location == NSNotFound || NSMaxRange(end) <= redStart.location) {
+        return nil;
+    }
+    NSUInteger redEnd = NSMaxRange(end);
+    NSString *intro = [[message substringToIndex:redStart.location]
+        stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSString *red = [message substringWithRange:
+        NSMakeRange(redStart.location, redEnd - redStart.location)];
+    NSString *backup = [[message substringFromIndex:redEnd]
+        stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSDictionary *normalAttrs = @{
+        NSFontAttributeName: LCScaledFont(15.0, UIFontWeightRegular),
+        NSForegroundColorAttributeName: [UIColor colorWithWhite:0.08 alpha:1.0],
+    };
+    NSDictionary *redAttrs = @{
+        NSFontAttributeName: LCScaledFont(15.0, UIFontWeightRegular),
+        NSForegroundColorAttributeName:
+            [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0],
+    };
+    NSMutableAttributedString *result = [[NSMutableAttributedString alloc] init];
+    if (intro.length) {
+        [result appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[intro stringByAppendingString:@"\n\n"]
+                attributes:normalAttrs]];
+    }
+    [result appendAttributedString:[[NSAttributedString alloc]
+        initWithString:red attributes:redAttrs]];
+    if (backup.length) {
+        [result appendAttributedString:[[NSAttributedString alloc]
+            initWithString:[@"\n\n" stringByAppendingString:backup]
+                attributes:normalAttrs]];
+    }
+    return result;
+}
+static void LCUpdaterApplyManualSignRed(LCATGlassAlertController *alert,
+                                        NSString *message) {
+    NSAttributedString *attributed = LCUpdaterManualSignAttributedMessage(message);
+    if (attributed.length) {
+        alert.attributedMessage = attributed;
+    }
+}
+
 /// Returns YES only when the prompt was actually presented, so callers can
 /// avoid marking a one-per-session prompt as consumed when the host is busy.
 static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message) {
@@ -5404,6 +5468,7 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
                 LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
                                                                                 message:message
                                                                          preferredStyle:LCATGlassAlertStyleAlert];
+                LCUpdaterApplyManualSignRed(result, message);
                 [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [top presentViewController:result animated:YES completion:nil];
             }];
@@ -5426,16 +5491,17 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
     }
     // 1.5.13: the alert used to dump up to 1500 chars of notes at body
     // size — most of the screen for a prompt whose job is just "update?".
-    // Now it shows one version line plus a 3-line excerpt in small grey
+    // Now it shows one version line plus a 3-line excerpt in small red
     // text; the full notes are still one tap away ("查看完整说明").
     NSString *versionLine = [NSString stringWithFormat:@"%@  →  %@", LCUpdaterVersion, info.version ?: @"?"];
     NSString *excerpt = LCUpdaterFirstLinesOfNotes(notes, 3);
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"发现插件更新")
                                                                    message:versionLine
                                                             preferredStyle:LCATGlassAlertStyleAlert];
-    // 版本行富文本：旧版本号黑、箭头黑、新版本号红 #E03131 加粗；
-    // 说明摘录小灰不变。红色为彩色，LCATGlassNormalizedText 的
-    // 旧白字换黑逻辑（仅近白灰阶）不会覆盖它。
+    // 版本行富文本：旧版本号黑、箭头黑、新版本号红 #E03131 加粗，
+    // 版本行不变；说明摘录全红 224/49/49（小字号保留）。红色为彩色，
+    // LCATGlassNormalizedText 的旧白字换黑逻辑（仅近白灰阶）不会覆盖它，
+    // 含「本版更新：」走模板早退时摘录也不会退回小灰。
     {
         UIColor *black = [UIColor colorWithWhite:0.08 alpha:1.0];
         UIColor *red = [UIColor colorWithRed:0xE0 / 255.0 green:0x31 / 255.0
@@ -5453,7 +5519,7 @@ static void LCUpdaterPresentPluginUpdate(UIViewController *host) {
             [message appendAttributedString:[[NSAttributedString alloc]
                 initWithString:[@"\n\n" stringByAppendingString:excerpt]
                     attributes:@{NSFontAttributeName: LCScaledFont(12, UIFontWeightRegular),
-                                 NSForegroundColorAttributeName: [UIColor colorWithWhite:0.12 alpha:0.55]}]];
+                                 NSForegroundColorAttributeName: red}]];
         }
         alert.attributedMessage = message;
     }
@@ -5550,6 +5616,7 @@ static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpd
                 LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复完成") : LCLocalized(@"恢复失败")
                                                                                 message:message
                                                                          preferredStyle:LCATGlassAlertStyleAlert];
+                LCUpdaterApplyManualSignRed(result, message);
                 [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [top presentViewController:result animated:YES completion:nil];
             }];
@@ -6270,7 +6337,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
         [UIPasteboard generalPasteboard].string = @"BoShao_Btc";
         NSURL *url = [NSURL URLWithString:@"weixin://"];
         BOOL canOpen = url && [UIApplication.sharedApplication canOpenURL:url];
-        LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制微信号")
+        LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"已复制")
                                                                        message:canOpen ? @"BoShao_Btc，正在打开微信，添加朋友粘贴搜索" : @"BoShao_Btc"
                                                                 preferredStyle:LCATGlassAlertStyleAlert];
         [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
@@ -6933,6 +7000,36 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
     // parse away (or are all locked) must still be redeemable.
     return !_status.isGitHub && LCUpdaterURLIsHTTPS(_status.unlockURL);
 }
+- (BOOL)hasClearUnlockRow {
+    // 已解锁才显示清除入口；以授权存储为准（unlockedFetch 是历史标志）。
+    return !_status.isGitHub && _status.url &&
+        [[LCUpdaterService sharedService] isUnlockedJSONSource:_status.url];
+}
+- (void)confirmClearUnlock {
+    __weak typeof(self) weakSelf = self;
+    NSURL *url = _status.url;
+    LCATGlassAlertController *alert = [LCATGlassAlertController
+        alertControllerWithTitle:LCLocalized(@"清除解锁")
+                         message:LCLocalized(@"只清除这个源的解锁授权与解锁/解析缓存，不删除源，也不影响 UDID 和其他源。清除后需重新兑换解锁码。")
+                  preferredStyle:LCATGlassAlertStyleAlert];
+    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+        style:LCATGlassAlertActionStyleCancel handler:nil]];
+    LCATGlassAlertAction *clear = [LCATGlassAlertAction
+        actionWithTitle:LCLocalized(@"清除解锁")
+                  style:LCATGlassAlertActionStyleDestructive
+                handler:^(__unused LCATGlassAlertAction *action) {
+        LCUpdaterSourceDetailViewController *controller = weakSelf;
+        if (!controller || !url) return;
+        [[LCUpdaterService sharedService] clearUnlockAuthorizationForSourceURL:url];
+        controller->_status.unlockedFetch = NO;
+        [controller.tableView reloadData];
+        // 重新拉取该源，页面回到锁定态（不刷新其它源）。
+        [controller retrySingleSource];
+    }];
+    [alert addAction:clear];
+    alert.preferredAction = clear;
+    [self presentViewController:alert animated:YES completion:nil];
+}
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return 3;
 }
@@ -6941,8 +7038,11 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         return 2;
     }
     if (section == 1) {
-        // GitHub: Bind + Retry + Delete. JSON: [Unlock] + Retry + Delete.
-        return _status.isGitHub ? 3 : (2 + ([self hasUnlockRow] ? 1 : 0));
+        // GitHub: Bind + Retry + Delete.
+        // JSON: [Unlock] + [ClearUnlock] + Retry + Delete.
+        return _status.isGitHub ? 3
+            : (2 + ([self hasUnlockRow] ? 1 : 0) +
+                   ([self hasClearUnlockRow] ? 1 : 0));
     }
     return _status.apps.count > 0 ? (NSInteger)_status.apps.count : 1;
 }
@@ -7002,9 +7102,17 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
         cell.accessoryType = UITableViewCellAccessoryNone;
         BOOL isBindRow = _status.isGitHub && indexPath.row == 0;
         BOOL isUnlockRow = [self hasUnlockRow] && indexPath.row == 0;
+        BOOL isClearUnlockRow = [self hasClearUnlockRow] &&
+            indexPath.row == ([self hasUnlockRow] ? 1 : 0);
         BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1)
-            : (indexPath.row == ([self hasUnlockRow] ? 1 : 0));
-        if (isUnlockRow) {
+            : (indexPath.row == (([self hasUnlockRow] ? 1 : 0) +
+                                 ([self hasClearUnlockRow] ? 1 : 0)));
+        if (isClearUnlockRow) {
+            cell.textLabel.text = LCLocalized(@"清除解锁");
+            cell.textLabel.textColor = [UIColor systemRedColor];
+            cell.detailTextLabel.text =
+                LCLocalized(@"只清该源授权与缓存，不删源");
+        } else if (isUnlockRow) {
             cell.textLabel.text = _status.unlockedFetch
                 ? LCLocalized(@"重新解锁") : LCLocalized(@"解锁此源");
             cell.textLabel.textColor =
@@ -7051,8 +7159,15 @@ static void LCUpdaterOpenSourceManagement(UITabBarController *tabs) {
                                    _status.payURL, _status.url, nil);
             return;
         }
+        if ([self hasClearUnlockRow] &&
+            indexPath.row == ([self hasUnlockRow] ? 1 : 0)) {
+            LCUpdaterLightHaptic();
+            [self confirmClearUnlock];
+            return;
+        }
         BOOL isRetryRow = _status.isGitHub ? (indexPath.row == 1)
-            : (indexPath.row == ([self hasUnlockRow] ? 1 : 0));
+            : (indexPath.row == (([self hasUnlockRow] ? 1 : 0) +
+                                 ([self hasClearUnlockRow] ? 1 : 0)));
         if (isRetryRow) {
             LCUpdaterLightHaptic();
             [self retrySingleSource];
@@ -7912,6 +8027,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
                 LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
                                                                                 message:message
                                                                          preferredStyle:LCATGlassAlertStyleAlert];
+                LCUpdaterApplyManualSignRed(result, message);
                 [result addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好") style:LCATGlassAlertActionStyleDefault handler:nil]];
                 [controller presentViewController:result animated:YES completion:nil];
             }];
@@ -8998,6 +9114,7 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
     LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    LCUpdaterApplyManualSignRed(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"好")
                                              style:LCATGlassAlertActionStyleDefault
                                            handler:nil]];

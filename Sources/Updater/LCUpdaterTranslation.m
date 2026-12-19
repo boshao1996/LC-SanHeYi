@@ -711,19 +711,53 @@ NSString *LCUpdaterTranslationCacheKey(NSString *text, NSString *provider,
     return hex;
 }
 
+static NSDictionary *LCReadCacheFile(NSURL *url) {
+    NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data
+                                                        options:0 error:nil] : nil;
+    return [parsed isKindOfClass:[NSDictionary class]] ? parsed : nil;
+}
+
 static NSURL *LCCacheFileURL(void) {
-    NSURL *caches = [[NSFileManager defaultManager]
+    NSFileManager *files = [NSFileManager defaultManager];
+    NSURL *caches = [files
         URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
-    // v2: provider-scoped keys; pre-v2 entries (which could hold
-    // truncated output cached as complete) are never read again.
-    return [caches URLByAppendingPathComponent:
+    if (!caches) return nil;
+    // 插件缓存统一收进 Caches/LC-SanHeYi/（AltStoreSourceCache 是与
+    // 宿主共享的源缓存，不动）。v2: provider-scoped keys; pre-v2
+    // entries (which could hold truncated output cached as complete)
+    // are never read again.
+    NSURL *directory = [caches URLByAppendingPathComponent:@"LC-SanHeYi"
+                                               isDirectory:YES];
+    [files createDirectoryAtURL:directory withIntermediateDirectories:YES
+                     attributes:nil error:nil];
+    NSURL *current = [directory URLByAppendingPathComponent:
         @"LCAppUpdaterTranslationCache.v2.json"];
+    NSURL *legacy = [caches URLByAppendingPathComponent:
+        @"LCAppUpdaterTranslationCache.v2.json"];
+    if ([files fileExistsAtPath:legacy.path]) {
+        if (![files fileExistsAtPath:current.path]) {
+            // 旧文件整体迁移到新位置。
+            [files moveItemAtURL:legacy toURL:current error:nil];
+        } else {
+            // 两处都有：旧条目并入新文件（新文件同键优先），再删旧文件，
+            // 不丢任何已缓存翻译。
+            NSMutableDictionary *merged =
+                [NSMutableDictionary dictionaryWithDictionary:
+                    LCReadCacheFile(legacy) ?: @{}];
+            [merged addEntriesFromDictionary:LCReadCacheFile(current) ?: @{}];
+            NSData *data = [NSJSONSerialization dataWithJSONObject:merged
+                                                           options:0 error:nil];
+            if (data && [data writeToURL:current atomically:YES]) {
+                [files removeItemAtURL:legacy error:nil];
+            }
+        }
+    }
+    return current;
 }
 
 static NSMutableDictionary<NSString *, NSString *> *LCLoadCache(void) {
-    NSData *data = [NSData dataWithContentsOfURL:LCCacheFileURL()];
-    id parsed = data ? [NSJSONSerialization JSONObjectWithData:data
-                                                        options:0 error:nil] : nil;
+    NSDictionary *parsed = LCReadCacheFile(LCCacheFileURL());
     NSMutableDictionary<NSString *, NSString *> *cache =
         [NSMutableDictionary dictionary];
     if ([parsed isKindOfClass:[NSDictionary class]]) {
@@ -741,9 +775,11 @@ static NSMutableDictionary<NSString *, NSString *> *LCLoadCache(void) {
 }
 
 static void LCSaveCache(NSDictionary<NSString *, NSString *> *cache) {
+    NSURL *url = LCCacheFileURL();
+    if (!url) return;
     NSData *data = [NSJSONSerialization dataWithJSONObject:cache
                                                    options:0 error:nil];
-    [data writeToURL:LCCacheFileURL() atomically:YES];
+    [data writeToURL:url atomically:YES];
 }
 
 NSString *LCUpdaterTranslationCached(NSString *text, NSString *targetLanguage) {
@@ -761,12 +797,18 @@ NSString *LCUpdaterTranslationCached(NSString *text, NSString *targetLanguage) {
 
 void LCUpdaterTranslationClearCache(void) {
     NSFileManager *files = [NSFileManager defaultManager];
-    [files removeItemAtURL:LCCacheFileURL() error:nil];
-    // Also drop the unreachable pre-v2 cache file if present.
+    NSURL *current = LCCacheFileURL();
+    if (current) [files removeItemAtURL:current error:nil];
+    // Also drop the legacy-location v2 file (if migration could not
+    // move it) and the unreachable pre-v2 cache file if present.
     NSURL *caches = [files URLsForDirectory:NSCachesDirectory
                                   inDomains:NSUserDomainMask].firstObject;
-    [files removeItemAtURL:[caches URLByAppendingPathComponent:
-        @"LCAppUpdaterTranslationCache.json"] error:nil];
+    if (caches) {
+        [files removeItemAtURL:[caches URLByAppendingPathComponent:
+            @"LCAppUpdaterTranslationCache.v2.json"] error:nil];
+        [files removeItemAtURL:[caches URLByAppendingPathComponent:
+            @"LCAppUpdaterTranslationCache.json"] error:nil];
+    }
 }
 
 static void LCStoreTranslation(NSString *text, NSString *targetLanguage,

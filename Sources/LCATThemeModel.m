@@ -201,6 +201,7 @@
 
 + (instancetype)defaultConfigForMode:(LCATLayoutMode)mode {
     LCATLayoutConfig *c = [LCATLayoutConfig new];
+    c.layoutMode = mode;
     // Defaults preserve each mode's previous hardcoded look.
     c.columnsPerRow = 2;
     c.iconSize = 58.0;
@@ -242,6 +243,19 @@
     return c;
 }
 
+- (NSInteger)effectiveColumnsPerRow {
+    if (self.columnsPerRow >= 1) return MIN(6, self.columnsPerRow);
+    return [LCATLayoutConfig defaultConfigForMode:self.layoutMode].columnsPerRow;
+}
+- (CGFloat)effectiveIconSize {
+    if (self.iconSize >= 1.0) return self.iconSize;
+    return [LCATLayoutConfig defaultConfigForMode:self.layoutMode].iconSize;
+}
+- (CGFloat)effectiveItemSpacing {
+    if (self.itemSpacing >= 1.0) return self.itemSpacing;
+    return [LCATLayoutConfig defaultConfigForMode:self.layoutMode].itemSpacing;
+}
+
 - (NSDictionary *)toDictionary {
     NSMutableDictionary *d = [@{
         @"columnsPerRow": @(self.columnsPerRow),
@@ -262,12 +276,14 @@
 - (void)applyDictionary:(NSDictionary *)d {
     if (![d isKindOfClass:NSDictionary.class]) return;
     id v;
+    // 0 是滑杆的「自动」存量值，不能被 clamp 钳成最小值；1..39 之类的
+    // 半自动值同样归自动，其余按原范围钳。
     if ((v = d[@"columnsPerRow"]) && [v respondsToSelector:@selector(integerValue)])
-        self.columnsPerRow = (NSInteger)LCATClamp([v integerValue], 1, 6);
+        self.columnsPerRow = (NSInteger)LCATClamp([v integerValue], 0, 6);
     if ((v = d[@"iconSize"]) && [v respondsToSelector:@selector(doubleValue)])
-        self.iconSize = (CGFloat)LCATClamp([v doubleValue], 40.0, 96.0);
+        self.iconSize = [v doubleValue] < 40.0 ? 0.0 : (CGFloat)LCATClamp([v doubleValue], 40.0, 96.0);
     if ((v = d[@"itemSpacing"]) && [v respondsToSelector:@selector(doubleValue)])
-        self.itemSpacing = (CGFloat)LCATClamp([v doubleValue], 4.0, 28.0);
+        self.itemSpacing = [v doubleValue] < 4.0 ? 0.0 : (CGFloat)LCATClamp([v doubleValue], 4.0, 28.0);
     if ((v = d[@"iconCornerRadius"]) && [v respondsToSelector:@selector(doubleValue)])
         self.iconCornerRadius = (CGFloat)LCATClamp([v doubleValue], 0.0, 48.0);
     if ((v = d[@"iconBorderEnabled"]) && [v respondsToSelector:@selector(boolValue)])
@@ -382,6 +398,9 @@
     self.customCardBorderColorHex = nil;
 
     self.layoutMode = LCATLayoutModeDesktopGrid;
+    self.landscapeLayoutMode = LCATLayoutModeDesktopGrid;
+    self.landscapePolicy = LCATLandscapePolicyFollowMain;
+    self.layoutDensity = LCATLayoutDensityStandard;
     self.iconCornerStyle = LCATCornerStyleSystemSquircle;
     self.minimalDotBadgeEnabled = NO;
     self.smartIconNormalizeEnabled = YES;

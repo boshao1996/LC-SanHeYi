@@ -296,9 +296,10 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     formatter.dateFormat = @"yyyyMMdd-HHmmss";
     NSString *base = [[destination lastPathComponent] stringByDeletingPathExtension];
     NSString *candidate = [backupDirectory stringByAppendingPathComponent:
-        [NSString stringWithFormat:@"%@_backup_%@.dylib",
+        [NSString stringWithFormat:@"%@_backup_%@_%@.dylib",
             base.length ? base : @"LC-SanHeYi",
-            [formatter stringFromDate:[NSDate date]]]];
+            [formatter stringFromDate:[NSDate date]],
+            [[[NSUUID UUID] UUIDString] substringToIndex:8]]];
     return [[NSFileManager defaultManager] copyItemAtPath:destination toPath:candidate error:nil]
         ? candidate : nil;
 }
@@ -310,6 +311,9 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     NSMutableArray *_pending;
     NSDate *_lastAttempt;
     BOOL _checking;
+    // 并发防护：自更新/恢复/插件替换共用一个进行中标志，第二个安装
+    // 直接拒绝，避免两个流程互相覆盖暂存文件与目标 dylib。
+    BOOL _installInFlight;
     // 1.5.7: the download session for an in-flight self-update install,
     // kept until the download finishes (the delegate reports progress).
     NSURLSession *_installSession;
@@ -347,6 +351,20 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
 
 - (NSString *)installedVersion {
     return LCUpdaterVersion;
+}
+
+/// 原子占用安装槽：已有安装进行中返回 NO，调用方直接拒绝本次安装。
+- (BOOL)tryBeginInstall {
+    @synchronized (self) {
+        if (_installInFlight) return NO;
+        _installInFlight = YES;
+        return YES;
+    }
+}
+- (void)endInstall {
+    @synchronized (self) {
+        _installInFlight = NO;
+    }
 }
 
 /// 1.5.1 product decision: the self-update repo is FIXED to
@@ -1230,7 +1248,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     }
     return;
 #endif
+    __block BOOL installBegan = NO;
+    __weak typeof(self) weakSelfForDone = self;
     void (^done)(BOOL, NSString *, BOOL) = ^(BOOL ok, NSString *message, BOOL restart) {
+        if (installBegan) {
+            installBegan = NO;
+            [weakSelfForDone endInstall];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) {
                 completion(ok, message, restart);
@@ -1245,6 +1269,11 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         done(NO, LCLocalized(@"没有可安装的版本。请先检查更新。"), NO);
         return;
     }
+    if (![self tryBeginInstall]) {
+        done(NO, LCLocalized(@"已有更新正在进行，请稍候。"), NO);
+        return;
+    }
+    installBegan = YES;
     NSString *destination = [self installedDylibPath];
     if (destination.length == 0) {
         done(NO, LCLocalized(@"未在 Documents/Tweaks 中找到 LC-SanHeYi 插件。请先通过 Tweaks 页面导入一次。"), NO);
@@ -1346,7 +1375,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             versionLabel:(NSString *)version
             needsRestart:(BOOL)needsRestart
               completion:(void (^)(BOOL, NSString *, BOOL))completion {
+    __block BOOL installBegan = NO;
+    __weak typeof(self) weakSelfForDone = self;
     void (^done)(BOOL, NSString *, BOOL) = ^(BOOL ok, NSString *message, BOOL restart) {
+        if (installBegan) {
+            installBegan = NO;
+            [weakSelfForDone endInstall];
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             if (completion) {
                 completion(ok, message, restart);
@@ -1357,6 +1392,11 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         done(NO, LCLocalized(@"请在 LiveContainer 主界面中更新插件。"), NO);
         return;
     }
+    if (![self tryBeginInstall]) {
+        done(NO, LCLocalized(@"已有更新正在进行，请稍候。"), NO);
+        return;
+    }
+    installBegan = YES;
     if (!data.length || !LCUpdaterDataIsMachODylib(data)) {
         done(NO, LCLocalized(@"下载内容不是有效的 arm64 Mach-O 插件（可能是登录页或错误 JSON）。为避免损坏 LiveContainer，已取消替换。"), NO);
         return;
@@ -1398,8 +1438,11 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         completion(NO, LCLocalized(@"原插件不是普通文件，未进行替换。"), NO);
         return;
     }
+    // 暂存目录唯一化：即使并发防护被绕过/残留旧暂存，也不会互相覆盖。
     NSString *stagingDirectory = [[destination stringByDeletingLastPathComponent]
-        stringByAppendingPathComponent:@".lcsanheyi-update"];
+        stringByAppendingPathComponent:
+            [NSString stringWithFormat:@".lcsanheyi-update-%@",
+                [[NSUUID UUID] UUIDString]]];
     if (![fm createDirectoryAtPath:stagingDirectory withIntermediateDirectories:YES attributes:nil error:nil]) {
         completion(NO, LCLocalized(@"无法创建临时更新目录。"), NO);
         return;
@@ -1426,6 +1469,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             if (finished) return;
             finished = YES;
             NSString *backupPath = LCUpdaterBackupOldPlugin(destination);
+            if (!backupPath.length) {
+                // 备份失败不删/不替换旧版：旧插件原样保留，本次中止。
+                [fm removeItemAtPath:stagingDirectory error:nil];
+                completion(NO, LCLocalized(@"旧版本备份失败，已取消替换，旧插件未被修改。"), NO);
+                return;
+            }
             if (signedOK) {
                 if (rename(temporary.fileSystemRepresentation, destination.fileSystemRepresentation) != 0) {
                     [fm removeItemAtPath:stagingDirectory error:nil];
@@ -1442,17 +1491,27 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             chmod(temporary.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
             LCUpdaterTryPatchRPath(temporary);
             NSError *replaceError = nil;
-            BOOL replaced = NO;
-            if ([fm removeItemAtPath:destination error:&replaceError]) {
-                replaced = rename(temporary.fileSystemRepresentation,
-                                  destination.fileSystemRepresentation) == 0;
-                if (!replaced) {
-                    replaced = [binary writeToFile:destination options:NSDataWritingAtomic error:&replaceError];
-                    if (replaced) LCUpdaterTryPatchRPath(destination);
+            // 手动回退不先删旧版：rename 原子覆盖（暂存与目标同目录），
+            // 失败再原子写入；两条都失败才把备份自动恢复原位。
+            BOOL replaced = rename(temporary.fileSystemRepresentation,
+                                   destination.fileSystemRepresentation) == 0;
+            if (!replaced) {
+                replaced = [binary writeToFile:destination options:NSDataWritingAtomic error:&replaceError];
+                if (replaced) {
+                    chmod(destination.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
+                    LCUpdaterTryPatchRPath(destination);
                 }
             }
             [fm removeItemAtPath:stagingDirectory error:nil];
             if (!replaced) {
+                // 失败自动恢复旧版：备份先拷到唯一暂存再原子 rename 回原位，
+                // 恢复过程本身也不先删目标。
+                NSData *backupData = [NSData dataWithContentsOfFile:backupPath];
+                BOOL restored = backupData.length &&
+                    [backupData writeToFile:destination options:NSDataWritingAtomic error:nil];
+                if (restored) {
+                    chmod(destination.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
+                }
                 NSString *documents = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES) firstObject];
                 NSString *saved = documents.length
                     ? [documents stringByAppendingPathComponent:@"LC-SanHeYi/update/LC-SanHeYi-update.dylib"] : nil;
@@ -1460,8 +1519,9 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                                  withIntermediateDirectories:YES attributes:nil error:nil];
                 if (saved && ![binary writeToFile:saved options:NSDataWritingAtomic error:nil]) saved = nil;
                 completion(NO, LCLocalizedFormat(
-                    @"自动删除/替换旧插件失败：%@\n\n新版本已保存到：\n%@\n\n请到 LiveContainer → Tweaks 页面左滑删除旧的 LC-SanHeYi 插件，再导入上面的文件并签名，然后完全退出重开 LC。",
+                    @"替换旧插件失败：%@\n\n%@新版本已保存到：\n%@\n\n请到 LiveContainer → Tweaks 页面左滑删除旧的 LC-SanHeYi 插件，再导入上面的文件并签名，然后完全退出重开 LC。",
                     replaceError.localizedDescription ?: LCLocalized(@"未知错误"),
+                    restored ? LCLocalized(@"旧版本已自动恢复原位。\n\n") : @"",
                     saved ?: LCLocalized(@"（保存失败，请直接到 Releases 下载）")), NO);
                 return;
             }
