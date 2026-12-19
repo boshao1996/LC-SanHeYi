@@ -5,9 +5,12 @@
 //    are taken over; anything else returns NO and no callback is invoked, so
 //    the caller keeps using its original download path.
 //  * A 1-byte Range probe decides the strategy: HTTP 206 with a total size
-//    over 8 MB downloads in 8 parallel Range segments (a segment that still
-//    fails after 2 retries degrades the whole job to 4 segments, then to a
-//    single connection). Non-206 / unknown-size responses use a single
+//    over 8 MB downloads with 8 parallel workers pulling dynamic small
+//    blocks (1-8 MB, scaled to the file size; a worker that finishes a
+//    block immediately takes the next unassigned one, so a slow connection
+//    only holds up one small block). A block that still fails after
+//    2 retries degrades the whole job to 4 workers, then to a single
+//    connection. Non-206 / unknown-size responses use a single
 //    connection. Either way the result is a local file.
 //  * The finished file is validated (exact size when known + PK zip magic)
 //    and placed in Documents/LC-SanHeYi/downloads/ under a unique name.
@@ -69,7 +72,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterMultiDownloadErrorCode) {
          completion:(LCUpdaterMultiDownloadCompletionBlock _Nullable)completion;
 
 /// Pauses the in-flight job for url, or resumes it when already paused
-/// (all segment/single tasks suspend or resume together). No-op when
+/// (all block/single tasks suspend or resume together). No-op when
 /// nothing is downloading.
 - (void)togglePauseForURL:(NSURL * _Nullable)url;
 

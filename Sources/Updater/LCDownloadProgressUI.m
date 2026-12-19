@@ -812,7 +812,10 @@ static NSString *LCNormalizedName(NSString *name) {
         [NSLayoutConstraint activateConstraints:@[
             [_capsule.leadingAnchor constraintEqualToAnchor:window.leadingAnchor constant:12],
             [_capsule.trailingAnchor constraintEqualToAnchor:window.trailingAnchor constant:-12],
-            [_capsule.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-12],
+            // Full width already; bottom -124 matches the multi-download
+            // capsule: clear of the tab bar and the source page floating
+            // menu button (top edge at -116), 8pt gap above it.
+            [_capsule.bottomAnchor constraintEqualToAnchor:window.safeAreaLayoutGuide.bottomAnchor constant:-124],
         ]];
     }
     [window bringSubviewToFront:_capsule];

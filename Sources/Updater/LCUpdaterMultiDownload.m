@@ -4,14 +4,24 @@
 // a second serial queue so seek+write pairs can never interleave.
 
 #import "LCUpdaterMultiDownload.h"
+#import "LCUpdaterModel.h"
 #import <UIKit/UIKit.h>
+#import <ImageIO/ImageIO.h>
 
 NSErrorDomain const LCUpdaterMultiDownloadErrorDomain = @"LCUpdaterMultiDownloadErrorDomain";
 
 static const int64_t kLCMultiDownloadThresholdBytes = 8 * 1024 * 1024;
-static const NSInteger kLCMultiDownloadFirstSegmentCount = 8;
-static const NSInteger kLCMultiDownloadSecondSegmentCount = 4;
-static const NSInteger kLCMultiDownloadSegmentMaxRetries = 2;
+static const NSInteger kLCMultiDownloadFirstWorkerCount = 8;
+static const NSInteger kLCMultiDownloadSecondWorkerCount = 4;
+static const NSInteger kLCMultiDownloadBlockMaxRetries = 2;
+// Dynamic small blocks: workers pull the next unassigned block as soon as
+// they finish one, so a slow connection only ever holds up a single small
+// block instead of a whole eighth of the file. Block size scales with the
+// file (aiming for ~128 blocks) clamped to 1-8 MB, which bounds the tail
+// while keeping the Range-request count sane on multi-GB IPAs.
+static const int64_t kLCMultiDownloadMinBlockBytes = 1 * 1024 * 1024;
+static const int64_t kLCMultiDownloadMaxBlockBytes = 8 * 1024 * 1024;
+static const int64_t kLCMultiDownloadTargetBlockCount = 128;
 static const NSTimeInterval kLCMultiDownloadProgressInterval = 0.25;
 
 static NSError *LCMultiDownloadError(LCUpdaterMultiDownloadErrorCode code, NSString *message) {
@@ -145,6 +155,169 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     return fallback;
 }
 
+#pragma mark - Capsule icon (instant load)
+
+/// The capsule used to fetch its icon from the network every time it
+/// appeared (placeholder arrow until the fetch landed), even though
+/// the source grid / manager pages had almost always just shown --
+/// and cached -- that exact icon. Reuse those caches: memory first,
+/// then the manager's Caches/LC-SanHeYi/icons/<sha256>.img, then the
+/// source grid's Caches/LC-SanHeYi/source-grid-icons/<djb2>.img,
+/// all synchronously, so a cached icon is on screen in the same
+/// runloop turn as the capsule with no placeholder flash. Only a
+/// true cache miss goes to the network (de-duplicated, thumbnailed,
+/// then written back to memory + the manager disk cache for reuse).
+static NSCache<NSString *, UIImage *> *LCMultiCapsuleIconMemory(void) {
+    static NSCache<NSString *, UIImage *> *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        cache = [[NSCache alloc] init];
+        cache.countLimit = 128;
+        cache.totalCostLimit = 8 * 1024 * 1024;
+    });
+    return cache;
+}
+
+static NSString *LCMultiCapsuleIconGridHash(NSString *str) {
+    // Same djb2 as LCSGHashString in LCUpdaterSourceGrid.
+    NSUInteger h = 5381;
+    const char *cstr = [str UTF8String];
+    if (!cstr) return @"0";
+    while (*cstr) {
+        h = ((h << 5) + h) + (unsigned char)(*cstr++);
+    }
+    return [NSString stringWithFormat:@"%016lx", (unsigned long)h];
+}
+
+static NSString *LCMultiCapsuleIconDiskPath(NSString *key, BOOL gridCache) {
+    NSString *caches = NSSearchPathForDirectoriesInDomains(
+        NSCachesDirectory, NSUserDomainMask, YES).firstObject;
+    if (!caches.length) return nil;
+    NSString *dir = [caches stringByAppendingPathComponent:
+        gridCache ? @"LC-SanHeYi/source-grid-icons" : @"LC-SanHeYi/icons"];
+    NSString *name = gridCache ? LCMultiCapsuleIconGridHash(key)
+                               : LCSHA256Hex(key);
+    return [dir stringByAppendingPathComponent:
+        [name stringByAppendingPathExtension:@"img"]];
+}
+
+static UIImage *LCMultiCapsuleIconThumbnail(NSData *data) {
+    if (!data.length) return nil;
+    CGImageSourceRef source =
+        CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL);
+    if (!source) return [UIImage imageWithData:data];
+    NSDictionary *options = @{
+        (__bridge NSString *)kCGImageSourceCreateThumbnailFromImageAlways: @YES,
+        (__bridge NSString *)kCGImageSourceThumbnailMaxPixelSize: @192,
+        (__bridge NSString *)kCGImageSourceCreateThumbnailWithTransform: @YES};
+    CGImageRef thumb = CGImageSourceCreateThumbnailAtIndex(
+        source, 0, (__bridge CFDictionaryRef)options);
+    CFRelease(source);
+    if (!thumb) return [UIImage imageWithData:data];
+    UIImage *image = [UIImage imageWithCGImage:thumb];
+    CGImageRelease(thumb);
+    return image;
+}
+
+static void LCMultiCapsuleIconStore(UIImage *image, NSString *key,
+                                    BOOL writeDisk) {
+    if (!image || !key.length) return;
+    NSUInteger cost = (NSUInteger)(image.size.width * image.scale *
+                                   image.size.height * image.scale * 4);
+    [LCMultiCapsuleIconMemory() setObject:image forKey:key cost:cost];
+    if (!writeDisk) return;
+    NSString *path = LCMultiCapsuleIconDiskPath(key, NO);
+    NSData *png = path ? UIImagePNGRepresentation(image) : nil;
+    if (!png.length) return;
+    [[NSFileManager defaultManager]
+        createDirectoryAtPath:path.stringByDeletingLastPathComponent
+        withIntermediateDirectories:YES attributes:nil error:nil];
+    [png writeToFile:path atomically:YES];
+}
+
+/// Synchronous memory/disk hit, or nil. Disk entries are 192px
+/// thumbnails written by the manager/source-grid loaders; the size
+/// cap keeps a legacy full-size entry from decoding on the main
+/// thread (that one falls through to the async fetch instead).
+static UIImage *LCMultiCapsuleIconCached(NSURL *url) {
+    NSString *key = url.absoluteString;
+    if (!key.length) return nil;
+    UIImage *image = [LCMultiCapsuleIconMemory() objectForKey:key];
+    if (image) return image;
+    for (NSNumber *grid in @[@NO, @YES]) {
+        NSString *path = LCMultiCapsuleIconDiskPath(key, grid.boolValue);
+        NSDictionary *attrs = path ? [[NSFileManager defaultManager]
+            attributesOfItemAtPath:path error:nil] : nil;
+        unsigned long long size = [attrs[NSFileSize] unsignedLongLongValue];
+        if (!size || size > 1024 * 1024) continue;
+        image = LCMultiCapsuleIconThumbnail(
+            [NSData dataWithContentsOfFile:path]);
+        if (image) {
+            LCMultiCapsuleIconStore(image, key, NO);
+            return image;
+        }
+    }
+    return nil;
+}
+
+/// Cache-first load. A hit completes synchronously on the caller's
+/// thread; a miss fetches once per URL (concurrent callers share
+/// the fetch) and completes on the main queue. The result is
+/// cached even if the capsule has since moved on, so the next
+/// appearance is instant.
+static void LCMultiCapsuleIconLoad(NSURL *url,
+                                   void (^completion)(UIImage * _Nullable)) {
+    NSString *scheme = url.scheme.lowercaseString;
+    if (!url || (![scheme isEqualToString:@"http"] &&
+                 ![scheme isEqualToString:@"https"])) {
+        if (completion) completion(nil);
+        return;
+    }
+    UIImage *cached = LCMultiCapsuleIconCached(url);
+    if (cached) {
+        if (completion) completion(cached);
+        return;
+    }
+    static NSMutableDictionary<NSString *, NSMutableArray *> *inflight;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ inflight = [NSMutableDictionary dictionary]; });
+    NSString *key = url.absoluteString;
+    @synchronized (inflight) {
+        NSMutableArray *waiters = inflight[key];
+        if (waiters) {
+            if (completion) [waiters addObject:[completion copy]];
+            return;
+        }
+        waiters = [NSMutableArray array];
+        if (completion) [waiters addObject:[completion copy]];
+        inflight[key] = waiters;
+    }
+    NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
+    request.timeoutInterval = 15;
+    [[[NSURLSession sharedSession] dataTaskWithRequest:request
+        completionHandler:^(NSData *data, NSURLResponse *response,
+                            NSError *error) {
+            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+                ? [(NSHTTPURLResponse *)response statusCode] : 0;
+            UIImage *image = nil;
+            if (!error && data.length && data.length <= 5 * 1024 * 1024 &&
+                (status == 0 || (status >= 200 && status < 300))) {
+                image = LCMultiCapsuleIconThumbnail(data);
+                if (image) LCMultiCapsuleIconStore(image, key, YES);
+            }
+            NSArray *waiters = nil;
+            @synchronized (inflight) {
+                waiters = [inflight[key] copy];
+                [inflight removeObjectForKey:key];
+            }
+            if (waiters.count) {
+                dispatch_async(dispatch_get_main_queue(), ^{
+                    for (void (^block)(UIImage *) in waiters) block(image);
+                });
+            }
+        }] resume];
+}
+
 #pragma mark - Capsule UI
 
 /// Original (host) download capsule style, matching LCDownloadCapsuleView:
@@ -179,8 +352,10 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     double _progressValue;
     UIButton *_pauseButton;
     UIButton *_closeButton;
-    NSURLSessionDataTask *_iconTask;
     NSString *_iconToken;
+    BOOL _iconLoaded;
+    BOOL _iconLoading;
+    NSDate *_iconFailedAt;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -369,42 +544,56 @@ static UIWindow * _Nullable LCMultiDownloadForegroundWindow(void) {
     NSString *token = [NSString stringWithFormat:@"%@|%@",
                        jobKey ?: @"", iconURL.absoluteString ?: @""];
     if ([token isEqualToString:_iconToken]) {
-        return;
+        // Same job ticking: only a failed fetch retries, throttled,
+        // instead of the placeholder sticking for the whole download.
+        if (_iconLoaded || _iconLoading || !_iconFailedAt ||
+            [[NSDate date] timeIntervalSinceDate:_iconFailedAt] < 3.0) {
+            return;
+        }
+    } else {
+        _iconToken = [token copy];
+        _iconLoaded = NO;
+        _iconLoading = NO;
+        _iconFailedAt = nil;
+        // Synchronous cache hit: real icon in the same turn the
+        // capsule appears, no placeholder flash, no network.
+        UIImage *cached = LCMultiCapsuleIconCached(iconURL);
+        if (cached) {
+            _iconView.image = cached;
+            _iconLoaded = YES;
+            return;
+        }
+        _iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     }
-    _iconToken = [token copy];
-    [_iconTask cancel];
-    _iconTask = nil;
-    _iconView.image = [UIImage systemImageNamed:@"arrow.down"];
     NSString *scheme = iconURL.scheme.lowercaseString;
     if (!iconURL || (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"])) {
         return;
     }
+    _iconLoading = YES;
     __weak typeof(self) weakSelf = self;
-    _iconTask = [[NSURLSession sharedSession] dataTaskWithURL:iconURL
-        completionHandler:^(NSData * _Nullable data,
-                            NSURLResponse * _Nullable response,
-                            NSError * _Nullable error) {
-            if (error || data.length == 0) {
-                return;
-            }
-            UIImage *image = [UIImage imageWithData:data];
-            if (!image) {
-                return;
-            }
-            dispatch_async(dispatch_get_main_queue(), ^{
-                __strong typeof(weakSelf) strongSelf = weakSelf;
-                if (strongSelf && [strongSelf->_iconToken isEqualToString:token]) {
-                    strongSelf->_iconView.image = image;
-                }
-            });
-        }];
-    [_iconTask resume];
+    LCMultiCapsuleIconLoad(iconURL, ^(UIImage *image) {
+        __strong typeof(weakSelf) strongSelf = weakSelf;
+        if (!strongSelf || ![strongSelf->_iconToken isEqualToString:token]) {
+            return; // capsule moved on; the cache still kept the icon
+        }
+        strongSelf->_iconLoading = NO;
+        if (image) {
+            strongSelf->_iconView.image = image;
+            strongSelf->_iconLoaded = YES;
+            strongSelf->_iconFailedAt = nil;
+        } else {
+            strongSelf->_iconFailedAt = [NSDate date];
+        }
+    });
 }
 
 - (void)removeFromSuperview {
-    [_iconTask cancel];
-    _iconTask = nil;
+    // Do not cancel the shared icon fetch: it populates the cache
+    // even while hidden, so the next appearance is instant.
     _iconToken = nil;
+    _iconLoaded = NO;
+    _iconLoading = NO;
+    _iconFailedAt = nil;
     self.jobKey = nil;
     [super removeFromSuperview];
 }
@@ -443,8 +632,8 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @interface LCUpdaterMultiDownloadContext : NSObject
 @property (nonatomic, assign) LCMultiDownloadContextKind kind;
 @property (nonatomic, assign) NSUInteger generation;
-@property (nonatomic, assign) int64_t start;          // segment: first byte
-@property (nonatomic, assign) int64_t end;            // segment: last byte (inclusive)
+@property (nonatomic, assign) int64_t start;          // block: first byte
+@property (nonatomic, assign) int64_t end;            // block: last byte (inclusive)
 @property (nonatomic, assign) int64_t expectedLength; // -1 when unknown (single)
 @property (nonatomic, assign) int64_t receivedLength;
 @property (nonatomic, assign) NSInteger retryCount;
@@ -497,9 +686,11 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     BOOL _finished; // guarded by _callbackLock
     NSUInteger _generation;
     LCMultiDownloadStage _stage;
-    NSInteger _segmentCount;
-    NSInteger _totalSegments;
-    NSInteger _completedSegments;
+    NSInteger _workerCount;
+    int64_t _blockSize;
+    int64_t _nextBlockStart; // first byte not yet handed to a worker
+    NSInteger _totalBlocks;
+    NSInteger _completedBlocks;
     int64_t _totalLength;      // -1 when unknown
     int64_t _knownTotalLength; // from probe / single response, -1 unknown
     int64_t _downloadedBytes;  // current attempt only
@@ -683,7 +874,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
         [NSURLSessionConfiguration defaultSessionConfiguration];
     config.timeoutIntervalForRequest = 60.0;
     config.timeoutIntervalForResource = 6.0 * 60.0 * 60.0;
-    config.HTTPMaximumConnectionsPerHost = (NSUInteger)kLCMultiDownloadFirstSegmentCount;
+    config.HTTPMaximumConnectionsPerHost = (NSUInteger)kLCMultiDownloadFirstWorkerCount;
     config.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
     NSOperationQueue *delegateQueue = [[NSOperationQueue alloc] init];
     delegateQueue.maxConcurrentOperationCount = 1;
@@ -764,12 +955,35 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     return error;
 }
 
-- (void)startMultiWithSegmentCount:(NSInteger)segmentCount {
+/// Hands the next unassigned block to a free worker. Returns NO when
+/// every block is already assigned (the remaining workers just finish
+/// what they hold; blocks are small, so the tail stays short).
+- (BOOL)launchNextBlock {
+    if (_nextBlockStart >= _totalLength) {
+        return NO;
+    }
+    int64_t start = _nextBlockStart;
+    int64_t end = MIN(start + _blockSize - 1, _totalLength - 1);
+    _nextBlockStart = end + 1;
+    LCUpdaterMultiDownloadContext *context = [[LCUpdaterMultiDownloadContext alloc] init];
+    context.kind = LCMultiDownloadContextKindSegment;
+    context.start = start;
+    context.end = end;
+    context.expectedLength = end - start + 1;
+    NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
+                       (long long)start, (long long)end];
+    [self startTaskForContext:context
+                      request:[self requestWithURL:_effectiveURL range:range]];
+    return YES;
+}
+
+- (void)startMultiWithWorkerCount:(NSInteger)workerCount {
     _stage = LCMultiDownloadStageMulti;
-    _segmentCount = segmentCount;
+    _workerCount = workerCount;
     _totalLength = _knownTotalLength;
     _downloadedBytes = 0;
-    _completedSegments = 0;
+    _completedBlocks = 0;
+    _nextBlockStart = 0;
     if (![self hasEnoughSpaceForBytes:_totalLength]) {
         [self finishWithFile:nil
                        error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeInsufficientSpace,
@@ -781,26 +995,21 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
         [self finishWithFile:nil error:error];
         return;
     }
-    int64_t chunk = (_totalLength + segmentCount - 1) / segmentCount;
+    int64_t blockSize = (_totalLength + kLCMultiDownloadTargetBlockCount - 1) /
+                        kLCMultiDownloadTargetBlockCount;
+    blockSize = MAX(kLCMultiDownloadMinBlockBytes,
+                    MIN(kLCMultiDownloadMaxBlockBytes, blockSize));
+    // Align up to 256 KB so block boundaries stay tidy.
+    const int64_t alignment = 256 * 1024;
+    _blockSize = ((blockSize + alignment - 1) / alignment) * alignment;
+    _totalBlocks = (NSInteger)((_totalLength + _blockSize - 1) / _blockSize);
     NSInteger created = 0;
-    for (NSInteger i = 0; i < segmentCount; i++) {
-        int64_t start = (int64_t)i * chunk;
-        if (start >= _totalLength) {
+    for (NSInteger i = 0; i < workerCount; i++) {
+        if (![self launchNextBlock]) {
             break;
         }
-        int64_t end = MIN(start + chunk - 1, _totalLength - 1);
-        LCUpdaterMultiDownloadContext *context = [[LCUpdaterMultiDownloadContext alloc] init];
-        context.kind = LCMultiDownloadContextKindSegment;
-        context.start = start;
-        context.end = end;
-        context.expectedLength = end - start + 1;
-        NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
-                           (long long)start, (long long)end];
-        [self startTaskForContext:context
-                          request:[self requestWithURL:_effectiveURL range:range]];
         created++;
     }
-    _totalSegments = created;
     if (created == 0) {
         [self finishWithFile:nil
                        error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeSizeMismatch,
@@ -810,9 +1019,9 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 
 - (void)startSingleFresh {
     _stage = LCMultiDownloadStageSingle;
-    _segmentCount = 1;
-    _totalSegments = 1;
-    _completedSegments = 0;
+    _workerCount = 1;
+    _totalBlocks = 1;
+    _completedBlocks = 0;
     _downloadedBytes = 0;
     _totalLength = _knownTotalLength;
     NSError *error = [self truncateFileToLength:0];
@@ -875,8 +1084,8 @@ didReceiveResponse:(NSURLResponse *)response
                 context.kind = LCMultiDownloadContextKindSingle;
                 context.expectedLength = response.expectedContentLength;
                 _stage = LCMultiDownloadStageSingle;
-                _segmentCount = 1;
-                _totalSegments = 1;
+                _workerCount = 1;
+                _totalBlocks = 1;
                 _downloadedBytes = 0;
                 _totalLength = response.expectedContentLength > 0
                     ? response.expectedContentLength : -1;
@@ -907,16 +1116,16 @@ didReceiveResponse:(NSURLResponse *)response
                 completionHandler(NSURLSessionResponseAllow);
             } else {
                 if (http.statusCode == 200 || http.statusCode == 416) {
-                    // Range not honoured for this segment: retrying the same
+                    // Range not honoured for this block: retrying the same
                     // request cannot help, degrade straight away.
                     context.immediateDowngrade = YES;
                     context.failureError = LCMultiDownloadError(
                         LCUpdaterMultiDownloadErrorCodeInvalidRangeResponse,
-                        @"服务器不支持分段下载");
+                        @"服务器不支持分块下载");
                 } else if (http.statusCode == 206) {
                     context.failureError = LCMultiDownloadError(
                         LCUpdaterMultiDownloadErrorCodeInvalidRangeResponse,
-                        @"分段响应范围不匹配");
+                        @"分块响应范围不匹配");
                 } else {
                     context.failureError = LCMultiDownloadHTTPError(http.statusCode);
                 }
@@ -1031,7 +1240,7 @@ didCompleteWithError:(NSError * _Nullable)error {
         case LCMultiDownloadContextKindProbe: {
             if (!error && context.httpStatus == 206 &&
                 _knownTotalLength > kLCMultiDownloadThresholdBytes) {
-                [self startMultiWithSegmentCount:kLCMultiDownloadFirstSegmentCount];
+                [self startMultiWithWorkerCount:kLCMultiDownloadFirstWorkerCount];
             } else {
                 // Small file, unknown size, non-206, or probe failure:
                 // one plain connection still gets a local file.
@@ -1061,15 +1270,18 @@ didCompleteWithError:(NSError * _Nullable)error {
             NSError *failure = context.failureError ?: error;
             if (!failure && context.receivedLength != context.expectedLength) {
                 failure = LCMultiDownloadError(
-                    LCUpdaterMultiDownloadErrorCodeSizeMismatch, @"分段下载不完整");
+                    LCUpdaterMultiDownloadErrorCodeSizeMismatch, @"分块下载不完整");
             }
             if (!failure) {
-                _completedSegments++;
-                if (_completedSegments >= _totalSegments) {
+                _completedBlocks++;
+                if (_completedBlocks >= _totalBlocks) {
                     [self validateAndFinish];
+                } else {
+                    // This worker is free: hand it the next small block.
+                    [self launchNextBlock];
                 }
             } else {
-                [self segmentFailed:context error:failure];
+                [self blockFailed:context error:failure];
             }
             break;
         }
@@ -1078,7 +1290,7 @@ didCompleteWithError:(NSError * _Nullable)error {
 
 #pragma mark Failure handling / degradation
 
-- (void)segmentFailed:(LCUpdaterMultiDownloadContext *)context error:(NSError *)error {
+- (void)blockFailed:(LCUpdaterMultiDownloadContext *)context error:(NSError *)error {
     BOOL fileIOError = [error.domain isEqualToString:LCUpdaterMultiDownloadErrorDomain] &&
                        error.code == LCUpdaterMultiDownloadErrorCodeFileIO;
     if (fileIOError) {
@@ -1086,8 +1298,8 @@ didCompleteWithError:(NSError * _Nullable)error {
         return;
     }
     if (!context.immediateDowngrade &&
-        context.retryCount < kLCMultiDownloadSegmentMaxRetries) {
-        // Roll this segment's bytes back; reported progress stays monotonic
+        context.retryCount < kLCMultiDownloadBlockMaxRetries) {
+        // Roll this block's bytes back; reported progress stays monotonic
         // via _maxProgress even though the counter drops.
         _downloadedBytes -= context.receivedLength;
         context.receivedLength = 0;
@@ -1116,13 +1328,14 @@ didCompleteWithError:(NSError * _Nullable)error {
             [self startTaskForContext:context
                               request:[self requestWithURL:self->_effectiveURL range:range]];
         });
+        [self launchNextBlock];
         return;
     }
     [self degradeOrFailWithError:error];
 }
 
 - (void)degradeOrFailWithError:(NSError *)error {
-    // Invalidate every other in-flight segment of this attempt.
+    // Invalidate every other in-flight block of this attempt.
     _generation++;
     [_pendingRetryContexts removeAllObjects];
     NSArray<LCUpdaterMultiDownloadContext *> *inFlight = _contexts.allValues;
@@ -1131,8 +1344,8 @@ didCompleteWithError:(NSError * _Nullable)error {
         [context.task cancel];
     }
     if (_stage == LCMultiDownloadStageMulti &&
-        _segmentCount > kLCMultiDownloadSecondSegmentCount) {
-        [self startMultiWithSegmentCount:kLCMultiDownloadSecondSegmentCount];
+        _workerCount > kLCMultiDownloadSecondWorkerCount) {
+        [self startMultiWithWorkerCount:kLCMultiDownloadSecondWorkerCount];
     } else if (_stage == LCMultiDownloadStageMulti) {
         [self startSingleFresh];
     } else {
@@ -1388,6 +1601,10 @@ didCompleteWithError:(NSError * _Nullable)error {
     if (key.length == 0) {
         return NO;
     }
+    // Warm the capsule icon now, before the probe/first progress
+    // tick puts the capsule on screen; a cache hit is a no-op and
+    // a miss shares the one fetch with the capsule itself.
+    LCMultiCapsuleIconLoad(iconURL, nil);
 
     LCUpdaterMultiDownloadJob *jobToStart = nil;
     @synchronized (self) {
@@ -1520,22 +1737,19 @@ didCompleteWithError:(NSError * _Nullable)error {
         [_capsuleView removeFromSuperview];
         [window addSubview:_capsuleView];
         UILayoutGuide *safeArea = window.safeAreaLayoutGuide;
-        // Original capsule size, but placed clear of the bottom menu:
-        // above the tab bar (49pt + gap) and left of the source page's
-        // floating menu button (48pt at trailing -18, bottom -68), so
-        // neither the tab icons nor the menu icon are covered.
-        NSLayoutConstraint *trailing =
-            [_capsuleView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor
-                                                        constant:-74.0];
-        trailing.priority = UILayoutPriorityDefaultHigh;
+        // Full width (12pt margins both sides), moved up clear of the
+        // tab bar and the source page's floating menu button (48pt at
+        // trailing -18, bottom -68, so its top edge sits at -116):
+        // capsule bottom at -124 leaves an 8pt gap above that button
+        // instead of covering it or the tab icons.
         [NSLayoutConstraint activateConstraints:@[
             [_capsuleView.leadingAnchor constraintEqualToAnchor:safeArea.leadingAnchor
                                                        constant:12.0],
-            trailing,
+            [_capsuleView.trailingAnchor constraintEqualToAnchor:safeArea.trailingAnchor
+                                                        constant:-12.0],
             [_capsuleView.bottomAnchor constraintEqualToAnchor:safeArea.bottomAnchor
-                                                      constant:-62.0],
+                                                      constant:-124.0],
             [_capsuleView.heightAnchor constraintEqualToConstant:68.0],
-            [_capsuleView.widthAnchor constraintLessThanOrEqualToConstant:520.0],
         ]];
     }
     [_capsuleView updateWithName:job.name ?: @"正在下载"

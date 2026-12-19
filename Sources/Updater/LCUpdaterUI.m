@@ -2717,6 +2717,13 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         [self manualRefresh];
     }
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(snapshotArrived:) name:LCUpdaterSnapshotDidRefreshNotification object:nil];
+    // 角标同步：插件/自更新计数变化时（无新快照）更新页角标也跟总角标走。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(syncBadgeValue) name:LCUpdaterBadgeDidChangeNotification object:nil];
+}
+- (void)syncBadgeValue {
+    NSUInteger total = [LCUpdaterUI sharedUI].badgeCount;
+    self.tabBarItem.badgeValue = total ? (total > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)total]) : nil;
+    self.navigationController.tabBarItem.badgeValue = self.tabBarItem.badgeValue;
 }
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
@@ -2756,7 +2763,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     [self refreshWarningHeader];
     [self.tableView reloadData];
     NSUInteger count = snapshot.updateCount;
-    self.tabBarItem.badgeValue = count > 0 ? [NSString stringWithFormat:@"%lu", (unsigned long)count] : nil;
+    // 角标同步：更新页角标显示总角标（应用+插件+自更新），与源页按钮、
+    // 宿主首个标签一致，不再只写应用更新数把总角标覆盖掉。
+    if (snapshot) [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
+    [self syncBadgeValue];
     _updateAllItem.enabled = count > 0;
 }
 - (void)refreshWarningHeader {
@@ -7112,7 +7122,8 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     // exists, so it is the delegate (see didSelectViewController: below).
     tabs.delegate = self;
     if (_badgeCount > 0) {
-        updates.tabBarItem.badgeValue = [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount];
+        updates.tabBarItem.badgeValue = _badgeCount > 99 ? @"99+"
+            : [NSString stringWithFormat:@"%lu", (unsigned long)_badgeCount];
     }
     return tabs;
 }

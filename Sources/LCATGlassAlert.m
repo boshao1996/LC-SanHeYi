@@ -224,9 +224,19 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOO
 
 // 说明/简介类弹窗统一模板（同首次弹窗）：主标题蓝（标题色规则），
 // 主要小标题红加粗加冒号，正文统一 • 小圆点条目。普通确认弹窗
-// 不走这里，只保留蓝标题，不强加小标题。
+// 不走这里，只保留蓝标题，不强加小标题。更新弹窗的简介正文整段
+// 红字（含圆点与完整更新说明）；版本行、主标题、按钮颜色不变。
 static UIColor *LCATGlassTemplateRed(void) {
     return [UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0];
+}
+static BOOL LCATGlassIsUpdatePopupTitle(NSString *title) {
+    if (!title.length) { return NO; }
+    NSArray<NSString *> *keys = @[@"发现插件更新", @"更新说明",
+        @"Update Available", @"Release Notes"];
+    for (NSString *key in keys) {
+        if ([title containsString:key]) { return YES; }
+    }
+    return NO;
 }
 static BOOL LCATGlassIsExplanatoryTitle(NSString *title) {
     if (!title.length) { return NO; }
@@ -306,14 +316,15 @@ static NSString *LCATGlassBulletText(NSString *line) {
 }
 static void LCATGlassAppendTemplateLine(NSMutableAttributedString *out,
                                         NSString *text, BOOL heading,
-                                        BOOL first, NSInteger style) {
+                                        BOOL first, NSInteger style,
+                                        BOOL bodyRed) {
     if (out.length) {
         [out appendAttributedString:[[NSAttributedString alloc] initWithString:@"\n"]];
     }
     UIFont *font = LCATGlassRoundedFont(heading ? 16.0 : 15.0,
         heading ? UIFontWeightBold : UIFontWeightRegular);
-    UIColor *color = heading ? LCATGlassTemplateRed()
-                             : LCATGlassBodyColor(style, 0.88);
+    UIColor *color = (heading || bodyRed) ? LCATGlassTemplateRed()
+                                          : LCATGlassBodyColor(style, 0.88);
     NSParagraphStyle *para = heading ? LCATGlassTemplateHeadingStyle(first)
                                      : LCATGlassTemplateBulletStyle();
     [out appendAttributedString:[[NSAttributedString alloc] initWithString:text
@@ -323,7 +334,7 @@ static void LCATGlassAppendTemplateLine(NSMutableAttributedString *out,
 }
 static NSAttributedString *LCATGlassTemplateText(NSString *text,
                                                  NSString *defaultHeading,
-                                                 NSInteger style) {
+                                                 NSInteger style, BOOL bodyRed) {
     NSString *trimmed = [text stringByTrimmingCharactersInSet:
         [NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (!trimmed.length) { return nil; }
@@ -340,13 +351,13 @@ static NSAttributedString *LCATGlassTemplateText(NSString *text,
     NSMutableAttributedString *out = [[NSMutableAttributedString alloc] init];
     if (!hasHeading && defaultHeading.length) {
         LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
-                                    YES, YES, style);
+                                    YES, YES, style, bodyRed);
     }
     for (NSString *line in lines) {
         BOOL heading = LCATGlassLineIsHeading(line);
         LCATGlassAppendTemplateLine(out,
             heading ? LCATGlassHeadingText(line) : LCATGlassBulletText(line),
-            heading, out.length == 0, style);
+            heading, out.length == 0, style, bodyRed);
     }
     return out;
 }
@@ -356,7 +367,8 @@ static NSAttributedString *LCATGlassTemplateText(NSString *text,
 static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
                                                        NSString *defaultHeading,
                                                        BOOL preserveFirstLine,
-                                                       NSInteger style) {
+                                                       NSInteger style,
+                                                       BOOL bodyRed) {
     if (!text.length) { return text; }
     // 首次弹窗已是模板排版，不重复套。
     if ([text.string containsString:@"本版更新："] ||
@@ -387,7 +399,7 @@ static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
         index = 1;
         if (lines.count > 1 && defaultHeading.length) {
             LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
-                                        YES, NO, style);
+                                        YES, NO, style, bodyRed);
         }
     } else {
         BOOL hasHeading = NO;
@@ -399,7 +411,7 @@ static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
         }
         if (!hasHeading && defaultHeading.length) {
             LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(defaultHeading),
-                                        YES, YES, style);
+                                        YES, YES, style, bodyRed);
         }
     }
     for (; index < lines.count; index++) {
@@ -412,7 +424,7 @@ static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
                        (font && font.pointSize >= 17.0 && plain.length <= 40);
         if (heading) {
             LCATGlassAppendTemplateLine(out, LCATGlassHeadingText(plain),
-                                        YES, out.length == 0, style);
+                                        YES, out.length == 0, style, bodyRed);
         } else {
             if (out.length) {
                 [out appendAttributedString:[[NSAttributedString alloc]
@@ -422,7 +434,9 @@ static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
             NSMutableAttributedString *body = [[NSMutableAttributedString alloc]
                 initWithString:bullet attributes:@{
                     NSFontAttributeName: LCATGlassRoundedFont(15.0, UIFontWeightRegular),
-                    NSForegroundColorAttributeName: LCATGlassBodyColor(style, 0.88),
+                    NSForegroundColorAttributeName: bodyRed
+                        ? LCATGlassTemplateRed()
+                        : LCATGlassBodyColor(style, 0.88),
                     NSParagraphStyleAttributeName: LCATGlassTemplateBulletStyle(),
                 }];
             // 保留原行内链接/加粗：把原属性按去前缀后的偏移叠回正文。
@@ -434,6 +448,9 @@ static NSAttributedString *LCATGlassTemplateAttributed(NSAttributedString *text,
                     for (NSAttributedStringKey key in attrs) {
                         if ([key isEqualToString:NSParagraphStyleAttributeName]) continue;
                         if ([key isEqualToString:NSForegroundColorAttributeName]) {
+                            // 更新弹窗简介整段红字：原行内颜色（摘录灰字/
+                            // 链接色等）不叠回，加粗与链接属性仍保留。
+                            if (bodyRed) continue;
                             UIColor *c = attrs[key];
                             CGFloat r=0,g=0,b=0,a=1;
                             // 近白灰阶是旧深色卡字色，浅色卡上换正文色。
@@ -729,7 +746,8 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     if (self.messageLabel && !self.attributedMessage) {
         NSInteger style = [self resolvedPopupStyle];
         self.messageLabel.attributedText = LCATGlassIsExplanatoryTitle(self.title)
-            ? LCATGlassTemplateText(message, LCATGlassDefaultHeading(self.title), style)
+            ? LCATGlassTemplateText(message, LCATGlassDefaultHeading(self.title), style,
+                                    LCATGlassIsUpdatePopupTitle(self.title))
             : LCATGlassStyledText(LCATGlassReflowedMessage(message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),
                 LCATGlassBodyColor(style, 0.72), 0.2,
@@ -744,7 +762,8 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
             ? LCATGlassTemplateAttributed(attributedMessage,
                 LCATGlassDefaultHeading(self.title),
                 ([self.title containsString:@"发现插件更新"] ||
-                    [self.title containsString:@"Update Available"]), style)
+                    [self.title containsString:@"Update Available"]), style,
+                LCATGlassIsUpdatePopupTitle(self.title))
             : LCATGlassNormalizedText(attributedMessage, style == 1);
     }
 }
@@ -820,15 +839,23 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
         textView.textColor = LCATGlassBodyColor(style, 0.82);
         textView.font = LCATGlassRoundedFont(15.0, UIFontWeightRegular);
         textView.tintColor = LCATGlassPreferredColor(style);
+        if (LCATGlassIsUpdatePopupTitle(self.title)) {
+            // 完整更新说明整段红字，链接也红（保留下划线可点提示）。
+            textView.linkTextAttributes = @{
+                NSForegroundColorAttributeName: LCATGlassTemplateRed(),
+                NSUnderlineStyleAttributeName: @(NSUnderlineStyleSingle),
+            };
+        }
         textView.textContainerInset = UIEdgeInsetsZero;
         textView.textContainer.lineFragmentPadding = 0;
         if (self.notesAttributedText.length) {
             textView.attributedText = LCATGlassTemplateAttributed(
                 self.notesAttributedText, LCATGlassDefaultHeading(self.title),
-                NO, style);
+                NO, style, LCATGlassIsUpdatePopupTitle(self.title));
         } else {
             textView.attributedText = LCATGlassTemplateText(
-                self.notesPlainText, LCATGlassDefaultHeading(self.title), style);
+                self.notesPlainText, LCATGlassDefaultHeading(self.title), style,
+                LCATGlassIsUpdatePopupTitle(self.title));
         }
         // 按内容定高：只给 min/max 时 stack 会把正文压到最低 60，
         // 十条更新内容只露两行、要在小窗口里滑。量出正文实际高度
@@ -853,11 +880,13 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
                 ? LCATGlassTemplateAttributed(self.attributedMessage,
                     LCATGlassDefaultHeading(self.title),
                     ([self.title containsString:@"发现插件更新"] ||
-                    [self.title containsString:@"Update Available"]), style)
+                    [self.title containsString:@"Update Available"]), style,
+                    LCATGlassIsUpdatePopupTitle(self.title))
                 : LCATGlassNormalizedText(self.attributedMessage, dark);
         } else if (LCATGlassIsExplanatoryTitle(self.title)) {
             messageLabel.attributedText = LCATGlassTemplateText(
-                self.message, LCATGlassDefaultHeading(self.title), style);
+                self.message, LCATGlassDefaultHeading(self.title), style,
+                LCATGlassIsUpdatePopupTitle(self.title));
         } else {
             messageLabel.attributedText = LCATGlassStyledText(LCATGlassReflowedMessage(self.message),
                 LCATGlassRoundedFont(15.0, UIFontWeightRegular),

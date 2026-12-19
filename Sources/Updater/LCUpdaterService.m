@@ -543,6 +543,14 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         if (key.length) { [drop addObject:key]; }
     }
     if (!drop.count) return;
+    // 清除解锁连带删解锁版载荷缓存：只删授权标记的话，解锁后的源内容
+    // 还留在 |lc-unlocked 缓存文件里，重新添加源会被当成已解锁内容读回。
+    for (NSURL *url in urls) {
+        NSURL *unlockedCache = [self cacheFileURLForJSONSource:url unlocked:YES];
+        if (unlockedCache) {
+            [[NSFileManager defaultManager] removeItemAtURL:unlockedCache error:nil];
+        }
+    }
     @synchronized (_persistLock) {
         NSMutableSet<NSString *> *keys = [[self unlockedSourceKeys] mutableCopy];
         NSUInteger before = keys.count;
@@ -826,9 +834,13 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     }
     [self persistJSONSourceURLs:next];
     [self setJSONSource:url enabled:YES];
-    NSURL *cache = [self cacheFileURLForJSONSource:url];
-    if (cache) {
-        [[NSFileManager defaultManager] removeItemAtURL:cache error:nil];
+    // 锁定/解锁两份载荷缓存都删（上面 clearUnlock 已删解锁份，这里
+    // 显式再删两份，不依赖调用顺序推导当前是哪一份）。
+    for (NSNumber *unlocked in @[@NO, @YES]) {
+        NSURL *cache = [self cacheFileURLForJSONSource:url unlocked:unlocked.boolValue];
+        if (cache) {
+            [[NSFileManager defaultManager] removeItemAtURL:cache error:nil];
+        }
     }
     // The parsed-model cache and HTTP validators are keyed by the same URL;
     // leaving them behind resurrects the old (possibly empty) parse and a
