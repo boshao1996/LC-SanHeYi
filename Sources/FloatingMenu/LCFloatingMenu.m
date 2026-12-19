@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "2.8"
+#define LCSTRENGTHEN_VERSION "3.3"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -2161,6 +2161,7 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)syncAutomaticUpdateTimer;
 - (void)draw;
 - (void)startHostTabPollingIfNeeded;
+- (void)stopHostTabPolling;
 - (void)refreshSystemAppearance;
 - (void)scheduleAppearanceCheck;
 - (void)cancelAppearanceCheck;
@@ -3147,9 +3148,19 @@ static BOOL FMFirstUseGuideShownCached=NO;
     FMLog(@"settings-gesture",@"panel-long-press");
     [self openSettings];
 }
+- (void)stopHostTabPolling {
+    // 省电：进后台（保活时进程仍在跑）停 tab 轮询，回前台由
+    // 生命周期事件走 installIfPossible 重启。
+    [self.hostTabPollTimer invalidate];
+    self.hostTabPollTimer=nil;
+    self.lastHostTabAllowsBead=-1;
+}
 - (void)startHostTabPollingIfNeeded {
     // 模块关时不启动 tab 轮询（detach 已停的 timer 不被重装路径复活）。
-    if(self.hostTabPollTimer || !FMHostUI() || !FMModuleEnabled()) return;
+    // 后台不启动：保活期间其它路径调 installIfPossible 也不复活轮询，
+    // 等 DidBecomeActive 再启（冷启动 Inactive 阶段同理，激活后补启）。
+    if(self.hostTabPollTimer || !FMHostUI() || !FMModuleEnabled() ||
+       UIApplication.sharedApplication.applicationState!=UIApplicationStateActive) return;
     self.lastHostTabAllowsBead=-1;
     __weak typeof(self) weakSelf=self;
     // 省电：0.5s 轮询并设 tolerance；只在显隐状态变化时重绘。
@@ -6615,6 +6626,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     SetPref(@"recentAppsFirst",@YES);
     SetPref(@"autoLaunchLastApp",@NO);
     SetPref(@"autoCheckUpdate",@YES);
+    // 源页网格默认关闭，恢复默认也回到关闭。该开关存 standardUserDefaults
+    // （与设置页 toggleSourceGrid 同键），不在微珠偏好里；写显式 NO 而非
+    // 删键，网格协调器下一次 tick 读到即隐藏覆盖层，立即生效。
+    [[NSUserDefaults standardUserDefaults] setBool:NO
+                                            forKey:@"LCStrengthen.sourceGrid.enabled"];
+    [[NSUserDefaults standardUserDefaults] synchronize];
     SetPref(@"fmReturnAppTab",@NO); // 内部回家标志一并清掉，避免残留收坞
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
@@ -7661,6 +7678,9 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
             [manager invalidatePendingLaunch];
             if(manager.appsScroll) [manager persistAppsScroll];
             [manager cancelAppearanceCheck];
+            // 省电：退后台/失活停宿主 tab 轮询；回前台 DidBecomeActive
+            // 走下方 installIfPossible 重启（模块关时门控挡住不复活）。
+            [manager stopHostTabPolling];
         }
         return;
     }

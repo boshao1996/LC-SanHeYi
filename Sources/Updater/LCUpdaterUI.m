@@ -5402,14 +5402,19 @@ static void LCUpdaterApplyManualSignRed(LCATGlassAlertController *alert,
 
 /// Returns YES only when the prompt was actually presented, so callers can
 /// avoid marking a one-per-session prompt as consumed when the host is busy.
-static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message) {
+static BOOL LCUpdaterShowRestartPromptWithTitle(UIViewController *host,
+                                                NSString *title,
+                                                NSString *message) {
     UIViewController *presenter = LCUpdaterPreferredPresenter(host);
     if (!presenter || presenter.presentedViewController) {
         return NO;
     }
-    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:LCLocalized(@"需要重启")
+    LCATGlassAlertController *alert = [LCATGlassAlertController alertControllerWithTitle:title.length ? title : LCLocalized(@"需要重启")
                                                                    message:message
                                                             preferredStyle:LCATGlassAlertStyleAlert];
+    // 与结果弹窗同一红字规则：红段在前、备份段常色在后；
+    // 自动签名成功文案无红段标记时保持纯文本。
+    LCUpdaterApplyManualSignRed(alert, message);
     [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"稍后") style:LCATGlassAlertActionStyleCancel handler:nil]];
     LCATGlassAlertAction *restartAction = [LCATGlassAlertAction actionWithTitle:LCLocalized(@"立即重启") style:LCATGlassAlertActionStyleDefault handler:^(__unused LCATGlassAlertAction *action) {
         NSError *error = nil;
@@ -5427,6 +5432,10 @@ static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message
     alert.preferredAction = restartAction;
     [presenter presentViewController:alert animated:YES completion:nil];
     return YES;
+}
+
+static BOOL LCUpdaterShowRestartPrompt(UIViewController *host, NSString *message) {
+    return LCUpdaterShowRestartPromptWithTitle(host, nil, message);
 }
 
 static void LCUpdaterStartPluginInstall(UIViewController *host) {
@@ -5462,10 +5471,10 @@ static void LCUpdaterStartPluginInstall(UIViewController *host) {
             [wait dismissViewControllerAnimated:YES completion:^{
                 UIViewController *top = LCUpdaterPreferredPresenter(presenter);
                 if (success && needsRestart) {
-                    LCUpdaterShowRestartPrompt(top, message);
+                    LCUpdaterShowRestartPromptWithTitle(top, LCLocalized(@"更新成功"), message);
                     return;
                 }
-                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新完成") : LCLocalized(@"更新失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"更新成功") : LCLocalized(@"更新失败")
                                                                                 message:message
                                                                          preferredStyle:LCATGlassAlertStyleAlert];
                 LCUpdaterApplyManualSignRed(result, message);
@@ -5610,10 +5619,10 @@ static void LCUpdaterStartPluginRestore(UIViewController *host, LCUpdaterSelfUpd
             [wait dismissViewControllerAnimated:YES completion:^{
                 UIViewController *top = LCUpdaterPreferredPresenter(presenter);
                 if (success && needsRestart) {
-                    LCUpdaterShowRestartPrompt(top, message);
+                    LCUpdaterShowRestartPromptWithTitle(top, LCLocalized(@"恢复成功"), message);
                     return;
                 }
-                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复完成") : LCLocalized(@"恢复失败")
+                LCATGlassAlertController *result = [LCATGlassAlertController alertControllerWithTitle:success ? LCLocalized(@"恢复成功") : LCLocalized(@"恢复失败")
                                                                                 message:message
                                                                          preferredStyle:LCATGlassAlertStyleAlert];
                 LCUpdaterApplyManualSignRed(result, message);

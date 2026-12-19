@@ -254,15 +254,35 @@ static void LCNDInstallHooks(void) {
 
 #pragma mark - 复查
 
+// 省电：1 秒复查定时器只在前台跑。进后台（保活时进程仍在跑）
+// 停表，回前台激活后重启并立刻复查一次（顺带刷新开关/fork 缓存）。
+static NSTimer *LCNDTimer;
+static void LCNDStopTimer(void) {
+    [LCNDTimer invalidate];
+    LCNDTimer = nil;
+}
+static void LCNDCheck(BOOL refreshCache);
+static void LCNDStartTimer(void) {
+    if (LCNDTimer || LCNDBailedForFork ||
+        UIApplication.sharedApplication.applicationState ==
+            UIApplicationStateBackground)
+        return;
+    LCNDTimer = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
+                                                  block:^(__unused NSTimer *timer) {
+        LCNDCheck(YES);
+    }];
+}
+
 static void LCNDCheck(BOOL refreshCache) {
     if (!NSThread.isMainThread) return;
     if (LCNDBailedForFork) return;
     if (refreshCache) LCNDRefreshCache();
     if (LCNDCachedFork) {
-        // 二合一：恢复后永久停手，微珠接管照旧。
+        // 二合一：恢复后永久停手，微珠接管照旧；复查定时器一并停。
         LCNDRestore();
         LCNDSurface = nil;
         LCNDBailedForFork = YES;
+        LCNDStopTimer();
         return;
     }
     if (!LCNDCachedModuleOn) {
@@ -289,9 +309,20 @@ static void LCNDInstall(void) {
         LCNDRefreshCache();
         LCNDInstallHooks();
         LCNDCheck(NO);
-        [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES
-                                          block:^(__unused NSTimer *timer) {
+        LCNDStartTimer();
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidEnterBackgroundNotification
+                        object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            LCNDStopTimer();
+        }];
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            if (LCNDTimer) return;
             LCNDCheck(YES);
+            LCNDStartTimer();
         }];
         [NSNotificationCenter.defaultCenter
             addObserverForName:UIWindowDidBecomeKeyNotification object:nil

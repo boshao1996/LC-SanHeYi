@@ -1922,6 +1922,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)openFolderModalWithBucket:(NSDictionary *)bucket {
+    // 去重：同一文件夹弹窗已开着直接返回，防双路同开一闪就关。
+    if (self.folderModalBackdrop &&
+        [self.folderModalBackdrop.accessibilityIdentifier isEqualToString:bucket[@"key"]]) return;
     [self dismissFolderModal];
     NSArray<LCATAppEntry *> *bEntries = bucket[@"entries"] ?: @[];
     NSString *title = bucket[@"title"] ?: @"文件夹";
@@ -1944,6 +1947,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     self.folderModalBackdrop = bd;
 
     LCATGlassView *card = [[LCATGlassView alloc] initWithCornerRadius:28.0];
+    card.userInteractionEnabled = YES;
     card.tag = 9201;
     card.translatesAutoresizingMaskIntoConstraints = NO;
     [card applyThemeWithTint:preset.cardTintColor
@@ -2053,11 +2057,17 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     CGFloat contentH = MAX(108.0, (CGFloat)rowCount * 92.0 + MAX(0, rowCount - 1) * 14.0);
     CGFloat cardW = isPad ? 420.0 : MIN(340.0, self.view.bounds.size.width - 36.0);
     CGFloat maxScrollH = MIN(contentH, self.view.bounds.size.height * 0.56);
+    // 卡片必须给显式高度：LCATGlassView 的 contentView 是 frame 布局
+    // （layoutSubviews 里 frame=bounds，无约束钉边），子视图约束传不回
+    // 卡片高度，不给高度卡片塌成 0、clipsToBounds 把内容全裁掉，
+    // 只剩黑色遮罩。高度 = 上边距16 + 标题约24 + 间距14 + 滚动区 + 下边距16。
+    CGFloat cardH = 16.0 + ceil(titleLbl.intrinsicContentSize.height) + 14.0 + maxScrollH + 16.0;
 
     [NSLayoutConstraint activateConstraints:@[
         [card.centerXAnchor constraintEqualToAnchor:bd.centerXAnchor],
         [card.centerYAnchor constraintEqualToAnchor:bd.centerYAnchor],
         [card.widthAnchor constraintEqualToConstant:cardW],
+        [card.heightAnchor constraintEqualToConstant:cardH],
         [titleLbl.topAnchor constraintEqualToAnchor:card.contentView.topAnchor constant:16.0],
         [titleLbl.leadingAnchor constraintEqualToAnchor:card.contentView.leadingAnchor constant:44.0],
         [titleLbl.trailingAnchor constraintEqualToAnchor:card.contentView.trailingAnchor constant:-44.0],
@@ -2077,6 +2087,9 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         [rowsStack.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]
     ]];
 
+    [bd bringSubviewToFront:card];
+    [bd layoutIfNeeded];
+    [self.view bringSubviewToFront:bd];
     bd.alpha = 0.0;
     card.transform = CGAffineTransformMakeScale(0.86, 0.86);
     [UIView animateWithDuration:0.26 delay:0 usingSpringWithDamping:0.82 initialSpringVelocity:0.4 options:0 animations:^{

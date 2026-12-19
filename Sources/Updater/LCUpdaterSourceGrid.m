@@ -2486,6 +2486,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @implementation LCSGHostCoordinator {
     NSTimer *_pollTimer;
     NSTimeInterval _pollInterval;
+    BOOL _lifecycleObserversInstalled;
 }
 
 + (instancetype)shared {
@@ -2506,15 +2507,48 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     self.overlayActive = [defaults objectForKey:kLCSGEnabledKey] ? [defaults boolForKey:kLCSGEnabledKey] : NO;
     NSLog(@"[LCSourceGrid] Coordinator starting (initial overlayActive=%d)", self.overlayActive);
 
+    // 省电：进后台（保活时进程仍在跑）停源页轮询，回前台激活后
+    // 重启并立刻 tick 一次，不等首个间隔。
+    if (!_lifecycleObserversInstalled) {
+        _lifecycleObserversInstalled = YES;
+        __weak typeof(self) weakSelf = self;
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidEnterBackgroundNotification
+                        object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            [weakSelf stopPollTimer];
+        }];
+        [NSNotificationCenter.defaultCenter
+            addObserverForName:UIApplicationDidBecomeActiveNotification
+                        object:nil queue:NSOperationQueue.mainQueue
+                    usingBlock:^(__unused NSNotification *note) {
+            __strong typeof(weakSelf) self = weakSelf;
+            if (!self || self->_pollTimer) return;
+            [self schedulePollTimerWithInterval:0.5];
+            [self tick];
+        }];
+    }
     dispatch_async(dispatch_get_main_queue(), ^{
         [self schedulePollTimerWithInterval:0.5];
         [self tick];
     });
 }
 
+- (void)stopPollTimer {
+    [_pollTimer invalidate];
+    _pollTimer = nil;
+    _pollInterval = 0;
+}
+
 /// 自适应轮询：源页前台 0.5s 保响应，其余（其它 tab/客体 App/无宿主）
 /// 2s 省电。间隔没变不重建定时器。
 - (void)schedulePollTimerWithInterval:(NSTimeInterval)interval {
+    // 后台不建定时器（保活期间 tick/toggle 等路径也不复活轮询）。
+    if (UIApplication.sharedApplication.applicationState ==
+        UIApplicationStateBackground) {
+        [self stopPollTimer];
+        return;
+    }
     if (_pollTimer && fabs(_pollInterval - interval) < 0.01) return;
     [_pollTimer invalidate];
     _pollInterval = interval;
@@ -2646,6 +2680,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 }
 
 - (void)tick {
+    // 省电：后台不轮询（定时器已停；这里挡住其它路径的直接调用）。
+    if (UIApplication.sharedApplication.applicationState ==
+        UIApplicationStateBackground) {
+        [self stopPollTimer];
+        return;
+    }
     // The settings-page switch writes the same defaults key; pick it up
     // on the next tick so toggling takes effect immediately, not only
     // at launch.
