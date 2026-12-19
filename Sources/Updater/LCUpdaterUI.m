@@ -5952,14 +5952,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             cell.selectionStyle = _checkingUpdate ? UITableViewCellSelectionStyleNone : UITableViewCellSelectionStyleDefault;
             return cell;
         }
-        if (kind == LCUpdaterSettingsRowTranslation) {
-        LCUpdaterTranslationSettingsViewController *page =
-            [[LCUpdaterTranslationSettingsViewController alloc]
-                initWithStyle:UITableViewStyleInsetGrouped];
-        [self.navigationController pushViewController:page animated:YES];
-        return;
-    }
-    if (kind == LCUpdaterSettingsRowRestore) {
+        if (kind == LCUpdaterSettingsRowRestore) {
             // 恢复上一版本(vX.X), directly below Check for Updates,
             // mirroring the FloatingMenu settings row.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"restore"];
@@ -6063,6 +6056,13 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             [strongSelf.tableView reloadData];
         });
         [self checkPluginUpdate];
+        return;
+    }
+    if (kind == LCUpdaterSettingsRowTranslation) {
+        LCUpdaterTranslationSettingsViewController *page =
+            [[LCUpdaterTranslationSettingsViewController alloc]
+                initWithStyle:UITableViewStyleInsetGrouped];
+        [self.navigationController pushViewController:page animated:YES];
         return;
     }
     if (kind == LCUpdaterSettingsRowRestore) {
