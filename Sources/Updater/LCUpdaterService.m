@@ -1208,6 +1208,9 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                     : [self suggestedBundleIdentifierForRepo:repo installed:installed];
             }
         }
+        // GitHub repos are never unlocked JSON sources; don't let a
+        // historical parsed-cache flag claim otherwise.
+        status.unlockedFetch = NO;
         status.usedCache = NO;
         status.lastRefresh = [self modificationDateOfFileAtURL:cacheURL] ?: [NSDate date];
         return status;
@@ -1221,11 +1224,10 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         // instead of pinning an empty source for the whole TTL window.
         return nil;
     }
+    // GitHub repos are never unlocked JSON sources (no `url` here;
+    // that check belongs to cachedStatusForJSONSource: above).
+    status.unlockedFetch = NO;
     [self saveParsedStatus:status key:parsedKey rawData:data];
-    // Parsed-cache unlockedFetch is historical; current
-    // authorization + per-source UDID decide.
-    status.unlockedFetch = [self isUnlockedJSONSource:url] &&
-                           [self deviceUDIDForSourceURL:url].length > 0;
     status.usedCache = NO;
     status.lastRefresh = [self modificationDateOfFileAtURL:cacheURL] ?: [NSDate date];
     return status;
