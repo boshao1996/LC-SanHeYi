@@ -688,39 +688,61 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     // file would be orphaned and could be served as stale
     // unlocked content on a later network failure.
     NSURL *oldUnlockedCache = [self cacheFileURLForJSONSource:sourceURL unlocked:YES];
+    // Persist the UDID on submit (upstream 1.5.24): if the server
+    // authorizes but the response is lost/misparsed, the UDID-only
+    // recovery below and later refreshes still carry the right UDID
+    // instead of a stale one.
+    NSString *previousGlobalUDID = LCSafeString(
+        [[self defaults] stringForKey:kDeviceUDIDKey]);
+    @synchronized (_persistLock) {
+        [[self defaults] setObject:trimmedUDID forKey:kDeviceUDIDKey];
+        [[self defaults] synchronize];
+    }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSHTTPURLResponse *response = nil;
-        NSError *error = nil;
-        NSData *data = [self fetchURL:redeemURL
-                              headers:@{@"User-Agent": kEncryptedSourceUserAgent}
-                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                             response:&response error:&error];
-        NSString *message = nil;
-        BOOL success = LCUpdaterParseUnlockResponseWithStatus(
-            data, response ? response.statusCode : 0, &message);
-        if (!success && !message.length) {
-            message = error.localizedDescription.length
-                ? error.localizedDescription
-                : LCLocalized(@"解锁失败，请检查解锁码后重试。");
-        }
-        if (message.length > 300) {
-            message = [message substringToIndex:300];
-        }
-        if (success) {
+        // UDID-only recovery proof (upstream 1.5.24): fetch the
+        // source with ?udid= and check whether a lock-flagged app
+        // already carries a download URL. Best-effort: any failure
+        // just means "no proof", never blocks the redeem itself.
+        BOOL (^serverAlreadyAuthorized)(void) = ^BOOL {
+            NSURL *proofURL = LCUpdaterURLByAppendingUDID(sourceURL, trimmedUDID);
+            if (!proofURL || !LCUpdaterURLIsHTTPS(proofURL)) return NO;
+            NSHTTPURLResponse *proofResponse = nil;
+            NSError *proofError = nil;
+            NSData *proofData = [self fetchJSONSourceURL:proofURL
+                                                 headers:nil
+                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                response:&proofResponse
+                                                   error:&proofError];
+            if (!proofData.length || proofError ||
+                (proofResponse && proofResponse.statusCode >= 400)) {
+                return NO;
+            }
+            NSData *decoded = nil; NSURL *refetch = nil; NSString *decodeError = nil;
+            LCUpdaterSourceDecodeResult decodeResult = LCUpdaterDecodeSourceData(
+                proofData, proofURL, LCUpdaterBundledKeystream(),
+                &decoded, &refetch, &decodeError);
+            if (decodeResult == LCUpdaterSourceDecodeError) return NO;
+            if (decoded.length) proofData = decoded;
+            id json = [NSJSONSerialization JSONObjectWithData:proofData
+                                                      options:0 error:nil];
+            NSDictionary *dict = LCSafeDictionary(json);
+            return LCUpdaterUnlockPayloadProvesAuthorized(
+                LCSafeArray(dict[@"apps"]));
+        };
+        void (^saveAuthorization)(void) = ^{
             @synchronized (self->_persistLock) {
                 NSMutableSet<NSString *> *keys = [[self unlockedSourceKeys] mutableCopy];
                 NSMutableDictionary<NSString *, NSString *> *udids =
                     [self unlockedSourceUDIDs];
                 // Backfill legacy authorizations with the previous
-                // global UDID before overwriting it, so redeeming
-                // this source with a different UDID does not
-                // re-point (and re-lock) every other source.
-                NSString *previousGlobal = LCSafeString(
-                    [[self defaults] stringForKey:kDeviceUDIDKey]);
-                if (previousGlobal.length) {
+                // global UDID (captured before submit overwrote it),
+                // so redeeming this source with a different UDID
+                // does not re-point (and re-lock) every other source.
+                if (previousGlobalUDID.length &&
+                    ![previousGlobalUDID isEqualToString:trimmedUDID]) {
                     for (NSString *key in keys) {
                         if (!udids[key].length) {
-                            udids[key] = previousGlobal;
+                            udids[key] = previousGlobalUDID;
                         }
                     }
                 }
@@ -739,13 +761,50 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             if (oldUnlockedCache) {
                 [fm removeItemAtURL:oldUnlockedCache error:nil];
             }
-            // Parsed cache + validators of the locked payload must
-            // not pin locked apps or revalidate the unlocked fetch.
             NSString *parsedKey = [@"json:" stringByAppendingString:sourceURL.absoluteString ?: @""];
             for (NSString *suffix in @[@"plist", @"meta"]) {
                 NSURL *file = [self parsedCacheFileURLForKey:parsedKey suffix:suffix];
                 if (file) [fm removeItemAtURL:file error:nil];
             }
+        };
+        // Preflight: server already authorized this UDID (code spent
+        // earlier, local authorization lost / source re-added without
+        // UDID in the link) — recover locally WITHOUT re-redeeming,
+        // so an already-used code is never sent again.
+        if (serverAlreadyAuthorized()) {
+            saveAuthorization();
+            @synchronized (inFlight) {
+                [inFlight removeObject:authKey];
+            }
+            done(YES, LCLocalized(@"已解锁。"));
+            return;
+        }
+        NSHTTPURLResponse *response = nil;
+        NSError *error = nil;
+        NSData *data = [self fetchURL:redeemURL
+                              headers:@{@"User-Agent": kEncryptedSourceUserAgent}
+                        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                             response:&response error:&error];
+        NSString *message = nil;
+        BOOL success = LCUpdaterParseUnlockResponseWithStatus(
+            data, response ? response.statusCode : 0, &message);
+        if (!success && !message.length) {
+            message = error.localizedDescription.length
+                ? error.localizedDescription
+                : LCLocalized(@"解锁失败，请检查解锁码后重试。");
+        }
+        if (message.length > 300) {
+            message = [message substringToIndex:300];
+        }
+        if (!success && serverAlreadyAuthorized()) {
+            // Redeem reported failure (e.g. code already used) but
+            // the server has this UDID authorized: recover locally
+            // instead of leaving the source locked forever.
+            success = YES;
+            message = LCLocalized(@"已解锁。");
+        }
+        if (success) {
+            saveAuthorization();
         }
         @synchronized (inFlight) {
             [inFlight removeObject:authKey];

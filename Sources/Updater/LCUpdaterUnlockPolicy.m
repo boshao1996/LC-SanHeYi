@@ -357,22 +357,75 @@ static BOOL LCUpdaterUnlockMessageIsNegated(NSString *message) {
 /// Anchored exact success messages for msg-only servers: the whole
 /// message (trimmed, trailing punctuation stripped) must be one of
 /// these, so "不成功" / "unsuccessful" / "解锁码不存在，兑换成功后…"
-/// can never slip through as a substring match.
+/// can never slip through as a substring match. A leading/trailing
+/// verdict token separated by punctuation is allowed — 91Sign
+/// answers "ok，解锁成功", which the bare exact list missed and the
+/// UI then titled 解锁失败 over the server's own success text.
 static BOOL LCUpdaterUnlockMessageIsExactSuccess(NSString *message) {
     NSString *text = LCUpdaterTrimmed(message) ?: @"";
+    while ([text hasPrefix:@"\uFEFF"]) {
+        text = [text substringFromIndex:1];
+    }
+    text = LCUpdaterTrimmed(text) ?: @"";
+    if (LCUpdaterUnlockMessageIsNegated(text)) {
+        return NO;
+    }
     NSCharacterSet *punctuation =
-        [NSCharacterSet characterSetWithCharactersInString:@"。.!！~～ "];
+        [NSCharacterSet characterSetWithCharactersInString:@"。.!！~～，,；;：:、 "];
     while (text.length &&
            [punctuation characterIsMember:[text characterAtIndex:text.length - 1]]) {
         text = [text substringToIndex:text.length - 1];
     }
     text = text.lowercaseString;
-    return [@[
+    NSArray<NSString *> *exact = @[
         @"成功", @"解锁成功", @"兑换成功", @"激活成功", @"操作成功",
         @"已解锁", @"解锁完成", @"兑换完成",
         @"success", @"succeeded", @"successful", @"unlock success",
         @"unlock successful", @"unlocked", @"ok",
-    ] containsObject:text];
+    ];
+    if ([exact containsObject:text]) {
+        return YES;
+    }
+    // Strip "ok，/success:/成功、" style verdict prefixes (and a
+    // trailing ", ok"), requiring a separator so glued words like
+    // "ok解锁失败" or "成功解锁失败" never normalize into a match.
+    NSCharacterSet *separators =
+        [NSCharacterSet characterSetWithCharactersInString:@"，,、；;：:|-—/ \t"];
+    BOOL stripped = YES;
+    while (stripped && text.length) {
+        stripped = NO;
+        for (NSString *token in @[@"ok", @"success", @"成功"]) {
+            if (text.length > token.length && [text hasPrefix:token] &&
+                [separators characterIsMember:[text characterAtIndex:token.length]]) {
+                text = [text substringFromIndex:token.length];
+                while (text.length &&
+                       [separators characterIsMember:[text characterAtIndex:0]]) {
+                    text = [text substringFromIndex:1];
+                }
+                if ([exact containsObject:text]) {
+                    return YES;
+                }
+                stripped = text.length > 0;
+                break;
+            }
+            if (text.length > token.length && [text hasSuffix:token] &&
+                [separators characterIsMember:
+                    [text characterAtIndex:text.length - token.length - 1]]) {
+                text = [text substringToIndex:text.length - token.length];
+                while (text.length &&
+                       [separators characterIsMember:
+                           [text characterAtIndex:text.length - 1]]) {
+                    text = [text substringToIndex:text.length - 1];
+                }
+                if ([exact containsObject:text]) {
+                    return YES;
+                }
+                stripped = text.length > 0;
+                break;
+            }
+        }
+    }
+    return [exact containsObject:text];
 }
 
 BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
@@ -387,7 +440,8 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
         ? dict[@"data"] : nil;
     NSString *msg = nil;
     for (NSDictionary *candidate in @[dict ?: @{}, nested ?: @{}]) {
-        for (NSString *key in @[@"msg", @"message", @"info", @"error"]) {
+        for (NSString *key in @[@"msg", @"message", @"info", @"error",
+                                @"desc", @"description", @"tip"]) {
             if ([candidate[key] isKindOfClass:[NSString class]] &&
                 [candidate[key] length]) {
                 msg = candidate[key];
@@ -395,6 +449,11 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
             }
         }
         if (msg.length) break;
+    }
+    if (!msg.length && [dict[@"data"] isKindOfClass:[NSString class]] &&
+        [dict[@"data"] length]) {
+        // {"data":"ok，解锁成功"} — verdict carried as a bare string.
+        msg = dict[@"data"];
     }
     BOOL success = NO;
     if (statusCode >= 200 && statusCode < 300) {
@@ -409,9 +468,20 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
             if (!msg.length && text.length && text.length <= 200) {
                 msg = LCUpdaterTrimmed(text);
             }
+        } else if (LCUpdaterUnlockMessageIsExactSuccess(msg)) {
+            // The server's own anchored success wording ("ok，解锁成功")
+            // decides even when its code convention differs from the
+            // verified esign one (0 / "ok" / status-style backends
+            // were titled 解锁失败 over a success message). Negated
+            // wording never reaches here (matcher rejects it), and
+            // non-anchored text still falls through to code/flag.
+            success = YES;
         } else {
             id code = dict[@"code"] ?: nested[@"code"];
-            id flag = dict[@"success"] ?: nested[@"success"];
+            id flag = dict[@"success"] ?: nested[@"success"] ?:
+                      dict[@"status"] ?: nested[@"status"] ?:
+                      dict[@"state"] ?: nested[@"state"] ?:
+                      dict[@"result"] ?: nested[@"result"];
             if (code != nil && ![code isKindOfClass:[NSNull class]]) {
                 // An explicit code decides. The verified esign
                 // protocol is 1 = success / 0 = failure; 200 is
@@ -423,9 +493,10 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
                     double value = [(NSNumber *)code doubleValue];
                     codeSuccess = value == 1.0 || value == 200.0;
                 } else if ([code isKindOfClass:[NSString class]]) {
-                    NSString *text = LCUpdaterTrimmed(code);
-                    codeSuccess = [text isEqualToString:@"1"] ||
-                                  [text isEqualToString:@"200"];
+                    NSString *text = LCUpdaterTrimmed(code).lowercaseString;
+                    codeSuccess = [@[@"1", @"200", @"ok", @"success",
+                                     @"true", @"yes"] containsObject:text] ||
+                                  LCUpdaterUnlockMessageIsExactSuccess(code);
                 }
                 success = codeSuccess &&
                           !LCUpdaterUnlockMessageIsNegated(msg);
@@ -435,8 +506,10 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
                     flagSuccess = [(NSNumber *)flag boolValue];
                 } else if ([flag isKindOfClass:[NSString class]]) {
                     NSString *text = LCUpdaterTrimmed(flag).lowercaseString;
-                    flagSuccess = [@[@"1", @"true", @"yes"]
-                                      containsObject:text];
+                    flagSuccess = [@[@"1", @"200", @"true", @"yes", @"y",
+                                     @"on", @"ok", @"success"]
+                                      containsObject:text] ||
+                                  LCUpdaterUnlockMessageIsExactSuccess(flag);
                 }
                 success = flagSuccess &&
                           !LCUpdaterUnlockMessageIsNegated(msg);
@@ -453,4 +526,42 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
 
 BOOL LCUpdaterParseUnlockResponse(NSData *data, NSString **message) {
     return LCUpdaterParseUnlockResponseWithStatus(data, 200, message);
+}
+
+static BOOL LCUpdaterRawDownloadURLPresent(NSDictionary *dict) {
+    for (NSString *key in @[@"downloadURL", @"downloadUrl",
+                            @"download_url", @"ipaURL", @"ipaUrl",
+                            @"ipa_url"]) {
+        id value = dict[key];
+        if ([value isKindOfClass:[NSString class]] &&
+            [value stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]].length) {
+            return YES;
+        }
+    }
+    id versions = dict[@"versions"];
+    if ([versions isKindOfClass:[NSArray class]]) {
+        for (id item in (NSArray *)versions) {
+            if ([item isKindOfClass:[NSDictionary class]] &&
+                LCUpdaterRawDownloadURLPresent((NSDictionary *)item)) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+BOOL LCUpdaterUnlockPayloadProvesAuthorized(NSArray *rawApps) {
+    if (![rawApps isKindOfClass:[NSArray class]]) {
+        return NO;
+    }
+    for (id item in rawApps) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        NSDictionary *dict = (NSDictionary *)item;
+        if (LCUpdaterSourceAppIsLocked(dict) &&
+            LCUpdaterRawDownloadURLPresent(dict)) {
+            return YES;
+        }
+    }
+    return NO;
 }

@@ -2258,10 +2258,9 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 新增多线程下载：大文件分段并行下载，不支持时自动切回单连接。\n",
-            @"• 新增加密/锁定源解锁：输入解锁码兑换后可直接安装。\n",
-            @"• 新增自动翻译：更新说明与应用简介可翻译（自备 API Key）。\n",
-            @"• 新增更新通知：有新版本时发系统通知（默认关，设置里开启）。\n",
+            @"• 下载优化：连接逐步爬坡、停滞自动切断重试、断点续传不重下。\n",
+            @"• 解锁恢复：已解锁的源删掉重加可自动认回，不再报解锁码已使用。\n",
+            @"• 解锁判定修复：91Sign 等源解锁成功不再误报失败。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

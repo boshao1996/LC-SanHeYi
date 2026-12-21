@@ -14,6 +14,20 @@ static const int64_t kLCMultiDownloadThresholdBytes = 8 * 1024 * 1024;
 static const NSInteger kLCMultiDownloadFirstWorkerCount = 16;
 static const NSInteger kLCMultiDownloadSecondWorkerCount = 4;
 static const NSInteger kLCMultiDownloadBlockMaxRetries = 2;
+// Connection ramp (DownCore-style, ported as an idea, no Swift code):
+// a multi attempt starts with 4 workers and adds 2 every second up to
+// its cap (16 first tier, 4 after degradation), so a source that chokes
+// on a burst of connections is not hit with all 16 at once and a healthy
+// source still reaches full parallelism within ~6 s.
+static const NSInteger kLCMultiDownloadRampStartWorkers = 4;
+static const NSInteger kLCMultiDownloadRampStepWorkers = 2;
+static const NSTimeInterval kLCMultiDownloadRampInterval = 1.0;
+// Stall cut (DownCore-style): a block connection that delivers no data
+// for 15 s is cancelled and retried from the byte it already persisted,
+// instead of pinning a worker until the 60 s request timeout. Paused
+// jobs never stall-cut, and resuming grants a fresh 15 s window.
+static const NSTimeInterval kLCMultiDownloadStallTimeout = 15.0;
+static const NSTimeInterval kLCMultiDownloadStallCheckInterval = 2.0;
 // Dynamic small blocks: workers pull the next unassigned block as soon as
 // they finish one, so a slow connection only ever holds up a single small
 // block instead of a whole eighth of the file. Block size scales with the
@@ -636,6 +650,8 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @property (nonatomic, assign) int64_t end;            // block: last byte (inclusive)
 @property (nonatomic, assign) int64_t expectedLength; // -1 when unknown (single)
 @property (nonatomic, assign) int64_t receivedLength;
+@property (nonatomic, assign) NSInteger blockIndex;   // segment: -1 otherwise
+@property (nonatomic, assign) NSTimeInterval lastDataTime; // stall watchdog
 @property (nonatomic, assign) NSInteger retryCount;
 @property (nonatomic, assign) NSInteger httpStatus;
 @property (nonatomic, assign) BOOL intentionalCancel; // we cancelled on purpose
@@ -645,6 +661,13 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @end
 
 @implementation LCUpdaterMultiDownloadContext
+- (instancetype)init {
+    self = [super init];
+    if (self) {
+        _blockIndex = -1;
+    }
+    return self;
+}
 @end
 
 @interface LCUpdaterMultiDownloadJob : NSObject <NSURLSessionDataDelegate>
@@ -669,6 +692,11 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 - (void)start;
 - (void)togglePause;
 - (void)cancel;
+// Private helpers defined below, declared here for callers above them.
+- (NSURLRequest *)requestForSegmentContext:(LCUpdaterMultiDownloadContext *)context;
+- (NSInteger)segmentSlotCount;
+- (void)fillWorkers;
+- (BOOL)launchNextBlock;
 @end
 
 @implementation LCUpdaterMultiDownloadJob {
@@ -686,14 +714,27 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     BOOL _finished; // guarded by _callbackLock
     NSUInteger _generation;
     LCMultiDownloadStage _stage;
-    NSInteger _workerCount;
+    NSInteger _workerCount;       // cap for the current multi attempt
+    NSInteger _rampTargetWorkers; // workers allowed right now (ramp)
     int64_t _blockSize;
     int64_t _nextBlockStart; // first byte not yet handed to a worker
     NSInteger _totalBlocks;
     NSInteger _completedBlocks;
+    // Per-block resume state, kept across block retries and across the
+    // 16 -> 4 degradation within this job: completed blocks are never
+    // re-downloaded and a partial block resumes at the byte already
+    // written to the preallocated file. Cleared when falling back to a
+    // single connection (no Range, nothing to splice) or when the
+    // server's validator changes mid-download (splicing would corrupt).
+    NSMutableIndexSet *_completedBlockIndexes;
+    NSMutableDictionary<NSNumber *, NSNumber *> *_partialBlockBytes;
+    BOOL _resumeInvalidated;
+    BOOL _resumedAttempt; // this attempt splices persisted blocks
+    NSString *_validatorETag;
+    NSString *_validatorLastModified;
     int64_t _totalLength;      // -1 when unknown
     int64_t _knownTotalLength; // from probe / single response, -1 unknown
-    int64_t _downloadedBytes;  // current attempt only
+    int64_t _downloadedBytes;  // bytes on disk, incl. resumed blocks
     int64_t _cumulativeBytes;  // never resets; drives the speed readout
     double _maxProgress;
     NSTimeInterval _lastReportTime;
@@ -796,7 +837,11 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
                 }
             }
         } else {
+            // Fresh stall window: time spent paused must not count as
+            // a stalled connection the moment the job resumes.
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
             for (LCUpdaterMultiDownloadContext *context in self->_contexts.allValues) {
+                context.lastDataTime = now;
                 [context.task resume];
             }
             NSArray<LCUpdaterMultiDownloadContext *> *pending =
@@ -806,11 +851,8 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
                 if (context.generation != self->_generation) {
                     continue; // degraded/cancelled while waiting
                 }
-                NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
-                                   (long long)context.start, (long long)context.end];
                 [self startTaskForContext:context
-                                  request:[self requestWithURL:self->_effectiveURL
-                                                         range:range]];
+                                  request:[self requestForSegmentContext:context]];
             }
         }
         [self reportProgressForce:YES final:NO];
@@ -905,10 +947,104 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     NSURLSessionDataTask *task = [_session dataTaskWithRequest:request];
     context.task = task;
     context.generation = _generation;
+    context.lastDataTime = [NSDate timeIntervalSinceReferenceDate];
     _contexts[@(task.taskIdentifier)] = context;
     if (!self.paused) {
         [task resume];
     } // else: togglePause resumes it with the rest
+}
+
+/// Range request for a block, resuming at the byte already persisted
+/// for it (receivedLength is 0 for a fresh block). Retries and the
+/// post-degradation restart therefore never re-download block bytes
+/// that are already on disk.
+- (NSURLRequest *)requestForSegmentContext:(LCUpdaterMultiDownloadContext *)context {
+    NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
+                       (long long)(context.start + context.receivedLength),
+                       (long long)context.end];
+    return [self requestWithURL:_effectiveURL range:range];
+}
+
+/// Worker slots currently occupied: in-flight block tasks plus block
+/// retries waiting out their delay (they will occupy a slot again).
+- (NSInteger)segmentSlotCount {
+    NSInteger count = (NSInteger)_pendingRetryContexts.count;
+    for (LCUpdaterMultiDownloadContext *context in _contexts.allValues) {
+        if (context.kind == LCMultiDownloadContextKindSegment) {
+            count++;
+        }
+    }
+    return count;
+}
+
+/// Launches blocks until the ramp's current worker target is filled
+/// or every block is assigned/completed.
+- (void)fillWorkers {
+    while ([self segmentSlotCount] < _rampTargetWorkers) {
+        if (![self launchNextBlock]) {
+            break;
+        }
+    }
+}
+
+/// Connection ramp: +2 workers every second from 4 up to the attempt's
+/// cap. Generation-scoped, so degradation/cancel/finish stops the
+/// chain; while paused the target holds and the chain keeps ticking.
+- (void)scheduleRampTickForGeneration:(NSUInteger)generation {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(kLCMultiDownloadRampInterval * NSEC_PER_SEC)),
+                   _jobQueue, ^{
+        if (generation != self->_generation || self->_finished ||
+            self.cancelled || self->_stage != LCMultiDownloadStageMulti) {
+            return;
+        }
+        if (!self.paused &&
+            self->_rampTargetWorkers < self->_workerCount) {
+            self->_rampTargetWorkers =
+                MIN(self->_workerCount,
+                    self->_rampTargetWorkers + kLCMultiDownloadRampStepWorkers);
+            [self fillWorkers];
+        }
+        if (self->_rampTargetWorkers < self->_workerCount) {
+            [self scheduleRampTickForGeneration:generation];
+        }
+    });
+}
+
+/// Stall watchdog: cuts a block connection that delivered no data for
+/// kLCMultiDownloadStallTimeout. The failure error is preset so the
+/// completion handler routes it into the normal block retry (which
+/// resumes from the persisted byte) instead of treating the cancel
+/// as a user cancel. Generation-scoped like the ramp.
+- (void)scheduleStallWatchdogForGeneration:(NSUInteger)generation {
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                                 (int64_t)(kLCMultiDownloadStallCheckInterval * NSEC_PER_SEC)),
+                   _jobQueue, ^{
+        if (generation != self->_generation || self->_finished ||
+            self.cancelled || self->_stage != LCMultiDownloadStageMulti) {
+            return;
+        }
+        if (!self.paused) {
+            NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+            for (LCUpdaterMultiDownloadContext *context in
+                 self->_contexts.allValues) {
+                if (context.kind != LCMultiDownloadContextKindSegment ||
+                    context.failureError || context.lastDataTime <= 0 ||
+                    context.task.state != NSURLSessionTaskStateRunning) {
+                    continue;
+                }
+                if (now - context.lastDataTime >= kLCMultiDownloadStallTimeout) {
+                    context.failureError =
+                        [NSError errorWithDomain:NSURLErrorDomain
+                                            code:NSURLErrorTimedOut
+                                        userInfo:@{NSLocalizedDescriptionKey:
+                                                   @"分块连接停滞，已切断重试"}];
+                    [context.task cancel];
+                }
+            }
+        }
+        [self scheduleStallWatchdogForGeneration:generation];
+    });
 }
 
 - (void)startProbe {
@@ -955,44 +1091,54 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     return error;
 }
 
-/// Hands the next unassigned block to a free worker. Returns NO when
-/// every block is already assigned (the remaining workers just finish
-/// what they hold; blocks are small, so the tail stays short).
+/// Hands the next unassigned, not-yet-completed block to a free
+/// worker, resuming it at its persisted byte when a previous attempt
+/// already wrote part of it. Returns NO when every block is assigned
+/// or completed (the remaining workers just finish what they hold;
+/// blocks are small, so the tail stays short).
 - (BOOL)launchNextBlock {
-    if (_nextBlockStart >= _totalLength) {
-        return NO;
+    while (_nextBlockStart < _totalLength) {
+        int64_t start = _nextBlockStart;
+        int64_t end = MIN(start + _blockSize - 1, _totalLength - 1);
+        _nextBlockStart = end + 1;
+        NSInteger blockIndex = _blockSize > 0
+            ? (NSInteger)(start / _blockSize) : 0;
+        if ([_completedBlockIndexes containsIndex:(NSUInteger)blockIndex]) {
+            continue; // already on disk from an earlier attempt
+        }
+        int64_t length = end - start + 1;
+        int64_t received = _partialBlockBytes[@(blockIndex)].longLongValue;
+        received = MIN(MAX(received, 0), length);
+        if (received >= length) {
+            [_completedBlockIndexes addIndex:(NSUInteger)blockIndex];
+            [_partialBlockBytes removeObjectForKey:@(blockIndex)];
+            _completedBlocks = (NSInteger)_completedBlockIndexes.count;
+            continue;
+        }
+        LCUpdaterMultiDownloadContext *context =
+            [[LCUpdaterMultiDownloadContext alloc] init];
+        context.kind = LCMultiDownloadContextKindSegment;
+        context.blockIndex = blockIndex;
+        context.start = start;
+        context.end = end;
+        context.expectedLength = length;
+        context.receivedLength = received;
+        [self startTaskForContext:context
+                          request:[self requestForSegmentContext:context]];
+        return YES;
     }
-    int64_t start = _nextBlockStart;
-    int64_t end = MIN(start + _blockSize - 1, _totalLength - 1);
-    _nextBlockStart = end + 1;
-    LCUpdaterMultiDownloadContext *context = [[LCUpdaterMultiDownloadContext alloc] init];
-    context.kind = LCMultiDownloadContextKindSegment;
-    context.start = start;
-    context.end = end;
-    context.expectedLength = end - start + 1;
-    NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
-                       (long long)start, (long long)end];
-    [self startTaskForContext:context
-                      request:[self requestWithURL:_effectiveURL range:range]];
-    return YES;
+    return NO;
 }
 
 - (void)startMultiWithWorkerCount:(NSInteger)workerCount {
     _stage = LCMultiDownloadStageMulti;
     _workerCount = workerCount;
     _totalLength = _knownTotalLength;
-    _downloadedBytes = 0;
-    _completedBlocks = 0;
     _nextBlockStart = 0;
     if (![self hasEnoughSpaceForBytes:_totalLength]) {
         [self finishWithFile:nil
                        error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeInsufficientSpace,
                                                   @"存储空间不足")];
-        return;
-    }
-    NSError *error = [self truncateFileToLength:_totalLength]; // preallocate
-    if (error) {
-        [self finishWithFile:nil error:error];
         return;
     }
     int64_t blockSize = (_totalLength + kLCMultiDownloadTargetBlockCount - 1) /
@@ -1001,20 +1147,62 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
                     MIN(kLCMultiDownloadMaxBlockBytes, blockSize));
     // Align up to 256 KB so block boundaries stay tidy.
     const int64_t alignment = 256 * 1024;
-    _blockSize = ((blockSize + alignment - 1) / alignment) * alignment;
+    blockSize = ((blockSize + alignment - 1) / alignment) * alignment;
+    // Resume only when the block layout is unchanged and the server
+    // content was not invalidated; otherwise every block is fetched
+    // again and overwrites whatever an earlier attempt left behind.
+    BOOL canResume = _completedBlockIndexes != nil &&
+                     _blockSize == blockSize && !_resumeInvalidated;
+    _blockSize = blockSize;
     _totalBlocks = (NSInteger)((_totalLength + _blockSize - 1) / _blockSize);
-    NSInteger created = 0;
-    for (NSInteger i = 0; i < workerCount; i++) {
-        if (![self launchNextBlock]) {
-            break;
+    if (!canResume) {
+        _completedBlockIndexes = [NSMutableIndexSet indexSet];
+        _partialBlockBytes = [NSMutableDictionary dictionary];
+        _validatorETag = nil;
+        _validatorLastModified = nil;
+        _downloadedBytes = 0;
+        _completedBlocks = 0;
+    } else {
+        // Rebuild the byte counter from what is already on disk so
+        // progress continues where the previous attempt left off.
+        int64_t onDisk = 0;
+        NSUInteger index = _completedBlockIndexes.firstIndex;
+        while (index != NSNotFound) {
+            int64_t start = (int64_t)index * _blockSize;
+            onDisk += MIN(_blockSize, _totalLength - start);
+            index = [_completedBlockIndexes indexGreaterThanIndex:index];
         }
-        created++;
+        for (NSNumber *partial in _partialBlockBytes.allValues) {
+            onDisk += MIN(MAX(partial.longLongValue, 0), _blockSize);
+        }
+        _downloadedBytes = MIN(onDisk, _totalLength);
+        _completedBlocks = (NSInteger)_completedBlockIndexes.count;
     }
-    if (created == 0) {
+    _resumedAttempt = canResume &&
+        (_completedBlockIndexes.count > 0 || _partialBlockBytes.count > 0);
+    _resumeInvalidated = NO;
+    // Preallocate. On a resumed attempt the file already has exactly
+    // this length, so truncating to it keeps the persisted blocks.
+    NSError *error = [self truncateFileToLength:_totalLength];
+    if (error) {
+        [self finishWithFile:nil error:error];
+        return;
+    }
+    if (_completedBlocks >= _totalBlocks) {
+        [self validateAndFinish];
+        return;
+    }
+    _rampTargetWorkers = MIN(kLCMultiDownloadRampStartWorkers, workerCount);
+    [self fillWorkers];
+    if ([self segmentSlotCount] == 0) {
         [self finishWithFile:nil
                        error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeSizeMismatch,
                                                   @"文件大小异常")];
+        return;
     }
+    [self scheduleRampTickForGeneration:_generation];
+    [self scheduleStallWatchdogForGeneration:_generation];
+    [self reportProgressForce:YES final:NO];
 }
 
 - (void)startSingleFresh {
@@ -1023,6 +1211,14 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _totalBlocks = 1;
     _completedBlocks = 0;
     _downloadedBytes = 0;
+    // Single connection has no Range to splice persisted blocks into:
+    // drop the resume state and rewrite the file from byte 0.
+    _completedBlockIndexes = nil;
+    _partialBlockBytes = nil;
+    _resumeInvalidated = NO;
+    _resumedAttempt = NO;
+    _validatorETag = nil;
+    _validatorLastModified = nil;
     _totalLength = _knownTotalLength;
     NSError *error = [self truncateFileToLength:0];
     if (error) {
@@ -1109,10 +1305,50 @@ didReceiveResponse:(NSURLResponse *)response
             break;
         }
         case LCMultiDownloadContextKindSegment: {
+            // A resumed block asks for start+receivedLength onwards,
+            // so the response must begin exactly there.
             BOOL valid = http.statusCode == 206 && hasRange &&
-                         rangeStart == context.start && rangeEnd == context.end &&
+                         rangeStart == context.start + context.receivedLength &&
+                         rangeEnd == context.end &&
                          (rangeTotal <= 0 || rangeTotal == _totalLength);
             if (valid) {
+                // Splicing persisted blocks is only safe while the
+                // server content is unchanged. A validator change
+                // invalidates the resume state; degradation then
+                // re-downloads every block instead of mixing versions.
+                NSString *etag = [http valueForHTTPHeaderField:@"ETag"];
+                NSString *modified =
+                    [http valueForHTTPHeaderField:@"Last-Modified"];
+                // Only enforce when actually splicing persisted
+                // bytes: some CDNs hand out varying ETags across
+                // parallel connections for identical content, and
+                // a fresh attempt has nothing stale to protect.
+                BOOL splicing = _resumedAttempt ||
+                                context.receivedLength > 0;
+                BOOL validatorChanged = splicing &&
+                    ((etag.length > 0 && _validatorETag.length > 0 &&
+                     ![etag isEqualToString:_validatorETag]) ||
+                    (modified.length > 0 &&
+                     _validatorLastModified.length > 0 &&
+                     ![modified isEqualToString:_validatorLastModified]));
+                if (validatorChanged) {
+                    _resumeInvalidated = YES;
+                    context.immediateDowngrade = YES;
+                    context.failureError = LCMultiDownloadError(
+                        LCUpdaterMultiDownloadErrorCodeInvalidRangeResponse,
+                        @"服务器文件已变化，重新下载");
+                    context.intentionalCancel = YES;
+                    completionHandler(NSURLSessionResponseCancel);
+                    break;
+                }
+                if (etag.length > 0 && _validatorETag.length == 0) {
+                    _validatorETag = [etag copy];
+                }
+                if (modified.length > 0 &&
+                    _validatorLastModified.length == 0) {
+                    _validatorLastModified = [modified copy];
+                }
+                context.lastDataTime = [NSDate timeIntervalSinceReferenceDate];
                 completionHandler(NSURLSessionResponseAllow);
             } else {
                 if (http.statusCode == 200 || http.statusCode == 416) {
@@ -1216,6 +1452,7 @@ didReceiveResponse:(NSURLResponse *)response
         return;
     }
     context.receivedLength += (int64_t)data.length;
+    context.lastDataTime = [NSDate timeIntervalSinceReferenceDate];
     _downloadedBytes += (int64_t)data.length;
     _cumulativeBytes += (int64_t)data.length;
     [self reportProgressForce:NO final:NO];
@@ -1273,12 +1510,34 @@ didCompleteWithError:(NSError * _Nullable)error {
                     LCUpdaterMultiDownloadErrorCodeSizeMismatch, @"分块下载不完整");
             }
             if (!failure) {
-                _completedBlocks++;
+                if (context.blockIndex >= 0) {
+                    [_completedBlockIndexes
+                        addIndex:(NSUInteger)context.blockIndex];
+                    [_partialBlockBytes
+                        removeObjectForKey:@(context.blockIndex)];
+                    _completedBlocks =
+                        (NSInteger)_completedBlockIndexes.count;
+                } else {
+                    _completedBlocks++;
+                }
+                // Persist the finished block before counting on it
+                // for resume; a sync failure surfaces at validation.
+                NSFileHandle *handle = _fileHandle;
+                dispatch_sync(_fileQueue, ^{
+                    @try {
+                        [handle synchronizeAndReturnError:nil];
+                    } @catch (NSException *exception) {
+                        (void)exception;
+                    }
+                });
                 if (_completedBlocks >= _totalBlocks) {
                     [self validateAndFinish];
                 } else {
-                    // This worker is free: hand it the next small block.
+                    // This worker is free: hand it the next small
+                    // block, and top up to the ramp target in case
+                    // slots freed up while retries were pending.
                     [self launchNextBlock];
+                    [self fillWorkers];
                 }
             } else {
                 [self blockFailed:context error:failure];
@@ -1299,10 +1558,19 @@ didCompleteWithError:(NSError * _Nullable)error {
     }
     if (!context.immediateDowngrade &&
         context.retryCount < kLCMultiDownloadBlockMaxRetries) {
-        // Roll this block's bytes back; reported progress stays monotonic
-        // via _maxProgress even though the counter drops.
-        _downloadedBytes -= context.receivedLength;
-        context.receivedLength = 0;
+        // Keep the bytes already written for this block: the retry
+        // resumes at start+receivedLength instead of re-downloading
+        // them, and the byte counter (hence progress) never drops.
+        // A block that somehow holds its full length yet failed is
+        // the exception: its range would be empty, so restart it.
+        if (context.receivedLength >= context.expectedLength) {
+            _downloadedBytes -= context.receivedLength;
+            context.receivedLength = 0;
+        }
+        if (context.blockIndex >= 0) {
+            _partialBlockBytes[@(context.blockIndex)] =
+                @(context.receivedLength);
+        }
         context.failureError = nil;
         context.httpStatus = 0;
         context.intentionalCancel = NO;
@@ -1323,18 +1591,44 @@ didCompleteWithError:(NSError * _Nullable)error {
                 return; // resume already restarted it before the delay fired
             }
             [self->_pendingRetryContexts removeObject:context];
-            NSString *range = [NSString stringWithFormat:@"bytes=%lld-%lld",
-                               (long long)context.start, (long long)context.end];
             [self startTaskForContext:context
-                              request:[self requestWithURL:self->_effectiveURL range:range]];
+                              request:[self requestForSegmentContext:context]];
         });
-        [self launchNextBlock];
+        // The pending retry keeps holding its worker slot, so the
+        // ramp cap is never exceeded; fill only tops up slots that
+        // are genuinely free.
+        [self fillWorkers];
         return;
+    }
+    // Degrading: remember this block's persisted byte so the next
+    // attempt resumes it instead of starting over.
+    if (context.blockIndex >= 0 && context.receivedLength > 0 &&
+        context.receivedLength < context.expectedLength) {
+        _partialBlockBytes[@(context.blockIndex)] =
+            @(context.receivedLength);
     }
     [self degradeOrFailWithError:error];
 }
 
 - (void)degradeOrFailWithError:(NSError *)error {
+    // Record every block's persisted byte before cancelling, so the
+    // degraded attempt resumes completed/partial blocks from disk
+    // instead of re-downloading the whole file at 4 workers.
+    for (LCUpdaterMultiDownloadContext *context in _contexts.allValues) {
+        if (context.kind == LCMultiDownloadContextKindSegment &&
+            context.blockIndex >= 0 && context.receivedLength > 0 &&
+            context.receivedLength < context.expectedLength) {
+            _partialBlockBytes[@(context.blockIndex)] =
+                @(context.receivedLength);
+        }
+    }
+    for (LCUpdaterMultiDownloadContext *context in _pendingRetryContexts) {
+        if (context.blockIndex >= 0 && context.receivedLength > 0 &&
+            context.receivedLength < context.expectedLength) {
+            _partialBlockBytes[@(context.blockIndex)] =
+                @(context.receivedLength);
+        }
+    }
     // Invalidate every other in-flight block of this attempt.
     _generation++;
     [_pendingRetryContexts removeAllObjects];

@@ -5,13 +5,21 @@
 //    are taken over; anything else returns NO and no callback is invoked, so
 //    the caller keeps using its original download path.
 //  * A 1-byte Range probe decides the strategy: HTTP 206 with a total size
-//    over 8 MB downloads with 16 parallel workers pulling dynamic small
+//    over 8 MB downloads with parallel workers pulling dynamic small
 //    blocks (1-8 MB, scaled to the file size; a worker that finishes a
 //    block immediately takes the next unassigned one, so a slow connection
-//    only holds up one small block). A block that still fails after
-//    2 retries degrades the whole job to 4 workers, then to a single
-//    connection. Non-206 / unknown-size responses use a single
-//    connection. Either way the result is a local file.
+//    only holds up one small block). Workers ramp up 4 -> 16 (+2/s)
+//    instead of bursting all 16 connections at once. A block connection
+//    that delivers no data for 15 s is cut and retried. Block bytes are
+//    persisted as they arrive: a retry, and the degradation to 4 workers
+//    after a block still fails after 2 retries, resume each block at the
+//    byte already on disk and never re-download completed blocks
+//    (unless the server's ETag/Last-Modified changes mid-download, in
+//    which case the resume state is discarded). After 4 workers the job
+//    degrades to a single connection, which rewrites the file from
+//    byte 0. Non-206 / unknown-size responses use a single connection.
+//    Either way the result is a local file. Resume is within the job
+//    only; a cancelled/failed job still removes its partial file.
 //  * The finished file is validated (exact size when known + PK zip magic)
 //    and placed in Documents/LC-SanHeYi/downloads/ under a unique name.
 //    Ownership passes to the caller, who should delete it after installing.

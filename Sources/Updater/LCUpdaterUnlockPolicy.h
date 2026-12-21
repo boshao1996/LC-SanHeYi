@@ -61,13 +61,15 @@ BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL * _Nullable originalURL,
                                       NSURL * _Nullable redirectURL);
 
 /// Parse a redeem response with its HTTP status. Success requires a
-/// 2xx status AND an explicit success code (1 / "1" / 200, possibly
-/// nested under data, or a success flag), or — when the server
-/// sends no code at all — an anchored exact success message
-/// ("解锁成功", "success", …, JSON msg or plain text). Negations
-/// such as 不成功 / 未成功 / unsuccessful never count, and any
-/// other explicit code always fails. message receives the server
-/// msg (or nil) either way.
+/// 2xx status AND either an anchored exact success message
+/// ("解锁成功", "ok，解锁成功", "success", …, JSON msg/data or plain
+/// text; a separated ok/success/成功 verdict token is allowed) or
+/// an explicit success code/flag (1 / "1" / 200 / "ok", possibly
+/// nested under data, or success/status/state/result). The exact
+/// success wording decides even when a backend's code convention
+/// differs (0 / "ok"); negations such as 不成功 / 未成功 /
+/// unsuccessful never count. message receives the server msg
+/// (or nil) either way.
 BOOL LCUpdaterParseUnlockResponseWithStatus(NSData * _Nullable data,
                                             NSInteger statusCode,
                                             NSString * _Nullable * _Nullable message);
@@ -76,5 +78,14 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData * _Nullable data,
 /// must use the status-aware variant.
 BOOL LCUpdaterParseUnlockResponse(NSData * _Nullable data,
                                   NSString * _Nullable * _Nullable message);
+
+/// UDID-only recovery proof (upstream 1.5.24): a source payload
+/// fetched with ?udid= proves the server already authorized this
+/// UDID when at least one lock-flagged app carries a real
+/// download URL. A free app being downloadable proves nothing;
+/// a lock-flagged app with an empty download URL proves the
+/// opposite. Used before spending a code (already-used codes
+/// must not be re-redeemed) and after a failed redeem.
+BOOL LCUpdaterUnlockPayloadProvesAuthorized(NSArray * _Nullable rawApps);
 
 NS_ASSUME_NONNULL_END
