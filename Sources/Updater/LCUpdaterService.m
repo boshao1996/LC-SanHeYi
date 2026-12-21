@@ -519,6 +519,101 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
 
 #pragma mark - Locked sources (upstream 1.5.23)
 
+/// Real UDID shape only: legacy 40-hex, or modern
+/// 8hex-16hex (e.g. 00008030-001A2B3C4D5E6F70). This rejects
+/// identifierForVendor and other UUIDs, which must never be
+/// passed off as the device UDID to an unlock server.
+static BOOL LCUpdaterIsRealUDID(NSString *value) {
+    NSString *v = [LCSafeString(value) stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    NSCharacterSet *hex = [NSCharacterSet
+        characterSetWithCharactersInString:@"0123456789abcdefABCDEF"];
+    if (v.length == 40) {
+        return [v rangeOfCharacterFromSet:hex.invertedSet].location == NSNotFound;
+    }
+    if (v.length == 25 && [v characterAtIndex:8] == '-') {
+        NSString *joined = [[v substringToIndex:8]
+            stringByAppendingString:[v substringFromIndex:9]];
+        return [joined rangeOfCharacterFromSet:hex.invertedSet].location == NSNotFound;
+    }
+    return NO;
+}
+
+/// Auto-detect this device's real UDID so the unlock prompt can
+/// prefill it instead of asking the user to type it. A sandboxed
+/// app cannot read the UDID from the system (identifierForVendor
+/// is not it, MobileGestalt is entitlement-gated), but when LC
+/// itself was signed with a development profile (SideStore /
+/// AltStore / free or paid dev certificate) the host's
+/// embedded.mobileprovision carries ProvisionedDevices with this
+/// device's UDID. TrollStore / enterprise / App Store builds
+/// have no such entry and fall back to manual entry. Read-only;
+/// the value is only ever sent where a typed UDID would go
+/// (HTTPS redeem / ?udid= refresh of an unlocked source).
+static NSString *LCUpdaterAutoDetectedUDID(void) {
+    static NSString *cached = nil;
+    static BOOL didRead = NO;
+    if (didRead) return cached;
+    didRead = YES;
+    NSString *profilePath = [NSBundle.mainBundle
+        pathForResource:@"embedded" ofType:@"mobileprovision"];
+    NSData *raw = profilePath.length
+        ? [NSData dataWithContentsOfFile:profilePath] : nil;
+    if (raw.length >= 32) {
+        NSData *startTag = [@"<plist" dataUsingEncoding:NSASCIIStringEncoding];
+        NSData *endTag = [@"</plist>" dataUsingEncoding:NSASCIIStringEncoding];
+        NSRange start = [raw rangeOfData:startTag options:0
+                                   range:NSMakeRange(0, raw.length)];
+        if (start.location != NSNotFound) {
+            NSRange end = [raw rangeOfData:endTag options:0
+                range:NSMakeRange(start.location,
+                                  raw.length - start.location)];
+            if (end.location != NSNotFound) {
+                NSData *plistData = [raw subdataWithRange:
+                    NSMakeRange(start.location,
+                                NSMaxRange(end) - start.location)];
+                NSDictionary *dict = [NSPropertyListSerialization
+                    propertyListWithData:plistData options:0
+                                  format:NULL error:nil];
+                for (id device in LCSafeArray(dict[@"ProvisionedDevices"]) ?: @[]) {
+                    NSString *udid = [LCSafeString(device)
+                        stringByTrimmingCharactersInSet:
+                            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                    if (LCUpdaterIsRealUDID(udid)) {
+                        cached = udid;
+                        return cached;
+                    }
+                }
+            }
+        }
+    }
+    // Secondary: a UDID-shaped value under a *udid* key in the
+    // host defaults or the shared SideStore suite (another tool
+    // may have stored it there). Shape-checked, never guessed.
+    NSMutableArray<NSUserDefaults *> *suites = [NSMutableArray arrayWithObject:
+        [NSUserDefaults standardUserDefaults]];
+    NSUserDefaults *sideStore = [[NSUserDefaults alloc]
+        initWithSuiteName:@"group.com.SideStore.SideStore"];
+    if (sideStore) [suites addObject:sideStore];
+    for (NSUserDefaults *suite in suites) {
+        NSDictionary *all = suite.dictionaryRepresentation;
+        for (NSString *key in all) {
+            if ([key rangeOfString:@"udid"
+                           options:NSCaseInsensitiveSearch].location == NSNotFound) {
+                continue;
+            }
+            NSString *value = [LCSafeString(all[key])
+                stringByTrimmingCharactersInSet:
+                    [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (LCUpdaterIsRealUDID(value)) {
+                cached = value;
+                return cached;
+            }
+        }
+    }
+    return nil;
+}
+
 - (NSString *)deviceUDID {
     NSString *stored = LCSafeString([[self defaults] stringForKey:kDeviceUDIDKey]);
     stored = [stored stringByTrimmingCharactersInSet:
@@ -530,7 +625,11 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
                 [NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (value.length >= 20) { return value; }
     }
-    return nil;
+    // Nothing typed yet: prefill from the host signing profile
+    // when it carries this device (see above). Not persisted
+    // here; redeem persists on submit as before, and the field
+    // stays editable if the user needs a different UDID.
+    return LCUpdaterAutoDetectedUDID();
 }
 - (NSSet<NSString *> *)unlockedSourceKeys {
     NSArray *stored = LCSafeArray([[self defaults] arrayForKey:kUnlockedSourcesKey]);
@@ -998,6 +1097,79 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     return [NSError errorWithDomain:@"LCAppUpdater" code:code userInfo:@{NSLocalizedDescriptionKey: message ?: LCLocalized(@"未知错误")}];
 }
 
+/// Re-add recovery: authorization may have been cleared by an
+/// older build's delete-source (or clear-unlock + re-add) while the
+/// server still has this UDID authorized. On add only (not every
+/// fetch, so explicit 清除解锁 stays cleared), run the same
+/// UDID-only proof as redeem preflight; if it proves authorized,
+/// restore local authorization and refresh so buttons flip to
+/// installable without re-entering the code. Best-effort, async.
+- (void)recoverUnlockAuthorizationIfProvenForSourceURL:(NSURL *)url {
+    if (!url || [self isUnlockedJSONSource:url]) return;
+    NSString *udid = [self deviceUDID];
+    NSString *authKey = LCUpdaterUnlockAuthorizationKey(url);
+    if (!udid.length || !authKey.length) return;
+    NSURL *proofURL = LCUpdaterURLByAppendingUDID(url, udid);
+    if (!proofURL || !LCUpdaterURLIsHTTPS(proofURL)) return;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSHTTPURLResponse *response = nil;
+        NSError *error = nil;
+        NSData *data = [self fetchURL:proofURL
+                              headers:nil
+                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                              timeout:8.0
+                             response:&response error:&error];
+        if (LCUpdaterSourceDataIsAppstoreV2Rejection(data)) {
+            data = [self fetchURL:proofURL
+                          headers:@{@"User-Agent": kEncryptedSourceUserAgent}
+                      cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                          timeout:8.0
+                         response:&response error:&error];
+        }
+        if (!data.length || error ||
+            (response && response.statusCode >= 400)) return;
+        NSData *decoded = nil; NSURL *refetch = nil; NSString *decodeError = nil;
+        if (LCUpdaterDecodeSourceData(data, proofURL,
+                LCUpdaterBundledKeystream(),
+                &decoded, &refetch, &decodeError) ==
+            LCUpdaterSourceDecodeError) return;
+        if (decoded.length) data = decoded;
+        id json = [NSJSONSerialization JSONObjectWithData:data
+                                                  options:0 error:nil];
+        NSDictionary *dict = LCSafeDictionary(json);
+        if (!LCUpdaterUnlockPayloadProvesAuthorized(
+                LCSafeArray(dict[@"apps"]))) return;
+        @synchronized (self->_persistLock) {
+            NSMutableSet<NSString *> *keys =
+                [[self unlockedSourceKeys] mutableCopy];
+            NSMutableDictionary<NSString *, NSString *> *udids =
+                [self unlockedSourceUDIDs];
+            [keys addObject:authKey];
+            udids[authKey] = udid;
+            [[self defaults] setObject:keys.allObjects
+                                forKey:kUnlockedSourcesKey];
+            [[self defaults] setObject:udids
+                                forKey:kUnlockedSourceUDIDsKey];
+            [[self defaults] synchronize];
+        }
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSURL *lockedCache = [self cacheFileURLForJSONSource:url unlocked:NO];
+        if (lockedCache) [fm removeItemAtURL:lockedCache error:nil];
+        NSString *parsedKey = [@"json:" stringByAppendingString:
+            url.absoluteString ?: @""];
+        for (NSString *suffix in @[@"plist", @"meta"]) {
+            NSURL *file = [self parsedCacheFileURLForKey:parsedKey
+                                                  suffix:suffix];
+            if (file) [fm removeItemAtURL:file error:nil];
+        }
+        [self refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+            [[NSNotificationCenter defaultCenter]
+                postNotificationName:LCUpdaterSnapshotDidRefreshNotification
+                              object:snapshot];
+        }];
+    });
+}
+
 - (NSError *)addJSONSourceURLString:(NSString *)raw {
     NSString *text = [LCSafeString(raw) stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
     if (text.length == 0) {
@@ -1022,6 +1194,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     NSMutableArray<NSURL *> *next = [existing mutableCopy];
     [next addObject:url];
     [self persistJSONSourceURLs:next];
+    [self recoverUnlockAuthorizationIfProvenForSourceURL:url];
     return nil;
 }
 
@@ -1034,7 +1207,12 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
     // UDID is dropped the same call resolves to a different file.
     NSURL *lockedCache = [self cacheFileURLForJSONSource:url unlocked:NO];
     NSURL *unlockedCache = [self cacheFileURLForJSONSource:url unlocked:YES];
-    [self clearUnlockAuthorizationsForURLs:@[url]];
+    // Deleting a source keeps its unlock authorization + per-source
+    // UDID: re-adding the same source must come back unlocked
+    // (device expectation), not demand the code again. Intentional
+    // revocation is the explicit 清除解锁 row in source detail,
+    // which still clears authorization. Payload/parsed caches
+    // below are still dropped so re-add refetches fresh.
     NSMutableArray<NSURL *> *next = [NSMutableArray array];
     for (NSURL *item in [self jsonSourceURLs]) {
         if (![item.absoluteString isEqualToString:url.absoluteString]) {

@@ -1652,6 +1652,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 #endif
 @property (nonatomic, strong, nullable) NSTimer *searchDebounceTimer;
 @property (nonatomic, strong, nullable) NSDate *lastAppearRefreshAt;
+// Snapshot-notification rebuild coalescing (unlock success etc.).
+@property (nonatomic, assign) BOOL snapshotRebuildInFlight;
+@property (nonatomic, strong, nullable) LCUpdaterSnapshot *pendingSnapshot;
 @end
 
 @implementation LCSGOverlayViewController
@@ -1676,6 +1679,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
     [self setupUI];
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(refreshPluginSourcesBadge) name:LCUpdaterBadgeDidChangeNotification object:nil];
+    // Unlock success (and any other forced refresh) publishes a new
+    // snapshot + this notification, but the grid never observed it:
+    // redeeming from a cell/detail left the visible 解锁 buttons
+    // unchanged until the next appear/pull refresh. Observe and
+    // rebuild in place.
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(snapshotDidRefresh:) name:LCUpdaterSnapshotDidRefreshNotification object:nil];
     [self refreshPluginSourcesBadge];
     UILongPressGestureRecognizer *pillLP = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(handlePillLongPress:)];
     [self.pillCollectionView addGestureRecognizer:pillLP];
@@ -1722,6 +1731,32 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     } else {
         [[LCUpdaterService sharedService] refreshAllIfNeededWithCompletion:appearCompletion];
     }
+}
+
+- (void)snapshotDidRefresh:(NSNotification *)note {
+    LCUpdaterSnapshot *snapshot = note.object;
+    if (![snapshot isKindOfClass:[LCUpdaterSnapshot class]]) return;
+    // Intermediate publishes arrive in bursts during a refresh;
+    // coalesce to the latest instead of re-mapping per publish.
+    if (self.snapshotRebuildInFlight) {
+        self.pendingSnapshot = snapshot;
+        return;
+    }
+    self.snapshotRebuildInFlight = YES;
+    __weak typeof(self) weakSelf = self;
+    [[LCSGSourceManager shared] rebuildFromSnapshotAsync:snapshot completion:^{
+        LCSGOverlayViewController *controller = weakSelf;
+        if (!controller) return;
+        controller.snapshotRebuildInFlight = NO;
+        [controller rebuildDisplayedApps];
+        LCUpdaterSnapshot *pending = controller.pendingSnapshot;
+        controller.pendingSnapshot = nil;
+        if (pending && pending != snapshot) {
+            [controller snapshotDidRefresh:
+                [NSNotification notificationWithName:
+                    LCUpdaterSnapshotDidRefreshNotification object:pending]];
+        }
+    }];
 }
 
 - (void)refreshPluginSourcesBadge {
@@ -2017,6 +2052,19 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     NSArray<LCSGSourceRepo *> *repos = [managerRepos copy] ?: @[];
     LCSGNavMode navMode = self.navMode;
     LCSGSourceRepo *activeRepo = self.activeRepo;
+    // Two-level mode holds the repo object from before the refresh;
+    // manager repos are re-mapped objects after e.g. an unlock, so
+    // reading activeRepo.apps would keep showing the pre-unlock
+    // locked items. Re-point at the fresh repo for the same source.
+    if (activeRepo && ![repos containsObject:activeRepo]) {
+        for (LCSGSourceRepo *repo in repos) {
+            if (repo.url.length && [repo.url isEqualToString:activeRepo.url ?: @""]) {
+                activeRepo = repo;
+                self.activeRepo = repo;
+                break;
+            }
+        }
+    }
     NSInteger pill = self.selectedPillIndex;
     NSString *query = self.searchQuery ?: @"";
     LCSGSortMode sortMode = self.sortMode;

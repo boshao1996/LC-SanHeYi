@@ -16,7 +16,6 @@
 extern NSString *LCStrengthenCurrentVersion(void);
 #import "LCUpdaterTweaks.h"
 #import "LCUpdaterNotifications.h"
-#import "LCUpdaterTranslation.h"
 #import "LCUpdaterUnlockPolicy.h"
 #import <objc/runtime.h>
 #import <QuartzCore/QuartzCore.h>
@@ -30,17 +29,7 @@ extern NSString *LCStrengthenCurrentVersion(void);
 
 void LCUpdaterMaybeTranslateText(NSString *text,
                                  void (^completion)(NSString *translated)) {
-    if (!text.length || !completion) return;
-    NSString *target = LCUpdaterUsesEnglish() ? @"en" : @"zh";
-    if (!LCUpdaterTranslationAPIKeyRead().length ||
-        !LCUpdaterTextNeedsTranslation(text, target)) return;
-    NSString *cached = LCUpdaterTranslationCached(text, target);
-    if (cached.length) { completion(cached); return; }
-    LCUpdaterTranslateText(text, target,
-        ^(NSString *translated, NSString *errorMessage) {
-            (void)errorMessage;
-            if (translated.length) completion(translated);
-        });
+    (void)text; (void)completion; // 翻译功能已删除
 }
 
 /// Topmost presented controller under host, or nil when host is
@@ -1635,24 +1624,6 @@ static void LCUpdaterConfirmInstall(UIViewController *host,
 static void LCUpdaterPresentFullNotes(UIViewController *host, NSString *title, NSString *notes, BOOL markdown) {
     UIViewController *presenter = host ?: LCUpdaterHostTopViewController();
     if (!presenter) { return; }
-    // Upstream 1.5.23: auto-translate full notes when configured.
-    NSString *target = LCUpdaterUsesEnglish() ? @"en" : @"zh";
-    if (notes.length && LCUpdaterTranslationAPIKeyRead().length &&
-        LCUpdaterTextNeedsTranslation(notes, target)) {
-        NSString *cached = LCUpdaterTranslationCached(notes, target);
-        if (cached.length) {
-            notes = cached;
-        } else {
-            __weak UIViewController *weakPresenter = presenter;
-            LCUpdaterTranslateText(notes, target,
-                ^(NSString *translated, NSString *errorMessage) {
-                    (void)errorMessage;
-                    LCUpdaterPresentFullNotes(weakPresenter, title,
-                        translated.length ? translated : notes, markdown);
-                });
-            return;
-        }
-    }
     NSString *plain = notes.length ? notes : LCLocalized(@"该版本没有提供更新说明。");
     NSAttributedString *parsed = markdown ? LCMarkdownAttributedString(plain, 0, [UIColor colorWithWhite:1.0 alpha:0.88]) : nil;
     if (parsed.length) {
@@ -5774,162 +5745,6 @@ static UIView *LCUpdaterMakeSelfUpdateBanner(UIViewController *host, CGFloat wid
     return wrap;
 }
 
-/// Upstream 1.5.23 translation settings (own API key, Keychain).
-@interface LCUpdaterTranslationSettingsViewController : UITableViewController
-@end
-@implementation LCUpdaterTranslationSettingsViewController
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.title = LCLocalized(@"翻译");
-}
-- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 1; }
-- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section { return 5; }
-- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-    return LCLocalized(@"更新说明与应用简介自动翻译（自备 API Key）");
-}
-- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
-    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"tr"];
-    if (!cell) {
-        cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:@"tr"];
-    }
-    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-    cell.textLabel.textColor = [UIColor labelColor];
-    switch (indexPath.row) {
-        case 0: {
-            cell.textLabel.text = LCLocalized(@"服务商");
-            NSString *provider = LCUpdaterTranslationProvider();
-            cell.detailTextLabel.text = [provider isEqualToString:@"custom"]
-                ? LCLocalized(@"自定义") : provider;
-            break;
-        }
-        case 1:
-            cell.textLabel.text = LCLocalized(@"模型");
-            cell.detailTextLabel.text = LCUpdaterTranslationModel() ?: LCLocalized(@"未设置");
-            break;
-        case 2:
-            cell.textLabel.text = LCLocalized(@"接口地址");
-            cell.detailTextLabel.text = LCUpdaterTranslationBaseURL() ?: LCLocalized(@"未设置");
-            break;
-        case 3:
-            cell.textLabel.text = @"API Key";
-            cell.detailTextLabel.text = LCUpdaterTranslationAPIKeyRead().length
-                ? @"••••••••" : LCLocalized(@"未设置");
-            break;
-        default:
-            cell.textLabel.text = LCLocalized(@"清除翻译缓存");
-            cell.textLabel.textColor = [UIColor systemRedColor];
-            cell.detailTextLabel.text = nil;
-            cell.accessoryType = UITableViewCellAccessoryNone;
-            break;
-    }
-    return cell;
-}
-- (void)promptTitle:(NSString *)title value:(NSString *)value
-             secure:(BOOL)secure handler:(void (^)(NSString *))handler {
-    LCATGlassAlertController *alert = [LCATGlassAlertController
-        alertControllerWithTitle:title message:nil
-        preferredStyle:LCATGlassAlertStyleAlert];
-    [alert addTextFieldWithConfigurationHandler:^(UITextField *field) {
-        field.text = value;
-        field.secureTextEntry = secure;
-        field.autocapitalizationType = UITextAutocapitalizationTypeNone;
-        field.autocorrectionType = UITextAutocorrectionTypeNo;
-        field.clearButtonMode = UITextFieldViewModeWhileEditing;
-    }];
-    [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
-        style:LCATGlassAlertActionStyleCancel handler:nil]];
-    LCATGlassAlertAction *save = [LCATGlassAlertAction
-        actionWithTitle:LCLocalized(@"保存")
-        style:LCATGlassAlertActionStyleDefault
-        handler:^(__unused LCATGlassAlertAction *action) {
-            handler(alert.textFields.firstObject.text ?: @"");
-            [self.tableView reloadData];
-        }];
-    [alert addAction:save];
-    alert.preferredAction = save;
-    [self presentViewController:alert animated:YES completion:nil];
-}
-- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
-    [tableView deselectRowAtIndexPath:indexPath animated:YES];
-    __weak typeof(self) weakSelf = self;
-    switch (indexPath.row) {
-        case 0: {
-            LCATGlassAlertController *sheet = [LCATGlassAlertController
-                alertControllerWithTitle:LCLocalized(@"服务商") message:nil
-                preferredStyle:LCATGlassAlertStyleActionSheet];
-            for (NSString *provider in @[@"openai", @"deepseek", @"qwen", @"custom"]) {
-                NSString *title = [provider isEqualToString:@"custom"]
-                    ? LCLocalized(@"自定义") : provider;
-                [sheet addAction:[LCATGlassAlertAction actionWithTitle:title
-                    style:LCATGlassAlertActionStyleDefault
-                    handler:^(__unused LCATGlassAlertAction *action) {
-                        LCUpdaterTranslationSetProvider(provider);
-                        [weakSelf.tableView reloadData];
-                    }]];
-            }
-            [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
-                style:LCATGlassAlertActionStyleCancel handler:nil]];
-            [self presentViewController:sheet animated:YES completion:nil];
-            break;
-        }
-        case 1: {
-            // Fetch model list when a key exists; manual entry otherwise.
-            if (LCUpdaterTranslationAPIKeyRead().length) {
-                LCUpdaterTranslationFetchModels(
-                    ^(NSArray<NSString *> *models, NSString *errorMessage) {
-                    if (!models.count) {
-                        [weakSelf promptTitle:LCLocalized(@"模型")
-                            value:LCUpdaterTranslationModel() secure:NO
-                            handler:^(NSString *value) {
-                                LCUpdaterTranslationSetModel(value);
-                            }];
-                        return;
-                    }
-                    LCATGlassAlertController *sheet = [LCATGlassAlertController
-                        alertControllerWithTitle:LCLocalized(@"选择模型") message:nil
-                        preferredStyle:LCATGlassAlertStyleActionSheet];
-                    for (NSString *model in models) {
-                        [sheet addAction:[LCATGlassAlertAction actionWithTitle:model
-                            style:LCATGlassAlertActionStyleDefault
-                            handler:^(__unused LCATGlassAlertAction *action) {
-                                LCUpdaterTranslationSetModel(model);
-                                [weakSelf.tableView reloadData];
-                            }]];
-                    }
-                    [sheet addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
-                        style:LCATGlassAlertActionStyleCancel handler:nil]];
-                    [weakSelf presentViewController:sheet animated:YES completion:nil];
-                });
-            } else {
-                [self promptTitle:LCLocalized(@"模型")
-                    value:LCUpdaterTranslationModel() secure:NO
-                    handler:^(NSString *value) {
-                        LCUpdaterTranslationSetModel(value);
-                    }];
-            }
-            break;
-        }
-        case 2:
-            [self promptTitle:LCLocalized(@"接口地址")
-                value:LCUpdaterTranslationBaseURL() secure:NO
-                handler:^(NSString *value) {
-                    LCUpdaterTranslationSetBaseURL(value);
-                }];
-            break;
-        case 3:
-            [self promptTitle:@"API Key" value:nil secure:YES
-                handler:^(NSString *value) {
-                    LCUpdaterTranslationAPIKeyWrite(value);
-                }];
-            break;
-        default:
-            LCUpdaterTranslationClearCache();
-            [self.tableView reloadData];
-            break;
-    }
-}
-@end
-
 typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowCheck = 0,
     LCUpdaterSettingsRowAutoCheck,
@@ -5939,7 +5754,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowCopyright,
     LCUpdaterSettingsRowNotes,
     LCUpdaterSettingsRowNotify,
-    LCUpdaterSettingsRowTranslation,
 };
 
 @implementation LCUpdaterSettingsViewController {
@@ -6076,7 +5890,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
 - (NSArray<NSNumber *> *)settingsUpdateRows {
     NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
         @(LCUpdaterSettingsRowCheck), @(LCUpdaterSettingsRowAutoCheck),
-        @(LCUpdaterSettingsRowNotify), @(LCUpdaterSettingsRowTranslation), nil];
+        @(LCUpdaterSettingsRowNotify), nil];
     if (LCUpdaterSkippedVersion()) {
         [rows addObject:@(LCUpdaterSettingsRowUnskip)];
     }
@@ -6189,21 +6003,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
              forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
-            return cell;
-        }
-        if (kind == LCUpdaterSettingsRowTranslation) {
-            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"translation"];
-            if (!cell) {
-                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"translation"];
-            }
-            [self styleSettingsCell:cell];
-            [self setSettingsRowIcon:cell symbol:@"character.bubble" tint:[UIColor systemBlueColor]];
-            cell.accessoryView = nil;
-            cell.textLabel.text = LCLocalized(@"翻译");
-            cell.textLabel.textColor = [UIColor labelColor];
-            cell.detailTextLabel.text = LCLocalized(@"更新说明与应用简介自动翻译（自备 API Key）");
-            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
-            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
         if (kind == LCUpdaterSettingsRowAutoCheck) {
@@ -6365,13 +6164,6 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             [strongSelf.tableView reloadData];
         });
         [self checkPluginUpdate];
-        return;
-    }
-    if (kind == LCUpdaterSettingsRowTranslation) {
-        LCUpdaterTranslationSettingsViewController *page =
-            [[LCUpdaterTranslationSettingsViewController alloc]
-                initWithStyle:UITableViewStyleInsetGrouped];
-        [self.navigationController pushViewController:page animated:YES];
         return;
     }
     if (kind == LCUpdaterSettingsRowRestore) {
