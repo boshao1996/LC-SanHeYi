@@ -141,27 +141,79 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                 ? strongAlert.textFields[0].text : @"";
             NSString *code = strongAlert.textFields.count > 1
                 ? strongAlert.textFields[1].text : @"";
+            // Immediate feedback: redeem = UDID proof fetch +
+            // redeem request (+ proof again on failure) + source
+            // refresh, which on a slow source is tens of seconds.
+            // Without a wait alert the input alert just vanished
+            // and the submit read as "没反应".
+            LCATGlassAlertController *wait = [LCATGlassAlertController
+                alertControllerWithTitle:LCLocalized(@"解锁")
+                message:LCLocalized(@"正在兑换，请稍候。")
+                preferredStyle:LCATGlassAlertStyleAlert];
+            wait.showsActivityIndicator = YES;
+            UIViewController *waitPresenter =
+                LCUpdaterUnlockPresenter(weakHost) ?:
+                LCUpdaterUnlockPresenter(LCUpdaterHostTopViewController());
+            if (waitPresenter) {
+                [waitPresenter presentViewController:wait
+                                            animated:YES completion:nil];
+            }
+            // Result must always surface: dismiss the wait alert
+            // first, then present on the topmost controller
+            // (host may be gone by the time a slow redeem ends;
+            // previously the result was silently dropped then,
+            // and a clean success never showed a popup at all).
+            __block BOOL unlockResultShown = NO;
+            void (^showResult)(NSString *, NSString *) =
+                ^(NSString *title, NSString *message) {
+                if (unlockResultShown) return;
+                unlockResultShown = YES;
+                void (^present)(void) = ^{
+                    UIViewController *presenter =
+                        LCUpdaterUnlockPresenter(weakHost) ?:
+                        LCUpdaterUnlockPresenter(
+                            LCUpdaterHostTopViewController());
+                    if (!presenter) return;
+                    LCATGlassAlertController *result =
+                        [LCATGlassAlertController
+                            alertControllerWithTitle:title
+                            message:message
+                            preferredStyle:LCATGlassAlertStyleAlert];
+                    [result addAction:[LCATGlassAlertAction
+                        actionWithTitle:LCLocalized(@"好")
+                        style:LCATGlassAlertActionStyleDefault
+                        handler:nil]];
+                    [presenter presentViewController:result
+                                            animated:YES completion:nil];
+                };
+                if (wait.presentingViewController) {
+                    [wait dismissViewControllerAnimated:YES
+                                             completion:present];
+                } else {
+                    present();
+                }
+            };
+            // Watchdog: whatever stage stalls (proof / redeem /
+            // refresh-all), a result popup lands by ~100s saying
+            // so, instead of an endless spinner. Late completions
+            // are ignored by the unlockResultShown guard.
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                (int64_t)(100 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                showResult(LCLocalized(@"解锁失败，请检查解锁码后重试。"),
+                    LCLocalized(@"兑换超时（已等约 100 秒），解锁码可能已生效，请稍后刷新源查看按钮状态。"));
+            });
             [[LCUpdaterService sharedService]
                 redeemUnlockCode:code udid:udid
                        unlockURL:unlockURL sourceURL:sourceURL
                       completion:^(BOOL success, NSString *message) {
                 if (!success) {
-                    UIViewController *failPresenter =
-                        LCUpdaterUnlockPresenter(weakHost);
-                    if (failPresenter) {
-                        LCATGlassAlertController *fail = [LCATGlassAlertController
-                            alertControllerWithTitle:LCLocalized(@"解锁失败，请检查解锁码后重试。")
-                            message:message
-                            preferredStyle:LCATGlassAlertStyleAlert];
-                        [fail addAction:[LCATGlassAlertAction
-                            actionWithTitle:LCLocalized(@"好")
-                            style:LCATGlassAlertActionStyleDefault handler:nil]];
-                        [failPresenter presentViewController:fail
-                                                    animated:YES completion:nil];
-                    }
+                    showResult(
+                        LCLocalized(@"解锁失败，请检查解锁码后重试。"),
+                        message);
                     if (completion) completion(NO);
                     return;
                 }
+                wait.message = LCLocalized(@"正在刷新源…");
                 [[LCUpdaterService sharedService]
                     refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
                     [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
@@ -187,24 +239,13 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     }
                     if (!status || anyLocked || status.apps.count == 0 ||
                         status.errorMessage.length) {
-                        UIViewController *notePresenter =
-                            LCUpdaterUnlockPresenter(weakHost);
-                        if (notePresenter) {
-                            LCATGlassAlertController *note =
-                                [LCATGlassAlertController
-                                    alertControllerWithTitle:LCLocalized(@"解锁成功")
-                                    message:status.errorMessage.length
-                                        ? status.errorMessage
-                                        : LCLocalized(@"兑换成功，但源仍未返回下载地址，请稍后刷新源。")
-                                    preferredStyle:LCATGlassAlertStyleAlert];
-                            [note addAction:[LCATGlassAlertAction
-                                actionWithTitle:LCLocalized(@"好")
-                                style:LCATGlassAlertActionStyleDefault
-                                handler:nil]];
-                            [notePresenter presentViewController:note
-                                                        animated:YES
-                                                      completion:nil];
-                        }
+                        showResult(LCLocalized(@"解锁成功"),
+                            status.errorMessage.length
+                                ? status.errorMessage
+                                : LCLocalized(@"兑换成功，但源仍未返回下载地址，请稍后刷新源。"));
+                    } else {
+                        showResult(LCLocalized(@"解锁成功"),
+                                   LCLocalized(@"已解锁。"));
                     }
                     if (completion) completion(YES);
                 }];

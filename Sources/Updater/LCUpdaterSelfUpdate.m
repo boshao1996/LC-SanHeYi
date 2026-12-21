@@ -1299,6 +1299,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // session -> delegate -> completion-block -> session retain cycle).
     NSURLSessionConfiguration *config = [NSURLSessionConfiguration ephemeralSessionConfiguration];
     config.timeoutIntervalForRequest = 30;
+    // 资源总超时：默认 7 天，下载停滞会让「正在校验并签名…」无限转圈。
+    config.timeoutIntervalForResource = 180;
     config.HTTPAdditionalHeaders = @{@"User-Agent": [NSString stringWithFormat:@"LCAppUpdater/%@ (LiveContainer; iOS)", LCUpdaterVersion]};
     LCUpdaterInstallDownloadDelegate *delegate = [[LCUpdaterInstallDownloadDelegate alloc] init];
     delegate.redirector = _redirector;
@@ -1548,6 +1550,13 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             finishInstall(verified);
         });
     };
+    // 签名超时兜底：宿主签名回调不回（证书/网络卡住）时旧逻辑无限
+    // 转圈且无取消按钮。90 秒未回走手动签名回退（备份+替换+提示），
+    // 迟到回调被 signCallbackDelivered 忽略，不会二次替换。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_SEC)),
+                   dispatch_get_main_queue(), ^{
+        if (!signCallbackDelivered) signCompletion(NO, nil);
+    });
     @try {
         ((LCSignFilesImp)objc_msgSend)(utils, signSel, @[[NSURL fileURLWithPath:temporary]],
             ^(BOOL success, NSError *error) { signCompletion(success, error); });

@@ -69,6 +69,7 @@ static NSString *LCCanonicalSourceURLKey(NSString *raw) {
 - (NSURL *)cacheFileURLForGitHubRepo:(LCGitHubRepo *)repo;
 - (NSURL *)cacheFileURLForJSONSource:(NSURL *)url unlocked:(BOOL)unlocked;
 - (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy response:(NSHTTPURLResponse **)response error:(NSError **)error;
+- (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout response:(NSHTTPURLResponse **)response error:(NSError **)error;
 @end
 
 NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
@@ -698,6 +699,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         [[self defaults] setObject:trimmedUDID forKey:kDeviceUDIDKey];
         [[self defaults] synchronize];
     }
+    NSDate *redeemStart = [NSDate date];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // UDID-only recovery proof (upstream 1.5.24): fetch the
         // source with ?udid= and check whether a lock-flagged app
@@ -708,11 +710,24 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
             if (!proofURL || !LCUpdaterURLIsHTTPS(proofURL)) return NO;
             NSHTTPURLResponse *proofResponse = nil;
             NSError *proofError = nil;
-            NSData *proofData = [self fetchJSONSourceURL:proofURL
-                                                 headers:nil
-                                             cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                                response:&proofResponse
-                                                   error:&proofError];
+            // Short timeout: proof is best-effort and runs before
+            // (and possibly after) the redeem itself; at the full
+            // 25s request timeout a slow source left the submit
+            // looking dead for up to ~3 minutes with no feedback.
+            NSData *proofData = [self fetchURL:proofURL
+                                       headers:nil
+                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                       timeout:8.0
+                                      response:&proofResponse
+                                         error:&proofError];
+            if (LCUpdaterSourceDataIsAppstoreV2Rejection(proofData)) {
+                proofData = [self fetchURL:proofURL
+                                   headers:@{@"User-Agent": kEncryptedSourceUserAgent}
+                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                   timeout:8.0
+                                  response:&proofResponse
+                                     error:&proofError];
+            }
             if (!proofData.length || proofError ||
                 (proofResponse && proofResponse.statusCode >= 400)) {
                 return NO;
@@ -784,6 +799,7 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         NSData *data = [self fetchURL:redeemURL
                               headers:@{@"User-Agent": kEncryptedSourceUserAgent}
                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                               timeout:20.0
                              response:&response error:&error];
         NSString *message = nil;
         BOOL success = LCUpdaterParseUnlockResponseWithStatus(
@@ -796,7 +812,16 @@ static UIImage *LCLoadAppIcon(NSString *bundlePath, NSDictionary *info) {
         if (message.length > 300) {
             message = [message substringToIndex:300];
         }
-        if (!success && serverAlreadyAuthorized()) {
+        NSTimeInterval redeemElapsed = -[redeemStart timeIntervalSinceNow];
+        if (!success && error.code == NSURLErrorTimedOut) {
+            message = [NSString stringWithFormat:
+                LCLocalized(@"兑换请求超时（已等约 %d 秒），解锁码可能已生效，请稍后刷新源或重新提交。"),
+                (int)redeemElapsed];
+        }
+        // Total budget: past ~55s skip the second proof fetch so
+        // the result popup lands within ~80s worst case instead
+        // of stacking another proof round on a slow source.
+        if (!success && redeemElapsed < 55.0 && serverAlreadyAuthorized()) {
             // Redeem reported failure (e.g. code already used) but
             // the server has this UDID authorized: recover locally
             // instead of leaving the source locked forever.
@@ -1752,7 +1777,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         dispatch_semaphore_signal(sem);
     }];
     [task resume];
-    long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((kRequestTimeout + 10) * NSEC_PER_SEC)));
+    long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(((request.timeoutInterval > 0 ? request.timeoutInterval : kRequestTimeout) + 10) * NSEC_PER_SEC)));
     if (waited != 0) {
         [task cancel];
         // Give the cancellation completion a brief chance to land
@@ -1790,9 +1815,13 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                  response:response error:error];
 }
 - (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy response:(NSHTTPURLResponse **)response error:(NSError **)error {
+    return [self fetchURL:url headers:headers cachePolicy:cachePolicy
+                  timeout:kRequestTimeout response:response error:error];
+}
+- (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout response:(NSHTTPURLResponse **)response error:(NSError **)error {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.cachePolicy = cachePolicy;
-    request.timeoutInterval = kRequestTimeout;
+    request.timeoutInterval = timeout > 0 ? timeout : kRequestTimeout;
     [request setValue:kUserAgent forHTTPHeaderField:@"User-Agent"];
     [request setValue:@"application/json" forHTTPHeaderField:@"Accept"];
     [headers enumerateKeysAndObjectsUsingBlock:^(NSString *key, NSString *value, BOOL *stop) {
