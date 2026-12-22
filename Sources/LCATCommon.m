@@ -12,6 +12,35 @@ NSString *const LCATPrepareForGameLaunchNotification = @"LCATPrepareForGameLaunc
 // LC-SanHeYi/LCAnimeTheme，旧 Application Support/LCAnimeTheme
 // 首次访问时整体迁入（新目录已有同名文件不覆盖），settings.json
 // 里指向旧目录的绝对路径同步改写，背景图/字体不丢。
+// 同名子目录（Backgrounds/Fonts/Games 等）必须递归合并：新目录先被
+// 建出同名空子目录时只跳过会让旧文件永久孤儿在旧目录、背景/字体丢失。
+// 同名文件仍不覆盖新目录那份。返回旧目录是否已搬空。
+static BOOL LCATMergeLegacyDirectory(NSString *from, NSString *to) {
+    NSFileManager *fm = NSFileManager.defaultManager;
+    struct stat st;
+    if (lstat(from.fileSystemRepresentation, &st) != 0 || !S_ISDIR(st.st_mode))
+        return NO;
+    [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
+    BOOL complete = YES;
+    for (NSString *name in [fm contentsOfDirectoryAtPath:from error:nil] ?: @[]) {
+        NSString *src = [from stringByAppendingPathComponent:name];
+        NSString *dst = [to stringByAppendingPathComponent:name];
+        struct stat srcSt, dstSt;
+        BOOL srcIsDir = lstat(src.fileSystemRepresentation, &srcSt) == 0 &&
+                        S_ISDIR(srcSt.st_mode);
+        BOOL dstExists = lstat(dst.fileSystemRepresentation, &dstSt) == 0;
+        if (srcIsDir && dstExists && S_ISDIR(dstSt.st_mode)) {
+            if (!LCATMergeLegacyDirectory(src, dst)) complete = NO;
+            else [fm removeItemAtPath:src error:nil];
+            continue;
+        }
+        if (dstExists) { complete = NO; continue; }
+        if (![fm moveItemAtPath:src toPath:dst error:nil]) complete = NO;
+    }
+    return complete &&
+           [fm contentsOfDirectoryAtPath:from error:nil].count == 0;
+}
+
 static void LCATMigrateLegacySupportDirectory(NSString *dir) {
     static dispatch_once_t once;
     dispatch_once(&once, ^{
@@ -21,14 +50,7 @@ static void LCATMigrateLegacySupportDirectory(NSString *dir) {
         BOOL isDir = NO;
         if (!legacy.length || [legacy isEqualToString:dir] ||
             ![fm fileExistsAtPath:legacy isDirectory:&isDir] || !isDir) return;
-        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-        BOOL complete = YES;
-        for (NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
-            NSString *from = [legacy stringByAppendingPathComponent:name];
-            NSString *to = [dir stringByAppendingPathComponent:name];
-            if ([fm fileExistsAtPath:to]) continue;
-            if (![fm moveItemAtPath:from toPath:to error:nil]) complete = NO;
-        }
+        BOOL complete = LCATMergeLegacyDirectory(legacy, dir);
         NSString *settings = [dir stringByAppendingPathComponent:@"settings.json"];
         NSString *text = [NSString stringWithContentsOfFile:settings encoding:NSUTF8StringEncoding error:nil];
         if ([text containsString:legacy]) {

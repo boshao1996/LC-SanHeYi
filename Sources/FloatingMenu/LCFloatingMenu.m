@@ -354,7 +354,8 @@ static NSString *FMAppRowTitle(NSDictionary *app) {
 static NSString *Pref(NSString *key) { return [LCOrbitStorage key:key forModule:@"LCFloatingMenu"]; }
 static BOOL BoolPref(NSString *key,BOOL def) {
     id v=[HostDefaults() objectForKey:Pref(key)];
-    return v?[v boolValue]:def;
+    // 配置文件可被旧版本/手动改出数组字典等类型，直接 boolValue 会崩。
+    return [v respondsToSelector:@selector(boolValue)]?[v boolValue]:def;
 }
 // 方向/常亮偏好在 supportedInterfaceOrientations、shouldAutorotate、
 // UIWindow layoutSubviews 等高频 hook 里被反复读，每次读都走存储
@@ -410,7 +411,7 @@ static NSArray<NSNumber *> *FMLongPressOptions(void) {
 static CGFloat FMLongPressDuration(void) {
     if(![HostDefaults() objectForKey:Pref(@"fmLongPressDefaultRevision")]) {
         id stored=[HostDefaults() objectForKey:Pref(@"fmLongPressDuration")];
-        if(stored && fabs([stored doubleValue]-3)<.001)
+        if([stored respondsToSelector:@selector(doubleValue)] && fabs([stored doubleValue]-3)<.001)
             [HostDefaults() setObject:@1 forKey:Pref(@"fmLongPressDuration")];
         [HostDefaults() setObject:@1 forKey:Pref(@"fmLongPressDefaultRevision")];
     }
@@ -444,7 +445,7 @@ static void FMHaptic(UIImpactFeedbackStyle style,CGFloat intensity) {
 }
 static CGFloat FloatPref(NSString *key,CGFloat def) {
     id v=[HostDefaults() objectForKey:Pref(key)];
-    return v?[v doubleValue]:def;
+    return [v respondsToSelector:@selector(doubleValue)]?[v doubleValue]:def;
 }
 
 static void FMLog(NSString *event, NSString *detail);
@@ -1028,9 +1029,9 @@ static CGFloat FMOrbStyleValue(NSString *key) {
     // 之后手动选回 5 秒不再动。无存值走新默认 3。
     if([key isEqualToString:@"fadeDelay"]) {
         id revision=[HostDefaults() objectForKey:Pref(@"fmFadeDelayDefaultRevision")];
-        if(!revision || [revision integerValue]<2) {
+        if(![revision respondsToSelector:@selector(integerValue)] || [revision integerValue]<2) {
             id stored=[HostDefaults() objectForKey:Pref(@"fadeDelay")];
-            if(revision && stored && fabs([stored doubleValue]-5)<.001)
+            if(revision && [stored respondsToSelector:@selector(doubleValue)] && fabs([stored doubleValue]-5)<.001)
                 [HostDefaults() setObject:@3 forKey:Pref(@"fadeDelay")];
             [HostDefaults() setObject:@2 forKey:Pref(@"fmFadeDelayDefaultRevision")];
         }
@@ -1041,7 +1042,7 @@ static CGFloat FMOrbStyleValue(NSString *key) {
     if([key isEqualToString:@"fadedOpacity"] &&
        ![HostDefaults() objectForKey:Pref(@"fmFadedOpacityDefaultRevision")]) {
         id stored=[HostDefaults() objectForKey:Pref(@"fadedOpacity")];
-        if(stored && fabs([stored doubleValue]-0.2)<.001)
+        if([stored respondsToSelector:@selector(doubleValue)] && fabs([stored doubleValue]-0.2)<.001)
             [HostDefaults() setObject:@0.35 forKey:Pref(@"fadedOpacity")];
         [HostDefaults() setObject:@1 forKey:Pref(@"fmFadedOpacityDefaultRevision")];
     }

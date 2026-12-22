@@ -323,9 +323,24 @@ static NSString *LCSGHashString(NSString *str) {
             return;
         }
 
+        NSString *scheme = url.scheme.lowercaseString;
+        if (![scheme isEqualToString:@"http"] && ![scheme isEqualToString:@"https"]) {
+            NSArray *cbs = [self->_inflight[urlString] copy];
+            [self->_inflight removeObjectForKey:urlString];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                for (void (^cb)(UIImage *, NSString *) in cbs) cb(nil, urlString);
+            });
+            return;
+        }
         NSURLSessionDataTask *task = [self->_session dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *response, NSError *error) {
             UIImage *img = nil;
-            if (data.length > 0 && !error) {
+            NSInteger status = [response isKindOfClass:[NSHTTPURLResponse class]]
+                ? [(NSHTTPURLResponse *)response statusCode] : 0;
+            // Never cache an error page's placeholder image (it
+            // would stick in the disk cache forever), and cap the
+            // download: icons are thumbnails, not multi-MB files.
+            if (data.length > 0 && data.length <= 5 * 1024 * 1024 && !error &&
+                (status == 0 || (status >= 200 && status < 300))) {
                 img = [self thumbnailFromData:data];
                 if (img) {
                     [self->_memCache setObject:img forKey:urlString
@@ -361,7 +376,8 @@ static NSString *LCSGHashString(NSString *str) {
 @property (nonatomic, strong) NSDictionary<NSString *, NSString *> *installedVersionByBundleID;
 + (instancetype)shared;
 - (void)reloadAllSourcesForceNetwork:(BOOL)forceNetwork onUpdate:(void (^)(void))onUpdate;
-- (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot;
+- (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot
+                 generation:(NSUInteger)generation;
 - (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion;
 - (NSError *)addCustomSourceURL:(NSString *)urlString;
 - (void)installAppWithDownloadURL:(NSString *)downloadURL fromVC:(UIViewController *)vc;
@@ -465,7 +481,15 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
     // snapshots (TTL hit / not yet refreshed) keeps its mapped repo, so
     // an incremental publish only re-maps the source that changed.
     NSMutableDictionary<NSValue *, LCSGSourceRepo *> *_repoByStatus;
+    // Retains the status objects _repoByStatus is keyed by pointer:
+    // without this a deallocated status's address can be reused by
+    // a new status, which then hits the old status's mapped repo.
+    NSMutableDictionary<NSValue *, LCSourceStatus *> *_statusByPointer;
     NSUInteger _rebuildGeneration;
+    // Guards _rebuildGeneration/_lastRebuiltSnapshot only, held
+    // briefly; the mapping itself runs under @synchronized(self),
+    // which the main thread must never wait on.
+    NSLock *_generationLock;
     // Last snapshot actually mapped; entry paths hand the same snapshot
     // in twice (cached first paint + refresh completion), and re-mapping
     // a ~23k-app source for the identical snapshot is pure waste.
@@ -487,6 +511,8 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
         _repos = [NSMutableArray array];
         _diagnosticNotes = [NSMutableArray array];
         _repoByStatus = [NSMutableDictionary dictionary];
+        _statusByPointer = [NSMutableDictionary dictionary];
+        _generationLock = [[NSLock alloc] init];
     }
     return self;
 }
@@ -505,14 +531,26 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 }
 
 - (void)rebuildFromSnapshotAsync:(LCUpdaterSnapshot *)snapshot completion:(void (^)(void))completion {
-    if (snapshot && snapshot == _lastRebuiltSnapshot && self.repos.count > 0) {
+    // Generation is taken at call time (snapshot order), not when
+    // the background mapping starts: concurrent rebuilds on the
+    // global queue can finish out of order, and the slower older
+    // snapshot must never overwrite the newer one. (This guard
+    // used to sit behind LC_BATCH_MASK bit 64, which the shipped
+    // mask 61 leaves off, so it never ran.)
+    [_generationLock lock];
+    BOOL duplicate = snapshot && snapshot == _lastRebuiltSnapshot &&
+        self.repos.count > 0;
+    NSUInteger generation = duplicate ? _rebuildGeneration
+                                      : ++_rebuildGeneration;
+    [_generationLock unlock];
+    if (duplicate) {
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), completion);
         }
         return;
     }
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        [self rebuildFromSnapshot:snapshot];
+        [self rebuildFromSnapshot:snapshot generation:generation];
         if (completion) {
             dispatch_async(dispatch_get_main_queue(), completion);
         }
@@ -521,17 +559,21 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
 
 /// Builds into locals, then swaps on the main queue, so the grid never
 /// reads a half-rebuilt repo list. Safe to call from any queue.
-- (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot {
-#if (LC_BATCH_MASK & 64)
-    NSUInteger generation;
-    @synchronized (self) { generation = ++_rebuildGeneration; }
-#endif
+- (void)rebuildFromSnapshot:(LCUpdaterSnapshot *)snapshot
+                 generation:(NSUInteger)generation {
+    [_generationLock lock];
+    BOOL superseded = generation != _rebuildGeneration;
+    [_generationLock unlock];
+    if (superseded) {
+        return; // a newer snapshot is already queued/mapping
+    }
     NSMutableDictionary<NSString *, NSString *> *installed = [NSMutableDictionary dictionary];
     for (LCInstalledApp *app in snapshot.installedApps) {
         if (app.bundleIdentifier.length && app.version.length) installed[app.bundleIdentifier] = app.version;
     }
     NSMutableArray<LCSGSourceRepo *> *repos = [NSMutableArray array];
     NSMutableDictionary<NSValue *, LCSGSourceRepo *> *cache = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSValue *, LCSourceStatus *> *statusCache = [NSMutableDictionary dictionary];
     NSArray<LCSourceStatus *> *statuses = snapshot.browseStatuses
         ?: [(snapshot.jsonStatuses ?: @[]) arrayByAddingObjectsFromArray:snapshot.gitHubStatuses ?: @[]];
     @synchronized (self) {
@@ -542,9 +584,11 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
                 repo = LCSGRepoFromStatus(status);
             }
             cache[key] = repo;
+            statusCache[key] = status; // retain: pointer-key ABA guard
             [repos addObject:repo];
         }
         _repoByStatus = cache; // prune statuses that left the snapshot
+        _statusByPointer = statusCache;
     }
     NSMutableArray<NSString *> *notes = [NSMutableArray array];
     NSUInteger appCount = 0;
@@ -560,17 +604,14 @@ static LCSGSourceRepo *LCSGRepoFromStatus(LCSourceStatus *status) {
                                        LCSGISO8601(snapshot.refreshedAt)]
                                atIndex:0];
     void (^apply)(void) = ^{
-#if (LC_BATCH_MASK & 64)
-        @synchronized (self) {
-            if (generation != self->_rebuildGeneration) {
-                return;
-            }
+        [self->_generationLock lock];
+        if (generation == self->_rebuildGeneration) {
+            self.installedVersionByBundleID = installed;
+            self.repos = repos;
+            self.diagnosticNotes = notes;
+            self->_lastRebuiltSnapshot = snapshot;
         }
-#endif
-        self.installedVersionByBundleID = installed;
-        self.repos = repos;
-        self.diagnosticNotes = notes;
-        self->_lastRebuiltSnapshot = snapshot;
+        [self->_generationLock unlock];
     };
     if ([NSThread isMainThread]) {
         apply();
@@ -1149,7 +1190,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     UIColor *bg = nil, *btn = nil;
     LCSGCardPalette(app.bundleIdentifier, app.tintColorHex, &bg, &btn);
     BOOL dark = (self.traitCollection.userInterfaceStyle == UIUserInterfaceStyleDark);
-    NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
+    // Key on the actual tint too: bundleID alone (empty string for
+    // some apps, same bundle from another source with a different
+    // tint) reused the previous cell's glass colour.
+    NSString *glassKey = [NSString stringWithFormat:@"%@|%@|%@|%d",
+        app.bundleIdentifier.length ? app.bundleIdentifier : (app.name ?: @""),
+        app.tintColorHex ?: @"", bg, dark];
     if (![glassKey isEqualToString:self.lastGlassKey]) {
         self.lastGlassKey = glassKey;
         [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.5 isDark:dark
@@ -1341,7 +1387,12 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
             bg = [UIColor colorWithHue:h saturation:MIN(sat + 0.15, 0.65) brightness:0.22 alpha:1.0];
         }
     }
-    NSString *glassKey = [NSString stringWithFormat:@"%@|%d", app.bundleIdentifier ?: app.name, dark];
+    // Key on the actual tint too: bundleID alone (empty string for
+    // some apps, same bundle from another source with a different
+    // tint) reused the previous cell's glass colour.
+    NSString *glassKey = [NSString stringWithFormat:@"%@|%@|%@|%d",
+        app.bundleIdentifier.length ? app.bundleIdentifier : (app.name ?: @""),
+        app.tintColorHex ?: @"", bg, dark];
     if (![glassKey isEqualToString:self.lastGlassKey]) {
         self.lastGlassKey = glassKey;
         [_glassView applyThemeWithTint:bg borderColor:nil opacity:0.5 isDark:dark
@@ -1654,6 +1705,7 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 @property (nonatomic, strong, nullable) NSDate *lastAppearRefreshAt;
 // Snapshot-notification rebuild coalescing (unlock success etc.).
 @property (nonatomic, assign) BOOL snapshotRebuildInFlight;
+@property (nonatomic, assign) NSUInteger reloadInFlightCount;
 @property (nonatomic, strong, nullable) LCUpdaterSnapshot *pendingSnapshot;
 @end
 
@@ -2057,15 +2109,29 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     // reading activeRepo.apps would keep showing the pre-unlock
     // locked items. Re-point at the fresh repo for the same source.
     if (activeRepo && ![repos containsObject:activeRepo]) {
+        LCSGSourceRepo *fresh = nil;
         for (LCSGSourceRepo *repo in repos) {
             if (repo.url.length && [repo.url isEqualToString:activeRepo.url ?: @""]) {
-                activeRepo = repo;
-                self.activeRepo = repo;
+                fresh = repo;
                 break;
             }
         }
+        if (fresh) {
+            activeRepo = fresh;
+            self.activeRepo = fresh;
+        } else if (repos.count > 0) {
+            // Source was deleted: don't keep showing its stale apps.
+            activeRepo = nil;
+            self.activeRepo = nil;
+        }
     }
     NSInteger pill = self.selectedPillIndex;
+    if (repos.count > 0 && pill > (NSInteger)repos.count) {
+        // Selected source vanished: fall back to All instead of a
+        // pill index with no matching cell.
+        pill = 0;
+        self.selectedPillIndex = 0;
+    }
     NSString *query = self.searchQuery ?: @"";
     LCSGSortMode sortMode = self.sortMode;
     // Identical inputs already produced the current list (entry runs the
@@ -2076,7 +2142,14 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
     // an install-state change never matches a stale signature.
     NSMutableString *signature = [NSMutableString string];
     for (LCSGSourceRepo *repo in managerRepos ?: @[]) {
-        [signature appendFormat:@"%p,", (void *)repo];
+        // Repo pointers alone can be reused after the old repos
+        // dealloc (ABA), falsely matching the previous signature
+        // and skipping the rebuild. App pointers are safe: the
+        // currently displayed apps are retained by displayedApps,
+        // so a new app cannot reuse a displayed app's address.
+        [signature appendFormat:@"%@:%lu:%p:%p,",
+            repo.url ?: @"", (unsigned long)repo.apps.count,
+            (void *)repo.apps.firstObject, (void *)repo.apps.lastObject];
     }
     NSDictionary<NSString *, NSString *> *installed = [LCSGSourceManager shared].installedVersionByBundleID ?: @{};
     for (NSString *bundleID in [installed.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
@@ -2205,9 +2278,19 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 - (void)reloadSourcesForce:(BOOL)force {
     __weak typeof(self) weakSelf = self;
+    self.reloadInFlightCount++;
     [[LCSGSourceManager shared] reloadAllSourcesForceNetwork:force onUpdate:^{
-        [weakSelf.refreshControl endRefreshing];
-        [weakSelf rebuildDisplayedApps];
+        LCSGOverlayViewController *controller = weakSelf;
+        if (!controller) return;
+        // Overlapping reloads (entry + pull + tap): the first to
+        // finish must not stop the spinner while another runs.
+        if (controller.reloadInFlightCount > 0) {
+            controller.reloadInFlightCount--;
+        }
+        if (controller.reloadInFlightCount == 0) {
+            [controller.refreshControl endRefreshing];
+        }
+        [controller rebuildDisplayedApps];
     }];
 }
 

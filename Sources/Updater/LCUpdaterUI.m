@@ -182,12 +182,19 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     present();
                 }
             };
-            // Watchdog: whatever stage stalls (proof / redeem /
-            // refresh-all), a result popup lands by ~100s saying
-            // so, instead of an endless spinner. Late completions
-            // are ignored by the unlockResultShown guard.
+            // Watchdog: whatever stage stalls (proof / redeem),
+            // a result popup lands by ~100s saying so, instead of
+            // an endless spinner. Late completions are ignored by
+            // the unlockResultShown guard. Once the redeem itself
+            // succeeds the watchdog is disarmed and re-armed for
+            // the refresh stage with a success title: a slow
+            // refresh-all used to trip the failure watchdog at
+            // 100s and tell the user 解锁失败 over a redeem that
+            // had already succeeded.
+            __block BOOL redeemSucceeded = NO;
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
                 (int64_t)(100 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                if (redeemSucceeded) return;
                 showResult(LCLocalized(@"解锁失败，请检查解锁码后重试。"),
                     LCLocalized(@"兑换超时（已等约 100 秒），解锁码可能已生效，请稍后刷新源查看按钮状态。"));
             });
@@ -202,9 +209,15 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     if (completion) completion(NO);
                     return;
                 }
+                redeemSucceeded = YES;
                 wait.message = LCLocalized(@"正在刷新源…");
-                [[LCUpdaterService sharedService]
-                    refreshAllWithCompletion:^(LCUpdaterSnapshot *snapshot) {
+                dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
+                    (int64_t)(60 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                    showResult(LCLocalized(@"解锁成功"),
+                        LCLocalized(@"兑换成功，但刷新源超时，请稍后刷新源查看按钮状态。"));
+                });
+                void (^handleRefreshedSnapshot)(LCUpdaterSnapshot *) =
+                    ^(LCUpdaterSnapshot *snapshot) {
                     [[LCUpdaterUI sharedUI] updateBadgeWithSnapshot:snapshot];
                     [[NSNotificationCenter defaultCenter]
                         postNotificationName:LCUpdaterSnapshotDidRefreshNotification
@@ -215,18 +228,31 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     // instead of silently leaving red 解锁 buttons
                     // that read as "the code did nothing".
                     LCSourceStatus *status = nil;
+                    NSString *sourceAuthKey =
+                        LCUpdaterUnlockAuthorizationKey(sourceURL);
                     for (LCSourceStatus *item in snapshot.jsonStatuses ?: @[]) {
                         if ([item.url.absoluteString
-                                isEqualToString:sourceURL.absoluteString]) {
+                                isEqualToString:sourceURL.absoluteString] ||
+                            (sourceAuthKey.length &&
+                             [LCUpdaterUnlockAuthorizationKey(item.url)
+                                 isEqualToString:sourceAuthKey])) {
                             status = item;
                             break;
                         }
                     }
                     BOOL anyLocked = NO;
+                    BOOL anyDownloadable = NO;
                     for (LCSourceApp *app in status.apps ?: @[]) {
                         if (app.locked) anyLocked = YES;
+                        if (app.latestVersion.downloadURL) {
+                            anyDownloadable = YES;
+                        }
                     }
-                    if (!status || anyLocked || status.apps.count == 0 ||
+                    // Some apps staying locked (another tier) while
+                    // others unlocked is a partial success, not
+                    // "源仍未返回下载地址".
+                    if (!status || (anyLocked && !anyDownloadable) ||
+                        status.apps.count == 0 ||
                         status.errorMessage.length) {
                         showResult(LCLocalized(@"解锁成功"),
                             status.errorMessage.length
@@ -237,7 +263,34 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                                    LCLocalized(@"已解锁。"));
                     }
                     if (completion) completion(YES);
-                }];
+                };
+                // Refresh only the redeemed source when it is in the
+                // current snapshot: refresh-all re-fetches every
+                // source (25s+ each on a slow one) and was the main
+                // reason the post-redeem spinner ran into the
+                // watchdog. Full refresh stays the fallback.
+                LCSourceStatus *knownStatus = nil;
+                NSString *knownAuthKey =
+                    LCUpdaterUnlockAuthorizationKey(sourceURL);
+                for (LCSourceStatus *item in
+                     [LCUpdaterService sharedService].latestSnapshot.jsonStatuses ?: @[]) {
+                    if ([item.url.absoluteString
+                            isEqualToString:sourceURL.absoluteString] ||
+                        (knownAuthKey.length &&
+                         [LCUpdaterUnlockAuthorizationKey(item.url)
+                             isEqualToString:knownAuthKey])) {
+                        knownStatus = item;
+                        break;
+                    }
+                }
+                if (knownStatus) {
+                    [[LCUpdaterService sharedService]
+                        refreshSingleSourceWithStatus:knownStatus
+                                           completion:handleRefreshedSnapshot];
+                } else {
+                    [[LCUpdaterService sharedService]
+                        refreshAllWithCompletion:handleRefreshedSnapshot];
+                }
             }];
         }];
     [alert addAction:redeem];

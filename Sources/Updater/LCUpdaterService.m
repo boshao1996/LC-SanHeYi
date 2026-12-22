@@ -70,6 +70,15 @@ static NSString *LCCanonicalSourceURLKey(NSString *raw) {
 - (NSURL *)cacheFileURLForJSONSource:(NSURL *)url unlocked:(BOOL)unlocked;
 - (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy response:(NSHTTPURLResponse **)response error:(NSError **)error;
 - (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout response:(NSHTTPURLResponse **)response error:(NSError **)error;
+/// totalTimeout > 0 caps the whole synchronous wait (the request
+/// timeout alone is an idle timer, and the semaphore grace used to
+/// stretch an 8s proof fetch to ~23s).
+- (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout totalTimeout:(NSTimeInterval)totalTimeout response:(NSHTTPURLResponse **)response error:(NSError **)error;
+/// Fetch + decode a source payload (appstore_v2 UA retry and the
+/// ysign refetch loop included, like loadJSONSource) within one
+/// overall deadline. udid nil fetches the plain payload and sends
+/// no UDID; non-nil appends ?udid= (https only). Nil on any failure.
+- (NSDictionary *)fetchSourceDictionaryForURL:(NSURL *)url udid:(NSString *)udid deadline:(NSDate *)deadline;
 @end
 
 NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
@@ -575,14 +584,25 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                 NSDictionary *dict = [NSPropertyListSerialization
                     propertyListWithData:plistData options:0
                                   format:NULL error:nil];
+                // Only a single-device profile identifies this
+                // device. A paid-team profile lists many devices
+                // and the first entry is usually somebody else's:
+                // pre-filling it would burn the unlock code on the
+                // wrong UDID. Multiple entries fall through to the
+                // defaults search / manual entry.
+                NSMutableDictionary<NSString *, NSString *> *devices =
+                    [NSMutableDictionary dictionary];
                 for (id device in LCSafeArray(dict[@"ProvisionedDevices"]) ?: @[]) {
                     NSString *udid = [LCSafeString(device)
                         stringByTrimmingCharactersInSet:
                             [NSCharacterSet whitespaceAndNewlineCharacterSet]];
                     if (LCUpdaterIsRealUDID(udid)) {
-                        cached = udid;
-                        return cached;
+                        devices[udid.uppercaseString] = udid;
                     }
+                }
+                if (devices.count == 1) {
+                    cached = devices.allValues.firstObject;
+                    return cached;
                 }
             }
         }
@@ -595,6 +615,11 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     NSUserDefaults *sideStore = [[NSUserDefaults alloc]
         initWithSuiteName:@"group.com.SideStore.SideStore"];
     if (sideStore) [suites addObject:sideStore];
+    // Same single-candidate rule: several distinct UDID-shaped
+    // values under *udid* keys cannot be told apart (dictionary
+    // order is arbitrary), and guessing risks the wrong device.
+    NSMutableDictionary<NSString *, NSString *> *candidates =
+        [NSMutableDictionary dictionary];
     for (NSUserDefaults *suite in suites) {
         NSDictionary *all = suite.dictionaryRepresentation;
         for (NSString *key in all) {
@@ -606,10 +631,13 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                 stringByTrimmingCharactersInSet:
                     [NSCharacterSet whitespaceAndNewlineCharacterSet]];
             if (LCUpdaterIsRealUDID(value)) {
-                cached = value;
-                return cached;
+                candidates[value.uppercaseString] = value;
             }
         }
+    }
+    if (candidates.count == 1) {
+        cached = candidates.allValues.firstObject;
+        return cached;
     }
     return nil;
 }
@@ -752,17 +780,25 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
         done(NO, LCLocalized(@"解锁需要 HTTPS 地址。"));
         return;
     }
-    BOOL configured = NO;
+    // Resolve to the configured URL object: the caller's copy can
+    // differ in trailing slash / percent-encoding (parsed-cache
+    // round-trip), and an exact-string match then refused the
+    // redeem as 未添加, while cache/parsed-key cleanup below would
+    // have missed the stored source's files anyway. The
+    // authorization key is the identity that matters.
+    NSURL *configuredURL = nil;
     for (NSURL *item in [self jsonSourceURLs]) {
-        if ([item.absoluteString isEqualToString:sourceURL.absoluteString]) {
-            configured = YES;
+        if ([item.absoluteString isEqualToString:sourceURL.absoluteString] ||
+            [LCUpdaterUnlockAuthorizationKey(item) isEqualToString:authKey]) {
+            configuredURL = item;
             break;
         }
     }
-    if (!configured || ![self isJSONSourceEnabled:sourceURL]) {
+    if (!configuredURL || ![self isJSONSourceEnabled:configuredURL]) {
         done(NO, LCLocalized(@"这个源未添加或已停用，请先添加并启用后再解锁。"));
         return;
     }
+    sourceURL = configuredURL;
     NSURL *redeemURL = LCUpdaterUnlockRedeemURL(unlockURL, udid, code);
     if (!redeemURL) {
         done(NO, LCLocalized(@"请输入 UDID 和解锁码。"));
@@ -792,71 +828,68 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     // authorizes but the response is lost/misparsed, the UDID-only
     // recovery below and later refreshes still carry the right UDID
     // instead of a stale one.
-    NSString *previousGlobalUDID = LCSafeString(
-        [[self defaults] stringForKey:kDeviceUDIDKey]);
+    // Effective UDID other (legacy) authorizations currently resolve
+    // through, captured before the submit overwrites the global.
+    NSString *effectivePreviousUDID = [self deviceUDID];
     @synchronized (_persistLock) {
+        // Pin legacy authorizations to the UDID they were using
+        // BEFORE overwriting the global: a failed redeem with a
+        // different UDID used to re-point every legacy source at
+        // the new (possibly mistyped) UDID and re-lock them, since
+        // the backfill only ran on success.
+        if (effectivePreviousUDID.length &&
+            ![effectivePreviousUDID isEqualToString:trimmedUDID]) {
+            NSMutableSet<NSString *> *keys =
+                [[self unlockedSourceKeys] mutableCopy];
+            NSMutableDictionary<NSString *, NSString *> *udids =
+                [self unlockedSourceUDIDs];
+            BOOL pinned = NO;
+            for (NSString *key in keys) {
+                if (!udids[key].length) {
+                    udids[key] = effectivePreviousUDID;
+                    pinned = YES;
+                }
+            }
+            if (pinned) {
+                [[self defaults] setObject:udids
+                                    forKey:kUnlockedSourceUDIDsKey];
+            }
+        }
         [[self defaults] setObject:trimmedUDID forKey:kDeviceUDIDKey];
         [[self defaults] synchronize];
     }
     NSDate *redeemStart = [NSDate date];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         // UDID-only recovery proof (upstream 1.5.24): fetch the
-        // source with ?udid= and check whether a lock-flagged app
-        // already carries a download URL. Best-effort: any failure
+        // source with ?udid= and check whether the payload already
+        // proves this UDID authorized. Best-effort: any failure
         // just means "no proof", never blocks the redeem itself.
-        BOOL (^serverAlreadyAuthorized)(void) = ^BOOL {
-            NSURL *proofURL = LCUpdaterURLByAppendingUDID(sourceURL, trimmedUDID);
-            if (!proofURL || !LCUpdaterURLIsHTTPS(proofURL)) return NO;
-            NSHTTPURLResponse *proofResponse = nil;
-            NSError *proofError = nil;
-            // Short timeout: proof is best-effort and runs before
-            // (and possibly after) the redeem itself; at the full
-            // 25s request timeout a slow source left the submit
-            // looking dead for up to ~3 minutes with no feedback.
-            NSData *proofData = [self fetchURL:proofURL
-                                       headers:nil
-                                   cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                       timeout:8.0
-                                      response:&proofResponse
-                                         error:&proofError];
-            if (LCUpdaterSourceDataIsAppstoreV2Rejection(proofData)) {
-                proofData = [self fetchURL:proofURL
-                                   headers:@{@"User-Agent": kEncryptedSourceUserAgent}
-                               cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                                   timeout:8.0
-                                  response:&proofResponse
-                                     error:&proofError];
-            }
-            if (!proofData.length || proofError ||
-                (proofResponse && proofResponse.statusCode >= 400)) {
-                return NO;
-            }
-            NSData *decoded = nil; NSURL *refetch = nil; NSString *decodeError = nil;
-            LCUpdaterSourceDecodeResult decodeResult = LCUpdaterDecodeSourceData(
-                proofData, proofURL, LCUpdaterBundledKeystream(),
-                &decoded, &refetch, &decodeError);
-            if (decodeResult == LCUpdaterSourceDecodeError) return NO;
-            if (decoded.length) proofData = decoded;
-            id json = [NSJSONSerialization JSONObjectWithData:proofData
-                                                      options:0 error:nil];
-            NSDictionary *dict = LCSafeDictionary(json);
-            return LCUpdaterUnlockPayloadProvesAuthorized(
-                LCSafeArray(dict[@"apps"]));
+        // One 12s overall deadline covers the UA retry and the
+        // ysign refetch loop (the old per-fetch 8s timeouts stacked
+        // to ~23s each through the semaphore grace, and a refetch
+        // result was silently treated as "no proof").
+        BOOL (^serverAlreadyAuthorized)(BOOL) = ^BOOL(BOOL allowAllDownloadable) {
+            NSDictionary *dict = [self
+                fetchSourceDictionaryForURL:sourceURL
+                                       udid:trimmedUDID
+                                   deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+            return LCUpdaterUnlockPayloadProvesAuthorizedForSource(
+                dict, allowAllDownloadable);
         };
         void (^saveAuthorization)(void) = ^{
             @synchronized (self->_persistLock) {
                 NSMutableSet<NSString *> *keys = [[self unlockedSourceKeys] mutableCopy];
                 NSMutableDictionary<NSString *, NSString *> *udids =
                     [self unlockedSourceUDIDs];
-                // Backfill legacy authorizations with the previous
-                // global UDID (captured before submit overwrote it),
-                // so redeeming this source with a different UDID
-                // does not re-point (and re-lock) every other source.
-                if (previousGlobalUDID.length &&
-                    ![previousGlobalUDID isEqualToString:trimmedUDID]) {
+                // Backfill legacy authorizations with the effective
+                // previous UDID (captured before submit overwrote
+                // the global; submit already pins them, this covers
+                // authorizations added while the redeem ran).
+                if (effectivePreviousUDID.length &&
+                    ![effectivePreviousUDID isEqualToString:trimmedUDID]) {
                     for (NSString *key in keys) {
                         if (!udids[key].length) {
-                            udids[key] = previousGlobalUDID;
+                            udids[key] = effectivePreviousUDID;
                         }
                     }
                 }
@@ -884,8 +917,10 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
         // Preflight: server already authorized this UDID (code spent
         // earlier, local authorization lost / source re-added without
         // UDID in the link) — recover locally WITHOUT re-redeeming,
-        // so an already-used code is never sent again.
-        if (serverAlreadyAuthorized()) {
+        // so an already-used code is never sent again. Strict proof
+        // only: the lenient all-downloadable form must never talk
+        // the client out of sending a fresh code.
+        if (serverAlreadyAuthorized(NO)) {
             saveAuthorization();
             @synchronized (inFlight) {
                 [inFlight removeObject:authKey];
@@ -899,6 +934,7 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                               headers:@{@"User-Agent": kEncryptedSourceUserAgent}
                         cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
                                timeout:20.0
+                          totalTimeout:25.0
                              response:&response error:&error];
         NSString *message = nil;
         BOOL success = LCUpdaterParseUnlockResponseWithStatus(
@@ -909,7 +945,11 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                 : LCLocalized(@"解锁失败，请检查解锁码后重试。");
         }
         if (message.length > 300) {
-            message = [message substringToIndex:300];
+            // Do not split a composed character sequence (emoji /
+            // surrogate pair) at the cut.
+            NSRange cut = [message
+                rangeOfComposedCharacterSequencesForRange:NSMakeRange(0, 300)];
+            message = [message substringToIndex:cut.length];
         }
         NSTimeInterval redeemElapsed = -[redeemStart timeIntervalSinceNow];
         if (!success && error.code == NSURLErrorTimedOut) {
@@ -917,10 +957,12 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                 LCLocalized(@"兑换请求超时（已等约 %d 秒），解锁码可能已生效，请稍后刷新源或重新提交。"),
                 (int)redeemElapsed];
         }
-        // Total budget: past ~55s skip the second proof fetch so
-        // the result popup lands within ~80s worst case instead
-        // of stacking another proof round on a slow source.
-        if (!success && redeemElapsed < 55.0 && serverAlreadyAuthorized()) {
+        // Total budget: past ~55s skip the second proof fetch.
+        // Worst case is now preflight 12s + redeem 25s + proof 12s.
+        // Lenient proof here: the code was already sent, so an
+        // all-downloadable payload from a no-lock-flag backend
+        // recovers instead of reporting the code as used forever.
+        if (!success && redeemElapsed < 55.0 && serverAlreadyAuthorized(YES)) {
             // Redeem reported failure (e.g. code already used) but
             // the server has this UDID authorized: recover locally
             // instead of leaving the source locked forever.
@@ -1109,36 +1151,25 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     NSString *udid = [self deviceUDID];
     NSString *authKey = LCUpdaterUnlockAuthorizationKey(url);
     if (!udid.length || !authKey.length) return;
-    NSURL *proofURL = LCUpdaterURLByAppendingUDID(url, udid);
-    if (!proofURL || !LCUpdaterURLIsHTTPS(proofURL)) return;
+    if (!LCUpdaterURLIsHTTPS(url)) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSHTTPURLResponse *response = nil;
-        NSError *error = nil;
-        NSData *data = [self fetchURL:proofURL
-                              headers:nil
-                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                              timeout:8.0
-                             response:&response error:&error];
-        if (LCUpdaterSourceDataIsAppstoreV2Rejection(data)) {
-            data = [self fetchURL:proofURL
-                          headers:@{@"User-Agent": kEncryptedSourceUserAgent}
-                      cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
-                          timeout:8.0
-                         response:&response error:&error];
-        }
-        if (!data.length || error ||
-            (response && response.statusCode >= 400)) return;
-        NSData *decoded = nil; NSURL *refetch = nil; NSString *decodeError = nil;
-        if (LCUpdaterDecodeSourceData(data, proofURL,
-                LCUpdaterBundledKeystream(),
-                &decoded, &refetch, &decodeError) ==
-            LCUpdaterSourceDecodeError) return;
-        if (decoded.length) data = decoded;
-        id json = [NSJSONSerialization JSONObjectWithData:data
-                                                  options:0 error:nil];
-        NSDictionary *dict = LCSafeDictionary(json);
-        if (!LCUpdaterUnlockPayloadProvesAuthorized(
-                LCSafeArray(dict[@"apps"]))) return;
+        // Gate on the plain payload first: this runs on EVERY source
+        // add, and it used to send ?udid= to any https host the user
+        // added — including plain free sources and an auto-detected
+        // UDID the user never typed. Only a source that actually
+        // carries an unlock entry / locked apps gets the UDID proof.
+        NSDictionary *plain = [self
+            fetchSourceDictionaryForURL:url
+                                   udid:nil
+                               deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+        if (!LCUpdaterSourceDictionaryHasUnlockEntry(plain)) return;
+        NSDictionary *dict = [self
+            fetchSourceDictionaryForURL:url
+                                   udid:udid
+                               deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+        // Lenient proof is safe here (no code is being spent, and
+        // the unlock entry stays available if it ever re-locks).
+        if (!LCUpdaterUnlockPayloadProvesAuthorizedForSource(dict, YES)) return;
         @synchronized (self->_persistLock) {
             NSMutableSet<NSString *> *keys =
                 [[self unlockedSourceKeys] mutableCopy];
@@ -1938,7 +1969,7 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
 
 #pragma mark - Networking
 
-- (NSData *)sendRequest:(NSURLRequest *)request returningResponse:(NSHTTPURLResponse **)outResponse error:(NSError **)outError {
+- (NSData *)sendRequest:(NSURLRequest *)request totalTimeout:(NSTimeInterval)totalTimeout returningResponse:(NSHTTPURLResponse **)outResponse error:(NSError **)outError {
     // Synchronized box: on timeout the task is cancelled, but its
     // completion can still land after we return; it must never
     // write into variables the caller is already reading (a redeem
@@ -1955,12 +1986,19 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         dispatch_semaphore_signal(sem);
     }];
     [task resume];
-    long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(((request.timeoutInterval > 0 ? request.timeoutInterval : kRequestTimeout) + 10) * NSEC_PER_SEC)));
+    // totalTimeout > 0 is a hard cap on the wait (unlock proof /
+    // redeem budgets); otherwise the historical request-timeout
+    // plus grace applies to ordinary source fetches.
+    NSTimeInterval waitBudget = totalTimeout > 0
+        ? totalTimeout
+        : (request.timeoutInterval > 0 ? request.timeoutInterval
+                                       : kRequestTimeout) + 10;
+    long waited = dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(waitBudget * NSEC_PER_SEC)));
     if (waited != 0) {
         [task cancel];
         // Give the cancellation completion a brief chance to land
         // so the result is the real cancelled error, not a guess.
-        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)(5 * NSEC_PER_SEC)));
+        dispatch_semaphore_wait(sem, dispatch_time(DISPATCH_TIME_NOW, (int64_t)((totalTimeout > 0 ? 1 : 5) * NSEC_PER_SEC)));
     }
     NSData *data = nil;
     NSURLResponse *response = nil;
@@ -1969,6 +2007,16 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
         data = box[@"data"];
         response = box[@"response"];
         error = box[@"error"];
+        if (waited != 0 && totalTimeout > 0 &&
+            error.code == NSURLErrorCancelled) {
+            // Our own budget cancellation, not a user cancel:
+            // report it as the timeout it is (the redeem timeout
+            // wording keys off NSURLErrorTimedOut).
+            error = [NSError errorWithDomain:NSURLErrorDomain
+                                        code:NSURLErrorTimedOut
+                                    userInfo:@{NSLocalizedDescriptionKey: LCLocalized(@"请求超时，请稍后再试。")}];
+            data = nil;
+        }
         if (![box[@"done"] boolValue] && !error) {
             error = [NSError errorWithDomain:NSURLErrorDomain
                                         code:NSURLErrorTimedOut
@@ -1997,6 +2045,11 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
                   timeout:kRequestTimeout response:response error:error];
 }
 - (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout response:(NSHTTPURLResponse **)response error:(NSError **)error {
+    return [self fetchURL:url headers:headers cachePolicy:cachePolicy
+                  timeout:timeout totalTimeout:0
+                 response:response error:error];
+}
+- (NSData *)fetchURL:(NSURL *)url headers:(NSDictionary<NSString *, NSString *> *)headers cachePolicy:(NSURLRequestCachePolicy)cachePolicy timeout:(NSTimeInterval)timeout totalTimeout:(NSTimeInterval)totalTimeout response:(NSHTTPURLResponse **)response error:(NSError **)error {
     NSMutableURLRequest *request = [NSMutableURLRequest requestWithURL:url];
     request.cachePolicy = cachePolicy;
     request.timeoutInterval = timeout > 0 ? timeout : kRequestTimeout;
@@ -2007,7 +2060,70 @@ static LCSourceApp *LCParsedAppFromDict(NSDictionary *d) {
             [request setValue:value forHTTPHeaderField:key];
         }
     }];
-    return [self sendRequest:request returningResponse:response error:error];
+    return [self sendRequest:request totalTimeout:totalTimeout
+         returningResponse:response error:error];
+}
+
+/// Fetch + decode one source payload for the unlock proof paths.
+/// Mirrors loadJSONSource's appstore_v2 UA retry and ysign refetch
+/// loop, which the proof fetches used to skip — a wrapped source's
+/// proof therefore never proved anything and an already-used code
+/// was re-sent. One overall deadline bounds every leg.
+- (NSDictionary *)fetchSourceDictionaryForURL:(NSURL *)url
+                                         udid:(NSString *)udid
+                                     deadline:(NSDate *)deadline {
+    NSURL *current = url;
+    for (int attempt = 0; attempt < 3; attempt++) {
+        NSURL *fetchURL = current;
+        if (udid.length) {
+            fetchURL = LCUpdaterURLByAppendingUDID(current, udid);
+            if (!fetchURL || !LCUpdaterURLIsHTTPS(fetchURL)) return nil;
+        }
+        NSTimeInterval remaining = [deadline timeIntervalSinceNow];
+        if (remaining < 0.5) return nil;
+        NSHTTPURLResponse *response = nil;
+        NSError *error = nil;
+        NSData *data = [self fetchURL:fetchURL
+                              headers:nil
+                          cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                              timeout:MIN(8.0, remaining)
+                         totalTimeout:remaining
+                             response:&response error:&error];
+        if (LCUpdaterSourceDataIsAppstoreV2Rejection(data)) {
+            remaining = [deadline timeIntervalSinceNow];
+            if (remaining < 0.5) return nil;
+            data = [self fetchURL:fetchURL
+                          headers:@{@"User-Agent": kEncryptedSourceUserAgent}
+                      cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                          timeout:MIN(8.0, remaining)
+                     totalTimeout:remaining
+                         response:&response error:&error];
+        }
+        if (!data.length || error ||
+            (response && response.statusCode >= 400)) {
+            return nil;
+        }
+        NSData *decoded = nil; NSURL *refetch = nil; NSString *decodeError = nil;
+        LCUpdaterSourceDecodeResult result = LCUpdaterDecodeSourceData(
+            data, fetchURL, LCUpdaterBundledKeystream(),
+            &decoded, &refetch, &decodeError);
+        if (result == LCUpdaterSourceDecodeYSignRefetch) {
+            if (!refetch) return nil;
+            if (udid.length && !LCUpdaterURLIsHTTPS(refetch)) {
+                // Refetching without the UDID would return the
+                // locked payload and prove nothing.
+                return nil;
+            }
+            current = refetch;
+            continue;
+        }
+        if (result == LCUpdaterSourceDecodeError) return nil;
+        if (decoded.length) data = decoded;
+        id json = [NSJSONSerialization JSONObjectWithData:data
+                                                  options:0 error:nil];
+        return LCSafeDictionary(json);
+    }
+    return nil;
 }
 
 /// Upstream 1.5.23: appstore_v2 rejection -> one compatible-UA retry,

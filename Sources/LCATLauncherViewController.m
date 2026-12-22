@@ -633,6 +633,13 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (LCATLayoutMode)effectiveLayoutModeForSize:(CGSize)size {
     LCATSettingsStore *s = [LCATSettingsStore shared];
+    // 横屏独立策略先判：主布局是原版列表时横屏选的独立布局也要生效，
+    // 否则右下角菜单/主题设置里选了只存值、画面永远不变。
+    if ([self isCurrentlyLandscapeForSize:size] &&
+        s.landscapePolicy == LCATLandscapePolicyIndependent) {
+        LCATLayoutMode lm = s.landscapeLayoutMode;
+        return (lm == LCATLayoutModeNativeList) ? LCATLayoutModeDesktopGrid : lm;
+    }
     if (s.layoutMode == LCATLayoutModeNativeList) {
         if (LCATIsBuiltInHostManagedMode()) {
             return LCATLayoutModeDesktopGrid;
@@ -642,10 +649,6 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     if ([self isCurrentlyLandscapeForSize:size]) {
         if (s.landscapePolicy == LCATLandscapePolicyConsole || s.autoLandscapeConsoleMode) {
             return LCATLayoutModeHorizontalCover;
-        }
-        if (s.landscapePolicy == LCATLandscapePolicyIndependent) {
-            LCATLayoutMode lm = s.landscapeLayoutMode;
-            return (lm == LCATLayoutModeNativeList) ? LCATLayoutModeDesktopGrid : lm;
         }
     }
     return s.layoutMode;
@@ -2463,7 +2466,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 
 - (void)handleGamepadAction:(LCATGamepadAction)action {
     LCATSettingsStore *s = [LCATSettingsStore shared];
-    if (!s.gameControllerEnabled || s.layoutMode == LCATLayoutModeNativeList) return;
+    if (!s.gameControllerEnabled || [self effectiveLayoutMode] == LCATLayoutModeNativeList) return;
 
     if (action == LCATGamepadActionBackB) {
         if (self.presentedViewController) {
@@ -2479,10 +2482,11 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     if (action == LCATGamepadActionLayoutY) {
         NSInteger next = [self effectiveLayoutMode] + 1;
         if (next > LCATLayoutModeFeaturedGrid) next = LCATLayoutModeDesktopGrid;
-        s.layoutMode = (LCATLayoutMode)next;
         LCATUpdateLayoutButtonIcon(self.layoutIconView, self.layoutButton, (LCATLayoutMode)next);
         [CATransaction flush];
-        [s saveAndNotify];
+        // 走统一入口：横屏独立时写 landscapeLayoutMode，直接写
+        // layoutMode 在横屏独立下画面不变、图标还先跳了。
+        [self applyUserSelectedLayoutMode:(LCATLayoutMode)next];
         return;
     }
 
@@ -2501,8 +2505,13 @@ referenceSizeForHeaderInSection:(NSInteger)section {
         return;
     }
 
-    if (self.filtered.count == 0) return;
-    NSInteger count = (NSInteger)self.filtered.count;
+    // 文件夹布局的格子是文件夹不是应用：导航/确认按文件夹数走，
+    // 不能拿 filtered 下标去滚文件夹列表（越界崩溃）。
+    BOOL folderMode = ([self effectiveLayoutMode] == LCATLayoutModeCollectionFolders);
+    NSInteger count = folderMode ? (NSInteger)self.folderBuckets.count
+                                 : (NSInteger)self.filtered.count;
+    if (count == 0) return;
+    self.focusedIndex = MAX(0, MIN(count - 1, self.focusedIndex));
     NSInteger cols = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover)
         ? 1 : [s layoutConfigForMode:[self effectiveLayoutMode]].effectiveColumnsPerRow;
 
@@ -2511,14 +2520,29 @@ referenceSizeForHeaderInSection:(NSInteger)section {
     else if (action == LCATGamepadActionUp) self.focusedIndex = MAX(0, self.focusedIndex - cols);
     else if (action == LCATGamepadActionDown) self.focusedIndex = MIN(count - 1, self.focusedIndex + cols);
     else if (action == LCATGamepadActionConfirmA) {
-        [self launchEntry:self.filtered[(NSUInteger)self.focusedIndex] containerUUID:nil forceJIT:nil];
+        if (folderMode) {
+            [self openFolderModalWithBucket:self.folderBuckets[(NSUInteger)self.focusedIndex]];
+        } else {
+            [self launchEntry:self.filtered[(NSUInteger)self.focusedIndex] containerUUID:nil forceJIT:nil];
+        }
         return;
     } else if (action == LCATGamepadActionDetailX) {
-        [self openGameDetailSheetForEntry:self.filtered[(NSUInteger)self.focusedIndex]];
+        if (!folderMode)
+            [self openGameDetailSheetForEntry:self.filtered[(NSUInteger)self.focusedIndex]];
         return;
     }
 
-    NSIndexPath *ip = [NSIndexPath indexPathForItem:self.focusedIndex inSection:0];
+    // 精选布局两段：扁平下标要换算回段内下标，直接滚 section 0
+    // 在下标超过精选段数量时越界崩溃。
+    NSIndexPath *ip;
+    if ([self effectiveLayoutMode] == LCATLayoutModeFeaturedGrid) {
+        NSInteger featuredCount = [self featuredCountForLayoutInSize:self.collectionView.bounds.size];
+        ip = (self.focusedIndex < featuredCount)
+            ? [NSIndexPath indexPathForItem:self.focusedIndex inSection:0]
+            : [NSIndexPath indexPathForItem:self.focusedIndex - featuredCount inSection:1];
+    } else {
+        ip = [NSIndexPath indexPathForItem:self.focusedIndex inSection:0];
+    }
     UICollectionViewScrollPosition pos = ([self effectiveLayoutMode] == LCATLayoutModeHorizontalCover)
         ? UICollectionViewScrollPositionCenteredHorizontally
         : UICollectionViewScrollPositionCenteredVertically;

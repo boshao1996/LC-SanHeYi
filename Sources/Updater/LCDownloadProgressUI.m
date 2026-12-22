@@ -324,6 +324,8 @@ static NSString *LCNormalizedName(NSString *name) {
 @implementation LCDownloadProgressManager {
     NSMutableArray<NSString *> *_queuedBundleIDs;
     NSMutableDictionary<NSString *, NSString *> *_namesByBundleID;
+    NSMutableDictionary<NSString *, NSURL *> *_iconURLsByBundleID;
+    NSUInteger _noteGeneration; // bumped by hostCancelAll
     NSURL *_activeIconURL;
     UIImage *_activeIcon;
     NSTimer *_timer;
@@ -345,6 +347,7 @@ static NSString *LCNormalizedName(NSString *name) {
     if (self) {
         _queuedBundleIDs = [NSMutableArray array];
         _namesByBundleID = [NSMutableDictionary dictionary];
+        _iconURLsByBundleID = [NSMutableDictionary dictionary];
         _progress = -1;
         _statusText = @"";
         _sizeText = @"";
@@ -361,13 +364,27 @@ static NSString *LCNormalizedName(NSString *name) {
     return self;
 }
 - (void)hostCancelAll {
+    _noteGeneration++; // drop noteInstall calls still in their delay
     [_queuedBundleIDs removeAllObjects];
     [self finishActive];
+    [_namesByBundleID removeAllObjects];
+    [_iconURLsByBundleID removeAllObjects];
 }
 - (void)hostCancelJob:(NSNotification *)note {
     NSString *bid = [note.object isKindOfClass:[NSString class]]
         ? note.object : nil;
-    if (bid) [_queuedBundleIDs removeObject:bid];
+    if (bid && [bid isEqualToString:_activeBundleID]) {
+        // The waiting job being cancelled is the tracked active
+        // one: finish it instead of leaving a queued ring up
+        // until the 60s never-appeared timeout.
+        [self finishActive];
+        return;
+    }
+    if (bid) {
+        [_queuedBundleIDs removeObject:bid];
+        [_namesByBundleID removeObjectForKey:bid];
+        [_iconURLsByBundleID removeObjectForKey:bid];
+    }
     [self refreshStatusText];
     [self broadcastIfChanged];
 }
@@ -387,8 +404,10 @@ static NSString *LCNormalizedName(NSString *name) {
     // doing any of that in the tap turn crashed on device even
     // with the manager inert in variant A (ring views in cells
     // were the other shared piece, now created lazily).
+    NSUInteger generation = _noteGeneration;
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (generation != self->_noteGeneration) return; // cancelled meanwhile
         [self noteInstallStartedNowBundleID:bundleID name:name
                                     iconURL:iconURL];
     });
@@ -398,6 +417,7 @@ static NSString *LCNormalizedName(NSString *name) {
                                  name:(NSString *)name
                               iconURL:(NSURL *)iconURL {
     if (bundleID.length && name.length) _namesByBundleID[bundleID] = name;
+    if (bundleID.length && iconURL) _iconURLsByBundleID[bundleID] = iconURL;
     if (_activePhase == LCDownloadPhaseNone) {
         _activePhase = LCDownloadPhaseQueued;
         _queuedSince = [NSDate date];
@@ -464,13 +484,16 @@ static NSString *LCNormalizedName(NSString *name) {
         [self updateCapsule];
         return;
     }
-    NSString *bid = _activeBundleID;
     [[[NSURLSession sharedSession] dataTaskWithURL:url
         completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
-            UIImage *img = data.length ? [UIImage imageWithData:data] : nil;
+            NSInteger status = [r isKindOfClass:[NSHTTPURLResponse class]]
+                ? [(NSHTTPURLResponse *)r statusCode] : 0;
+            UIImage *img = (data.length && data.length <= 5 * 1024 * 1024 &&
+                            !e && (status == 0 || (status >= 200 && status < 300)))
+                ? [UIImage imageWithData:data] : nil;
             if (!img) return;
             dispatch_async(dispatch_get_main_queue(), ^{
-                if ([self->_activeBundleID isEqualToString:bid]) {
+                if ([self->_activeIconURL isEqual:url]) {
                     self->_activeIcon = img;
                     [self updateCapsule];
                 }
@@ -497,22 +520,40 @@ static NSString *LCNormalizedName(NSString *name) {
     [[NSRunLoop mainRunLoop] addTimer:_timer forMode:NSRunLoopCommonModes];
 }
 - (void)finishActive {
+    NSString *finished = _activeBundleID;
     NSString *next = _queuedBundleIDs.firstObject;
     if (next) [_queuedBundleIDs removeObjectAtIndex:0];
     _activeBundleID = [next copy];
     _activeName = next ? _namesByBundleID[next] : nil;
     _activeIcon = nil;
-    _activeIconURL = nil;
+    // Promoted job keeps its own icon (previously dropped, so the
+    // capsule showed the arrow placeholder for every queued job).
+    _activeIconURL = next ? _iconURLsByBundleID[next] : nil;
     _capsule.iconView.image = nil;
     _barLastSeen = nil;
     _activePhase = next ? LCDownloadPhaseQueued : LCDownloadPhaseNone;
     _queuedSince = next ? [NSDate date] : nil;
+    // Fresh deadline per job: the old one dated from the last
+    // noteInstall, so a long first job left the promoted job
+    // seconds before the poll finished it as timed out.
+    _deadline = next ? [NSDate dateWithTimeIntervalSinceNow:15 * 60] : nil;
     _progress = -1;
     _paused = NO;
+    if (finished) {
+        [_namesByBundleID removeObjectForKey:finished];
+        [_iconURLsByBundleID removeObjectForKey:finished];
+    }
+    if (next) {
+        [_namesByBundleID removeObjectForKey:next];
+        [_iconURLsByBundleID removeObjectForKey:next];
+    }
     if (!next) {
         [_timer invalidate]; _timer = nil;
         [_capsule removeFromSuperview]; _capsule = nil;
     }
+#if LC_DL_CAPSULE_ENABLED
+    if (next) [self loadActiveIcon];
+#endif
     [self refreshStatusText];
     [self broadcastIfChanged];
 }
@@ -720,7 +761,10 @@ static NSString *LCNormalizedName(NSString *name) {
             [self finishActive];
             return;
         }
-        // Queued + foreign bar: keep waiting.
+        // Queued + foreign bar: keep waiting. The foreign bar is
+        // proof the host queue is busy, so it must not trip the
+        // 60s never-appeared timeout below.
+        _queuedSince = [NSDate date];
     } else {
         NSDate *now = [NSDate date];
         if (_barLastSeen &&
@@ -784,10 +828,22 @@ static NSString *LCNormalizedName(NSString *name) {
     [self broadcastIfChanged];
     // SwiftUI plain buttons may ignore sendActions: if the bar
     // text still disagrees shortly after, activate directly.
+    // (The old check compared the optimistic _paused flag, which
+    // is always == target until a poll corrects it, so it fired
+    // exactly when sendActions had worked -- toggling back -- and
+    // never when it had failed. Read the bar text instead.)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self->_paused == targetPaused &&
-            self->_activePhase == LCDownloadPhaseDownloading) {
+        if (self->_activePhase != LCDownloadPhaseDownloading) return;
+        UIWindow *window = [self keyWindow];
+        NSString *status = nil;
+        UIView *bar = window ? [self findHostBarInWindow:window
+                                              statusText:&status
+                                                   title:nil] : nil;
+        if (!bar || !status.length) return;
+        BOOL hostPaused = LCTextHas(status, @[@"暂停", @"暫停"]) ||
+            [status localizedCaseInsensitiveContainsString:@"paused"];
+        if (hostPaused != targetPaused) {
             UIControl *fresh = [self hostButtons].firstObject;
             if (fresh && fresh.window) [fresh accessibilityActivate];
         }

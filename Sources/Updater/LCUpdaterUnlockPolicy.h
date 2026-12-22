@@ -88,4 +88,24 @@ BOOL LCUpdaterParseUnlockResponse(NSData * _Nullable data,
 /// must not be re-redeemed) and after a failed redeem.
 BOOL LCUpdaterUnlockPayloadProvesAuthorized(NSArray * _Nullable rawApps);
 
+/// YES when a source payload carries an unlock entry (top-level or
+/// per-app unlockURL spelling) or any lock-flagged app. Used to gate
+/// sending the UDID for re-add recovery: a plain source with no
+/// unlock entry must never receive the device UDID.
+BOOL LCUpdaterSourceDictionaryHasUnlockEntry(NSDictionary * _Nullable source);
+
+/// Source-level recovery proof. The strict form is exactly
+/// LCUpdaterUnlockPayloadProvesAuthorized on the apps array and is
+/// the only form allowed BEFORE redeeming (it must never talk the
+/// client out of sending a code). With allowAllDownloadable, a
+/// payload that carries an unlock entry and whose every app already
+/// has a download URL also proves authorization — for backends that
+/// ship no lock flag at all (empty downloadURL + top-level
+/// unlockURL is their locked shape, which the UI treats as locked),
+/// the strict proof could never fire and an already-used code was
+/// re-sent forever. The lenient form is only for AFTER a failed
+/// redeem and for re-add recovery, never for preflight.
+BOOL LCUpdaterUnlockPayloadProvesAuthorizedForSource(
+    NSDictionary * _Nullable source, BOOL allowAllDownloadable);
+
 NS_ASSUME_NONNULL_END

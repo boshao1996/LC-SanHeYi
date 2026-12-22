@@ -228,36 +228,46 @@ static NSURL *LCUpdaterURLBySettingQueryItems(NSURL *url,
         [NSString stringWithFormat:@"%@?%@%@", base, query, fragment]];
 }
 
+static BOOL LCUpdaterURLHasPlaceholder(NSURL *url, NSString *name) {
+    NSString *lower = url.absoluteString.lowercaseString ?: @"";
+    return [lower containsString:
+                [NSString stringWithFormat:@"{%@}", name]] ||
+           [lower containsString:
+                [NSString stringWithFormat:@"%%7b%@%%7d", name]];
+}
+
 /// Some manifests template the endpoint as …/{udid}/… or
 /// …?u={udid}&c={code} instead of a bare udid= item. Substitute the
 /// strict-encoded values; returns nil when no placeholder is present.
+/// Placeholder spelling is case-insensitive ({Udid}, %7BUdid%7D …):
+/// the old exact-token list left mixed-case placeholders in the URL
+/// and the redeem went out with a literal "{Udid}" path segment.
 static NSURL *LCUpdaterURLBySubstitutingPlaceholders(NSURL *url,
                                                      NSString *udid,
                                                      NSString *code) {
-    NSString *absolute = url.absoluteString ?: @"";
-    NSString *lower = absolute.lowercaseString;
-    BOOL hasUDID = [lower containsString:@"{udid}"] ||
-                   [lower containsString:@"%7budid%7d"];
-    BOOL hasCode = code.length &&
-                   ([lower containsString:@"{code}"] ||
-                    [lower containsString:@"%7bcode%7d"]);
+    BOOL hasUDID = LCUpdaterURLHasPlaceholder(url, @"udid");
+    BOOL hasCode = code.length && LCUpdaterURLHasPlaceholder(url, @"code");
     if (!hasUDID && !hasCode) {
         return nil;
     }
-    NSMutableString *out = [absolute mutableCopy];
-    for (NSString *token in @[@"{udid}", @"{UDID}", @"%7Budid%7D",
-                              @"%7BUDID%7D", @"%7budid%7d"]) {
-        [out replaceOccurrencesOfString:token
-                             withString:LCUpdaterStrictQueryEncode(udid ?: @"")
-                                options:0 range:NSMakeRange(0, out.length)];
+    NSString *out = url.absoluteString ?: @"";
+    // Strict-encoded values contain no '$' or '\\', so they are safe
+    // as replacement templates.
+    if (hasUDID) {
+        NSRegularExpression *re = [NSRegularExpression
+            regularExpressionWithPattern:@"(?i)(?:\\{udid\\}|%7budid%7d)"
+                                 options:0 error:nil];
+        out = [re stringByReplacingMatchesInString:out options:0
+                                             range:NSMakeRange(0, out.length)
+                                      withTemplate:LCUpdaterStrictQueryEncode(udid ?: @"")];
     }
-    if (code.length) {
-        for (NSString *token in @[@"{code}", @"{CODE}", @"%7Bcode%7D",
-                                  @"%7BCODE%7D", @"%7bcode%7d"]) {
-            [out replaceOccurrencesOfString:token
-                                 withString:LCUpdaterStrictQueryEncode(code)
-                                    options:0 range:NSMakeRange(0, out.length)];
-        }
+    if (hasCode) {
+        NSRegularExpression *re = [NSRegularExpression
+            regularExpressionWithPattern:@"(?i)(?:\\{code\\}|%7bcode%7d)"
+                                 options:0 error:nil];
+        out = [re stringByReplacingMatchesInString:out options:0
+                                             range:NSMakeRange(0, out.length)
+                                      withTemplate:LCUpdaterStrictQueryEncode(code)];
     }
     return [NSURL URLWithString:out];
 }
@@ -287,10 +297,26 @@ NSURL *LCUpdaterUnlockRedeemURL(NSURL *unlockURL, NSString *udid, NSString *code
     }
     NSURL *templated = LCUpdaterURLBySubstitutingPlaceholders(
         unlockURL, trimmedUDID, trimmedCode);
-    if (templated &&
-        ![templated.absoluteString.lowercaseString containsString:@"{code}"] &&
-        ![templated.absoluteString.lowercaseString containsString:@"{udid}"]) {
-        return templated;
+    if (templated) {
+        // A template carrying only one placeholder ({udid} with no
+        // {code}, or the reverse) used to be returned as-is, so the
+        // other credential was never sent and the redeem could only
+        // fail. Append whichever item the template did not carry.
+        NSMutableArray<NSString *> *missing = [NSMutableArray array];
+        NSMutableDictionary<NSString *, NSString *> *values =
+            [NSMutableDictionary dictionary];
+        if (!LCUpdaterURLHasPlaceholder(unlockURL, @"udid")) {
+            [missing addObject:@"udid"];
+            values[@"udid"] = trimmedUDID;
+        }
+        if (!LCUpdaterURLHasPlaceholder(unlockURL, @"code")) {
+            [missing addObject:@"code"];
+            values[@"code"] = trimmedCode;
+        }
+        if (!missing.count) {
+            return templated;
+        }
+        return LCUpdaterURLBySettingQueryItems(templated, missing, values);
     }
     // Manifest shape "unlock.php?udid=": the empty value is filled;
     // a pre-filled udid/code is replaced by the entered one.
@@ -314,7 +340,24 @@ BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL *originalURL, NSURL *redirectURL) {
         }
     }
     if (!hasUDID && !hasCode) {
-        return YES;
+        // Templated endpoints carry the UDID in the path or under a
+        // renamed query item (?u=<UDID>&c=<code>), so the item-name
+        // check above misses them and the redirect was followed
+        // anywhere, including an https->http downgrade. A UDID-shaped
+        // token anywhere in the URL marks the request sensitive too.
+        static NSRegularExpression *udidToken = nil;
+        static dispatch_once_t once;
+        dispatch_once(&once, ^{
+            udidToken = [NSRegularExpression
+                regularExpressionWithPattern:
+                    @"(?i)(?<![0-9a-f])(?:[0-9a-f]{40}|[0-9a-f]{8}-[0-9a-f]{16})(?![0-9a-f])"
+                                     options:0 error:nil];
+        });
+        NSString *absolute = originalURL.absoluteString ?: @"";
+        if (![udidToken firstMatchInString:absolute options:0
+                                      range:NSMakeRange(0, absolute.length)]) {
+            return YES;
+        }
     }
     if (!LCUpdaterURLIsHTTPS(redirectURL)) {
         return NO;
@@ -332,6 +375,17 @@ BOOL LCUpdaterUnlockRedirectIsAllowed(NSURL *originalURL, NSURL *redirectURL) {
     }
     if ([toHost compare:fromHost] != NSOrderedSame) {
         return NO;
+    }
+    // Same host on a different port is a different service; the
+    // authorization identity includes the port. (Only checked for
+    // an https original: an http original redirecting up to https
+    // on the same host is an upgrade, not a leak.)
+    if ([originalURL.scheme.lowercaseString isEqualToString:@"https"]) {
+        NSInteger fromPort = originalURL.port.integerValue ?: 443;
+        NSInteger toPort = redirectURL.port.integerValue ?: 443;
+        if (fromPort != toPort) {
+            return NO;
+        }
     }
     if (redirectURL.user.length || redirectURL.password.length) {
         return NO;
@@ -503,7 +557,12 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
             } else if (flag != nil && ![flag isKindOfClass:[NSNull class]]) {
                 BOOL flagSuccess = NO;
                 if ([flag isKindOfClass:[NSNumber class]]) {
-                    flagSuccess = [(NSNumber *)flag boolValue];
+                    // Only 1 (incl. JSON true) / 200 count, same as
+                    // the code branch: boolValue made any nonzero
+                    // number a success, so an HTTP-style
+                    // {"status":404} verdict authorized the source.
+                    double value = [(NSNumber *)flag doubleValue];
+                    flagSuccess = value == 1.0 || value == 200.0;
                 } else if ([flag isKindOfClass:[NSString class]]) {
                     NSString *text = LCUpdaterTrimmed(flag).lowercaseString;
                     flagSuccess = [@[@"1", @"200", @"true", @"yes", @"y",
@@ -564,4 +623,76 @@ BOOL LCUpdaterUnlockPayloadProvesAuthorized(NSArray *rawApps) {
         }
     }
     return NO;
+}
+
+static BOOL LCUpdaterDictionaryHasUnlockURLKey(NSDictionary *dict) {
+    NSSet<NSString *> *unlockKeys = [NSSet setWithArray:@[
+        @"unlockurl", @"unlock_url", @"unlocklink", @"unlock",
+        @"redeemurl", @"redeem_url", @"activationurl",
+        @"activation_url"]];
+    for (id rawKey in dict ?: @{}) {
+        if (![rawKey isKindOfClass:[NSString class]]) continue;
+        if (![unlockKeys containsObject:[(NSString *)rawKey lowercaseString]]) {
+            continue;
+        }
+        id value = dict[rawKey];
+        if ([value isKindOfClass:[NSString class]] &&
+            [value stringByTrimmingCharactersInSet:
+                [NSCharacterSet whitespaceAndNewlineCharacterSet]].length) {
+            return YES;
+        }
+    }
+    return NO;
+}
+
+BOOL LCUpdaterSourceDictionaryHasUnlockEntry(NSDictionary *source) {
+    if (![source isKindOfClass:[NSDictionary class]]) {
+        return NO;
+    }
+    if (LCUpdaterDictionaryHasUnlockURLKey(source)) {
+        return YES;
+    }
+    id apps = source[@"apps"];
+    if ([apps isKindOfClass:[NSArray class]]) {
+        for (id item in (NSArray *)apps) {
+            if (![item isKindOfClass:[NSDictionary class]]) continue;
+            NSDictionary *dict = (NSDictionary *)item;
+            if (LCUpdaterSourceAppIsLocked(dict) ||
+                LCUpdaterDictionaryHasUnlockURLKey(dict)) {
+                return YES;
+            }
+        }
+    }
+    return NO;
+}
+
+BOOL LCUpdaterUnlockPayloadProvesAuthorizedForSource(
+        NSDictionary *source, BOOL allowAllDownloadable) {
+    if (![source isKindOfClass:[NSDictionary class]]) {
+        return NO;
+    }
+    id apps = source[@"apps"];
+    if (![apps isKindOfClass:[NSArray class]]) {
+        return NO;
+    }
+    if (LCUpdaterUnlockPayloadProvesAuthorized((NSArray *)apps)) {
+        return YES;
+    }
+    if (!allowAllDownloadable ||
+        !LCUpdaterSourceDictionaryHasUnlockEntry(source)) {
+        return NO;
+    }
+    // Lenient form (post-failure / re-add only, see header): every
+    // app already downloadable in a source that has an unlock entry
+    // means the server is serving this UDID the unlocked payload,
+    // even when the backend ships no lock flag to prove it strictly.
+    NSUInteger appCount = 0;
+    for (id item in (NSArray *)apps) {
+        if (![item isKindOfClass:[NSDictionary class]]) continue;
+        appCount++;
+        if (!LCUpdaterRawDownloadURLPresent((NSDictionary *)item)) {
+            return NO;
+        }
+    }
+    return appCount > 0;
 }

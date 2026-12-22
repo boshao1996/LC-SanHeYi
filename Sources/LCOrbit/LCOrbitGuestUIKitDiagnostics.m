@@ -63,7 +63,10 @@ static NSString *GuestUIKitModeFile(void) {
     return group.length?[[group stringByAppendingPathComponent:@"LiveContainer/LC-SanHeYi/LCOrbit"]
         stringByAppendingPathComponent:@"guest-uikit-modes.json"]:nil;
 }
+static BOOL GuestEnsureDirectory(void);
 static BOOL GuestUIKitModeSelected(void) {
+    // 先迁旧共享目录再读：宿主未先跑迁移时 guest 直读新路径会丢模式。
+    GuestEnsureDirectory();
     if(![LCOrbitHost guestInfo]) return NO;
     NSString *path=GuestInstallPath();
     if(!path.length) return NO;
@@ -109,6 +112,31 @@ static BOOL GuestIsRegularFile(NSString *path) {
     return path.length && lstat(path.fileSystemRepresentation,&state)==0 &&
         S_ISREG(state.st_mode);
 }
+// 同名子目录（logs 等）递归合并：新目录先有同名子目录时只跳过会让
+// 旧文件永久孤儿在旧目录。同名文件不覆盖。返回旧目录是否已搬空。
+static BOOL MergeLegacyDirectory(NSString *from,NSString *to) {
+    NSFileManager *fm=NSFileManager.defaultManager;
+    struct stat st;
+    if(lstat(from.fileSystemRepresentation,&st)!=0 || !S_ISDIR(st.st_mode))
+        return NO;
+    [fm createDirectoryAtPath:to withIntermediateDirectories:YES attributes:nil error:nil];
+    BOOL complete=YES;
+    for(NSString *name in [fm contentsOfDirectoryAtPath:from error:nil] ?: @[]) {
+        NSString *src=[from stringByAppendingPathComponent:name];
+        NSString *dst=[to stringByAppendingPathComponent:name];
+        struct stat srcSt,dstSt;
+        BOOL srcIsDir=lstat(src.fileSystemRepresentation,&srcSt)==0 && S_ISDIR(srcSt.st_mode);
+        BOOL dstExists=lstat(dst.fileSystemRepresentation,&dstSt)==0;
+        if(srcIsDir && dstExists && S_ISDIR(dstSt.st_mode)) {
+            if(!MergeLegacyDirectory(src,dst)) complete=NO;
+            else [fm removeItemAtPath:src error:nil];
+            continue;
+        }
+        if(dstExists) { complete=NO; continue; }
+        if(![fm moveItemAtPath:src toPath:dst error:nil]) complete=NO;
+    }
+    return complete && [fm contentsOfDirectoryAtPath:from error:nil].count==0;
+}
 static BOOL GuestEnsureDirectory(void) {
     // 插件数据统一收进 LC-SanHeYi 文件夹：旧共享目录整体迁入。
     static dispatch_once_t once;
@@ -123,15 +151,8 @@ static BOOL GuestEnsureDirectory(void) {
         [fm createDirectoryAtPath:dir.stringByDeletingLastPathComponent
             withIntermediateDirectories:YES attributes:nil error:nil];
         if(![fm fileExistsAtPath:dir] && [fm moveItemAtPath:legacy toPath:dir error:nil]) return;
-        [fm createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
-        BOOL complete=YES;
-        for(NSString *name in [fm contentsOfDirectoryAtPath:legacy error:nil] ?: @[]) {
-            NSString *to=[dir stringByAppendingPathComponent:name];
-            if([fm fileExistsAtPath:to]) continue;
-            if(![fm moveItemAtPath:[legacy stringByAppendingPathComponent:name]
-                            toPath:to error:nil]) complete=NO;
-        }
-        if(complete && [fm contentsOfDirectoryAtPath:legacy error:nil].count==0)
+        BOOL complete=MergeLegacyDirectory(legacy,dir);
+        if(complete)
             [fm removeItemAtPath:legacy error:nil];
     });
     NSString *directory=GuestDiagnosticDirectory();
@@ -609,6 +630,7 @@ static void GuestTakeSnapshot(NSString *reason) {
             options:NSDataWritingAtomic error:nil];
 }
 + (BOOL)isEnabled {
+    GuestEnsureDirectory(); // 同上：诊断开关文件可能还在旧共享目录
     return GuestIsRegularFile(GuestDiagnosticEnablePath());
 }
 + (void)setEnabled:(BOOL)enabled {

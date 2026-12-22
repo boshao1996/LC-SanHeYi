@@ -497,6 +497,15 @@ static NSInteger LCATOptInt(NSDictionary *d, NSString *k, NSInteger def, NSInteg
     NSInteger val = [v integerValue];
     return val < lo ? lo : (val > hi ? hi : val);
 }
+// 旧版 settings.json 可能存绝对路径（目录迁移改写后仍是绝对路径），
+// 读取端只认 Backgrounds/Fonts 内的相对文件名，绝对路径会被安全
+// 检查拒掉导致背景/字体静默丢失；归一化只取文件名恢复。
+static NSString *LCATOptRelativeFile(NSDictionary *d, NSString *k) {
+    NSString *v = LCATOptStr(d, k, nil);
+    if (v.length == 0 || LCATIsSafeRelativePath(v)) return v;
+    NSString *name = v.lastPathComponent;
+    return LCATIsSafeRelativePath(name) ? name : nil;
+}
 static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat lo, CGFloat hi) {
     id v = d[k];
     if (![v respondsToSelector:@selector(doubleValue)]) return def;
@@ -585,7 +594,7 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.autoLandscapeConsoleMode = LCATOptBool(d, @"autoLandscapeConsoleMode", self.autoLandscapeConsoleMode);
 
     self.fontStyleKey = LCATOptStr(d, @"fontStyleKey", self.fontStyleKey);
-    self.customFontPath = LCATOptStr(d, @"customFontPath", nil);
+    self.customFontPath = LCATOptRelativeFile(d, @"customFontPath");
 
     self.liquidGlassEnabled = LCATOptBool(d, @"liquidGlassEnabled", self.liquidGlassEnabled);
     self.preferNativeLiquidGlass = LCATOptBool(d, @"preferNativeLiquidGlass", self.preferNativeLiquidGlass);
@@ -595,8 +604,8 @@ static CGFloat LCATOptFloat(NSDictionary *d, NSString *k, CGFloat def, CGFloat l
     self.applyGlobalBarTheming = LCATOptBool(d, @"applyGlobalBarTheming", self.applyGlobalBarTheming);
     self.beautifyOtherPages = LCATOptBool(d, @"beautifyOtherPages", self.beautifyOtherPages);
 
-    self.portraitBackgroundPath = LCATOptStr(d, @"portraitBackgroundPath", nil);
-    self.landscapeBackgroundPath = LCATOptStr(d, @"landscapeBackgroundPath", nil);
+    self.portraitBackgroundPath = LCATOptRelativeFile(d, @"portraitBackgroundPath");
+    self.landscapeBackgroundPath = LCATOptRelativeFile(d, @"landscapeBackgroundPath");
     self.backgroundBlur = LCATOptFloat(d, @"backgroundBlur", self.backgroundBlur, 0.0, 1.0);
     self.backgroundBrightness = LCATOptFloat(d, @"backgroundBrightness", self.backgroundBrightness, -0.5, 0.5);
     self.backgroundOpacity = LCATOptFloat(d, @"backgroundOpacity", self.backgroundOpacity, 0.0, 1.0);

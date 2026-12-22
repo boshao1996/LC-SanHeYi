@@ -40,6 +40,14 @@ typedef void (^LCUpdaterReleasePageCompletion)(NSArray<NSDictionary *> * _Nullab
 willPerformHTTPRedirection:(__unused NSHTTPURLResponse *)response
         newRequest:(NSURLRequest *)request
  completionHandler:(void (^)(NSURLRequest * _Nullable))completionHandler {
+    // Never follow an https->http downgrade: the self-update payload
+    // is verified by size/SHA when GitHub provides them, but a
+    // digest-less asset would otherwise be replaceable in transit.
+    if ([task.originalRequest.URL.scheme.lowercaseString isEqualToString:@"https"] &&
+        ![request.URL.scheme.lowercaseString isEqualToString:@"https"]) {
+        completionHandler(nil);
+        return;
+    }
     NSMutableURLRequest *next = [request mutableCopy];
     // Anonymous access: never carry an Authorization header, even if
     // the original request somehow had one.
@@ -251,9 +259,7 @@ static NSString *LCNotesFromAtom(NSString *xml, NSString *tag) {
 // v1 did, and what a manual import amounts to).
 static SEL LCUpdaterResolveSignSelector(Class utils) {
     if (!utils) return NULL;
-    // TEMP-TEST-ONLY: nonexistent selector names force auto-sign to fail
-    // so the manual-signing fallback (backup dir + Tweaks prompt) can be
-    // verified on device. Revert to signFilesWithURLs:/signFilesWithZSignWithURLs: after testing.
+    // New host selector first, old ZSign selector as fallback.
     SEL newSel = NSSelectorFromString(@"signFilesWithURLs:completionHandler:");
     if ([utils respondsToSelector:newSel]) return newSel;
     SEL oldSel = NSSelectorFromString(@"signFilesWithZSignWithURLs:completionHandler:");
@@ -698,7 +704,10 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         if (self->_checking) {
             return;
         }
-        if (!force && self->_lastAttempt && [[NSDate date] timeIntervalSinceDate:self->_lastAttempt] < 30 * 60) {
+        // Only throttle when a previous check actually produced an
+        // answer: a failed first check used to suppress retries for
+        // 30 minutes and report (nil, nil) as if it had succeeded.
+        if (!force && self->_latestInfo && self->_lastAttempt && [[NSDate date] timeIntervalSinceDate:self->_lastAttempt] < 30 * 60) {
             LCUpdaterSelfUpdateInfo *cached = self->_latestInfo;
             NSArray *blocks = [self->_pending copy];
             [self->_pending removeAllObjects];
@@ -1317,7 +1326,10 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         strongSelf->_installSession = nil;
         if (error || http.statusCode >= 400 || data.length == 0) {
-            NSString *message = error.localizedDescription ?: [strongSelf messageForStatus:http.statusCode];
+            NSString *message = error.localizedDescription
+                ?: (http.statusCode >= 400
+                        ? [strongSelf messageForStatus:http.statusCode]
+                        : LCLocalized(@"下载内容为空，已取消替换。"));
             done(NO, message, NO);
             return;
         }
@@ -1466,7 +1478,8 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     }
 
     __block BOOL finished = NO;
-    void (^finishInstall)(BOOL) = ^(BOOL signedOK) {
+    void (^finishInstall)(BOOL, NSString *) =
+        ^(BOOL signedOK, NSString *manualReason) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (finished) return;
             finished = YES;
@@ -1487,16 +1500,34 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                 completion(YES, successMessage, needsRestart);
                 return;
             }
-            // Manual-sign fallback (v1): restore a pristine copy first
-            // in case a failed ZSign attempt touched the staged file.
-            [binary writeToFile:temporary options:NSDataWritingAtomic error:nil];
-            chmod(temporary.fileSystemRepresentation, MAX(info.st_mode & 0777, 0755));
-            LCUpdaterTryPatchRPath(temporary);
+            // Manual-sign fallback (v1): write a pristine copy to a
+            // FRESH staging file first, in case a failed (or timed
+            // out but still running) ZSign attempt touches the file
+            // it was handed — that path/inode must never become the
+            // destination. The write is checked and re-validated:
+            // an unchecked rewrite used to rename a possibly
+            // half-signed/corrupt staged file over the old plugin
+            // and still report success.
+            NSString *pristine = [stagingDirectory
+                stringByAppendingPathComponent:
+                    [NSString stringWithFormat:@"pristine-%@.dylib",
+                        [[NSUUID UUID] UUIDString]]];
+            BOOL pristineOK = [binary writeToFile:pristine
+                                          options:NSDataWritingAtomic
+                                            error:nil];
+            if (pristineOK) {
+                chmod(pristine.fileSystemRepresentation,
+                      MAX(info.st_mode & 0777, 0755));
+                LCUpdaterTryPatchRPath(pristine);
+                pristineOK = LCUpdaterDataIsMachODylib(
+                    [NSData dataWithContentsOfFile:pristine]);
+            }
             NSError *replaceError = nil;
             // 手动回退不先删旧版：rename 原子覆盖（暂存与目标同目录），
             // 失败再原子写入；两条都失败才把备份自动恢复原位。
-            BOOL replaced = rename(temporary.fileSystemRepresentation,
-                                   destination.fileSystemRepresentation) == 0;
+            BOOL replaced = pristineOK &&
+                rename(pristine.fileSystemRepresentation,
+                       destination.fileSystemRepresentation) == 0;
             if (!replaced) {
                 replaced = [binary writeToFile:destination options:NSDataWritingAtomic error:&replaceError];
                 if (replaced) {
@@ -1530,38 +1561,49 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
             NSString *backupText = backupPath.length
                 ? LCLocalizedFormat(@"旧版本已备份到：\n%@\n\n", backupPath) : @"";
             completion(YES, LCLocalizedFormat(
-                @"新版本已替换到 Tweaks，但当前环境没有自动签名。\n\n请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 %@ 完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。\n\n%@",
+                @"%@\n\n请打开 LiveContainer → Tweaks：\n1. 点击右上角签名按钮\n2. 选中 %@ 完成签名\n3. 完全退出并重新打开 LC\n\n签名完成前，新版本不会被加载。\n\n%@",
+                manualReason.length
+                    ? manualReason
+                    : LCLocalized(@"新版本已替换到 Tweaks，但当前环境没有自动签名。"),
                 destination.lastPathComponent, backupText), NO);
         });
     };
 
     if (!LCUpdaterSignerReady(utils, signSel)) {
-        finishInstall(NO);
+        finishInstall(NO, nil);
         return;
     }
     __block BOOL signCallbackDelivered = NO;
-    void (^signCompletion)(BOOL, NSError *) = ^(BOOL success, NSError *signError) {
+    void (^signCompletion)(BOOL, BOOL) = ^(BOOL success, BOOL timedOut) {
         dispatch_async(dispatch_get_main_queue(), ^{
             if (signCallbackDelivered) return;
             signCallbackDelivered = YES;
             // Trust the host signer result; no extra signature
             // verification gate (it sent successful auto-signs to manual).
             BOOL verified = success && LCUpdaterDataIsMachODylib([NSData dataWithContentsOfFile:temporary]);
-            finishInstall(verified);
+            // Say which fallback happened: "没有自动签名" for a
+            // timeout/failure sent users hunting for a setting
+            // that was never the problem.
+            NSString *reason = verified ? nil
+                : timedOut
+                    ? LCLocalized(@"新版本已替换到 Tweaks，但自动签名超时（已等约 90 秒）。")
+                    : LCLocalized(@"新版本已替换到 Tweaks，但自动签名失败。");
+            finishInstall(verified, reason);
         });
     };
     // 签名超时兜底：宿主签名回调不回（证书/网络卡住）时旧逻辑无限
     // 转圈且无取消按钮。90 秒未回走手动签名回退（备份+替换+提示），
-    // 迟到回调被 signCallbackDelivered 忽略，不会二次替换。
+    // 迟到回调被 signCallbackDelivered 忽略，不会二次替换；回退用
+    // 全新暂存文件，迟到的签名即使还在写旧暂存文件也碰不到目标。
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(90 * NSEC_PER_SEC)),
                    dispatch_get_main_queue(), ^{
-        if (!signCallbackDelivered) signCompletion(NO, nil);
+        if (!signCallbackDelivered) signCompletion(NO, YES);
     });
     @try {
         ((LCSignFilesImp)objc_msgSend)(utils, signSel, @[[NSURL fileURLWithPath:temporary]],
-            ^(BOOL success, NSError *error) { signCompletion(success, error); });
+            ^(BOOL success, NSError *error) { signCompletion(success, NO); });
     } @catch (NSException *exception) {
-        signCompletion(NO, nil);
+        signCompletion(NO, NO);
     }
 }
 

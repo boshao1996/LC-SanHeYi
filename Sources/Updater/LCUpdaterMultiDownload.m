@@ -53,6 +53,8 @@ static NSError *LCMultiDownloadHTTPError(NSInteger statusCode) {
 }
 
 static BOOL LCMultiDownloadParseInt64(NSString *text, int64_t *outValue) {
+    text = [text stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceCharacterSet]];
     NSScanner *scanner = [NSScanner scannerWithString:text];
     long long value = 0;
     if (![scanner scanLongLong:&value] || !scanner.isAtEnd || value < 0) {
@@ -656,6 +658,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @property (nonatomic, assign) NSInteger httpStatus;
 @property (nonatomic, assign) BOOL intentionalCancel; // we cancelled on purpose
 @property (nonatomic, assign) BOOL immediateDowngrade; // retrying cannot help
+@property (nonatomic, assign) BOOL probeRangeCaptured; // probe 206 total known, body cut
 @property (nonatomic, strong, nullable) NSError *failureError;
 @property (nonatomic, strong, nullable) NSURLSessionDataTask *task;
 @end
@@ -1059,7 +1062,11 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     [self startTaskForContext:context request:probe];
 }
 
-- (BOOL)hasEnoughSpaceForBytes:(int64_t)bytes {
+/// Free-space check for bytes still to write. A resumed multi attempt
+/// must not demand the whole file size again: the preallocated file
+/// already occupies most of it, so available < total is normal near
+/// the end and previously failed the 16->4 degradation outright.
+- (BOOL)hasEnoughSpaceForAdditionalBytes:(int64_t)bytes {
     if (bytes <= 0 || !_directoryURL) {
         return YES;
     }
@@ -1135,12 +1142,6 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _workerCount = workerCount;
     _totalLength = _knownTotalLength;
     _nextBlockStart = 0;
-    if (![self hasEnoughSpaceForBytes:_totalLength]) {
-        [self finishWithFile:nil
-                       error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeInsufficientSpace,
-                                                  @"存储空间不足")];
-        return;
-    }
     int64_t blockSize = (_totalLength + kLCMultiDownloadTargetBlockCount - 1) /
                         kLCMultiDownloadTargetBlockCount;
     blockSize = MAX(kLCMultiDownloadMinBlockBytes,
@@ -1181,6 +1182,13 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _resumedAttempt = canResume &&
         (_completedBlockIndexes.count > 0 || _partialBlockBytes.count > 0);
     _resumeInvalidated = NO;
+    if (![self hasEnoughSpaceForAdditionalBytes:
+            MAX(_totalLength - _downloadedBytes, 0)]) {
+        [self finishWithFile:nil
+                       error:LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeInsufficientSpace,
+                                                  @"存储空间不足")];
+        return;
+    }
     // Preallocate. On a resumed attempt the file already has exactly
     // this length, so truncating to it keeps the persisted blocks.
     NSError *error = [self truncateFileToLength:_totalLength];
@@ -1255,6 +1263,13 @@ didReceiveResponse:(NSURLResponse *)response
         return;
     }
     context.httpStatus = http.statusCode;
+    // We ask for identity, but a CDN that still gzips makes
+    // expectedContentLength the encoded size while NSURLSession
+    // delivers decoded bytes: trusting it fails size checks.
+    NSString *encoding = [[http valueForHTTPHeaderField:@"Content-Encoding"]
+        lowercaseString];
+    BOOL contentEncoded = encoding.length > 0 &&
+        ![encoding isEqualToString:@"identity"];
     int64_t rangeStart = -1, rangeEnd = -1, rangeTotal = -1;
     BOOL hasRange = LCMultiDownloadParseContentRange(
         [http valueForHTTPHeaderField:@"Content-Range"],
@@ -1273,22 +1288,33 @@ didReceiveResponse:(NSURLResponse *)response
                     completionHandler(NSURLSessionResponseCancel);
                     return;
                 }
+                if (hasRange && rangeEnd > 0 && _knownTotalLength > 0) {
+                    // Server ignored the range end and is streaming
+                    // more than the 1 probe byte (up to the whole
+                    // file, discarded): cut it, total is known.
+                    context.probeRangeCaptured = YES;
+                    context.intentionalCancel = YES;
+                    completionHandler(NSURLSessionResponseCancel);
+                    return;
+                }
                 completionHandler(NSURLSessionResponseAllow); // 1 byte, ignored
             } else if (http.statusCode == 200) {
                 // Server ignored Range: this response already is the single
                 // connection download, keep streaming it to the file.
                 context.kind = LCMultiDownloadContextKindSingle;
-                context.expectedLength = response.expectedContentLength;
+                context.expectedLength = contentEncoded
+                    ? -1 : response.expectedContentLength;
                 _stage = LCMultiDownloadStageSingle;
                 _workerCount = 1;
                 _totalBlocks = 1;
                 _downloadedBytes = 0;
-                _totalLength = response.expectedContentLength > 0
+                _totalLength = !contentEncoded &&
+                        response.expectedContentLength > 0
                     ? response.expectedContentLength : -1;
                 if (_totalLength > 0) {
                     _knownTotalLength = _totalLength;
                 }
-                if (![self hasEnoughSpaceForBytes:_totalLength]) {
+                if (![self hasEnoughSpaceForAdditionalBytes:_totalLength]) {
                     context.failureError = LCMultiDownloadError(
                         LCUpdaterMultiDownloadErrorCodeInsufficientSpace, @"存储空间不足");
                     context.intentionalCancel = YES;
@@ -1307,7 +1333,7 @@ didReceiveResponse:(NSURLResponse *)response
         case LCMultiDownloadContextKindSegment: {
             // A resumed block asks for start+receivedLength onwards,
             // so the response must begin exactly there.
-            BOOL valid = http.statusCode == 206 && hasRange &&
+            BOOL valid = http.statusCode == 206 && hasRange && !contentEncoded &&
                          rangeStart == context.start + context.receivedLength &&
                          rangeEnd == context.end &&
                          (rangeTotal <= 0 || rangeTotal == _totalLength);
@@ -1351,7 +1377,8 @@ didReceiveResponse:(NSURLResponse *)response
                 context.lastDataTime = [NSDate timeIntervalSinceReferenceDate];
                 completionHandler(NSURLSessionResponseAllow);
             } else {
-                if (http.statusCode == 200 || http.statusCode == 416) {
+                if (http.statusCode == 200 || http.statusCode == 416 ||
+                    contentEncoded) {
                     // Range not honoured for this block: retrying the same
                     // request cannot help, degrade straight away.
                     context.immediateDowngrade = YES;
@@ -1372,12 +1399,15 @@ didReceiveResponse:(NSURLResponse *)response
         }
         case LCMultiDownloadContextKindSingle: {
             if (http.statusCode == 200) {
-                if (response.expectedContentLength > 0) {
+                if (contentEncoded) {
+                    _totalLength = -1;
+                    context.expectedLength = -1;
+                } else if (response.expectedContentLength > 0) {
                     _totalLength = response.expectedContentLength;
                     _knownTotalLength = _totalLength;
                     context.expectedLength = _totalLength;
                 }
-                if (![self hasEnoughSpaceForBytes:_totalLength]) {
+                if (![self hasEnoughSpaceForAdditionalBytes:_totalLength]) {
                     context.failureError = LCMultiDownloadError(
                         LCUpdaterMultiDownloadErrorCodeInsufficientSpace, @"存储空间不足");
                     context.intentionalCancel = YES;
@@ -1387,9 +1417,11 @@ didReceiveResponse:(NSURLResponse *)response
                 completionHandler(NSURLSessionResponseAllow);
             } else if (http.statusCode == 206 && hasRange && rangeStart == 0 &&
                        rangeTotal > 0 && rangeEnd == rangeTotal - 1) {
-                _totalLength = rangeTotal;
-                _knownTotalLength = rangeTotal;
-                context.expectedLength = rangeTotal;
+                // Encoded body: range total is the encoded size,
+                // decoded length unknown (see contentEncoded above).
+                _totalLength = contentEncoded ? -1 : rangeTotal;
+                if (!contentEncoded) _knownTotalLength = rangeTotal;
+                context.expectedLength = contentEncoded ? -1 : rangeTotal;
                 completionHandler(NSURLSessionResponseAllow);
             } else {
                 context.failureError = http.statusCode >= 400
@@ -1410,11 +1442,21 @@ didReceiveResponse:(NSURLResponse *)response
     NSFileHandle *handle = _fileHandle;
     dispatch_sync(_fileQueue, ^{
         @try {
-            BOOL ok = [handle seekToOffset:(unsigned long long)offset error:&error] &&
-                      [handle writeData:data error:&error];
-            if (!ok && !error) {
-                error = LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeFileIO,
-                                             @"文件写入失败");
+            NSError *ioError = nil;
+            BOOL ok = [handle seekToOffset:(unsigned long long)offset error:&ioError] &&
+                      [handle writeData:data error:&ioError];
+            if (!ok) {
+                // Wrap raw NSFileHandle errors (disk full etc.) in
+                // the FileIO domain: blockFailed only treats that
+                // domain as non-retryable, raw NSCocoa/POSIX errors
+                // used to retry + degrade twice before failing.
+                NSMutableDictionary *info = [NSMutableDictionary dictionary];
+                info[NSLocalizedDescriptionKey] =
+                    ioError.localizedDescription ?: @"文件写入失败";
+                if (ioError) info[NSUnderlyingErrorKey] = ioError;
+                error = [NSError errorWithDomain:LCUpdaterMultiDownloadErrorDomain
+                                            code:LCUpdaterMultiDownloadErrorCodeFileIO
+                                        userInfo:info];
             }
         } @catch (NSException *exception) {
             error = LCMultiDownloadError(LCUpdaterMultiDownloadErrorCodeFileIO,
@@ -1475,7 +1517,8 @@ didCompleteWithError:(NSError * _Nullable)error {
 
     switch (context.kind) {
         case LCMultiDownloadContextKindProbe: {
-            if (!error && context.httpStatus == 206 &&
+            if ((!error || context.probeRangeCaptured) &&
+                context.httpStatus == 206 &&
                 _knownTotalLength > kLCMultiDownloadThresholdBytes) {
                 [self startMultiWithWorkerCount:kLCMultiDownloadFirstWorkerCount];
             } else {
@@ -1935,7 +1978,8 @@ didCompleteWithError:(NSError * _Nullable)error {
         return NO;
     }
     @synchronized (self) {
-        return _jobs[url.absoluteString].paused;
+        LCUpdaterMultiDownloadJob *job = _jobs[url.absoluteString];
+        return job && !job.finishedMirror && job.paused;
     }
 }
 
@@ -1965,7 +2009,8 @@ didCompleteWithError:(NSError * _Nullable)error {
         return NO;
     }
     @synchronized (self) {
-        return _jobs[url.absoluteString] != nil;
+        LCUpdaterMultiDownloadJob *job = _jobs[url.absoluteString];
+        return job && !job.finishedMirror;
     }
 }
 
@@ -1983,11 +2028,21 @@ didCompleteWithError:(NSError * _Nullable)error {
         }
         self.capsuleJobKey = nil;
         // Hand the capsule to another in-flight job, or hide it.
+        // Skip finished-but-not-yet-unregistered jobs: handing over
+        // to one left the capsule showing the finished job forever
+        // (its capsule update early-returns, its jobDidFinish then
+        // finds a mismatched key and also returns).
         LCUpdaterMultiDownloadJob *next = nil;
         @synchronized (self) {
-            next = self.jobs.allValues.firstObject;
+            for (LCUpdaterMultiDownloadJob *candidate in self.jobs.allValues) {
+                if (!candidate.finishedMirror) { next = candidate; break; }
+            }
         }
         if (next) {
+            // Preset the key so a finish racing this handover is
+            // recognised by capsuleUpdateOnMainForJob and hides
+            // the capsule instead of stranding it.
+            self.capsuleJobKey = next.key;
             [self capsuleUpdateOnMainForJob:next
                                    progress:next.lastCapsuleProgress
                                    sizeText:next.lastCapsuleSize ?: @""
@@ -2005,7 +2060,13 @@ didCompleteWithError:(NSError * _Nullable)error {
                        statusText:(NSString *)statusText
                            paused:(BOOL)paused {
     if (job.finishedMirror) {
-        return; // stale progress tick after finishing must not re-show it
+        // Stale progress tick after finishing must not re-show it;
+        // if it still owns the capsule (handover race), hide it.
+        if ([self.capsuleJobKey isEqualToString:job.key]) {
+            self.capsuleJobKey = nil;
+            [self capsuleHideOnMain];
+        }
+        return;
     }
     if (self.capsuleJobKey && ![self.capsuleJobKey isEqualToString:job.key]) {
         return; // capsule is showing another job
