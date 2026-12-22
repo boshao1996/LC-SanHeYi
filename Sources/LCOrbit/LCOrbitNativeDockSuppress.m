@@ -134,6 +134,7 @@ typedef void (*LCNDSetAlphaIMP)(id, SEL, CGFloat);
 typedef void (*LCNDVoidIMP)(id, SEL);
 static LCNDSetHiddenIMP LCNDOrigSetHidden;
 static LCNDSetAlphaIMP LCNDOrigSetAlpha;
+static LCNDSetHiddenIMP LCNDOrigSetInteraction;
 static LCNDVoidIMP LCNDOrigDidMoveToWindow;
 static BOOL LCNDApplying;
 
@@ -190,7 +191,10 @@ static void LCNDApplySuppress(UIView *surface) {
     }
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), YES);
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), 0);
-    surface.userInteractionEnabled = NO;
+    // 隐形坞面关触摸：不关会挡住下面应用的点击。
+    if (LCNDOrigSetInteraction)
+        LCNDOrigSetInteraction(surface, @selector(setUserInteractionEnabled:), NO);
+    else surface.userInteractionEnabled = NO;
     LCNDApplying = NO;
 }
 
@@ -202,7 +206,10 @@ static void LCNDRestore(void) {
     // made while suppressed), never a stale adoption-time snapshot.
     if (LCNDOrigSetHidden) LCNDOrigSetHidden(surface, @selector(setHidden:), LCNDDesiredHidden);
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(surface, @selector(setAlpha:), LCNDDesiredAlpha);
-    surface.userInteractionEnabled = LCNDDesiredInteraction;
+    if (LCNDOrigSetInteraction)
+        LCNDOrigSetInteraction(surface, @selector(setUserInteractionEnabled:),
+                               LCNDDesiredInteraction);
+    else surface.userInteractionEnabled = LCNDDesiredInteraction;
     LCNDApplying = NO;
     LCNDSuppressed = NO;
 }
@@ -220,6 +227,14 @@ static void LCNDHookSetAlpha(id self, SEL _cmd, CGFloat alpha) {
         if (alpha > 0) alpha = 0;
     }
     if (LCNDOrigSetAlpha) LCNDOrigSetAlpha(self, _cmd, alpha);
+}
+static void LCNDHookSetInteraction(id self, SEL _cmd, BOOL enabled) {
+    if (!LCNDApplying && LCNDActive() && LCNDAdoptIfCandidate(self)) {
+        LCNDDesiredInteraction = enabled;
+        // 压制期间 LC 改回可交互也要挡住，隐形面不能吃触摸。
+        if (enabled) enabled = NO;
+    }
+    if (LCNDOrigSetInteraction) LCNDOrigSetInteraction(self, _cmd, enabled);
 }
 static void LCNDHookDidMoveToWindow(id self, SEL _cmd) {
     if (LCNDOrigDidMoveToWindow) LCNDOrigDidMoveToWindow(self, _cmd);
@@ -243,6 +258,12 @@ static void LCNDInstallHooks(void) {
         LCNDOrigSetAlpha = (LCNDSetAlphaIMP)method_getImplementation(m);
         if ((IMP)LCNDOrigSetAlpha != (IMP)LCNDHookSetAlpha)
             method_setImplementation(m, (IMP)LCNDHookSetAlpha);
+    }
+    m = class_getInstanceMethod(UIView.class, @selector(setUserInteractionEnabled:));
+    if (m) {
+        LCNDOrigSetInteraction = (LCNDSetHiddenIMP)method_getImplementation(m);
+        if ((IMP)LCNDOrigSetInteraction != (IMP)LCNDHookSetInteraction)
+            method_setImplementation(m, (IMP)LCNDHookSetInteraction);
     }
     m = class_getInstanceMethod(UIView.class, @selector(didMoveToWindow));
     if (m) {

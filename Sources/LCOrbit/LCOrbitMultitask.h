@@ -28,7 +28,6 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskDidShowHomeNotification;
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError * _Nullable * _Nullable)error;
 // The switcher is always the adaptive layout; there is no system-menu mode
 // or settings entry. Layout is chosen by orb gestures (see FloatingMenu).
-+ (BOOL)usesSystemMenu;
 + (BOOL)usesAdaptiveSwitcher;
 // 0 = iPhone cards, 1 = iPad layout. The latter uses native system windows
 // when available, and the LC grid on hosts with a single system scene.
@@ -57,14 +56,18 @@ FOUNDATION_EXPORT NSString *const LCOrbitMultitaskDidShowHomeNotification;
 + (BOOL)setAutomaticPiPEnabled:(BOOL)enabled forGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;
 + (nullable NSDictionary *)activeGuestForAutomaticPiP;
 + (void)showHome;
-// Task switcher opened over the current task: pause its playing video
-// (same guest signal as going home). Dismissing/cancelling the switcher
+// Task switcher opened: pause every preview task's playing video
+// (PiP task exempt). Dismissing/cancelling the switcher
 // deliberately does not resume; only entering a task does, via the
 // activation paths (didActivateWindow / native activate), plus
 // resumeActiveGuestVideo for the dock tap on the already-current app,
 // which never re-activates its window.
 + (void)pauseActiveGuestVideoForTaskSwitcher;
 + (void)resumeActiveGuestVideo;
+// Slide-in: hold the "playing" resume signal until the animation
+// finishes / scene is ready, then finish (no-op if no longer active).
++ (void)deferGuestVideoPlayingForWindow:(id)window;
++ (void)finishDeferredGuestVideoPlayingForWindow:(id)window;
 // Exact target close: no fallback to the foreground task or a namesake app.
 + (BOOL)isRunningGuest:(NSDictionary *)guest;
 + (BOOL)closeGuest:(NSDictionary *)guest error:(NSError * _Nullable * _Nullable)error;

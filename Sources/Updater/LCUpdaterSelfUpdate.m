@@ -502,12 +502,23 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     // 4. Self-update only (preferredAssetName is nil there): the plugin's
     // own dylib, preserving the old behaviour for multi-asset repos.
     if (!chosen && !preferredAssetName.length) {
+        // Exact versioned name first, in its own pass: a prefix
+        // match earlier in API order (test/other-variant asset)
+        // must not shadow LC-SanHeYi_v<tag>.dylib later in the list.
+        NSString *exactName = [NSString stringWithFormat:
+            @"LC-SanHeYi_v%@.dylib", LCStripTag(tag)];
         for (NSDictionary *asset in dylibs) {
-            NSString *n = LCSafeString(asset[@"name"]);
-            if ([n isEqualToString:[NSString stringWithFormat:@"LC-SanHeYi_v%@.dylib", LCStripTag(tag)]] ||
-                [n hasPrefix:@"LC-SanHeYi"]) {
+            if ([LCSafeString(asset[@"name"]) isEqualToString:exactName]) {
                 chosen = asset;
                 break;
+            }
+        }
+        if (!chosen) {
+            for (NSDictionary *asset in dylibs) {
+                if ([LCSafeString(asset[@"name"]) hasPrefix:@"LC-SanHeYi"]) {
+                    chosen = asset;
+                    break;
+                }
             }
         }
     }

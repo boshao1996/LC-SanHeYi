@@ -26,7 +26,19 @@ static NSMapTable<AVPlayer *, NSDictionary *> *AutoPausedPlayers;
 static NSHashTable<AVAudioPlayer *> *TrackedAudioPlayers;
 static NSMapTable<AVAudioPlayer *, NSDictionary *> *AutoPausedAudioPlayers;
 static BOOL HomePaused;
+static CFAbsoluteTime HomePausedAt;
+static NSMapTable *ManualPlayAttempts; // player -> first suppressed attempt
 static BOOL Started;
+static void SetHomePaused(BOOL paused) {
+    if(paused && !HomePaused) HomePausedAt=CFAbsoluteTimeGetCurrent();
+    HomePaused=paused;
+    if(!paused) {
+        HomePausedAt=0;
+        @synchronized(LCOrbitGuestVideoAutoPause.class) {
+            [ManualPlayAttempts removeAllObjects];
+        }
+    }
+}
 // Players paused because the whole app went to the iOS home screen.
 // Unlike host home/switcher pauses, these must NOT auto-resume when
 // the user comes back: the video stays paused until played manually.
@@ -146,7 +158,7 @@ static void PauseForAppBackground(void) {
         BackgroundWasHomePaused=HomePaused;
         if(HomePaused) NoAutoPlayUntilEntry=YES;
     }
-    HomePaused=YES;
+    SetHomePaused(YES);
     PausePlayingMedia();
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
         if(!BackgroundPausedPlayers)
@@ -215,7 +227,7 @@ static void FinishBackgroundPause(void) {
     // Guest was in the foreground when LC left (e.g. a brief system
     // interruption), release the home-paused state so manual play
     // works; behind the app list it stays until entry.
-    if(!BackgroundWasHomePaused) HomePaused=NO;
+    if(!BackgroundWasHomePaused) SetHomePaused(NO);
 }
 static void ForgetAutoPaused(AVPlayer *player) {
     @synchronized(LCOrbitGuestVideoAutoPause.class) {
@@ -228,6 +240,44 @@ static void ForgetAutoPausedAudio(AVAudioPlayer *player) {
     }
 }
 
+// playing 信号丢失自愈：HomePaused 后应用自启播放先抑制；用户手动
+// 点播放（短时间内第二次 play，或 HomePaused 超过 60 秒后在前台
+// play）放行并清状态。手动暂停不自动续播见 PauseHook。
+static BOOL ManualPlayRelease(id player) {
+    if(!HomePaused && !NoAutoPlayUntilEntry) return NO;
+    // 回桌面返回的抑制窗口内不放行，避免列表后自启复活。
+    if(BackgroundPaused &&
+       CFAbsoluteTimeGetCurrent()<SuppressPlayUntil) return NO;
+    CFAbsoluteTime now=CFAbsoluteTimeGetCurrent();
+    NSTimeInterval age=HomePausedAt?now-HomePausedAt:0;
+    if(age<1.0) return NO; // 刚隐藏的自启爆发，先抑制
+    BOOL active=UIApplication.sharedApplication.applicationState==
+        UIApplicationStateActive;
+    if(active && age>60) {
+        NoAutoPlayUntilEntry=NO;
+        SetHomePaused(NO);
+        return YES;
+    }
+    @synchronized(LCOrbitGuestVideoAutoPause.class) {
+        if(!ManualPlayAttempts)
+            ManualPlayAttempts=[NSMapTable weakToStrongObjectsMapTable];
+        NSNumber *first=[ManualPlayAttempts objectForKey:player];
+        if(!first) {
+            [ManualPlayAttempts setObject:@(now) forKey:player];
+            return NO;
+        }
+        NSTimeInterval gap=now-first.doubleValue;
+        if(gap<0.4) return NO; // 同一波自启重试
+        if(gap>4.0) {
+            [ManualPlayAttempts setObject:@(now) forKey:player];
+            return NO;
+        }
+        [ManualPlayAttempts removeObjectForKey:player];
+    }
+    NoAutoPlayUntilEntry=NO;
+    SetHomePaused(NO);
+    return YES;
+}
 static BOOL ShouldSuppressPlay(AVPlayer *player) {
     if(player.isExternalPlaybackActive)
         return NO;
@@ -242,7 +292,7 @@ static BOOL ShouldSuppressPlay(AVPlayer *player) {
 static void (*OriginalPlay)(id,SEL);
 static void PlayHook(AVPlayer *self,SEL selector) {
     TrackPlayer(self);
-    if(ShouldSuppressPlay(self)) return;
+    if(ShouldSuppressPlay(self) && !ManualPlayRelease(self)) return;
     // The app explicitly playing again wins over our pending resume.
     ForgetAutoPaused(self);
     OriginalPlay(self,selector);
@@ -252,15 +302,21 @@ static void PauseHook(AVPlayer *self,SEL selector) {
     // An explicit pause by the app must not be undone on return.
     // But a pause the app issues because it was hidden behind the
     // app list must keep the saved rate, so entering the task can
-    // resume playback.
-    if(!HomePaused) ForgetAutoPaused(self);
+    // resume playback. A pause long after home-pause while active
+    // is the user pausing manually: forget the saved rate so a
+    // later "playing" signal does not auto-resume against it.
+    BOOL manualPause=HomePaused && HomePausedAt &&
+        CFAbsoluteTimeGetCurrent()-HomePausedAt>3.0 &&
+        UIApplication.sharedApplication.applicationState==
+            UIApplicationStateActive;
+    if(!HomePaused || manualPause) ForgetAutoPaused(self);
     OriginalPause(self,selector);
 }
 static void (*OriginalSetRate)(id,SEL,float);
 static void SetRateHook(AVPlayer *self,SEL selector,float rate) {
     if(rate>0) {
         TrackPlayer(self);
-        if(ShouldSuppressPlay(self)) return;
+        if(ShouldSuppressPlay(self) && !ManualPlayRelease(self)) return;
         ForgetAutoPaused(self);
     }
     OriginalSetRate(self,selector,rate);
@@ -269,7 +325,7 @@ static void (*OriginalPlayImmediately)(id,SEL,float);
 static void PlayImmediatelyHook(AVPlayer *self,SEL selector,float rate) {
     if(rate>0) {
         TrackPlayer(self);
-        if(ShouldSuppressPlay(self)) return;
+        if(ShouldSuppressPlay(self) && !ManualPlayRelease(self)) return;
         ForgetAutoPaused(self);
     }
     OriginalPlayImmediately(self,selector,rate);
@@ -282,7 +338,7 @@ static BOOL ShouldSuppressAudioPlay(AVAudioPlayer *player) {
 }
 static BOOL AudioPlayHook(AVAudioPlayer *self,SEL selector) {
     TrackAudioPlayer(self);
-    if(ShouldSuppressAudioPlay(self)) return NO;
+    if(ShouldSuppressAudioPlay(self) && !ManualPlayRelease(self)) return NO;
     ForgetAutoPausedAudio(self);
     return OriginalAudioPlay(self,selector);
 }
@@ -290,13 +346,17 @@ static BOOL (*OriginalAudioPlayAtTime)(id,SEL,NSTimeInterval);
 static BOOL AudioPlayAtTimeHook(AVAudioPlayer *self,SEL selector,
                                 NSTimeInterval time) {
     TrackAudioPlayer(self);
-    if(ShouldSuppressAudioPlay(self)) return NO;
+    if(ShouldSuppressAudioPlay(self) && !ManualPlayRelease(self)) return NO;
     ForgetAutoPausedAudio(self);
     return OriginalAudioPlayAtTime(self,selector,time);
 }
 static void (*OriginalAudioPause)(id,SEL);
 static void AudioPauseHook(AVAudioPlayer *self,SEL selector) {
-    if(!HomePaused) ForgetAutoPausedAudio(self);
+    BOOL manualPause=HomePaused && HomePausedAt &&
+        CFAbsoluteTimeGetCurrent()-HomePausedAt>3.0 &&
+        UIApplication.sharedApplication.applicationState==
+            UIApplicationStateActive;
+    if(!HomePaused || manualPause) ForgetAutoPausedAudio(self);
     OriginalAudioPause(self,selector);
 }
 static void (*OriginalAudioStop)(id,SEL);
@@ -337,7 +397,7 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
         } else if([signal containsString:@".guest-video-appactive."]) {
             HandleAppActive();
         } else if([signal containsString:@".guest-video-background."]) {
-            HomePaused=YES;
+            SetHomePaused(YES);
             PausePlayingMedia();
         } else if([signal containsString:@".guest-video-playing."]) {
             if(BackgroundPaused &&
@@ -352,7 +412,7 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
             // resume at the saved rate.
             NoAutoPlayUntilEntry=NO;
             if(BackgroundPaused) FinishBackgroundPause();
-            HomePaused=NO;
+            SetHomePaused(NO);
             ResumeIfClear();
         }
     });

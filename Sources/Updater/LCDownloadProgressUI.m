@@ -326,6 +326,10 @@ static NSString *LCNormalizedName(NSString *name) {
     NSMutableDictionary<NSString *, NSString *> *_namesByBundleID;
     NSMutableDictionary<NSString *, NSURL *> *_iconURLsByBundleID;
     NSUInteger _noteGeneration; // bumped by hostCancelAll
+    // bundleID -> cancel time, for single-job cancels: a delayed
+    // noteInstall scheduled before the cancel must not register
+    // (revive) the cancelled job when its delay fires.
+    NSMutableDictionary<NSString *, NSDate *> *_cancelledNoteDates;
     NSURL *_activeIconURL;
     UIImage *_activeIcon;
     NSTimer *_timer;
@@ -346,6 +350,7 @@ static NSString *LCNormalizedName(NSString *name) {
     self = [super init];
     if (self) {
         _queuedBundleIDs = [NSMutableArray array];
+        _cancelledNoteDates = [NSMutableDictionary dictionary];
         _namesByBundleID = [NSMutableDictionary dictionary];
         _iconURLsByBundleID = [NSMutableDictionary dictionary];
         _progress = -1;
@@ -373,6 +378,7 @@ static NSString *LCNormalizedName(NSString *name) {
 - (void)hostCancelJob:(NSNotification *)note {
     NSString *bid = [note.object isKindOfClass:[NSString class]]
         ? note.object : nil;
+    if (bid.length) _cancelledNoteDates[bid] = [NSDate date];
     if (bid && [bid isEqualToString:_activeBundleID]) {
         // The waiting job being cancelled is the tracked active
         // one: finish it instead of leaving a queued ring up
@@ -405,9 +411,20 @@ static NSString *LCNormalizedName(NSString *name) {
     // with the manager inert in variant A (ring views in cells
     // were the other shared piece, now created lazily).
     NSUInteger generation = _noteGeneration;
+    NSDate *scheduledAt = [NSDate date];
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(0.8 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         if (generation != self->_noteGeneration) return; // cancelled meanwhile
+        NSDate *cancelledAt = bundleID.length
+            ? self->_cancelledNoteDates[bundleID] : nil;
+        if (cancelledAt &&
+            [cancelledAt compare:scheduledAt] != NSOrderedAscending) {
+            // This job was cancelled during the delay: do not
+            // revive it. A later re-install schedules after the
+            // cancel time and passes this check.
+            [self->_cancelledNoteDates removeObjectForKey:bundleID];
+            return;
+        }
         [self noteInstallStartedNowBundleID:bundleID name:name
                                     iconURL:iconURL];
     });
@@ -818,6 +835,7 @@ static NSString *LCNormalizedName(NSString *name) {
 }
 - (void)togglePause {
     if (_activePhase != LCDownloadPhaseDownloading) return;
+    NSString *targetBundleID = [_activeBundleID copy];
     UIControl *button = [self hostButtons].firstObject;
     if (!button) return;
     BOOL targetPaused = !_paused;
@@ -834,7 +852,10 @@ static NSString *LCNormalizedName(NSString *name) {
     // never when it had failed. Read the bar text instead.)
     dispatch_after(dispatch_time(DISPATCH_TIME_NOW,
         (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-        if (self->_activePhase != LCDownloadPhaseDownloading) return;
+        // Identity check: the delayed补刀 must only land on the
+        // job it was aimed at, not whatever job is active now.
+        if (self->_activePhase != LCDownloadPhaseDownloading ||
+            ![self->_activeBundleID isEqualToString:targetBundleID]) return;
         UIWindow *window = [self keyWindow];
         NSString *status = nil;
         UIView *bar = window ? [self findHostBarInWindow:window
@@ -852,6 +873,7 @@ static NSString *LCNormalizedName(NSString *name) {
 - (void)cancel {
     // Last (right) button; host asks its own confirmation, then
     // InstallCancelAllNotification / bar leaving ends the job.
+    NSString *targetBundleID = [_activeBundleID copy];
     UIControl *button = [self hostButtons].lastObject;
     if (!button) return;
     [button sendActionsForControlEvents:UIControlEventTouchUpInside];
@@ -859,7 +881,8 @@ static NSString *LCNormalizedName(NSString *name) {
         (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
         UIControl *fresh = [self hostButtons].lastObject;
         if (fresh && fresh.window &&
-            self->_activePhase != LCDownloadPhaseNone) {
+            self->_activePhase != LCDownloadPhaseNone &&
+            [self->_activeBundleID isEqualToString:targetBundleID]) {
             UIViewController *top = [self keyWindow].rootViewController;
             if (!top.presentedViewController) [fresh accessibilityActivate];
         }

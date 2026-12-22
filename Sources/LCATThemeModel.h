@@ -89,10 +89,7 @@ typedef NS_ENUM(NSInteger, LCATDecorMotif) {
 @property (nonatomic, copy) NSString *canvasBottomHex;
 @property (nonatomic, copy) NSString *cardTintHex;
 @property (nonatomic, copy) NSString *cardBorderHex;
-@property (nonatomic) LCATButtonStyle defaultButtonStyle;
-@property (nonatomic) LCATPopupStyle defaultPopupStyle;
 @property (nonatomic) LCATDecorMotif decorMotif;
-@property (nonatomic) CGFloat defaultGlowRadius;
 
 + (NSArray<LCATThemePreset *> *)allPresets;
 + (LCATThemePreset *)presetForId:(nullable NSString *)presetId;

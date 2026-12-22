@@ -12,15 +12,13 @@
                                  NSString *, NSString *,
                                  NSString *, NSString *,
                                  NSString *, NSString *,
-                                 LCATButtonStyle, LCATPopupStyle,
-                                 LCATDecorMotif, CGFloat) =
+                                 LCATDecorMotif) =
         ^LCATThemePreset *(NSString *pid, NSString *name, NSString *sub, BOOL dark,
                            NSString *pri, NSString *sec, NSString *acc,
                            NSString *txt, NSString *subTxt,
                            NSString *cTop, NSString *cBot,
                            NSString *cardTint, NSString *border,
-                           LCATButtonStyle btn, LCATPopupStyle pop,
-                           LCATDecorMotif motif, CGFloat glow) {
+                           LCATDecorMotif motif) {
             LCATThemePreset *p = [LCATThemePreset new];
             p.presetId = pid;
             p.displayName = name;
@@ -35,10 +33,7 @@
             p.canvasBottomHex = cBot;
             p.cardTintHex = cardTint;
             p.cardBorderHex = border;
-            p.defaultButtonStyle = btn;
-            p.defaultPopupStyle = pop;
             p.decorMotif = motif;
-            p.defaultGlowRadius = glow;
             return p;
         };
 
@@ -49,8 +44,7 @@
                  @"#143329", @"#44695D",
                  @"#E8FFF4", @"#B5EED4",
                  @"#F6FFFA", @"#8EE5B8",
-                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATDecorMotifRanaCat, 10.0),
+                 LCATDecorMotifRanaCat),
 
             // 1. 樱梦
             make(@"sakura_dream", @"樱梦", @"粉白色 · 樱花飘落 · 浅色液态玻璃", NO,
@@ -58,8 +52,7 @@
                  @"#3A1F2C", @"#7A5364",
                  @"#FFF6F9", @"#FFE2EC",
                  @"#FFFBFD", @"#FFC4D8",
-                 LCATButtonStyleSoftPastel, LCATPopupStyleLiquidGlass,
-                 LCATDecorMotifSakura, 9.0),
+                 LCATDecorMotifSakura),
 
             // 2. 星海
             make(@"star_sea", @"星海", @"深邃夜蓝 · 浩瀚星空 · 星光", YES,
@@ -67,8 +60,7 @@
                  @"#EEF5FF", @"#A9C0E2",
                  @"#091026", @"#142447",
                  @"#12203E", @"#5DA9FF",
-                 LCATButtonStyleAnimeRim, LCATPopupStyleFrostedDark,
-                 LCATDecorMotifStar, 14.0),
+                 LCATDecorMotifStar),
 
             // 3. 月辉
             make(@"moon_glow", @"月辉", @"银白与淡紫 · 弯月流光 · 梦幻风格", NO,
@@ -76,8 +68,7 @@
                  @"#241F3D", @"#5E5782",
                  @"#F5F3FF", @"#E1DBFA",
                  @"#FAF9FF", @"#CFC4FF",
-                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATDecorMotifMoon, 12.0),
+                 LCATDecorMotifMoon),
 
             // 4. 冰璃
             make(@"ice_crystal", @"冰璃", @"冰晶澄蓝 · 通透玻璃 · 飘雪特效", NO,
@@ -85,8 +76,7 @@
                  @"#112D3E", @"#456E85",
                  @"#EDF9FF", @"#CBEBFF",
                  @"#F5FCFF", @"#9AE0FF",
-                 LCATButtonStyleLiquidPill, LCATPopupStyleLiquidGlass,
-                 LCATDecorMotifCrystal, 11.0),
+                 LCATDecorMotifCrystal),
 
             // 5. 绯夜
             make(@"crimson_night", @"绯夜", @"曜黑猩红 · 彼岸花瓣 · 暗黑二次元", YES,
@@ -94,8 +84,7 @@
                  @"#FFF0F2", @"#D1A3AE",
                  @"#12080D", @"#280E18",
                  @"#220E16", @"#E83A59",
-                 LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
-                 LCATDecorMotifSpiderLily, 15.0),
+                 LCATDecorMotifSpiderLily),
 
             // 6. 翡翠
             make(@"emerald_forest", @"翡翠", @"青翠林海 · 荧光流萤 · 清雅质感", YES,
@@ -103,8 +92,7 @@
                  @"#ECFFF8", @"#9AD4BF",
                  @"#0A1F1C", @"#143832",
                  @"#112E29", @"#45D9A8",
-                 LCATButtonStyleLiquidPill, LCATPopupStyleFrostedDark,
-                 LCATDecorMotifLeaf, 12.0),
+                 LCATDecorMotifLeaf),
 
             // 7. 晨曦
             make(@"morning_dawn", @"晨曦", @"金白暖阳 · 柔和光晕 · 治愈系风格", NO,
@@ -112,8 +100,7 @@
                  @"#3B2814", @"#7A6043",
                  @"#FFFDF5", @"#FCECD1",
                  @"#FFFCF4", @"#F5D28E",
-                 LCATButtonStyleSoftPastel, LCATPopupStyleCleanLight,
-                 LCATDecorMotifSunHalo, 10.0),
+                 LCATDecorMotifSunHalo),
 
             // 8. 幻蝶
             make(@"phantom_butterfly", @"幻蝶", @"紫蓝霓光 · 灵蝶漫舞 · 幻梦微光", YES,
@@ -121,8 +108,7 @@
                  @"#F4F0FF", @"#BBB0DE",
                  @"#16102B", @"#241C47",
                  @"#211940", @"#9B72FF",
-                 LCATButtonStyleAnimeRim, LCATPopupStyleAnimeFramed,
-                 LCATDecorMotifButterfly, 14.0),
+                 LCATDecorMotifButterfly),
         ];
     });
     return presets;

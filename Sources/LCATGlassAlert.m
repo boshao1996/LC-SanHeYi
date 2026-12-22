@@ -583,7 +583,7 @@ static NSString *LCATGlassReflowedMessage(NSString *text) {
     }
     return joined;
 }
-// 恢复默认确认弹窗（悬浮球「恢复所有默认设置？」/主题「恢复默认设置？」）
+// 恢复默认确认弹窗（悬浮球「恢复所有默认设置？」/主题「恢复主题与布局默认？」）
 // 正文整段红字警示；其它弹窗不走这里。
 static BOOL LCATGlassIsRestoreDefaultsTitle(NSString *title) {
     return [title containsString:@"恢复"] && [title containsString:@"默认"];

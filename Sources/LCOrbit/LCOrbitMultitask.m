@@ -131,7 +131,27 @@ static void SignalGuestVideo(NSString *action,NSString *bundle,NSString *contain
     CFNotificationCenterPostNotification(CFNotificationCenterGetDarwinNotifyCenter(),
         (__bridge CFStringRef)name,NULL,NULL,YES);
 }
+// PiP 任务身份：窗口场景 shouldIgnoreSceneUpdates，或 PiPManager
+// displayingVC 正是该窗口的场景。只豁免这一份，其他任务照常信号。
+static BOOL WindowIsPiPTask(id window) {
+    if(!window || ![LCOrbitMultitask isPiPActive]) return NO;
+    id scene=Call(window,@"appSceneVC");
+    SEL ignore=NSSelectorFromString(@"shouldIgnoreSceneUpdates");
+    if([scene respondsToSelector:ignore] &&
+       ((BOOL(*)(id,SEL))objc_msgSend)(scene,ignore)) return YES;
+    id manager=Call(NSClassFromString(@"PiPManager"),@"shared");
+    id displaying=Call(manager,@"displayingVC");
+    return displaying && scene && displaying==scene;
+}
+static NSString *PiPTaskKey(void) {
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
+        if(entry.window && WindowIsPiPTask(entry.window))
+            return [NSString stringWithFormat:@"%@/%@",entry.bundle,entry.container];
+    return nil;
+}
 static void SignalWindowVideo(NSString *action,id window) {
+    // PiP 任务不发暂停类信号；playing 照常（进入任务续播）。
+    if(![action isEqualToString:@"playing"] && WindowIsPiPTask(window)) return;
     for(LCOrbitTaskWindow *entry in [TaskWindows copy])
         if(entry.window==window) {
             SignalGuestVideo(action,entry.bundle,entry.container);
@@ -139,15 +159,52 @@ static void SignalWindowVideo(NSString *action,id window) {
         }
 }
 static void SignalAllGuestVideo(NSString *action) {
-    // Active PiP is deliberate floating video; never pause under it.
-    if([LCOrbitMultitask isPiPActive]) return;
-    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
-        if(entry.window) SignalGuestVideo(action,entry.bundle,entry.container);
+    // PiP 活跃只豁免 PiP 那一份任务，其他任务照常暂停/信号；
+    // 旧版整体返回，其他任务视频在后台继续播。
+    NSString *pipKey=[action isEqualToString:@"playing"]?nil:PiPTaskKey();
+    NSMutableSet<NSString *> *sent=[NSMutableSet set];
+    for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
+        if(!entry.window) continue;
+        NSString *key=[NSString stringWithFormat:@"%@/%@",entry.bundle,entry.container];
+        if([key isEqualToString:pipKey] || [sent containsObject:key]) continue;
+        [sent addObject:key];
+        SignalGuestVideo(action,entry.bundle,entry.container);
+    }
     id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
     if([nativeTasks isKindOfClass:NSArray.class])
-        for(id task in nativeTasks)
-            if([task isKindOfClass:NSDictionary.class] && [task[@"running"] boolValue])
-                SignalGuestVideo(action,task[@"bundle"],task[@"container"]);
+        for(id task in nativeTasks) {
+            if(![task isKindOfClass:NSDictionary.class] || ![task[@"running"] boolValue]) continue;
+            NSString *key=[NSString stringWithFormat:@"%@/%@",task[@"bundle"],task[@"container"]];
+            if([key isEqualToString:pipKey] || [sent containsObject:key]) continue;
+            [sent addObject:key];
+            SignalGuestVideo(action,task[@"bundle"],task[@"container"]);
+        }
+}
+// 滑入动画未完成时暂缓 playing：didActivateWindow 先登记活动窗口，
+// 动画完成/场景就绪后 finish 再发，避免视频在滑入途中提前续播。
+static __weak id DeferredPlayingWindow;
+static void SignalPlayingDelayed(NSString *bundle,NSString *container) {
+    // 原生/轮询路径没有动画完成回调：延迟后复查仍是活动任务才发。
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.5*NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),^{
+        id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
+        if([nativeTasks isKindOfClass:NSArray.class])
+            for(id task in nativeTasks)
+                if([task isKindOfClass:NSDictionary.class] &&
+                   [task[@"active"] boolValue] &&
+                   [task[@"bundle"] isEqual:bundle] &&
+                   [task[@"container"] isEqual:container]) {
+                    SignalGuestVideo(@"playing",bundle,container);
+                    return;
+                }
+        for(LCOrbitTaskWindow *entry in [TaskWindows copy])
+            if(entry.window && entry.window==ActiveWindow &&
+               [entry.bundle isEqual:bundle] &&
+               [entry.container isEqual:container]) {
+                SignalGuestVideo(@"playing",bundle,container);
+                return;
+            }
+    });
 }
 static void InstallAppLifecycleVideoSignals(void);
 static void PauseAllGuestVideo(void) {
@@ -172,7 +229,8 @@ static NSString *LastActiveNativeKey;
 // 不靠这里补发。iPhone/iPad 布局与列表/悬浮球进入的 #244 行为
 // 不受影响（presentation!=2 直接放行）。
 static BOOL TopRowSwitcherPreviewing(void) {
-    if([LCOrbitMultitask taskSwitcherPresentation]!=2) return NO;
+    // 三种布局（新/iPhone/iPad）预览都保护：切换器打开期间只预览
+    // 不进入，不发续播。真正进入走 activateTask/didActivateWindow。
     for(UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if(![scene isKindOfClass:UIWindowScene.class]) continue;
         for(UIWindow *window in ((UIWindowScene *)scene).windows)
@@ -196,8 +254,7 @@ static void CheckNativeActiveTransition(void) {
                      task[@"bundle"],task[@"container"]];
                 if(key && !previewing &&
                    ![key isEqualToString:LastActiveNativeKey])
-                    SignalGuestVideo(@"playing",task[@"bundle"],
-                                     task[@"container"]);
+                    SignalPlayingDelayed(task[@"bundle"],task[@"container"]);
                 break;
             }
     if(!previewing) LastActiveNativeKey=key;
@@ -220,7 +277,7 @@ static void CheckNativeActiveTransition(void) {
                         entry.bundle,entry.container];
             if(visibleBaselineSet && !previewing &&
                ![visibleKey isEqualToString:lastVisibleKey])
-                SignalGuestVideo(@"playing",entry.bundle,entry.container);
+                SignalPlayingDelayed(entry.bundle,entry.container);
             break;
         }
     }
@@ -259,22 +316,26 @@ static void InstallAppLifecycleVideoSignals(void) {
 }
 @implementation LCOrbitMultitask
 + (void)pauseActiveGuestVideoForTaskSwitcher {
-    // Only the task the switcher opened over; background tasks were
-    // already paused when they were hidden. Active PiP is deliberate
-    // floating video; never pause under it. The guest keeps the saved
-    // rate until an explicit "playing" signal, so cancelling the
-    // switcher leaves the video paused, as requested.
-    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI] || [self isPiPActive]) return;
-    for(LCOrbitTaskWindow *entry in [TaskWindows copy])
-        if(entry.window && entry.window==ActiveWindow) {
-            SignalGuestVideo(@"background",entry.bundle,entry.container);
-            return;
-        }
-    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
-    if([nativeTasks isKindOfClass:NSArray.class])
-        for(id task in nativeTasks)
-            if([task isKindOfClass:NSDictionary.class] && [task[@"active"] boolValue])
-                SignalGuestVideo(@"background",task[@"bundle"],task[@"container"]);
+    // 切换器打开暂停全部预览任务（不只当前）：预览会把后台任务
+    // 窗口露出来，应用可能自启播放。PiP 那份豁免（SignalAll 内判）。
+    // 取消切换器不续播，进入任务才发 playing。
+    if(!NSThread.isMainThread || ![LCOrbitHost isHostUI]) return;
+    SignalAllGuestVideo(@"background");
+}
++ (void)deferGuestVideoPlayingForWindow:(id)window {
+    DeferredPlayingWindow=window;
+    // 兜底：动画完成回调丢失时超时自愈，仍是活动窗口才续播。
+    __weak id weakWindow=window;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(1.2*NSEC_PER_SEC)),
+                   dispatch_get_main_queue(),^{
+        [self finishDeferredGuestVideoPlayingForWindow:weakWindow];
+    });
+}
++ (void)finishDeferredGuestVideoPlayingForWindow:(id)window {
+    if(DeferredPlayingWindow!=window) return;
+    DeferredPlayingWindow=nil;
+    // 动画完成时已不是活动窗口（中途回家/切走）就不续播。
+    if(ActiveWindow==window) SignalWindowVideo(@"playing",window);
 }
 + (void)resumeActiveGuestVideo {
     // Entering the already-current task from the dock: its window is
@@ -360,7 +421,7 @@ static void InstallAppLifecycleVideoSignals(void) {
     return [self isDockWindowMode] && [self usesAdaptiveSwitcher] && SharedDefaults() &&
         ![self usesNativeTaskWindows];
 }
-+ (BOOL)usesAdaptiveSwitcher { return ![self usesSystemMenu]; }
++ (BOOL)usesAdaptiveSwitcher { return YES; }
 + (BOOL)usesNativeTaskWindows {
     // 呈现方式判定必须带开关：旧版不带，iPad 布局时没开多任务也恒为
     // 真，残留坞判定把 hasActiveGuest 永远当真、坞收不掉。
@@ -386,10 +447,9 @@ static void InstallAppLifecycleVideoSignals(void) {
     [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskConfigurationChangedNotification object:self];
     return YES;
 }
-+ (BOOL)usesSystemMenu { return NO; }
 + (BOOL)shouldShowFloatingMenu {
     id module=[[LCOrbitStorage preferences] objectForKey:@"LCOrbit.module.FloatingMenu.enabled"];
-    return (!module || [module boolValue]) && !([self isEnabled] && [self usesSystemMenu]);
+    return !module || [module boolValue];
 }
 + (BOOL)setEnabled:(BOOL)enabled error:(NSError **)error {
     if(!NSThread.isMainThread) return Fail(error,@"请在 LC 主界面调整全屏多任务。");
@@ -531,7 +591,7 @@ static void InstallAppLifecycleVideoSignals(void) {
     if([task[@"native"] boolValue]) {
         Class manager=NativeManager();SEL activate=NSSelectorFromString(@"orbitActivateTaskWithBundleId:dataUUID:");
         if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,task[@"path"],task[@"uuid"])) {
-            SignalGuestVideo(@"playing",task[@"path"],task[@"uuid"]);
+            SignalPlayingDelayed(task[@"path"],task[@"uuid"]);
             return YES;
         }
     } else {
@@ -612,7 +672,11 @@ static void InstallAppLifecycleVideoSignals(void) {
     ActiveWindow=window;
     // Resume video we paused when this Guest went home, whatever mode
     // brought it back; a no-op in the Guest if nothing was auto-paused.
-    SignalWindowVideo(@"playing",window);
+    // 滑入动画中暂缓，动画完成 finishDeferred 再发。
+    if(DeferredPlayingWindow && DeferredPlayingWindow!=window)
+        DeferredPlayingWindow=nil; // 新激活作废旧暂缓
+    if(DeferredPlayingWindow!=window)
+        SignalWindowVideo(@"playing",window);
     // Guest dock tap hands off via native link: it stamps the shared
     // config so the host knows this activation is a single-task dock
     // launch (slide in, close the previous task) even with switch off.
@@ -627,7 +691,7 @@ static void InstallAppLifecycleVideoSignals(void) {
     if(![self isDockWindowMode]) return;
     if([self isManagingWindows]) for(id other in [self windows]) if(other!=window) {
         SetVisible(other,NO);
-        if(![self isPiPActive]) SignalWindowVideo(@"background",other);
+        SignalWindowVideo(@"background",other); // PiP 那份在内豁免
     }
     if(DockSingleWindowMode && ![self isUserMultitaskEnabled]) {
         // Strict single-task: once the target is in, close every other
@@ -638,6 +702,9 @@ static void InstallAppLifecycleVideoSignals(void) {
                        dispatch_get_main_queue(),^{
             if(!DockSingleWindowMode || [self isUserMultitaskEnabled]) return;
             id target=weakTarget;
+            // 执行时复查目标仍是活动窗口：期间已回家/切到别的任务
+            // 就不关其他任务，避免误关刚切过去的任务。
+            if(!target || ActiveWindow!=target) return;
             for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
                 id other=entry.window;
                 if(!other || other==target || entry.closing) continue;
@@ -667,40 +734,25 @@ static void InstallAppLifecycleVideoSignals(void) {
         object:self userInfo:@{@"expanded":@NO}];
 }
 + (void)didHideWindow:(id)window {
+    if(DeferredPlayingWindow==window) DeferredPlayingWindow=nil;
     if(ActiveWindow!=window) return;
     ActiveWindow=nil;
-    if(![self isPiPActive]) SignalWindowVideo(@"background",window);
+    SignalWindowVideo(@"background",window);
     RefreshAutomaticPiP();
     if([self isDockWindowMode]) [NSNotificationCenter.defaultCenter postNotificationName:LCOrbitMultitaskMenuRequestedNotification
         object:self userInfo:@{@"expanded":@NO}];
 }
 + (BOOL)isCurrentGuest:(NSDictionary *)guest {
-    // 不带开关门控：没开多任务时宿主里列表打开的窗口也是当前应用，
-    // 否则红叉/房子认不出当前应用、点了没反应。
+    // 身份严格匹配：同名另一份容器不认作当前，避免红叉关错容器。
+    // 没开多任务时列表打开的窗口也是当前应用（活动窗口判定）。
     if([guest[@"builtin"] boolValue]) return NO;
     NSDictionary *native=NativeTask(guest);
     if(MatchingNativeTask(guest,native)) return [native[@"active"] boolValue];
     for(LCOrbitTaskWindow *entry in TaskWindows)
-        if(entry.window && entry.window==ActiveWindow && [entry.bundle isEqual:guest[@"path"]] &&
-           [entry.container isEqual:guest[@"uuid"]] && [entry.folder isEqual:CanonicalFolder(guest[@"folder"])]) return YES;
-    // 同步兜底：列表原生启动的窗口容器/作用域与坞扫描可能对不上
-    // （private/shared、容器 UUID 不同），身份严格匹配会让当前应用
-    // 不被认作当前、红叉关不掉。活动窗口同名且只有一个时认它。
-    NSUInteger sameName=0; BOOL activeSameName=NO;
-    for(LCOrbitTaskWindow *entry in TaskWindows) {
-        if(!entry.window || ![entry.bundle isEqual:guest[@"path"]]) continue;
-        sameName++; if(entry.window==ActiveWindow) activeSameName=YES;
-    }
-    if(activeSameName && sameName==1) return YES;
-    id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
-    if([nativeTasks isKindOfClass:NSArray.class]) {
-        NSUInteger nativeSame=0; BOOL nativeActive=NO;
-        for(id task in nativeTasks) {
-            if(![task isKindOfClass:NSDictionary.class] || ![task[@"bundle"] isEqual:guest[@"path"]]) continue;
-            nativeSame++; if([task[@"active"] boolValue]) nativeActive=YES;
-        }
-        if(nativeActive && nativeSame==1) return YES;
-    }
+        if(entry.window && entry.window==ActiveWindow &&
+           [entry.bundle isEqual:guest[@"path"]] &&
+           [entry.container isEqual:guest[@"uuid"]] &&
+           (!entry.folder || [entry.folder isEqual:CanonicalFolder(guest[@"folder"])]) return YES;
     return NO;
 }
 // Use LC's own PiPManager rather than creating another AVKit controller.
@@ -756,6 +808,7 @@ static void InstallAppLifecycleVideoSignals(void) {
         SEL home=NSSelectorFromString(@"orbitShowHome");
         if([manager respondsToSelector:home]) ((BOOL(*)(id,SEL))objc_msgSend)(manager,home);
     }
+    DeferredPlayingWindow=nil;
     PauseAllGuestVideo();
     for(id window in [self windows]) SetVisible(window,NO);
     ActiveWindow=nil;
@@ -815,46 +868,23 @@ static void InstallAppLifecycleVideoSignals(void) {
         if([manager respondsToSelector:close] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,guest[@"path"],guest[@"uuid"])) return YES;
         // 原生接口关不掉时继续走窗口路径，不直接报失败。
     }
-    {   // 原生任务容器对不上时，同名唯一任务按它自己的容器关。
-        id nativeTasks=Call(NativeManager(),@"orbitRunningTasks");
-        NSDictionary *only=nil; NSUInteger count=0;
-        if([nativeTasks isKindOfClass:NSArray.class]) for(id task in nativeTasks) {
-            if(![task isKindOfClass:NSDictionary.class] || ![task[@"bundle"] isEqual:guest[@"path"]] ||
-               ![task[@"running"] boolValue]) continue;
-            only=task; count++;
-        }
-        if(count==1 && TaskPathComponent(only[@"container"])) {
-            Class manager=NativeManager();SEL close=NSSelectorFromString(@"orbitCloseTaskWithBundleId:dataUUID:");
-            if([manager respondsToSelector:close] &&
-               ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,close,guest[@"path"],only[@"container"])) return YES;
-        }
-    }
     NSString *folder=CanonicalFolder(guest[@"folder"]);
-    // 先扫现有窗口（列表原生启动的窗口可能没登记），再按同名唯一兜底，
-    // 避免身份对不上时报“在其他任务中运行”关不掉（视频红叉问题）。
+    // 先扫现有窗口（列表原生启动的窗口可能没登记）。只关身份精确
+    // 对得上的窗口（包名+容器，作用域已知时也要对上）；同名另一份
+    // 容器绝不兜底关，身份对不上走下面报错提示。
     if([self respondsToSelector:@selector(recordExistingWindows)])
         [self recordExistingWindows];
-    // 只数真正在运行的同名窗口：失效登记会让 sameBundle>1，
-    // 身份兜底被挡住，当前应用红叉关不掉（视频）。
-    NSMutableArray<LCOrbitTaskWindow *> *runningSame=[NSMutableArray array];
     for(LCOrbitTaskWindow *entry in [TaskWindows copy]) {
         id window=entry.window;
         if(!window) { [TaskWindows removeObject:entry]; continue; }
-        if(![entry.bundle isEqual:guest[@"path"]]) continue;
+        if(![entry.bundle isEqual:guest[@"path"]] ||
+           ![entry.container isEqual:guest[@"uuid"]] ||
+           (entry.folder && ![entry.folder isEqual:folder])) continue;
         id scene=Call(window,@"appSceneVC");
         SEL isRunning=NSSelectorFromString(@"isAppRunning");
-        if([scene respondsToSelector:isRunning] &&
-           ((BOOL(*)(id,SEL))objc_msgSend)(scene,isRunning) &&
-           [window respondsToSelector:NSSelectorFromString(@"closeWindow")])
-            [runningSame addObject:entry];
-    }
-    for(LCOrbitTaskWindow *entry in runningSame) {
-        id window=entry.window;
-        BOOL exact=[entry.container isEqual:guest[@"uuid"]] &&
-            (!entry.folder || [entry.folder isEqual:folder]);
-        // 精确匹配、或同名唯一运行窗口、或就是当前活动窗口，都关它；
-        // 多个同名且都不是活动窗口时不乱关。
-        if(!exact && runningSame.count!=1 && window!=ActiveWindow) continue;
+        if(![scene respondsToSelector:isRunning] ||
+           !((BOOL(*)(id,SEL))objc_msgSend)(scene,isRunning) ||
+           ![window respondsToSelector:NSSelectorFromString(@"closeWindow")]) continue;
         if(entry.closing) return Fail(error,@"应用正在关闭，请稍后重试。");
         entry.closing=YES;
         ((void(*)(id,SEL))objc_msgSend)(window,NSSelectorFromString(@"closeWindow"));
@@ -870,7 +900,7 @@ static void InstallAppLifecycleVideoSignals(void) {
     if([service respondsToSelector:current] && [service respondsToSelector:home] &&
        ((BOOL(*)(id,SEL,id))objc_msgSend)(service,current,guest))
         return ((BOOL(*)(id,SEL,id,id,NSError**))objc_msgSend)(service,home,@"ui",nil,error);
-    return Fail(error,@"该应用在其他 LiveContainer/任务中运行，请回 LC 主界面关闭。");
+    return Fail(error,@"身份对不上，未关闭同名其他任务。请回 LC 列表确认后再关。");
 }
 + (BOOL)launchGuest:(NSDictionary *)guest error:(NSError **)error {
     if(!NSThread.isMainThread || ![self isDockWindowMode]) return Fail(error,@"全屏多任务仅在已启用的 LC 宿主中可用。");
@@ -886,8 +916,9 @@ static void InstallAppLifecycleVideoSignals(void) {
         Class manager=NativeManager();SEL activate=NSSelectorFromString(@"orbitActivateTaskWithBundleId:dataUUID:");
         if([manager respondsToSelector:activate] && ((BOOL(*)(id,SEL,id,id))objc_msgSend)(manager,activate,guest[@"path"],guest[@"uuid"])) {
             // Entering the task resumes video the switcher/home paused;
-            // the native path has no didActivateWindow to do it.
-            SignalGuestVideo(@"playing",guest[@"path"],guest[@"uuid"]);
+            // the native path has no didActivateWindow to do it. Delayed
+            // + rechecked so the slide-in finishes first.
+            SignalPlayingDelayed(guest[@"path"],guest[@"uuid"]);
             return YES;
         }
         return Fail(error,@"系统窗口暂不可激活，请从系统多任务切回。");

@@ -989,6 +989,8 @@ static void Activate(UIViewController *window,SEL selector) {
     DockSwitchBringingToFront=YES;
     [window.view.superview bringSubviewToFront:window.view];
     DockSwitchBringingToFront=NO;
+    // 滑入完全进入（动画完成）才发 playing 续播。
+    [LCOrbitMultitask deferGuestVideoPlayingForWindow:window];
     [LCOrbitMultitask didActivateWindow:window];
     UpdateScene(window,nil);
     NotifyReactivatedGuest(window);
@@ -1021,6 +1023,8 @@ static void Activate(UIViewController *window,SEL selector) {
             }
             for(UIViewController *other in [LCOrbitMultitask windows])
                 if(other!=target) SetVisible(other,selector,NO);
+            if(target)
+                [LCOrbitMultitask finishDeferredGuestVideoPlayingForWindow:target];
         }];
     };
     if(sceneReady) { playSlide(); return; }
@@ -1444,10 +1448,11 @@ static void PiPStarting(id manager,SEL selector,id controller) {
     }
     if(Fullscreen() && found.count) {
         InstallFinalSceneHook();
+        // 只激活真实活动窗口：活动窗口隐藏/不存在时不任取后台任务
+        // 激活（NSSet 顺序任意，会把后台应用莫名拉到前台）。
         UIViewController *active=[self activeWindow];
-        if(active.view.hidden || active.view.alpha<.1) active=nil;
-        if(!active) for(UIViewController *window in found)
-            if(!window.view.hidden) active=window;
+        if(!active || ![found containsObject:active] ||
+           active.view.hidden || active.view.alpha<.1) active=nil;
         for(UIViewController *window in found) LayoutFullscreen(window);
         if(active && !OrbitPiPProtectedWindow(active))
             Activate(active,NSSelectorFromString(@"orbit_activate"));

@@ -38,6 +38,16 @@ static const int64_t kLCMultiDownloadMaxBlockBytes = 8 * 1024 * 1024;
 static const int64_t kLCMultiDownloadTargetBlockCount = 128;
 static const NSTimeInterval kLCMultiDownloadProgressInterval = 0.25;
 
+/// Weak-validator comparison form: W/"x" and "x" are the same
+/// validator, and some CDNs flip the W/ prefix (or mint a fresh
+/// ETag) per connection for byte-identical content.
+static NSString *LCMultiDownloadNormalizedETag(NSString *etag) {
+    NSString *text = [etag stringByTrimmingCharactersInSet:
+        [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    if ([text hasPrefix:@"W/"]) text = [text substringFromIndex:2];
+    return text.length ? text : nil;
+}
+
 static NSError *LCMultiDownloadError(LCUpdaterMultiDownloadErrorCode code, NSString *message) {
     return [NSError errorWithDomain:LCUpdaterMultiDownloadErrorDomain
                                code:code
@@ -735,6 +745,15 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     BOOL _resumedAttempt; // this attempt splices persisted blocks
     NSString *_validatorETag;
     NSString *_validatorLastModified;
+    // First-response fingerprint, recorded even when the server
+    // sends no validators: total size + Last-Modified (when
+    // present) + when we saw them. Every later segment response
+    // is re-checked against it before its bytes are spliced in,
+    // so a file swapped mid-download (same URL, no ETag) is
+    // caught by size/time instead of silently mixing versions.
+    int64_t _firstResponseTotal; // -1 unknown
+    NSString *_firstResponseModified;
+    NSTimeInterval _firstResponseTime;
     int64_t _totalLength;      // -1 when unknown
     int64_t _knownTotalLength; // from probe / single response, -1 unknown
     int64_t _downloadedBytes;  // bytes on disk, incl. resumed blocks
@@ -774,6 +793,7 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     _completionBlocks = [NSMutableArray array];
     _callbackLock = [[NSLock alloc] init];
     _stage = LCMultiDownloadStageProbe;
+    _firstResponseTotal = -1;
     _totalLength = -1;
     _knownTotalLength = -1;
     _lastReportedProgress = 0.0;
@@ -1280,6 +1300,13 @@ didReceiveResponse:(NSURLResponse *)response
             if (http.statusCode == 206) {
                 if (hasRange && rangeStart == 0 && rangeTotal > 0) {
                     _knownTotalLength = rangeTotal;
+                    if (_firstResponseTotal <= 0) {
+                        _firstResponseTotal = rangeTotal;
+                        _firstResponseModified =
+                            [[http valueForHTTPHeaderField:@"Last-Modified"] copy];
+                        _firstResponseTime =
+                            [NSDate timeIntervalSinceReferenceDate];
+                    }
                     if (response.URL) {
                         _effectiveURL = response.URL;
                     }
@@ -1342,21 +1369,43 @@ didReceiveResponse:(NSURLResponse *)response
                 // server content is unchanged. A validator change
                 // invalidates the resume state; degradation then
                 // re-downloads every block instead of mixing versions.
-                NSString *etag = [http valueForHTTPHeaderField:@"ETag"];
+                NSString *etag = LCMultiDownloadNormalizedETag(
+                    [http valueForHTTPHeaderField:@"ETag"]);
                 NSString *modified =
                     [http valueForHTTPHeaderField:@"Last-Modified"];
+                // Record the first-response fingerprint if the
+                // probe did not (no-validator servers included).
+                if (_firstResponseTotal <= 0 && rangeTotal > 0) {
+                    _firstResponseTotal = rangeTotal;
+                    _firstResponseModified = [modified copy];
+                    _firstResponseTime =
+                        [NSDate timeIntervalSinceReferenceDate];
+                }
                 // Only enforce when actually splicing persisted
-                // bytes: some CDNs hand out varying ETags across
-                // parallel connections for identical content, and
-                // a fresh attempt has nothing stale to protect.
+                // bytes: a fresh attempt has nothing stale to
+                // protect. An ETag mismatch ALONE no longer
+                // downgrades: CDNs mint per-connection ETags for
+                // identical content, and the range total already
+                // matched _totalLength above. Content is treated
+                // as changed only when Last-Modified also differs
+                // (or the fingerprint size/time disagrees) — weak
+                // comparison first, so W/"x" vs "x" never trips.
                 BOOL splicing = _resumedAttempt ||
-                                context.receivedLength > 0;
-                BOOL validatorChanged = splicing &&
-                    ((etag.length > 0 && _validatorETag.length > 0 &&
-                     ![etag isEqualToString:_validatorETag]) ||
+                                context.receivedLength > 0 ||
+                                _completedBlockIndexes.count > 0;
+                BOOL modifiedDiffers = modified.length > 0 &&
+                    _validatorLastModified.length > 0 &&
+                    ![modified isEqualToString:_validatorLastModified];
+                BOOL fingerprintDiffers =
+                    (_firstResponseTotal > 0 && rangeTotal > 0 &&
+                     rangeTotal != _firstResponseTotal) ||
                     (modified.length > 0 &&
-                     _validatorLastModified.length > 0 &&
-                     ![modified isEqualToString:_validatorLastModified]));
+                     _firstResponseModified.length > 0 &&
+                     ![modified isEqualToString:_firstResponseModified]);
+                // ETag difference alone (weak-normalized above,
+                // size+range already matched) is tolerated.
+                BOOL validatorChanged = splicing &&
+                    (modifiedDiffers || fingerprintDiffers);
                 if (validatorChanged) {
                     _resumeInvalidated = YES;
                     context.immediateDowngrade = YES;
@@ -1611,8 +1660,15 @@ didCompleteWithError:(NSError * _Nullable)error {
             context.receivedLength = 0;
         }
         if (context.blockIndex >= 0) {
-            _partialBlockBytes[@(context.blockIndex)] =
-                @(context.receivedLength);
+            // A 0-byte failure is not a partial block: recording
+            // @(0) made the block count as resumed/splicing and
+            // inflated partial bookkeeping for no persisted byte.
+            if (context.receivedLength > 0) {
+                _partialBlockBytes[@(context.blockIndex)] =
+                    @(context.receivedLength);
+            } else {
+                [_partialBlockBytes removeObjectForKey:@(context.blockIndex)];
+            }
         }
         context.failureError = nil;
         context.httpStatus = 0;

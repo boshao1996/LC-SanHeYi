@@ -95,6 +95,9 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
                 containerUUID:(nullable NSString *)containerUUID
            fromViewController:(UIViewController *)presenter
               completionError:(nullable void (^)(NSString * _Nullable errorMessage))completionError;
+// 该应用是否正在运行（多任务/保活任务里有它）。卸载前预检用：
+// 运行中删包/删容器会失败或留残留，应先提示用户关闭。
++ (BOOL)isEntryRunning:(LCATAppEntry *)entry;
 // Uninstall; when deleteContainers is YES the data containers are deleted
 // and their keychain items (alias = container folder name, same labelling
 // LiveContainer uses) are removed as well.

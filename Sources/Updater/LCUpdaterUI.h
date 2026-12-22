@@ -53,9 +53,5 @@ void LCUpdaterPresentUnlock(UIViewController * _Nullable host,
                             NSURL * _Nullable payURL,
                             NSURL * _Nullable sourceURL,
                             void (^ _Nullable completion)(BOOL success));
-/// Upstream 1.5.23 auto-translation: completion(translated) only when
-/// a key is configured and text language differs from UI language.
-void LCUpdaterMaybeTranslateText(NSString * _Nullable text,
-                                 void (^completion)(NSString *translated));
 
 NS_ASSUME_NONNULL_END

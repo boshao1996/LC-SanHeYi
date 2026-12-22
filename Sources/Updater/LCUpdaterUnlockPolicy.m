@@ -522,21 +522,27 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
             if (!msg.length && text.length && text.length <= 200) {
                 msg = LCUpdaterTrimmed(text);
             }
-        } else if (LCUpdaterUnlockMessageIsExactSuccess(msg)) {
-            // The server's own anchored success wording ("ok，解锁成功")
-            // decides even when its code convention differs from the
-            // verified esign one (0 / "ok" / status-style backends
-            // were titled 解锁失败 over a success message). Negated
-            // wording never reaches here (matcher rejects it), and
-            // non-anchored text still falls through to code/flag.
-            success = YES;
         } else {
             id code = dict[@"code"] ?: nested[@"code"];
             id flag = dict[@"success"] ?: nested[@"success"] ?:
                       dict[@"status"] ?: nested[@"status"] ?:
                       dict[@"state"] ?: nested[@"state"] ?:
                       dict[@"result"] ?: nested[@"result"];
-            if (code != nil && ![code isKindOfClass:[NSNull class]]) {
+            // An explicit code/flag verdict decides first: anchored
+            // success wording must not override an explicit failure
+            // code/flag ({"code":0,"msg":"解锁成功"} is a failure
+            // verdict with boilerplate text, not an authorization).
+            // The exact-success message only decides when neither
+            // code nor flag is present (msg-only backends).
+            BOOL codePresent = code != nil &&
+                ![code isKindOfClass:[NSNull class]] &&
+                !([code isKindOfClass:[NSString class]] &&
+                  !LCUpdaterTrimmed(code).length);
+            BOOL flagPresent = flag != nil &&
+                ![flag isKindOfClass:[NSNull class]] &&
+                !([flag isKindOfClass:[NSString class]] &&
+                  !LCUpdaterTrimmed(flag).length);
+            if (codePresent) {
                 // An explicit code decides. The verified esign
                 // protocol is 1 = success / 0 = failure; 200 is
                 // accepted for HTTP-style backends. A fractional
@@ -554,7 +560,7 @@ BOOL LCUpdaterParseUnlockResponseWithStatus(NSData *data,
                 }
                 success = codeSuccess &&
                           !LCUpdaterUnlockMessageIsNegated(msg);
-            } else if (flag != nil && ![flag isKindOfClass:[NSNull class]]) {
+            } else if (flagPresent) {
                 BOOL flagSuccess = NO;
                 if ([flag isKindOfClass:[NSNumber class]]) {
                     // Only 1 (incl. JSON true) / 200 count, same as
@@ -587,14 +593,22 @@ BOOL LCUpdaterParseUnlockResponse(NSData *data, NSString **message) {
     return LCUpdaterParseUnlockResponseWithStatus(data, 200, message);
 }
 
+/// A download entry only counts when it is a real http(s) URL with
+/// a host: placeholder text ("解锁后可见", "javascript:…", a bare
+/// path) in a locked app's downloadURL field must not read as
+/// "this app is downloadable now".
 static BOOL LCUpdaterRawDownloadURLPresent(NSDictionary *dict) {
     for (NSString *key in @[@"downloadURL", @"downloadUrl",
                             @"download_url", @"ipaURL", @"ipaUrl",
                             @"ipa_url"]) {
         id value = dict[key];
-        if ([value isKindOfClass:[NSString class]] &&
-            [value stringByTrimmingCharactersInSet:
-                [NSCharacterSet whitespaceAndNewlineCharacterSet]].length) {
+        if (![value isKindOfClass:[NSString class]]) continue;
+        NSString *text = [value stringByTrimmingCharactersInSet:
+            [NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        NSURL *url = text.length ? [NSURL URLWithString:text] : nil;
+        NSString *scheme = url.scheme.lowercaseString;
+        if (([scheme isEqualToString:@"http"] ||
+             [scheme isEqualToString:@"https"]) && url.host.length) {
             return YES;
         }
     }
@@ -614,15 +628,21 @@ BOOL LCUpdaterUnlockPayloadProvesAuthorized(NSArray *rawApps) {
     if (![rawApps isKindOfClass:[NSArray class]]) {
         return NO;
     }
+    // EVERY lock-flagged app must be downloadable: one tier being
+    // open (or one app the server serves to everyone) does not
+    // prove this UDID holds the source-wide authorization while
+    // other locked apps still ship no download URL.
+    NSUInteger lockedCount = 0;
     for (id item in rawApps) {
         if (![item isKindOfClass:[NSDictionary class]]) continue;
         NSDictionary *dict = (NSDictionary *)item;
-        if (LCUpdaterSourceAppIsLocked(dict) &&
-            LCUpdaterRawDownloadURLPresent(dict)) {
-            return YES;
+        if (!LCUpdaterSourceAppIsLocked(dict)) continue;
+        lockedCount++;
+        if (!LCUpdaterRawDownloadURLPresent(dict)) {
+            return NO;
         }
     }
-    return NO;
+    return lockedCount > 0;
 }
 
 static BOOL LCUpdaterDictionaryHasUnlockURLKey(NSDictionary *dict) {

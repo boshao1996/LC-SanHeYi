@@ -177,7 +177,9 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     // skipping hidden branches here cannot resurrect it; if the host
     // un-hides it, the next pass collects and hides it again.
     if (view.hidden || view.alpha < 0.01) return;
-    if (LCATIsNativeSearchField(view) && view.window) {
+    // 不设 window 守卫：上屏前/预提交时搜索视图可能还没挂 window，
+    // 等挂上再摘就晚一帧、闪一下才消失。
+    if (LCATIsNativeSearchField(view)) {
         // Hide the outermost search-specific container (e.g. the navigation
         // bar's search container), not just the field, so no empty pill or
         // background remnant is left behind. Never ascend into generic
@@ -252,6 +254,11 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 @property (nonatomic, strong) NSMapTable<UIView *, NSDictionary *> *hiddenHostSearchViews;
 @property (nonatomic) BOOL hostSearchHiddenByLauncher;
 @property (nonatomic) BOOL enforcingHostSearchHidden;
+// 回 APP 页短时预提交观察者（order 贴 CA 提交前）：宿主在过渡中重装
+// 原生搜索栏时同帧摘掉，不闪一帧；到期/离开即摘，不常驻耗电。
+@property (nonatomic, assign) CFRunLoopObserverRef hostSearchPreCommitObserver;
+@property (nonatomic) CFTimeInterval hostSearchPreCommitDeadline;
+@property (nonatomic) BOOL hostSearchLayoutFlushInProgress;
 @property (nonatomic) BOOL lastDarkModeIconEnabled;
 @property (nonatomic) NSUInteger geometrySyncToken;
 @property (nonatomic) CGFloat lastTopInset;
@@ -558,6 +565,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 }
 
 - (void)dealloc {
+    [self disarmHostSearchPreCommitObserver];
     [NSNotificationCenter.defaultCenter removeObserver:self];
     for (id tok in self.notificationTokens) {
         [NSNotificationCenter.defaultCenter removeObserver:tok];
@@ -587,6 +595,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
     self.wasAway = NO;
     [self updateHostNavTitleHidden:!self.launcherPanel.hidden];
     [self updateHostSearchHidden:!self.launcherPanel.hidden];
+    [self armHostSearchPreCommitObserver];
     [self syncWithHostNavigationGeometry];
     // 回到 APP 界面才恢复主题导航文字色（离开时已还原系统色）
     [self applyGlobalNavigationAndTabBarAppearanceIfEnabled];
@@ -609,6 +618,7 @@ static void LCATCollectNativeSearchViews(UIView *view, UIView *skip, NSMutableAr
 
 - (void)viewDidDisappear:(BOOL)animated {
     [super viewDidDisappear:animated];
+    [self disarmHostSearchPreCommitObserver];
     self.wasAway = YES;
     [self updateHostNavTitleHidden:NO];
     [self updateHostSearchHidden:NO];
@@ -849,20 +859,26 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     }
 
     // 兜底：不经导航项挂载的原生搜索视图（顶部或底部）直接隐藏其
-    // 搜索专用容器。只扫当前窗口根控制器的可见分支，跳过 launcher
-    // 自身，其它页面的搜索框不在可见分支内，不受影响。
-    UIWindow *win = self.view.window;
-    BOOL launcherVisible = (win != nil);
+    // 搜索专用容器。只扫可见分支，跳过 launcher 自身，其它页面的
+    // 搜索框不在可见分支内，不受影响。不设 window 守卫：预提交/
+    // 上屏前 view 可能还没挂 window，等挂上再摘就晚一帧闪一下。
+    BOOL launcherVisible = YES;
     for (UIView *ancestor = self.view; ancestor; ancestor = ancestor.superview) {
         if (ancestor.hidden || ancestor.alpha < 0.01) { launcherVisible = NO; break; }
     }
-    if (win && launcherVisible) {
+    if (launcherVisible) {
         NSMutableArray<UIView *> *targets = [NSMutableArray array];
-        LCATCollectNativeSearchViews(win.rootViewController.view, self.view, targets);
-        // 导航栏可能不在根控制器视图的可见分支里，单独扫一遍。
+        // 导航栏子树先扫：iPad 顶部原生搜索栏就挂在这里，且导航栏
+        // 可能不在根控制器视图的可见分支里。
         UINavigationBar *bar = self.navigationController.navigationBar;
-        if (bar && bar.window == win) {
+        if (bar) {
             LCATCollectNativeSearchViews(bar, self.view, targets);
+        }
+        UIWindow *win = self.view.window;
+        if (win.rootViewController.view) {
+            LCATCollectNativeSearchViews(win.rootViewController.view, self.view, targets);
+        } else if (self.parentViewController.view) {
+            LCATCollectNativeSearchViews(self.parentViewController.view, self.view, targets);
         }
         for (UIView *target in targets) {
             if (![self.hiddenHostSearchViews objectForKey:target]) {
@@ -890,6 +906,74 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
         [self.navigationController.navigationBar setNeedsLayout];
         [self.parentViewController.view setNeedsLayout];
         [self.view setNeedsLayout];
+        // 摘完立刻 layoutIfNeeded，同帧收掉搜索栏留下的空间，不等下一帧
+        // 布局才消失（那一帧就是看到的闪现）。重入守卫防 layout
+        // 回调里再次摘除时递归 flush。
+        if (!self.hostSearchLayoutFlushInProgress) {
+            self.hostSearchLayoutFlushInProgress = YES;
+            [self.navigationController.navigationBar layoutIfNeeded];
+            [self.view layoutIfNeeded];
+            self.hostSearchLayoutFlushInProgress = NO;
+        }
+    }
+}
+
+- (void)armHostSearchPreCommitObserver {
+    if (self.launcherPanel.hidden) return;
+    // 只在回 APP 页/切回主题桌面的过渡期短时武装（1.5 秒），到期
+    // 自摘；不常驻，避免每轮 runloop 扫视图树耗电。
+    self.hostSearchPreCommitDeadline = CFAbsoluteTimeGetCurrent() + 1.5;
+    if (self.hostSearchPreCommitObserver) return;
+    __weak typeof(self) weakSelf = self;
+    // order 贴在 CoreAnimation 提交（2000000）之前一格：宿主本轮
+    // 重装的原生搜索栏在提交上屏前就被摘掉，不闪一帧。
+    CFRunLoopObserverRef observer = CFRunLoopObserverCreateWithHandler(
+        kCFAllocatorDefault,
+        kCFRunLoopBeforeWaiting,
+        true,
+        1999999,
+        ^(CFRunLoopObserverRef obs, CFRunLoopActivity activity) {
+            __strong typeof(weakSelf) strongSelf = weakSelf;
+            if (!strongSelf) {
+                CFRunLoopRemoveObserver(CFRunLoopGetMain(), obs, kCFRunLoopCommonModes);
+                return;
+            }
+            [strongSelf hostSearchPreCommitTick];
+        });
+    if (!observer) return;
+    self.hostSearchPreCommitObserver = observer;
+    CFRunLoopAddObserver(CFRunLoopGetMain(), observer, kCFRunLoopCommonModes);
+}
+
+- (void)disarmHostSearchPreCommitObserver {
+    if (!self.hostSearchPreCommitObserver) return;
+    CFRunLoopRemoveObserver(CFRunLoopGetMain(), self.hostSearchPreCommitObserver, kCFRunLoopCommonModes);
+    CFRelease(self.hostSearchPreCommitObserver);
+    self.hostSearchPreCommitObserver = NULL;
+}
+
+- (void)hostSearchPreCommitTick {
+    if (self.launcherPanel.hidden || self.wasAway ||
+        CFAbsoluteTimeGetCurrent() > self.hostSearchPreCommitDeadline) {
+        [self disarmHostSearchPreCommitObserver];
+        return;
+    }
+    // 廉价预检：导航项上有搜索控制器、或导航栏子树里有原生搜索
+    // 视图，才走完整摘除；没有就什么都不做，不每轮扫整棵树。
+    BOOL needsRemoval = NO;
+    for (UINavigationItem *item in [self hostSearchNavigationItems]) {
+        if (item.searchController) { needsRemoval = YES; break; }
+    }
+    if (!needsRemoval) {
+        UINavigationBar *bar = self.navigationController.navigationBar;
+        if (bar) {
+            NSMutableArray<UIView *> *targets = [NSMutableArray array];
+            LCATCollectNativeSearchViews(bar, self.view, targets);
+            needsRemoval = targets.count > 0;
+        }
+    }
+    if (needsRemoval) {
+        [self updateHostSearchHidden:YES];
     }
 }
 
@@ -970,15 +1054,49 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     self.backgroundEngine.frame = b;
 
     if (!self.launcherPanel.hidden) [self updateHostNavTitleHidden:YES];
-    // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距
+    // APP 标题：与顶部左右按钮同一行、横向居中对称，不再单独占一行留间距。
+    // iPad 常规宽度下顶部是浮动标签栏，标题按其实测底边下移避开，
+    // 下移量上限约 90；量不到（还没挂 window/帧为空）且 iPadOS 18+
+    // 时兜底下移 56。iPhone 与紧凑宽度不动；不改标签栏位置本身，
+    // 更不把它钉回底部。
     CGFloat appTitleH = 50.0;
     CGFloat appTitleW = MIN(180.0, w * 0.4);
-    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, navBarY, appTitleW, appTitleH);
+    CGFloat appTitleY = navBarY;
+    BOOL isPadRegular = (UIDevice.currentDevice.userInterfaceIdiom == UIUserInterfaceIdiomPad &&
+                         self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular);
+    if (isPadRegular) {
+        CGFloat tabBarShift = -1.0;
+        UITabBar *tabBar = self.tabBarController.tabBar;
+        if (tabBar && !tabBar.hidden && tabBar.alpha >= 0.01 &&
+            !CGRectIsEmpty(tabBar.bounds) && tabBar.window &&
+            tabBar.window == self.view.window) {
+            CGRect tabRect = [tabBar convertRect:tabBar.bounds toView:self.view];
+            if (tabRect.origin.y >= -4.0 && tabRect.origin.y < navBarY + 90.0) {
+                // 标签栏确实在顶部：标题排到它的底边，下移封顶 90。
+                tabBarShift = MIN(MAX(CGRectGetMaxY(tabRect) - navBarY, 0.0), 90.0);
+            } else if (tabRect.origin.y >= h * 0.5) {
+                // 标签栏实测在底部：顶部没有遮挡，不下移。
+                tabBarShift = 0.0;
+            }
+        }
+        if (tabBarShift < 0.0) {
+            // 量不到：iPadOS 18+ 顶部浮动标签栏是常态，兜底下移 56；
+            // 更早系统标签栏在底部，不动。
+            if (@available(iOS 18.0, *)) {
+                tabBarShift = 56.0;
+            } else {
+                tabBarShift = 0.0;
+            }
+        }
+        appTitleY = navBarY + tabBarShift;
+    }
+    self.appTitleLabel.frame = CGRectMake((w - appTitleW) * 0.5, appTitleY, appTitleW, appTitleH);
 
     // 顶部胶囊导航已去掉：分类条/应用区直接排在 APP 标题行下方，
     // 原胶囊行占的高度全部还给内容。
     // 分类条上下间距（上 16 / 下 10），与 APP 标题行、应用列表对称。
-    CGFloat contentTop = toolbarBottom + 16.0;
+    // iPad 标题下移时分类条跟着下移，不与标题重叠。
+    CGFloat contentTop = MAX(toolbarBottom + 16.0, appTitleY + appTitleH + 16.0);
     // 编辑模式「完成」按钮压在分类条右端（仅编辑时显示，临时盖住
     // 最右侧分类，不占常驻布局高度）。
     self.doneEditingButton.frame = CGRectMake(MAX(12.0, w - safe.right - 78.0),
@@ -1152,6 +1270,7 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     BOOL hostManaged = LCATIsBuiltInHostManagedMode();
     // 宿主原版列表时强制桌面网格只走 effectiveLayoutMode，不写回保存的布局值
     BOOL native = (!hostManaged && s.layoutMode == LCATLayoutModeNativeList);
+    BOOL panelWasHidden = self.launcherPanel.hidden;
     self.launcherPanel.hidden = native;
     self.returnPillGlass.hidden = !native;
     // 原生列表模式没有主题桌面，左右下角主题/布局圆按钮一并隐藏
@@ -1164,6 +1283,10 @@ static void LCATCollectVisibleBarMaxY(UIView *view, UIView *refView, CGFloat max
     LCATStyleCornerButton(self.layoutButton);
     [self updateHostNavTitleHidden:!native];
     [self updateHostSearchHidden:!native];
+    // 原生列表切回主题桌面时宿主可能重装搜索栏，短时预提交摘除兜底。
+    if (!native && panelWasHidden) {
+        [self armHostSearchPreCommitObserver];
+    }
 
     [self.backgroundEngine reloadFromSettings];
     // 头部 APP 文字走全局文字颜色（未手动设置时跟随预设/自定义背景白字），
@@ -2645,6 +2768,8 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             [weakSelf refreshApps];
             [LCATToastBannerView showInView:weakSelf.view symbolName:@"eye.slash.fill" message:[NSString stringWithFormat:@"已隐藏「%@」", name]];
         } else {
+            // 可能主份已写、兄弟份失败：刷新列表与实际状态对齐。
+            [weakSelf refreshApps];
             [weakSelf showAlertTitle:@"隐藏失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }
     }]];
@@ -3117,6 +3242,7 @@ referenceSizeForHeaderInSection:(NSInteger)section {
             // 以前按改后的值判断，隐藏提示“已取消隐藏”、恢复提示“已隐藏”。
             [LCATToastBannerView showInView:weakSelf.view symbolName:targetHidden ? @"eye.slash" : @"eye" message:targetHidden ? @"已隐藏并锁定应用" : @"已取消隐藏并解锁"];
         } else {
+            [weakSelf refreshApps];
             [weakSelf showAlertTitle:@"操作失败" message:err.localizedDescription ?: @"无法写入 LCAppInfo.plist"];
         }
     }]];
@@ -3461,23 +3587,35 @@ referenceSizeForHeaderInSection:(NSInteger)section {
 }
 
 - (void)confirmUninstallEntry:(LCATAppEntry *)entry {
+    // 运行中预检：先提示关闭，不要让用户选完删除方式才失败。
+    if ([LCATHostBridge isEntryRunning:entry]) {
+        [self showAlertTitle:@"应用正在运行"
+                     message:[NSString stringWithFormat:@"「%@」正在运行，请先关闭该应用（悬浮坞红叉或切换器上拖关闭）后再卸载。", entry.originalName]];
+        return;
+    }
     LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卸载「%@」？", entry.originalName]
                                                                 message:@"将删除该应用包。\n\n「仅卸载」保留存档与钥匙串；\n「卸载并删除数据容器」会同时删除数据容器并清理其钥匙串项。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"仅卸载应用（保留存档）" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;
-        if ([LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err]) {
-            [self refreshApps];
-        } else {
-            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
+        BOOL uninstalled = [LCATHostBridge uninstallEntry:entry deleteContainers:NO error:&err];
+        // 部分删掉（本体已删、残留未清）也要刷新列表，不能留着已删应用。
+        [self refreshApps];
+        if (!uninstalled) {
+            BOOL partial = [err.domain isEqualToString:@"LCATUninstall"] && err.code == 3;
+            [self showAlertTitle:(partial ? @"卸载未完全完成" : @"卸载失败")
+                         message:err.localizedDescription ?: @"删除失败"];
         }
     }]];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"卸载并删除数据容器" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         NSError *err = nil;
-        if ([LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err]) {
-            [self refreshApps];
-        } else {
-            [self showAlertTitle:@"卸载失败" message:err.localizedDescription ?: @"删除失败"];
+        BOOL uninstalled = [LCATHostBridge uninstallEntry:entry deleteContainers:YES error:&err];
+        // 部分删掉（本体已删、残留未清）也要刷新列表，不能留着已删应用。
+        [self refreshApps];
+        if (!uninstalled) {
+            BOOL partial = [err.domain isEqualToString:@"LCATUninstall"] && err.code == 3;
+            [self showAlertTitle:(partial ? @"卸载未完全完成" : @"卸载失败")
+                         message:err.localizedDescription ?: @"删除失败"];
         }
     }]];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];

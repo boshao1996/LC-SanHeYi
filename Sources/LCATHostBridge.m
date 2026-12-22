@@ -679,6 +679,7 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     }
     entry.isHidden = hidden;
     entry.isLocked = hidden;
+    NSError *siblingError = nil;
     // 同名应用私有/共享各一份时两份一起同步，否则一份隐藏一份显示、状态来回打架。
     // 只在宿主进程里找另一份（桌面入口）；微珠坞在 guest 里由它自己遍历两份调用本方法。
     if ([self isLiveContainerHostUI] && entry.folderName.length) {
@@ -717,11 +718,29 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
             if (!siblingSynced || [siblingMeta[@"isHidden"] boolValue] != hidden || [siblingMeta[@"isLocked"] boolValue] != hidden) {
                 siblingMeta[@"isHidden"] = @(hidden);
                 siblingMeta[@"isLocked"] = @(hidden);
+                NSError *writeError = nil;
                 NSData *siblingData = [NSPropertyListSerialization dataWithPropertyList:siblingMeta
-                    format:NSPropertyListBinaryFormat_v1_0 options:0 error:nil];
-                if (siblingData) [siblingData writeToURL:siblingMetaURL options:NSDataWritingAtomic error:nil];
+                    format:NSPropertyListBinaryFormat_v1_0 options:0 error:&writeError];
+                BOOL siblingWritten = siblingData &&
+                    [siblingData writeToURL:siblingMetaURL options:NSDataWritingAtomic error:&writeError];
+                if (!siblingWritten && !siblingError) {
+                    siblingError = writeError ?: [NSError errorWithDomain:@"LCATHostBridge" code:2002
+                        userInfo:@{NSLocalizedDescriptionKey: @"另一份的 LCAppInfo.plist 写不进去。"}];
+                }
             }
         }
+    }
+    if (siblingError) {
+        // 当前这份已写好，但另一份没同步上：如实报错，不能假报成功，
+        // 否则两份一份隐藏一份显示、状态来回打架还没人知道。
+        if (error) {
+            NSString *reason = siblingError.localizedDescription;
+            *error = [NSError errorWithDomain:@"LCATHostBridge" code:2001
+                userInfo:@{NSLocalizedDescriptionKey:
+                    [NSString stringWithFormat:@"当前这份已同步，但另一份（私有/共享）的隐藏状态写入失败，两份状态可能不一致，请重试。%@",
+                        reason.length ? [NSString stringWithFormat:@"（%@）", reason] : @""]}];
+        }
+        return NO;
     }
     return YES;
 }
@@ -878,6 +897,81 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
     }
 }
 
+// 卸载错误人话化：原始 NSError 多为英文系统文案，用户看不懂也不知道
+// 下一步。按错误类型给原因 + 可执行动作，原始码保留在括号里备查。
+static NSError *LCATUninstallHumanError(NSError *raw, NSString *what) {
+    NSString *message = nil;
+    BOOL noPermission = (raw.code == NSFileWriteNoPermissionError ||
+                         raw.code == NSFileReadNoPermissionError ||
+                         ([raw.domain isEqualToString:NSPOSIXErrorDomain] &&
+                          (raw.code == 1 || raw.code == 13))); // EPERM / EACCES
+    if (noPermission) {
+        message = [NSString stringWithFormat:@"%@失败：没有删除权限。应用可能正在运行或文件被占用，请先关闭该应用后重试；仍失败请到 LiveContainer 原生列表删除。", what];
+    } else if (raw.code == NSFileNoSuchFileError) {
+        message = [NSString stringWithFormat:@"%@失败：文件已不存在，列表可能已过期，请刷新后重试。", what];
+    } else if (raw.code == NSFileWriteOutOfSpaceError) {
+        message = [NSString stringWithFormat:@"%@失败：存储空间不足，请先清理空间后重试。", what];
+    } else if (raw.localizedDescription.length > 0) {
+        message = [NSString stringWithFormat:@"%@失败：%@（错误码 %ld）。请先关闭该应用后重试。",
+                   what, raw.localizedDescription, (long)raw.code];
+    } else {
+        message = [NSString stringWithFormat:@"%@失败：未知原因。请先关闭该应用后重试。", what];
+    }
+    return [NSError errorWithDomain:@"LCATUninstall" code:2
+                           userInfo:@{NSLocalizedDescriptionKey: message}];
+}
+
+// 运行任务字典的键名由多任务模块决定，这里不写死键名：递归比对字典
+// 里的字符串值，命中 bundleId / 文件夹名 / 包路径 / 数据容器名即算
+// 这个应用在运行。同名私有/共享两份文件夹名相同，任一份在跑都拦。
+static BOOL LCATTaskValueMatchesEntry(id value, LCATAppEntry *entry, NSUInteger depth) {
+    if (!value || depth > 4) return NO;
+    if ([value isKindOfClass:NSString.class]) {
+        NSString *s = (NSString *)value;
+        if (s.length == 0) return NO;
+        if (entry.bundleId.length && [s caseInsensitiveCompare:entry.bundleId] == NSOrderedSame) return YES;
+        if (entry.folderName.length &&
+            ([s isEqualToString:entry.folderName] ||
+             [s hasSuffix:[@"/" stringByAppendingString:entry.folderName]])) return YES;
+        if (entry.bundleURL.path.length && [s isEqualToString:entry.bundleURL.path]) return YES;
+        if (entry.dataUUID.length && [s isEqualToString:entry.dataUUID]) return YES;
+        return NO;
+    }
+    if ([value isKindOfClass:NSDictionary.class]) {
+        for (id v in [(NSDictionary *)value allValues]) {
+            if (LCATTaskValueMatchesEntry(v, entry, depth + 1)) return YES;
+        }
+        return NO;
+    }
+    if ([value isKindOfClass:NSArray.class]) {
+        for (id v in (NSArray *)value) {
+            if (LCATTaskValueMatchesEntry(v, entry, depth + 1)) return YES;
+        }
+        return NO;
+    }
+    return NO;
+}
+
++ (BOOL)isEntryRunning:(LCATAppEntry *)entry {
+    if (!entry) return NO;
+    // 动态调用多任务模块的运行任务表，不链接其头文件；模块不在场
+    // （或接口变化）时按未运行处理，不误拦正常卸载。
+    Class cls = NSClassFromString(@"LCOrbitMultitask");
+    SEL sel = NSSelectorFromString(@"runningTasks");
+    if (!cls || ![cls respondsToSelector:sel]) return NO;
+    id tasks = nil;
+    @try {
+        tasks = ((id (*)(id, SEL))objc_msgSend)(cls, sel);
+    } @catch (__unused NSException *ex) {
+        return NO;
+    }
+    if (![tasks isKindOfClass:NSArray.class]) return NO;
+    for (id task in (NSArray *)tasks) {
+        if (LCATTaskValueMatchesEntry(task, entry, 0)) return YES;
+    }
+    return NO;
+}
+
 + (BOOL)uninstallEntry:(LCATAppEntry *)entry deleteContainers:(BOOL)deleteContainers error:(NSError **)error {
     if (!entry.bundleURL || entry.isShared) {
         if (error) *error = [NSError errorWithDomain:@"LCATUninstall" code:1
@@ -886,8 +980,23 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
                                                 : @"找不到应用路径，无法卸载。"}];
         return NO;
     }
+    // 运行中预检：包/容器被占用时删除多半失败或留残留，先拦下提示关闭，
+    // 不要删一半才报错。
+    if ([self isEntryRunning:entry]) {
+        if (error) *error = [NSError errorWithDomain:@"LCATUninstall" code:4
+            userInfo:@{NSLocalizedDescriptionKey:
+                [NSString stringWithFormat:@"「%@」正在运行，请先关闭该应用（悬浮坞红叉或切换器上拖关闭）后再卸载。",
+                    entry.originalName.length ? entry.originalName : @"该应用"]}];
+        return NO;
+    }
     NSFileManager *fm = NSFileManager.defaultManager;
-    if (!LCATRemoveItemForcefully(entry.bundleURL.path, error)) return NO;
+    NSError *bundleError = nil;
+    if (!LCATRemoveItemForcefully(entry.bundleURL.path, &bundleError)) {
+        if (error) *error = LCATUninstallHumanError(bundleError, @"删除应用包");
+        return NO;
+    }
+    // 本体已删；共享副本/数据容器删不掉不能静默假报成功，汇总后报错。
+    NSMutableArray<NSString *> *failures = [NSMutableArray array];
     // Same folder may also exist in the shared root (scan dedupes
     // private-first, hiding it); a leftover copy blocks reinstall.
     // Remove matching or invalid-skeleton copies only.
@@ -907,7 +1016,11 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
             NSDictionary *info = LCATReadPlist([sharedCopy URLByAppendingPathComponent:@"Info.plist"]);
             NSString *bid = LCATSafeString(info[@"CFBundleIdentifier"]);
             if (bid.length == 0 || [bid caseInsensitiveCompare:entry.bundleId ?: @""] == NSOrderedSame) {
-                LCATRemoveItemForcefully(sharedCopy.path, nil);
+                NSError *sharedError = nil;
+                if (!LCATRemoveItemForcefully(sharedCopy.path, &sharedError)) {
+                    [failures addObject:[NSString stringWithFormat:@"共享副本未删掉，重装可能受影响（%@）",
+                        LCATUninstallHumanError(sharedError, @"删除共享副本").localizedDescription]];
+                }
             }
         }
     }
@@ -931,7 +1044,14 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
         // Orphan containers whose LCContainerInfo still names this app.
         if (entry.bundleId.length > 0) {
             for (NSURL *root in dataRoots) {
-                for (NSString *name in [fm contentsOfDirectoryAtPath:root.path error:nil] ?: @[]) {
+                if (![fm fileExistsAtPath:root.path]) continue;
+                NSError *listError = nil;
+                NSArray<NSString *> *names = [fm contentsOfDirectoryAtPath:root.path error:&listError];
+                if (!names) {
+                    [failures addObject:@"数据容器目录读不了，可能有残留容器未清理"];
+                    continue;
+                }
+                for (NSString *name in names) {
                     if ([name hasPrefix:@"."] || [name containsString:@"/"]) continue;
                     NSURL *folderURL = [root URLByAppendingPathComponent:name];
                     NSDictionary *container = LCATReadPlist(
@@ -944,11 +1064,32 @@ preferDockWindowTransition:(BOOL)preferDockWindowTransition
             }
         }
         for (NSString *folder in folders) {
+            BOOL folderDeleted = YES;
             for (NSURL *root in dataRoots) {
-                LCATRemoveItemForcefully([root URLByAppendingPathComponent:folder].path, nil);
+                NSError *containerError = nil;
+                if (!LCATRemoveItemForcefully([root URLByAppendingPathComponent:folder].path, &containerError)) {
+                    folderDeleted = NO;
+                    [failures addObject:[NSString stringWithFormat:@"数据容器 %@ 未删掉（%@）", folder,
+                        LCATUninstallHumanError(containerError, @"删除数据容器").localizedDescription]];
+                }
             }
-            [self removeKeychainItemsForContainerFolder:folder];
+            // 容器没删干净就先留着钥匙串，避免数据还在、钥匙串先没了。
+            if (folderDeleted) {
+                [self removeKeychainItemsForContainerFolder:folder];
+            }
         }
+    }
+    if (failures.count > 0) {
+        if (error) {
+            NSMutableString *message = [NSMutableString stringWithString:@"应用本体已卸载，但以下内容没删干净："];
+            for (NSString *failure in failures) {
+                [message appendFormat:@"\n• %@", failure];
+            }
+            [message appendString:@"\n请先关闭该应用，再到 LiveContainer 原生列表或「文件」里手动清理残留。"];
+            *error = [NSError errorWithDomain:@"LCATUninstall" code:3
+                                     userInfo:@{NSLocalizedDescriptionKey: [message copy]}];
+        }
+        return NO;
     }
     return YES;
 }

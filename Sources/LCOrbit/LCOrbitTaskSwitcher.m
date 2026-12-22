@@ -304,7 +304,6 @@ static UIImage *TaskIcon(NSDictionary *task) {
 @property(nonatomic) CGFloat dockBottomGap;
 @property(nonatomic) BOOL gridPresentation;
 @property(nonatomic) BOOL topRowPresentation; // 三击新布局：顶部横排卡片+底部坞
-@property(nonatomic) BOOL activePreviewOnly;
 @property(nonatomic) BOOL initialDockVisible;
 @property(nonatomic) BOOL dockEnabled;
 @property(nonatomic) NSUInteger cardsPerPage;
@@ -486,7 +485,7 @@ static UIWindow *WindowSwitchWindow;
         }
 }
 - (void)refreshDockVisibility {
-    self.dockEnabled=self.topRowPresentation||TaskShowDock();
+    self.dockEnabled=TaskShowDock(); // 显示应用栏开关新布局也生效
     if(self.dockEnabled) [self buildDockIfNeeded];
     self.dock.hidden=!self.dockEnabled;
     // 卡片区底部预留随应用栏显隐回收/恢复：清布局缓存强制重排。
@@ -552,57 +551,15 @@ static UIWindow *WindowSwitchWindow;
             // transparent overview is the sole touch surface for gestures.
             placement.view.userInteractionEnabled=NO;placement.view.accessibilityElementsHidden=YES;
         } else {
-            if(self.activePreviewOnly && !TaskUsesPiP(controller)) {
-                // The overview lives in a *higher UIWindow*. Any opaque icon
-                // card in it will cover the live scene regardless of card order.
-                // Render static artwork beside the real scene instead, using
-                // the same host-layer zPosition as all the live task previews.
-                UIView *posterParent=self.placements.firstObject.parent ?: self.backdrop.superview;
-                UIView *poster=[UIView new];
-                poster.backgroundColor=self.topRowPresentation?UIColor.clearColor:[UIColor colorWithWhite:.16 alpha:1];
-                poster.layer.cornerRadius=28;
-                poster.layer.cornerCurve=kCACornerCurveContinuous;
-                poster.clipsToBounds=YES;
-                poster.layer.borderWidth=self.topRowPresentation?0:.5;
-                poster.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor;
-                poster.userInteractionEnabled=NO;
-                poster.accessibilityIdentifier=[@"orbit.task.static-poster." stringByAppendingString:token];
-                if(posterParent) {
-                    [posterParent addSubview:poster];
-                    card.staticPoster=poster;
-                } else {
-                    // Defensive fallback: no host available, so leave the icon
-                    // card in the overview rather than showing an empty card.
-                    [poster removeFromSuperview];
-                    poster=card.preview;
-                }
-                if(poster==card.preview) {
-                    poster.backgroundColor=self.topRowPresentation?UIColor.clearColor:[UIColor colorWithWhite:.16 alpha:1];
-                    poster.layer.borderWidth=self.topRowPresentation?0:.5;
-                    poster.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor;
-                }
-                if(!self.topRowPresentation) {
-                    card.centerIcon=[[UIImageView alloc] initWithImage:card.icon.image];
-                    card.centerIcon.accessibilityIdentifier=[@"orbit.task.center-icon." stringByAppendingString:token];
-                    card.centerIcon.contentMode=UIViewContentModeScaleAspectFit;
-                    card.centerIcon.tintColor=UIColor.whiteColor;
-                    card.centerIcon.layer.cornerRadius=18;
-                    card.centerIcon.layer.cornerCurve=kCACornerCurveContinuous;
-                    card.centerIcon.clipsToBounds=YES;
-                    [poster addSubview:card.centerIcon];
-                }
-                card.accessibilityHint=self.topRowPresentation?@"轻点切换到此 App":@"静态图标预览，轻点切换到此 App";
-            } else {
-                card.preview.backgroundColor=self.topRowPresentation?UIColor.clearColor:[UIColor colorWithWhite:.16 alpha:1];
-                card.preview.layer.borderWidth=self.topRowPresentation?0:.5;
-                card.preview.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor;
-                UIImageView *pip=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"pip.fill"]];
-                pip.contentMode=UIViewContentModeScaleAspectFit;
-                pip.tintColor=UIColor.whiteColor;
-                pip.tag=12;
-                pip.accessibilityIdentifier=[@"orbit.task.pip." stringByAppendingString:token];
-                [card.preview addSubview:pip];card.accessibilityHint=@"此 App 的画面保留在画中画中";
-            }
+            card.preview.backgroundColor=self.topRowPresentation?UIColor.clearColor:[UIColor colorWithWhite:.16 alpha:1];
+            card.preview.layer.borderWidth=self.topRowPresentation?0:.5;
+            card.preview.layer.borderColor=[UIColor.whiteColor colorWithAlphaComponent:.20].CGColor;
+            UIImageView *pip=[[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"pip.fill"]];
+            pip.contentMode=UIViewContentModeScaleAspectFit;
+            pip.tintColor=UIColor.whiteColor;
+            pip.tag=12;
+            pip.accessibilityIdentifier=[@"orbit.task.pip." stringByAppendingString:token];
+            [card.preview addSubview:pip];card.accessibilityHint=@"此 App 的画面保留在画中画中";
         }
         if(self.topRowPresentation) {
             // 每张顶部小卡取各自任务窗口当前画面快照。此时 placement
@@ -927,8 +884,8 @@ static UIWindow *WindowSwitchWindow;
     CGFloat previewHeight=self.gridPresentation?MAX(1,cellHeight-46):MAX(1,MIN(height*.70,availableHeight-60));
     CGFloat maxCardWidth=self.gridPresentation?MAX(1,cellWidth-12):(width>height?previewHeight*.78:width*.72);
     CGFloat deckCenterX=width/2+(self.cards.count>1?maxCardWidth*.125:0);
-    NSUInteger selectedIndex=self.selectedIndex;
-    NSUInteger lastPage=self.cards.count?(self.cards.count-1)/self.cardsPerPage:0;
+    NSUInteger selectedIndex=self.cards.count?MIN(self.selectedIndex,self.cards.count-1):0;
+    NSUInteger lastPage=self.cards.count?(self.cards.count-1)/MAX((NSUInteger)1,self.cardsPerPage):0;
     self.pages.frame=bounds;
     self.stride=(self.gridPresentation||self.topRowPresentation)?width:maxCardWidth*.77;
     self.pages.contentSize=CGSizeMake(width+self.stride*lastPage,height);
@@ -1169,6 +1126,7 @@ static UIWindow *WindowSwitchWindow;
     }
 }
 - (void)selectPage:(NSUInteger)page {
+    if(!self.cards.count || !self.cardsPerPage) return;
     if(self.selectedIndex/self.cardsPerPage!=page) {
         self.selectedIndex=MIN(self.cards.count-1,page*self.cardsPerPage);
         [self refreshTopRowSelection];
@@ -1441,7 +1399,7 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)backgroundTapped:(UITapGestureRecognizer *)tap {
     if(tap.state!=UIGestureRecognizerStateEnded)return;
-    if(self.topRowPresentation && self.cards.count &&
+    if(self.topRowPresentation && self.selectedIndex<self.cards.count &&
        CGRectContainsPoint(self.centerFrame,[tap locationInView:self.view])) {
         [self activateCard:self.cards[self.selectedIndex]];
         return;
@@ -1649,6 +1607,7 @@ static UIWindow *WindowSwitchWindow;
         // 已选中图标才进入该 App。坞里没有对应任务（未运行）
         // 时走下方原启动逻辑。
         for(LCOrbitTaskCard *card in self.cards) {
+            if(card.index>=self.tasks.count)continue;
             if(!SameGuest(app,self.tasks[card.index]))continue;
             if(card.index!=self.selectedIndex)[self selectTopRowTaskAtIndex:card.index];
             else [self activateCard:card];
@@ -1665,6 +1624,7 @@ static UIWindow *WindowSwitchWindow;
     [button layoutIfNeeded];
     CGRect sourceFrame=[button.artwork convertRect:button.artwork.bounds toView:self.view];
     for(LCOrbitTaskCard *card in self.cards) {
+        if(card.index>=self.tasks.count)continue;
         NSDictionary *task=self.tasks[card.index];
         if(SameGuest(app,task)) {
             CGRect preview=[card.preview convertRect:card.preview.bounds toView:self.view];
@@ -1752,6 +1712,7 @@ static UIWindow *WindowSwitchWindow;
     [self closeCard:card velocity:velocity closeInPlace:YES];
 }
 - (void)performTaskAtIndex:(NSUInteger)index close:(BOOL)close {
+    if(index>=self.tasks.count || index>=self.cards.count) return;
     NSDictionary *task=self.tasks[index];
     UIWindowScene *scene=self.hostScene;
     NSError *error=nil;
@@ -1821,6 +1782,7 @@ static UIWindow *WindowSwitchWindow;
     if(!retiring.view.hidden)retiring.view.hidden=YES;
     for(LCOrbitTaskCard *card in self.cards)if(card.placement.controller==retiring)card.placement.view.alpha=0;
 
+    if(index>=self.cards.count) return;
     NSMutableArray *tasks=[self.tasks mutableCopy];
     [tasks removeObjectAtIndex:index];
     NSMutableArray *cards=[self.cards mutableCopy];
@@ -1847,7 +1809,7 @@ static UIWindow *WindowSwitchWindow;
     }
 
     self.laidOutBounds=CGRectNull;
-    self.selectedIndex=MIN(self.selectedIndex,cards.count-1);
+    self.selectedIndex=cards.count?MIN(self.selectedIndex,cards.count-1):0;
     self.pages.alpha=1;
     [self.view setNeedsLayout];
     [self.view layoutIfNeeded];
@@ -1863,8 +1825,9 @@ static UIWindow *WindowSwitchWindow;
 }
 - (void)animateEntrance {
     if(UIAccessibilityIsReduceMotionEnabled())return;
+    if(self.selectedIndex>=self.cards.count) self.selectedIndex=self.cards.count?self.cards.count-1:0;
     LCOrbitTaskCard *card=self.cards.count?self.cards[self.selectedIndex]:nil;
-    BOOL fromApp=card.placement&&!card.placement.hidden&&[self.tasks[self.selectedIndex][@"active"] boolValue];
+    BOOL fromApp=card.placement&&!card.placement.hidden&&self.selectedIndex<self.tasks.count&&[self.tasks[self.selectedIndex][@"active"] boolValue];
     self.backdrop.effect=nil;
     self.centerWindow.alpha=0;
     [self setDockVisible:NO];
@@ -1921,6 +1884,7 @@ static UIWindow *WindowSwitchWindow;
     if(!frames.count||!self.cards.count)return;
     BOOL moved=NO;
     for(LCOrbitTaskCard *card in self.cards) {
+        if(card.index>=self.tasks.count)continue;
         NSValue *previous=frames[self.tasks[card.index][@"token"]];
         if(!previous)continue;
         CGRect current=[card.preview convertRect:card.preview.bounds toView:self.view];
@@ -2026,26 +1990,16 @@ static UIWindow *WindowSwitchWindow;
         if(controller.isViewLoaded&&controller.view.superview&&controller.view.window.windowScene==scene)[tasks addObject:task];
     }
     if(!tasks.count&&!apps.count){[LCOrbitMultitask showHome];return YES;}
-    BOOL activePreviewOnly=NO;
-    UIViewController *liveWindow=[LCOrbitMultitask activeWindow];
-    BOOL isTracked=NO;
-    for(NSDictionary *task in tasks)if(task[@"window"]==liveWindow){isTracked=YES;break;}
-    if(!isTracked) {
-        liveWindow=nil;
-        for(NSDictionary *task in tasks)if([task[@"active"] boolValue]){liveWindow=task[@"window"];break;}
-    }
     NSMutableArray *placements=[NSMutableArray array];
-    for(NSDictionary *task in tasks)if(!TaskUsesPiP(task[@"window"]) &&
-            (!activePreviewOnly || task[@"window"]==liveWindow)) {
+    for(NSDictionary *task in tasks)if(!TaskUsesPiP(task[@"window"])) {
         LCOrbitTaskPlacement *placement=[[LCOrbitTaskPlacement alloc] initWithController:task[@"window"]];
         [placements addObject:placement];
     }
     LCOrbitTaskOverviewController *controller=[LCOrbitTaskOverviewController new];controller.hostScene=scene;controller.tasks=tasks;controller.apps=[apps copy];controller.launchHandler=handler;controller.placements=placements;controller.sceneBounds=scene.coordinateSpace.bounds;
     controller.gridPresentation=[LCOrbitMultitask taskSwitcherPresentation]==1;
     controller.topRowPresentation=[LCOrbitMultitask taskSwitcherPresentation]==2;
-    controller.activePreviewOnly=activePreviewOnly;
-    controller.dockEnabled=controller.topRowPresentation||TaskShowDock();
-    controller.initialDockVisible=(restoredDock||controller.topRowPresentation) && controller.dockEnabled;
+    controller.dockEnabled=TaskShowDock();
+    controller.initialDockVisible=(restoredDock||controller.topRowPresentation) && controller.dockEnabled; // 关应用栏时不初始显示
     controller.dockIconSize=MIN(50,MAX(24,size));
     controller.dockBottomGap=4;
     controller.iconProvider=provider;
@@ -2059,6 +2013,8 @@ static UIWindow *WindowSwitchWindow;
     [controller installBackdrop];
     OverviewWindow.hidden=NO;[controller.view setNeedsLayout];[controller.view layoutIfNeeded];
     if(!restoredDock&&!focusToken)[controller animateEntrance];
+    if(controller.selectedIndex>=controller.cards.count)
+        controller.selectedIndex=controller.cards.count?controller.cards.count-1:0;
     UIAccessibilityPostNotification(UIAccessibilityScreenChangedNotification,controller.cards.count?controller.cards[controller.selectedIndex]:controller.dock);return YES;
 }
 

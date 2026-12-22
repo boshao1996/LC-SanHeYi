@@ -555,7 +555,7 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
     if (row == 1) return [self switchCellTitle:@"极简零动画模式（关闭全部动态效果）" value:s.ultraMinimalMode tag:127 action:@selector(switchChanged:)];
     if (row == 2) return [self switchCellTitle:@"启用蓝牙手柄操控启动器 (GameController)" value:s.gameControllerEnabled tag:134 action:@selector(switchChanged:)];
     UITableViewCell *reset = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
-    reset.textLabel.text = @"恢复默认设置";
+    reset.textLabel.text = @"恢复主题与布局默认";
     reset.textLabel.font = [[LCATFontManager shared] fontOfSize:15.0 weight:UIFontWeightRegular];
     reset.textLabel.textColor = UIColor.systemRedColor;
     reset.textLabel.textAlignment = NSTextAlignmentCenter;
@@ -1114,8 +1114,8 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
 
 
 - (void)confirmResetAllDefaults {
-    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"恢复默认设置？"
-                                                                message:@"将重置所有主题与布局设置回默认要乐奈·抹茶风格\n（不会影响任何游戏存档或应用）。"
+    LCATGlassAlertController *al = [LCATGlassAlertController alertControllerWithTitle:@"恢复主题与布局默认？"
+                                                                message:@"将重置所有主题与布局设置回默认要乐奈·抹茶风格。\n只影响主题美化，不影响微珠、多任务、源与更新设置，也不会影响任何游戏存档或应用。"
                                                          preferredStyle:LCATGlassAlertStyleAlert];
     [al addAction:[LCATGlassAlertAction actionWithTitle:@"确认重置" style:LCATGlassAlertActionStyleDestructive handler:^(LCATGlassAlertAction *a) {
         [[LCATSettingsStore shared] resetToDefaults];

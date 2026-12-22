@@ -1556,9 +1556,6 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
         UILabel *descLbl = [[UILabel alloc] init];
         descLbl.text = descText;
-        LCUpdaterMaybeTranslateText(descText, ^(NSString *translated) {
-            descLbl.text = translated;
-        });
         descLbl.font = LCSGFont(14, UIFontWeightRegular);
         descLbl.textColor = [UIColor secondaryLabelColor];
         descLbl.numberOfLines = 0;

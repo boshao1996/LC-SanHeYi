@@ -315,14 +315,14 @@ static void LCAnimeThemeInitialize(void) {
             LCATLog(@"Host gate passed: %@ v%@ (%@) on LiveContainer %@; live LCAppInfo tracker ready",
                     LCATLoadedDylibName(), LCAT_VERSION, LCAT_BUILD_COMMIT, [LCATHostBridge detectedLiveContainerVersion]);
 
-            // Pre-commit CFRunLoopObserver (order 0 < CoreAnimation's 2000000 commit order):
-            // Intercepts the exact runloop turn SwiftUI creates LCAppListView and mounts LCAnimeTheme
-            // BEFORE Frame 0 is ever pushed to the GPU, then self-removes immediately!
+            // Pre-commit CFRunLoopObserver: order 贴在 CoreAnimation 提交
+            // (2000000) 之前一格，本轮 SwiftUI 新建的界面（含原生搜索栏）
+            // 先被挂载/摘除再提交上屏，不闪一帧；挂载完成即自摘。
             LCATPreCommitObserver = CFRunLoopObserverCreateWithHandler(
                 kCFAllocatorDefault,
                 kCFRunLoopBeforeWaiting,
                 true,
-                0,
+                1999999,
                 ^(CFRunLoopObserverRef observer, CFRunLoopActivity activity) {
                     LCATDiscoveryTick(YES);
                     if (LCATActiveLaunchers.count > 0 || (CFAbsoluteTimeGetCurrent() - LCATBootTimestamp) > 2.5) {

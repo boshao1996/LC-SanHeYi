@@ -27,11 +27,6 @@ extern NSString *LCStrengthenCurrentVersion(void);
 
 #pragma mark - Helpers
 
-void LCUpdaterMaybeTranslateText(NSString *text,
-                                 void (^completion)(NSString *translated)) {
-    (void)text; (void)completion; // 翻译功能已删除
-}
-
 /// Topmost presented controller under host, or nil when host is
 /// not in a window / is mid-dismissal. Presenting on a host that
 /// already presents something silently drops the alert (and its
@@ -140,6 +135,27 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                 message:LCLocalized(@"正在兑换，请稍候。")
                 preferredStyle:LCATGlassAlertStyleAlert];
             wait.showsActivityIndicator = YES;
+            // Cancel: the user may stop waiting (the redeem itself
+            // cannot be recalled once sent). Cancelling suppresses
+            // the result popup and the completion, so a late
+            // success neither re-pops an alert nor closes the
+            // detail page the user went back to.
+            __block BOOL waitCancelled = NO;
+            __block BOOL unlockResultShown = NO;
+            __block BOOL completionDelivered = NO;
+            void (^deliverCompletion)(BOOL) = ^(BOOL success) {
+                if (completionDelivered) return;
+                completionDelivered = YES;
+                if (completion) completion(success);
+            };
+            [wait addAction:[LCATGlassAlertAction
+                actionWithTitle:LCLocalized(@"取消")
+                style:LCATGlassAlertActionStyleCancel
+                handler:^(__unused LCATGlassAlertAction *action) {
+                    waitCancelled = YES;
+                    unlockResultShown = YES;
+                    deliverCompletion(NO);
+                }]];
             UIViewController *waitPresenter =
                 LCUpdaterUnlockPresenter(weakHost) ?:
                 LCUpdaterUnlockPresenter(LCUpdaterHostTopViewController());
@@ -152,7 +168,6 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
             // (host may be gone by the time a slow redeem ends;
             // previously the result was silently dropped then,
             // and a clean success never showed a popup at all).
-            __block BOOL unlockResultShown = NO;
             void (^showResult)(NSString *, NSString *) =
                 ^(NSString *title, NSString *message) {
                 if (unlockResultShown) return;
@@ -203,10 +218,11 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                        unlockURL:unlockURL sourceURL:sourceURL
                       completion:^(BOOL success, NSString *message) {
                 if (!success) {
+                    if (waitCancelled) return; // late failure: silent
                     showResult(
                         LCLocalized(@"解锁失败，请检查解锁码后重试。"),
                         message);
-                    if (completion) completion(NO);
+                    deliverCompletion(NO);
                     return;
                 }
                 redeemSucceeded = YES;
@@ -222,6 +238,7 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                     [[NSNotificationCenter defaultCenter]
                         postNotificationName:LCUpdaterSnapshotDidRefreshNotification
                                       object:snapshot];
+                    if (waitCancelled) return; // no popup, no detail close
                     // Redeem succeeded but the refreshed source
                     // still returns no download links (server
                     // delay, UDID mismatch, source error): say so
@@ -262,7 +279,7 @@ void LCUpdaterPresentUnlock(UIViewController *host, NSString *appName,
                         showResult(LCLocalized(@"解锁成功"),
                                    LCLocalized(@"已解锁。"));
                     }
-                    if (completion) completion(YES);
+                    deliverCompletion(YES);
                 };
                 // Refresh only the redeemed source when it is in the
                 // current snapshot: refresh-all re-fetches every
@@ -2836,17 +2853,6 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     NSAttributedString *notes = LCNotesAttributedString(version.localizedDescription);
     cell.notesLabel.attributedText = notes;
     cell.notesLabel.hidden = notes.length == 0;
-    if (version.localizedDescription.length) {
-        __weak LCUpdaterVersionCell *weakCell = cell;
-        NSString *originalNotes = version.localizedDescription;
-        LCUpdaterMaybeTranslateText(originalNotes, ^(NSString *translated) {
-            LCUpdaterVersionCell *strongCell = weakCell;
-            if (!strongCell) return;
-            NSAttributedString *rendered = LCNotesAttributedString(translated);
-            strongCell.notesLabel.attributedText = rendered;
-            strongCell.notesLabel.hidden = rendered.length == 0;
-        });
-    }
     BOOL lockedNoDownload = version.downloadURL == nil && _match.sourceApp.locked;
     cell.actionButton.hidden = version.downloadURL == nil && !lockedNoDownload;
     LCStylePillButton(cell.actionButton,
