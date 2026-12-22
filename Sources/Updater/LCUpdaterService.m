@@ -886,9 +886,9 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
     @synchronized (LCProofCache()) {
         entry = LCProofCache()[key];
     }
-    NSDate *date = entry[@"date"];
-    if (!date) return nil;
-    NSTimeInterval age = -[date timeIntervalSinceNow];
+    NSDate *entryDate = entry[@"date"];
+    if (!entryDate) return nil;
+    NSTimeInterval age = -[entryDate timeIntervalSinceNow];
     id payload = entry[@"payload"];
     NSDictionary *dict = [payload isKindOfClass:[NSDictionary class]]
         ? payload : nil;
