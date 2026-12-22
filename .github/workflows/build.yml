@@ -1,9 +1,11 @@
 name: Build dylib
 
-# dylib 只能在 macOS runner 上产出：本仓库在 Windows 上开发，没有 Xcode。
+# dylib 只能在 macOS runner 上产出。
 #
 #   - push 到 main：只构建 + 上传 artifact，不发 Release
-#   - 手动 Run workflow：构建 + 可选创建 Release（默认开）
+#   - 手动 Run workflow（仅 main）：构建 + 可选发布正式版 Release；
+#     同标签已存在时覆盖附件与说明（同版本号覆盖重发）
+# 只发正式版，无测试版通道。
 #
 # runner 固定 macos-26-intel：macos-latest（arm64）在公开仓库排队十几分钟后会被
 # 系统放弃，Intel 镜像几秒内分配。交叉编译 iOS arm64 与宿主架构无关。
@@ -12,15 +14,11 @@ on:
   workflow_dispatch:
     inputs:
       create_release:
-        description: "构建成功后创建 Release"
+        description: "构建成功后发布正式版 Release（同版覆盖）"
         type: boolean
         default: true
-      prerelease:
-        description: "测试版（tag 加 -betaN）。取消勾选＝正式版，直接用版本号"
-        type: boolean
-        default: false
       note:
-        description: "附加到 Release 说明末尾（可选）"
+        description: "本版更新条目（每行一条，以 - 开头；与弹窗一致）"
         type: string
         required: false
         default: ""
@@ -48,6 +46,12 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      - name: 仅 main 可发布
+        if: github.event_name == 'workflow_dispatch' && inputs.create_release && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::正式版 Release 只能从 main 发布，当前分支 ${{ github.ref }}"
+          exit 1
+
       - name: 工具链自检
         run: |
           set -euo pipefail
@@ -66,34 +70,9 @@ jobs:
           [[ "$V" =~ ^[0-9]+(\.[0-9]+)*$ ]] || { echo "::error::VERSION 格式不对"; exit 1; }
           echo "version=$V" >> "$GITHUB_OUTPUT"
           echo "dylib=LC-SanHeYi_v${V}.dylib" >> "$GITHUB_OUTPUT"
+          echo "tag=v${V}" >> "$GITHUB_OUTPUT"
+          echo "title=LC-SanHeYi_v${V}" >> "$GITHUB_OUTPUT"
           echo "构建目标：LC-SanHeYi_v${V}.dylib"
-
-      - name: 计算发布标记
-        id: rel
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          V="${{ steps.ver.outputs.version }}"
-          IS_BETA="${{ inputs.prerelease }}"
-          REFS="$(gh api --paginate "repos/${{ github.repository }}/git/matching-refs/tags/v${V}-beta" --jq '.[].ref' 2>/dev/null || true)"
-          LAST="$(printf '%s\n' "$REFS" | sed -E 's#.*-beta##' | grep -E '^[0-9]+$' | sort -n | tail -1 || true)"
-          BETA=$(( ${LAST:-0} + 1 ))
-          if [ "$IS_BETA" = "true" ]; then
-            PADDED="$(printf '%02d' "$BETA")"
-            LABEL="${V} beta${PADDED}"
-            TAG="v${V}-beta${PADDED}"
-          else
-            LABEL="${V}"
-            TAG="v${V}"
-          fi
-          {
-            echo "is_beta=$IS_BETA"
-            echo "label=$LABEL"
-            echo "tag=$TAG"
-            echo "title=LC-SanHeYi v${LABEL}"
-          } >> "$GITHUB_OUTPUT"
-          echo "本次标记：${TAG}"
 
       - name: 构建 dylib
         run: |
@@ -125,72 +104,47 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: LC-SanHeYi_${{ steps.rel.outputs.tag }}_run${{ github.run_number }}
+          name: LC-SanHeYi_${{ steps.ver.outputs.tag }}_run${{ github.run_number }}
           path: |
             dist/${{ steps.ver.outputs.dylib }}
             dist/SHA256SUMS.txt
             logs/build.log
-            dist/*.dylib
           if-no-files-found: error
 
       - name: 生成 Release 说明
         if: github.event_name == 'workflow_dispatch' && inputs.create_release
         env:
           VERSION: ${{ steps.ver.outputs.version }}
-          COMMIT: ${{ github.sha }}
-          LABEL: ${{ steps.rel.outputs.label }}
-          IS_BETA: ${{ steps.rel.outputs.is_beta }}
           NOTE: ${{ inputs.note }}
         run: |
           set -euo pipefail
           {
-            echo "# LC-SanHeYi v${LABEL}"
-            echo
-            echo "LiveContainer 宿主增强插件（无网格版）：已去掉图标网格 LCGridLayout，保留多任务切换器与更新器，并合并 LCAnimeTheme 二次元液态玻璃美化模块。"
-            echo "**未签名产物**，需在 LiveContainer 内用当前证书重签后使用。"
-            echo
-            echo "## 安装"
-            echo
-            echo "1. LC → Tweaks → 全局根目录 → Import Tweak 导入 \`LC-SanHeYi_v${VERSION}.dylib\`"
-            echo "2. 点 Tweaks 页的签名按钮重签"
-            echo "3. Settings 底部连点版本号 5 次 → Developer Settings → 打开 Load Tweaks to LiveContainer Itself"
-            echo "4. 完全退出 LC 再打开"
-            echo
-            echo "> 不要与原版 LCStrengthen / LCGridLayout / LCSwitcher 同时安装，先删掉旧 dylib 再装这一个。"
-            echo
-            echo "## 校验"
-            echo
-            echo '```'
-            echo "sha256sum LC-SanHeYi_v${VERSION}.dylib   # 见附件 SHA256SUMS.txt"
-            echo '```'
-            echo
-            echo "## 源码"
-            echo
-            echo "https://github.com/${GITHUB_REPOSITORY}/tree/${COMMIT}"
-            echo
-            echo "基于 wdlaoshu/LCStrengthen 修改：移除图标网格模块 LCGridLayout，整体按 AGPL-3.0 分发；署名见 NOTICE.md。"
+            echo "更新内容："
             if [ -n "${NOTE}" ]; then
-              echo
-              echo "---"
-              echo
               echo "${NOTE}"
+            else
+              echo "- （待填：与插件首次弹窗一致的本版更新条目）"
             fi
+            echo
+            echo "融合 dompling/LCFloatingMenu（AGPL-3.0）、RainHuih/LCAppUpdater（MIT，经 wdlaoshu fork）、123huaiyy/LCAnimeTheme（MIT），整体按 AGPL-3.0 分发，署名见 NOTICE.md。产物为 ad hoc 签名，需在 LiveContainer 内用当前证书重签后使用；不要与原版三插件同时安装。"
           } > /tmp/notes.md
           cat /tmp/notes.md
 
-      - name: 创建 Release
+      - name: 发布正式版 Release（同版覆盖）
         if: github.event_name == 'workflow_dispatch' && inputs.create_release
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ steps.rel.outputs.tag }}
-          TITLE: ${{ steps.rel.outputs.title }}
-          IS_BETA: ${{ steps.rel.outputs.is_beta }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.ver.outputs.tag }}
+          TITLE: ${{ steps.ver.outputs.title }}
         run: |
           set -euo pipefail
           F="dist/${{ steps.ver.outputs.dylib }}"
-          FLAGS=""
-          if [ "$IS_BETA" = "true" ]; then FLAGS="--prerelease"; fi
-          gh release create "$TAG" "$F" dist/SHA256SUMS.txt \
-            --title "$TITLE" --notes-file /tmp/notes.md --target "${{ github.sha }}" \
-            ${FLAGS:+"$FLAGS"}
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "$F" --clobber
+            gh release edit "$TAG" --title "$TITLE" --notes-file /tmp/notes.md --latest
+          else
+            gh release create "$TAG" "$F" \
+              --title "$TITLE" --notes-file /tmp/notes.md \
+              --target "${{ github.sha }}" --latest
+          fi
           echo "Release: $TAG" >> "$GITHUB_STEP_SUMMARY"
