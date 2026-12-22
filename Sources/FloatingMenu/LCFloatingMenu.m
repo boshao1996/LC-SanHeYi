@@ -2290,6 +2290,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         NSArray<NSString *> *bullets=@[
             @"• 内置源：默认添加 OneDuo 官方源、热门软件合集、AltGallery，删后不加回。\n",
             @"• 联动 LC-iOSNative：两处设置页新增其仓库入口，点开直达 iOS原生桌面插件。\n",
+            @"• 竖屏/横屏背景相册选择修复：选图后正常进裁剪并生效。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

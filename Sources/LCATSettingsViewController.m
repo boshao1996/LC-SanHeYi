@@ -1026,11 +1026,24 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         return;
     }
     LCATPickerTarget target = self.pendingPickerTarget;
-    // Dismiss up front for every media kind: GIF/static branches used
-    // to import behind the still-open picker, and load failures left
-    // it open with no feedback. Async loads continue after dismissal.
-    [picker dismissViewControllerAnimated:YES completion:nil];
     __weak typeof(self) weakSelf = self;
+    // 相册静态图要进裁剪器：先加载、关相册完成后再弹裁剪，
+    // 之前先关相册再异步弹裁剪会被正在消失的相册吞掉（不生效）。
+    if ((target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) &&
+        ![prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier] &&
+        ![prov hasItemConformingToTypeIdentifier:UTTypeGIF.identifier]) {
+        [prov loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *url, NSError *err) {
+            UIImage *img = url ? [UIImage imageWithContentsOfFile:url.path] : nil;
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [picker dismissViewControllerAnimated:YES completion:^{
+                    if (img) [weakSelf presentCropperForImage:img target:target];
+                    else [weakSelf showAlertTitle:@"读取失败" message:@"相册图片读取失败，请换一张或从「文件」导入。"];
+                }];
+            });
+        }];
+        return;
+    }
+    [picker dismissViewControllerAnimated:YES completion:nil];
 
     if ((target == LCATPickerTargetPortraitBg || target == LCATPickerTargetLandscapeBg) &&
         [prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier]) {
