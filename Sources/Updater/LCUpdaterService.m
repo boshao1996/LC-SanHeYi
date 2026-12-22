@@ -79,6 +79,14 @@ static NSString *LCCanonicalSourceURLKey(NSString *raw) {
 /// overall deadline. udid nil fetches the plain payload and sends
 /// no UDID; non-nil appends ?udid= (https only). Nil on any failure.
 - (NSDictionary *)fetchSourceDictionaryForURL:(NSURL *)url udid:(NSString *)udid deadline:(NSDate *)deadline;
+/// UDID proof payload with short-TTL reuse: repeated ?udid= pulls
+/// in quick succession (add-source recovery + redeem preflight +
+/// failure recheck + success refresh) look like abuse to source
+/// backends and can get the UDID blacklisted. Same source+UDID
+/// reuses the last proof payload instead of pulling again.
+- (NSDictionary *)proofDictionaryForURL:(NSURL *)url udid:(NSString *)udid forceFresh:(BOOL)forceFresh;
+- (NSDictionary *)freshProofDictionaryForURL:(NSURL *)url udid:(NSString *)udid found:(BOOL *)found;
+- (void)invalidateProofCacheForSourceURL:(NSURL *)url;
 @end
 
 NSString * const LCUpdaterSnapshotDidRefreshNotification = @"LCUpdaterSnapshotDidRefresh";
@@ -702,6 +710,9 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     for (NSURL *url in urls) {
         NSString *key = LCUpdaterUnlockAuthorizationKey(url);
         if (key.length) { [drop addObject:key]; }
+        // A cached positive proof must not resurrect a cleared
+        // authorization on the next add-source recovery.
+        [self invalidateProofCacheForSourceURL:url];
     }
     if (!drop.count) return;
     // 清除解锁连带删解锁版载荷缓存：只删授权标记的话，解锁后的源内容
@@ -751,6 +762,90 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     // 只清该源授权+解锁/解析缓存；不删源、不动全局 UDID 与其他源。
     [self clearUnlockAuthorizationsForURLs:@[url]];
 }
+
+#pragma mark - UDID proof throttle
+
+static NSMutableDictionary<NSString *, NSDictionary *> *LCProofCache(void) {
+    static NSMutableDictionary *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSMutableDictionary dictionary]; });
+    return cache;
+}
+
+static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
+    NSString *authKey = LCUpdaterUnlockAuthorizationKey(url);
+    if (!authKey.length || !udid.length) return nil;
+    return [NSString stringWithFormat:@"%@|%@", authKey, udid.uppercaseString];
+}
+
+/// Fresh cached proof payload, or nil. *found distinguishes
+/// "fresh entry, payload was nil/negative" from "no fresh entry".
+/// Positive proof reuses for 5 min, negative 2 min, fetch
+/// failure 1 min: long enough to collapse add+redeem+refresh
+/// bursts, short enough that a later manual retry re-checks.
+- (NSDictionary *)freshProofDictionaryForURL:(NSURL *)url
+                                        udid:(NSString *)udid
+                                       found:(BOOL *)found {
+    if (found) *found = NO;
+    NSString *key = LCProofCacheKey(url, udid);
+    if (!key) return nil;
+    NSDictionary *entry = nil;
+    @synchronized (LCProofCache()) {
+        entry = LCProofCache()[key];
+    }
+    NSDate *date = entry[@"date"];
+    if (!date) return nil;
+    NSTimeInterval age = -[date timeIntervalSinceNow];
+    id payload = entry[@"payload"];
+    NSDictionary *dict = [payload isKindOfClass:[NSDictionary class]]
+        ? payload : nil;
+    NSTimeInterval ttl = !dict ? 60.0
+        : (LCUpdaterUnlockPayloadProvesAuthorizedForSource(dict, YES)
+               ? 300.0 : 120.0);
+    if (age >= ttl) return nil;
+    if (found) *found = YES;
+    return dict;
+}
+
+- (NSDictionary *)proofDictionaryForURL:(NSURL *)url
+                                   udid:(NSString *)udid
+                             forceFresh:(BOOL)forceFresh {
+    if (!forceFresh) {
+        BOOL found = NO;
+        NSDictionary *cached = [self freshProofDictionaryForURL:url
+                                                           udid:udid
+                                                          found:&found];
+        if (found) return cached;
+    }
+    NSDictionary *dict = [self
+        fetchSourceDictionaryForURL:url
+                               udid:udid
+                           deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+    NSString *key = LCProofCacheKey(url, udid);
+    if (key) {
+        @synchronized (LCProofCache()) {
+            LCProofCache()[key] = @{
+                @"date": [NSDate date],
+                @"payload": dict ?: [NSNull null],
+            };
+        }
+    }
+    return dict;
+}
+
+- (void)invalidateProofCacheForSourceURL:(NSURL *)url {
+    NSString *authKey = LCUpdaterUnlockAuthorizationKey(url);
+    if (!authKey.length) return;
+    NSString *prefix = [authKey stringByAppendingString:@"|"];
+    @synchronized (LCProofCache()) {
+        for (NSString *key in [LCProofCache().allKeys copy]) {
+            if ([key hasPrefix:prefix]) {
+                [LCProofCache() removeObjectForKey:key];
+            }
+        }
+    }
+}
+
 - (NSURL *)fetchURLForJSONSource:(NSURL *)url {
     if (![self isUnlockedJSONSource:url]) return url;
     NSString *udid = [self deviceUDIDForSourceURL:url];
@@ -868,13 +963,22 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
         // ysign refetch loop (the old per-fetch 8s timeouts stacked
         // to ~23s each through the semaphore grace, and a refetch
         // result was silently treated as "no proof").
-        BOOL (^serverAlreadyAuthorized)(BOOL) = ^BOOL(BOOL allowAllDownloadable) {
-            NSDictionary *dict = [self
-                fetchSourceDictionaryForURL:sourceURL
-                                       udid:trimmedUDID
-                                   deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+        // One proof payload per redeem, reused from the short-TTL
+        // cache when add-source recovery just pulled it: preflight
+        // and the failure recheck must not each pull ?udid= again
+        // (burst pulls get UDIDs blacklisted by source backends).
+        __block NSDictionary *proofDict = nil;
+        __block BOOL proofLoaded = NO;
+        BOOL (^serverAlreadyAuthorized)(BOOL, BOOL) =
+            ^BOOL(BOOL allowAllDownloadable, BOOL forceFresh) {
+            if (forceFresh || !proofLoaded) {
+                proofDict = [self proofDictionaryForURL:sourceURL
+                                                   udid:trimmedUDID
+                                             forceFresh:forceFresh];
+                proofLoaded = YES;
+            }
             return LCUpdaterUnlockPayloadProvesAuthorizedForSource(
-                dict, allowAllDownloadable);
+                proofDict, allowAllDownloadable);
         };
         void (^saveAuthorization)(void) = ^{
             @synchronized (self->_persistLock) {
@@ -920,7 +1024,7 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
         // so an already-used code is never sent again. Strict proof
         // only: the lenient all-downloadable form must never talk
         // the client out of sending a fresh code.
-        if (serverAlreadyAuthorized(NO)) {
+        if (serverAlreadyAuthorized(NO, NO)) {
             saveAuthorization();
             @synchronized (inFlight) {
                 [inFlight removeObject:authKey];
@@ -957,12 +1061,28 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
                 LCLocalized(@"兑换请求超时（已等约 %d 秒），解锁码可能已生效，请稍后刷新源或重新提交。"),
                 (int)redeemElapsed];
         }
-        // Total budget: past ~55s skip the second proof fetch.
-        // Worst case is now preflight 12s + redeem 25s + proof 12s.
-        // Lenient proof here: the code was already sent, so an
-        // all-downloadable payload from a no-lock-flag backend
-        // recovers instead of reporting the code as used forever.
-        if (!success && redeemElapsed < 55.0 && serverAlreadyAuthorized(YES)) {
+        // Failure recheck without another pull by default: the
+        // lenient proof re-reads the preflight payload (no-lock-flag
+        // backends). Only a timeout (redeem may have landed
+        // server-side) or an explicit already-used reply justifies
+        // one fresh ?udid= pull; every other failure reuses.
+        // Total budget: past ~55s skip the fresh pull.
+        BOOL alreadyUsedReply = NO;
+        if (!success && message.length) {
+            NSString *lower = message.lowercaseString;
+            for (NSString *marker in @[@"已使用", @"已经使用", @"已兑换",
+                                       @"重复兑换", @"already used",
+                                       @"already redeemed", @"code used"]) {
+                if ([lower containsString:marker]) {
+                    alreadyUsedReply = YES;
+                    break;
+                }
+            }
+        }
+        BOOL freshProofWarranted = !success &&
+            (error.code == NSURLErrorTimedOut || alreadyUsedReply) &&
+            redeemElapsed < 55.0;
+        if (!success && serverAlreadyAuthorized(YES, freshProofWarranted)) {
             // Redeem reported failure (e.g. code already used) but
             // the server has this UDID authorized: recover locally
             // instead of leaving the source locked forever.
@@ -1153,20 +1273,28 @@ static NSString *LCUpdaterAutoDetectedUDID(void) {
     if (!udid.length || !authKey.length) return;
     if (!LCUpdaterURLIsHTTPS(url)) return;
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        // Gate on the plain payload first: this runs on EVERY source
-        // add, and it used to send ?udid= to any https host the user
-        // added — including plain free sources and an auto-detected
-        // UDID the user never typed. Only a source that actually
-        // carries an unlock entry / locked apps gets the UDID proof.
-        NSDictionary *plain = [self
-            fetchSourceDictionaryForURL:url
-                                   udid:nil
-                               deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
-        if (!LCUpdaterSourceDictionaryHasUnlockEntry(plain)) return;
-        NSDictionary *dict = [self
-            fetchSourceDictionaryForURL:url
-                                   udid:udid
-                               deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+        // Recent proof for this source+UDID (e.g. redeem preflight
+        // moments ago) decides without any pull at all.
+        BOOL proofFound = NO;
+        NSDictionary *dict = [self freshProofDictionaryForURL:url
+                                                         udid:udid
+                                                        found:&proofFound];
+        if (!proofFound) {
+            // Gate on the plain payload first: this runs on EVERY
+            // source add, and it used to send ?udid= to any https
+            // host the user added — including plain free sources
+            // and an auto-detected UDID the user never typed. Only
+            // a source that actually carries an unlock entry /
+            // locked apps gets the UDID proof.
+            NSDictionary *plain = [self
+                fetchSourceDictionaryForURL:url
+                                       udid:nil
+                                   deadline:[NSDate dateWithTimeIntervalSinceNow:12.0]];
+            if (!LCUpdaterSourceDictionaryHasUnlockEntry(plain)) return;
+            dict = [self proofDictionaryForURL:url
+                                          udid:udid
+                                    forceFresh:NO];
+        }
         // Lenient proof is safe here (no code is being spent, and
         // the unlock entry stays available if it ever re-locks).
         if (!LCUpdaterUnlockPayloadProvesAuthorizedForSource(dict, YES)) return;
@@ -2423,6 +2551,49 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     NSError *error = nil;
     BOOL unlocked = [self isUnlockedJSONSource:url] &&
                     [self deviceUDIDForSourceURL:url].length > 0;
+    if (unlocked) {
+        // Just proved authorized with this exact payload (redeem
+        // preflight / add-source recovery): parse it instead of
+        // pulling ?udid= again for the success refresh.
+        BOOL proofFound = NO;
+        NSDictionary *proof = [self
+            freshProofDictionaryForURL:url
+                                  udid:[self deviceUDIDForSourceURL:url]
+                                 found:&proofFound];
+        if (proofFound && proof &&
+            LCUpdaterUnlockPayloadProvesAuthorizedForSource(proof, YES)) {
+            status.unlockedFetch = YES;
+            status.usedCache = YES;
+            status.lastRefresh = [NSDate date];
+            return [self appsFromSourceJSON:proof
+                                    baseURL:url
+                                identityURL:url
+                                     status:status];
+        }
+        // Burst throttle: an unlocked payload fetched under a
+        // minute ago serves even a forced refresh from disk
+        // instead of another ?udid= pull. Post-redeem the old
+        // unlocked cache is deleted first, so the one necessary
+        // pull after a fresh redeem still happens.
+        NSDate *cacheDate = haveCache
+            ? [self modificationDateOfFileAtURL:cacheURL] : nil;
+        if (cacheDate &&
+            [[NSDate date] timeIntervalSinceDate:cacheDate] < 60.0) {
+            LCSourceStatus *cached = [self cachedStatusForJSONSource:url];
+            if (cached && cached.apps.count) {
+                status.name = cached.name;
+                status.apps = cached.apps;
+                status.appCount = cached.appCount;
+                status.unlockURL = cached.unlockURL;
+                status.payURL = cached.payURL;
+                status.iconURL = cached.iconURL;
+                status.unlockedFetch = YES;
+                status.usedCache = YES;
+                status.lastRefresh = cached.lastRefresh;
+                return status.apps;
+            }
+        }
+    }
     NSData *data = [self fetchJSONSourceURL:[self fetchURLForJSONSource:url]
                                     headers:(haveCache && !forceNetwork && !unlocked) ? [self validatorsForKey:parsedKey] : nil
                                 cachePolicy:unlocked ? NSURLRequestReloadIgnoringLocalCacheData
