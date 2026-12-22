@@ -5,9 +5,6 @@
 #import "LCUpdaterLocalization.h"
 #import <CommonCrypto/CommonDigest.h>
 
-#ifndef LC_BATCH_MASK
-#define LC_BATCH_MASK 0
-#endif
 #ifndef LCSTRENGTHEN_VERSION
 #define LCSTRENGTHEN_VERSION "3.5"
 #endif
@@ -60,25 +57,6 @@ NSDate *LCSafeDate(id value) {
     if (text.length == 0) {
         return nil;
     }
-#if (LC_BATCH_MASK & 64)
-    NSMutableDictionary *threadCache = [NSThread currentThread].threadDictionary;
-    NSISO8601DateFormatter *iso = threadCache[@"LCSafeDateISO"];
-    NSDateFormatter *shortFmt = threadCache[@"LCSafeDateShort"];
-    NSISO8601DateFormatter *isoFrac = threadCache[@"LCSafeDateISOFrac"];
-    if (!iso) {
-        iso = [[NSISO8601DateFormatter alloc] init];
-        iso.formatOptions = NSISO8601DateFormatWithInternetDateTime;
-        threadCache[@"LCSafeDateISO"] = iso;
-        shortFmt = [[NSDateFormatter alloc] init];
-        shortFmt.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-        shortFmt.dateFormat = @"yyyy-MM-dd";
-        threadCache[@"LCSafeDateShort"] = shortFmt;
-        // GitHub uses fractional seconds sometimes.
-        isoFrac = [[NSISO8601DateFormatter alloc] init];
-        isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
-        threadCache[@"LCSafeDateISOFrac"] = isoFrac;
-    }
-#else
     static NSISO8601DateFormatter *iso;
     static NSDateFormatter *shortFmt;
     static NSISO8601DateFormatter *isoFrac;
@@ -92,7 +70,6 @@ NSDate *LCSafeDate(id value) {
         isoFrac = [[NSISO8601DateFormatter alloc] init];
         isoFrac.formatOptions = NSISO8601DateFormatWithInternetDateTime | NSISO8601DateFormatWithFractionalSeconds;
     });
-#endif
     NSDate *date = [iso dateFromString:text];
     if (date) {
         return date;

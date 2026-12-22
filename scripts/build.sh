@@ -1,29 +1,25 @@
 #!/bin/bash
-# Builds dylibs WITHOUT icon grid and WITHOUT LCSwitcher: updater,
-# LCNoGridCompat.m providing the symbols the grid module used to export, and the
-# LCAnimeTheme module (LCAT*, from 123huaiyy/LCAnimeTheme v1.4.1 base +
-# selectively synced v1.4.2/v1.4.3 items 2,4-7, MIT; item 3 native-settings entry removed as duplicate fallback; no host bridge class).
-# Prefixes do not overlap, so no symbols collide.
-#
-# Batch mask LC_BATCH_MASK: shipped build is mask 61 (bits 1 popup notes,
-# 4 capsule blink, 8/16/32 source logic). Bit 2 download progress is frozen
-# off; bit 64 common guards off. See build_one call in main().
+# LC三合一：悬浮微珠（dompling/LCFloatingMenu）+ 更新与源管理
+# （RainHuih/LCAppUpdater，经 wdlaoshu fork）+ 主题美化
+# （123huaiyy/LCAnimeTheme）融合为一个 dylib。下载进度 UI 已放弃，
+# 只保留惰性桩。产物 ad hoc 签名，需在 LC 内用当前证书重签。
 set -euo pipefail
 PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 cd "$PROJECT_DIR"
 mkdir -p logs build dist
+rm -rf dist build
+mkdir -p build dist
 
 build_one() {
-  # $1 = LC_BATCH_MASK value, $2 = output file base name,
-  # $3 = LC_DL_VARIANT (default 3 = ring+capsule)
-  local MASK="$1" OUT_NAME="$2" DL_VARIANT="${3:-3}"
+  # $1 = output file base name
+  local OUT_NAME="$1"
   local OUTPUT="$PROJECT_DIR/build/${OUT_NAME}.dylib"
-  echo "=== BUILD ${OUT_NAME} (LC_BATCH_MASK=${MASK}, LC_DL_VARIANT=${DL_VARIANT}) ==="
+  echo "=== BUILD ${OUT_NAME} ==="
   set -x
   xcrun --sdk iphoneos clang -target arm64-apple-ios16.0 -isysroot "$SDK_PATH" \
     -DLC_TOP_VARIANT=${TOP_VARIANT_NUM} \
-    -DLC_BATCH_MASK=${MASK} -DLC_DL_VARIANT=${DL_VARIANT} \
     -DLCSTRENGTHEN_VERSION="\"${VERSION}\"" \
+    -DFM_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
     -DLCAT_BUILD_COMMIT="@\"$(git rev-parse --short HEAD 2>/dev/null || echo dev)\"" \
     -dynamiclib -fobjc-arc -fblocks -Oz -fvisibility=hidden -fvisibility-inlines-hidden -g0 -ffunction-sections -fdata-sections -Wl,-needed_framework,Security -Wall -Wextra \
     -Wno-unused-parameter -Wno-deprecated-declarations \
@@ -70,13 +66,7 @@ main() {
   esac
   echo "TOP_VARIANT=${TOP_VARIANT:-C} (${TOP_VARIANT_NUM})"
   export SDK_PATH VERSION TOP_VARIANT_NUM
-  # F1 confirmed normal on device, F2 (download progress) crashes and
-  # WU said do not change download progress: ship mask 61 only
-  # (popup + capsule blink + source logic, no download progress),
-  # plus Update All fix and accumulated settings. Formal v2.7 first,
-  # then test v2.8.
-  build_one 61 "${NAME}"
-  ln -sfn "${NAME}.dylib" dist/LC-SanHeYi.dylib
+  build_one "${NAME}"
   ls -l dist/
 }
 

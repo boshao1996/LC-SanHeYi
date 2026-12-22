@@ -778,6 +778,10 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
                         if ([item[@"draft"] respondsToSelector:@selector(boolValue)] && [item[@"draft"] boolValue]) {
                             continue;
                         }
+                        // 只查正式版：兜底列表同样跳过预发布。
+                        if ([item[@"prerelease"] respondsToSelector:@selector(boolValue)] && [item[@"prerelease"] boolValue]) {
+                            continue;
+                        }
                         found = [self infoFromReleaseJSON:item assetName:nil preferredAssetName:nil installedVersion:self.installedVersion];
                         if (found) {
                             break;

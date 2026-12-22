@@ -47,9 +47,6 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
 // popup update notes, 2 = download progress, 4 = source capsule blink,
 // 8 = source logic. Undefined defaults to 0 = no-crash baseline.
-#ifndef LC_BATCH_MASK
-#define LC_BATCH_MASK 0
-#endif
 #ifndef FM_BUILD_COMMIT
 #define FM_BUILD_COMMIT @"unknown"
 #endif
@@ -1123,7 +1120,7 @@ static UIBezierPath *FMNotchFamilyPath(FMNotchParams p) {
 // The drawer's head: an ordinary rounded corner against the wall, with only its foot
 // flowing into the screen edge, or the sweep at both ends it used to have. Read as a
 // number, because the geometry tests reach the settings through FloatPref alone.
-static BOOL FMDrawerRoundedTop(void) { return FloatPref(@"roundedTop",1)>=.5; }
+static BOOL FMDrawerRoundedTop(void) { return YES; }
 // The open drawer, exactly as FMSideNotchPath draws it.
 static FMNotchParams FMDrawerNotchParams(CGFloat w,CGFloat h,BOOL compact) {
     CGFloat r=MIN(FMMenuStyleValue(@"menuExtension")*(compact?26./28:30./28),MIN(w*.48,h*.17));
@@ -1334,20 +1331,11 @@ static void FMSetDrawerOutline(UIView *glass,CALayer *shadow,UIBezierPath *outli
     shadow.shadowPath=outline.CGPath;
 }
 
-static BOOL FMClearGlassEnabled(void) {
-    if(@available(iOS 26.0,*)) return BoolPref(@"clearGlass",NO);
-    return NO;
-}
-static CGFloat FMGlassTintStrength(void) {
-    if(BoolPref(@"easterEggIOSTheme", NO)) return .16;
-    return Clamp(.16+FloatPref(@"glassTint",0),0,.40);
-}
+static BOOL FMClearGlassEnabled(void) { return NO; }
+static CGFloat FMGlassTintStrength(void) { return .16; }
 // Clear keeps the full system glass visible. The accent supplies the selected
 // theme's identity without placing an opaque sheet below the material.
-static CGFloat FMClearGlassTintStrength(void) {
-    if(BoolPref(@"easterEggIOSTheme", NO)) return .18;
-    return Clamp(.18+FloatPref(@"glassTint",0)*.65,.18,.29);
-}
+static CGFloat FMClearGlassTintStrength(void) { return .18; }
 static CGFloat FMReadableRowAlpha(void) {
     if(UIAccessibilityIsReduceTransparencyEnabled()) return .94;
     if(UIAccessibilityDarkerSystemColorsEnabled()) return FMClearGlassEnabled()?.72:.90;
@@ -2291,6 +2279,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 内置源：默认添加 OneDuo 官方源、热门软件合集、AltGallery，删后不加回。\n",
             @"• 联动 LC-iOSNative：两处设置页新增其仓库入口，点开直达 iOS原生桌面插件。\n",
             @"• 竖屏/横屏背景相册选择修复：选图后正常进裁剪并生效。\n",
+            @"• 严谨检查修正：旧插件冲突保护做实、死代码清理、相册图与弹窗守卫。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2777,20 +2766,12 @@ static BOOL FMFirstUseGuideShownCached=NO;
     if(!presenter.view.window || presenter.isBeingPresented ||
        presenter.isBeingDismissed) return;
     presenting=YES;
-#if (LC_BATCH_MASK & 1)
     // 正文较长时统一弹窗卡内滚动（上限 300pt），标题与按钮固定。
     LCATGlassAlertController *alert=[LCATGlassAlertController
         alertControllerWithTitle:[NSString stringWithFormat:@"v%@ 更新内容",FM_MENU_VERSION]
         message:nil
         preferredStyle:LCATGlassAlertStyleAlert];
     alert.attributedMessage=FMFirstUseGuideText(YES);
-#else
-    LCATGlassAlertController *alert=[LCATGlassAlertController
-        alertControllerWithTitle:@"悬浮按钮使用说明"
-        message:nil
-        preferredStyle:LCATGlassAlertStyleAlert];
-    alert.attributedMessage=FMFirstUseGuideText(NO);
-#endif
     LCATGlassAlertAction *ok=[LCATGlassAlertAction actionWithTitle:@"知道了"
         style:LCATGlassAlertActionStyleDefault handler:nil];
     [alert addAction:ok];
@@ -4171,7 +4152,7 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     // 不再预留横向收藏条的高度；appPage 负责分隔线与星标。
     // Dock footer: house (回 APP 界面) first, then PiP stop while active.
     NSUInteger compactActions=3+([LCOrbitMultitask isPiPActive]?1:0); // 收缩+房子+设置齿轮(+画中画)
-    CGFloat actualScale=small?MIN(Clamp(FloatPref(@"panelScale",1.0),.50,1.20),
+    CGFloat actualScale=small?MIN(1.0,
                                    (usableWidth-20)/pw):1;
     if(!isfinite(actualScale) || actualScale<.50) return;
     CGFloat footerHeight=0,top=0,bottom=0;
@@ -4535,21 +4516,6 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
             // around the app icon so compact/single-task tiles feel lighter. The plate
             // used to be drawn in the LC host only; it is what gives an icon its seat on
             // the glass, so it is a setting now and a Guest gets one too.
-            if(FMHostUI() && BoolPref(@"iconFrame",NO)) {
-                UIView *backing=[UIView new];
-                backing.translatesAutoresizingMaskIntoConstraints=NO;
-                backing.backgroundColor=[FMThemeColor(FMColorRow) colorWithAlphaComponent:
-                    FMClearGlassEnabled()?.64:.74];
-                backing.layer.cornerRadius=14;
-                backing.userInteractionEnabled=NO;
-                [row addSubview:backing];
-                [NSLayoutConstraint activateConstraints:@[
-                    [backing.centerXAnchor constraintEqualToAnchor:row.centerXAnchor],
-                    [backing.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
-                    [backing.widthAnchor constraintEqualToConstant:FMDockIconSize()+8],
-                    [backing.heightAnchor constraintEqualToConstant:FMDockIconSize()+8]
-                ]];
-            }
             row.accessibilityLabel=isFavorite
                 ?[FMAppCaption(app) stringByAppendingString:@"，已收藏"]
                 :FMAppCaption(app);
@@ -5551,10 +5517,8 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
     if(sub.length) [self note:sub in:stack];
 }
 - (void)settingsPage:(UIStackView*)s {
-    [self settingSwitch:s title:@"打开的app置顶"
-                 key:@"recentAppsFirst" defaultValue:YES tag:20];
-    [self settingSwitch:s title:@"打开触觉震动感" key:@"haptic" defaultValue:YES tag:1];
-    [self spacer:s size:10];
+    // 打开的app置顶 / 触觉震动只在悬浮球管理保留一处，避免重复开关。
+
     [self managePage:s];
     [self spacer:s size:10];
     [self perAppPage:s];
@@ -6805,20 +6769,11 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     // Adaptive Dock is a different surface from the legacy drawer. Its icon
     // size follows the dedicated slider, regardless of compact/list mode.
     CGFloat iconSize=36;
-    UIColor *iconFrameColor=compact&&BoolPref(@"iconFrame",NO)?
-        [FMThemeColor(FMColorRow) colorWithAlphaComponent:FMClearGlassEnabled()?.64:.74]:nil;
     __weak typeof(self) weakSelf=self;
     NSError *error=nil;
     BOOL presented=[LCOrbitTaskSwitcher presentInScene:scene apps:apps dockIconSize:iconSize iconProvider:^UIView *(NSDictionary *app,CGFloat size,BOOL current) {
         UIView *tile=[[UIView alloc] initWithFrame:CGRectMake(0,0,size,size)];
         UIView *icon=tile;
-        if(iconFrameColor) {
-            tile.backgroundColor=iconFrameColor;
-            tile.layer.cornerRadius=size*.26;
-            tile.layer.cornerCurve=kCACornerCurveContinuous;
-            icon=[[UIView alloc] initWithFrame:CGRectInset(tile.bounds,3,3)];
-            [tile addSubview:icon];
-        }
         FMDrawAppIcon(icon,app,CGRectGetWidth(icon.bounds),current);
         if([app[@"shared"] boolValue]) {
             CGFloat side=MIN(14,floor(CGRectGetWidth(icon.bounds)*.42));

@@ -322,8 +322,10 @@ static void LCNDCheck(BOOL refreshCache) {
     LCNDApplySuppress(surface);
 }
 
+extern BOOL LCStrengthenConflictDetected(void);
 __attribute__((constructor))
 static void LCNDInstall(void) {
+    if (LCStrengthenConflictDetected()) return;
     // 构造器期只排主队列；宿主判定与 hook 安装都等界面起来后。
     dispatch_async(dispatch_get_main_queue(), ^{
         if (![LCOrbitHost isHostUI]) return;

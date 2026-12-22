@@ -6,7 +6,6 @@
 #import "LCUpdaterCore.h"
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterService.h"
-#import "LCDownloadProgressUI.h"
 #import "LCUpdaterSelfUpdate.h"
 #import "LCOrbitStorage.h"
 #import "LCATGlassAndDecor.h"
@@ -1953,12 +1952,6 @@ static UIView *LCMakeTabHeader(CGFloat width,
 // 来源详情页原样行（非卡片）：三页不设此项，保持彩色卡片。
 @property (nonatomic, assign) BOOL plainStyle;
 @property (nonatomic, assign) BOOL actionIsUnlock;
-#if (LC_BATCH_MASK & 2)
-@property (nonatomic, strong) LCDownloadRingView *ringView;
-@property (nonatomic, copy) NSString *downloadBundleID;
-@property (nonatomic, copy) NSString *metaText;
-- (void)refreshDownloadState;
-#endif
 - (void)applyIcon:(UIImage *)icon;
 - (void)applyIconURL:(NSURL *)iconURL;
 - (void)setActionTitle:(NSString *)title style:(LCPillStyle)style;
@@ -2044,14 +2037,6 @@ static UIView *LCMakeTabHeader(CGFloat width,
         text.translatesAutoresizingMaskIntoConstraints = NO;
         [text setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
         [text setContentHuggingPriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
-#if (LC_BATCH_MASK & 2)
-        // Ring created lazily on first active download (see
-        // ensureRingView); every-cell creation was shared by all
-        // crashing variants, including A with the manager inert.
-        [[NSNotificationCenter defaultCenter] addObserver:self
-            selector:@selector(refreshDownloadState)
-                name:LCDownloadProgressDidChangeNotification object:nil];
-#endif
         [self.contentView addSubview:_glassView];
         [self.contentView addSubview:_iconView];
         [self.contentView addSubview:text];
@@ -2162,73 +2147,15 @@ static UIView *LCMakeTabHeader(CGFloat width,
     }
     LCApplyIconBorder(self.iconView);
 }
-#if (LC_BATCH_MASK & 2)
-- (void)dealloc {
-    [[NSNotificationCenter defaultCenter] removeObserver:self
-        name:LCDownloadProgressDidChangeNotification object:nil];
-}
-#endif
 - (void)handleAction {
     if (self.actionHandler) {
         LCUpdaterLightHaptic();
         self.actionHandler();
     }
 }
-#if (LC_BATCH_MASK & 2)
-- (void)handleRingTap {
-    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
-    if ([mgr phaseForBundleID:self.downloadBundleID] ==
-            LCDownloadPhaseDownloading) {
-        [mgr togglePause];
-    }
-}
-- (LCDownloadRingView *)ensureRingView {
-    if (!_ringView) {
-        _ringView = [[LCDownloadRingView alloc] init];
-        _ringView.translatesAutoresizingMaskIntoConstraints = NO;
-        [_ringView addTarget:self action:@selector(handleRingTap)
-            forControlEvents:UIControlEventTouchUpInside];
-        [self.contentView addSubview:_ringView];
-        [NSLayoutConstraint activateConstraints:@[
-            [_ringView.centerXAnchor constraintEqualToAnchor:_actionButton.centerXAnchor],
-            [_ringView.centerYAnchor constraintEqualToAnchor:_actionButton.centerYAnchor],
-            [_ringView.widthAnchor constraintEqualToConstant:44],
-            [_ringView.heightAnchor constraintEqualToConstant:44]
-        ]];
-    }
-    return _ringView;
-}
-- (void)refreshDownloadState {
-    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
-    LCDownloadPhase phase = [mgr phaseForBundleID:self.downloadBundleID];
-    BOOL active = phase != LCDownloadPhaseNone;
-    if (active) { [self ensureRingView]; }
-    self.ringView.hidden = !active;
-    if (active) self.actionButton.hidden = YES;
-    else if (self.actionButton.alpha > 0) self.actionButton.hidden = NO;
-    if (!active) {
-        if (self.metaText) [self setMetaText:self.metaText];
-        return;
-    }
-    self.ringView.phase = phase;
-    self.ringView.progress = mgr.progress;
-    self.ringView.paused = mgr.paused;
-    [self setMetaText:phase == LCDownloadPhaseQueued
-        ? @"等待下载" : mgr.statusText];
-}
-#endif // (LC_BATCH_MASK & 2)
 - (void)setMetaText:(NSString *)text {
     self.metaLabel.text = text.length ? text : nil;
     self.metaLabel.hidden = text.length == 0;
-#if (LC_BATCH_MASK & 2)
-    // Remember the resting meta line so the download status
-    // line can hand it back when the job finishes.
-    LCDownloadProgressManager *mgr = [LCDownloadProgressManager sharedManager];
-    if ([mgr phaseForBundleID:self.downloadBundleID] ==
-            LCDownloadPhaseNone) {
-        self.metaText = text;
-    }
-#endif
 }
 - (void)setActionAccessibilityLabel:(NSString *)label {
     // e.g. "更新 WeChat 到 3.8.0" — distinct from the row, which opens history.
@@ -2312,11 +2239,6 @@ static UIView *LCMakeTabHeader(CGFloat width,
     [super prepareForReuse];
     self.actionHandler = nil;
     self.actionIsUnlock = NO;
-#if (LC_BATCH_MASK & 2)
-    self.downloadBundleID = nil;
-    self.metaText = nil;
-    self.ringView.hidden = YES;
-#endif
     self.iconToken = nil;
     self.iconView.image = nil;
     self.iconView.tintColor = nil;
@@ -2978,13 +2900,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-#if (LC_BATCH_MASK & 64)
-    CGFloat tableWidth = self.tableView.bounds.size.width;
-    if (header && tableWidth > 1.0 &&
-        fabs(header.frame.size.width - tableWidth) > 0.5) {
-#else
     if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
-#endif
         [self refreshWarningHeader];
     }
 }
@@ -3013,11 +2929,6 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
-#if (LC_BATCH_MASK & 64)
-    if (width <= 1.0) {
-        return;
-    }
-#endif
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -3204,11 +3115,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
         return empty;
     }
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
-#if (LC_BATCH_MASK & (8|16|32))
     if (indexPath.row < 0 || (NSUInteger)indexPath.row >= items.count) {
         return cell;
     }
-#endif
     LCAppUpdateMatch *match = items[indexPath.row];
     if (match.installed.icon) {
         [cell applyIcon:match.installed.icon];
@@ -3232,13 +3141,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     if (size.length) { [meta addObject:size]; }
     NSString *date = LCFormatDate(match.sourceApp.latestVersion.releaseDate);
     if (date.length) { [meta addObject:date]; }
-#if (LC_BATCH_MASK & 2)
-    cell.downloadBundleID = match.installed.bundleIdentifier;
-#endif
     [cell setMetaText:[meta componentsJoinedByString:@" · "]];
-#if (LC_BATCH_MASK & 2)
-    [cell refreshDownloadState];
-#endif
     [cell setActionAccessibilityLabel:LCLocalizedFormat(@"%@ %@ 到 %@",
         match.hasUpdate ? LCLocalized(@"更新") : LCLocalized(@"重装"),
         match.installed.displayName,
@@ -3332,13 +3235,7 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-#if (LC_BATCH_MASK & 64)
-    CGFloat tableWidth = self.tableView.bounds.size.width;
-    if (header && tableWidth > 1.0 &&
-        fabs(header.frame.size.width - tableWidth) > 0.5) {
-#else
     if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
-#endif
         [self refreshWarningHeader];
     }
 }
@@ -3351,14 +3248,6 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     }
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
-#if (LC_BATCH_MASK & 64)
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self applySnapshot:snapshot];
-        });
-        return;
-    }
-#endif
     _snapshot = snapshot;
     // Always reconcile (even mid-chain): banner count must match the
     // update list, stale/duplicate entries must not survive a refresh.
@@ -3395,42 +3284,25 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     if (updates.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"可更新 · %lu", (unsigned long)updates.count);
-        #if (LC_BATCH_MASK & 64)
-        group.items = [updates copy];
-#else
         group.items = updates;
-#endif
         [groups addObject:group];
     }
     if (latest.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"已是最新 · %lu", (unsigned long)latest.count);
-        #if (LC_BATCH_MASK & 64)
-        group.items = [latest copy];
-#else
         group.items = latest;
-#endif
         [groups addObject:group];
     }
     if (unmatched.count) {
         LCUpdaterInstalledGroup *group = [[LCUpdaterInstalledGroup alloc] init];
         group.title = LCLocalizedFormat(@"未匹配软件源 · %lu", (unsigned long)unmatched.count);
-        #if (LC_BATCH_MASK & 64)
-        group.items = [unmatched copy];
-#else
         group.items = unmatched;
-#endif
         [groups addObject:group];
     }
     _groups = groups;
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
-#if (LC_BATCH_MASK & 64)
-    if (width <= 1.0) {
-        return;
-    }
-#endif
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -3458,26 +3330,15 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
     if (!_snapshot || _snapshot.installedApps.count == 0 || _groups.count == 0) {
         return 1;
     }
-#if (LC_BATCH_MASK & 64)
-    if (section < 0 || section >= (NSInteger)_groups.count) {
-        return 0;
-    }
-#endif
     return (NSInteger)_groups[section].items.count;
 }
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView {
     return (_snapshot.installedApps.count > 0 && _groups.count > 0) ? (NSInteger)_groups.count : 1;
 }
 - (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
-#if (LC_BATCH_MASK & 64)
-    if (section < 0 || section >= (NSInteger)_groups.count) {
-        return nil;
-    }
-#else
     if (_groups.count == 0) {
         return nil;
     }
-#endif
     return _groups[section].title;
 }
 - (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
@@ -3492,13 +3353,6 @@ static BOOL LCUpdaterMatchMatchesQuery(LCAppUpdateMatch *match, NSString *query)
         }
         return empty;
     }
-#if (LC_BATCH_MASK & 64)
-    if (indexPath.section < 0 || indexPath.section >= (NSInteger)_groups.count ||
-        indexPath.row < 0 ||
-        indexPath.row >= (NSInteger)_groups[indexPath.section].items.count) {
-        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
-    }
-#endif
     id item = _groups[indexPath.section].items[indexPath.row];
     LCUpdaterAppCell *cell = [tableView dequeueReusableCellWithIdentifier:@"app" forIndexPath:indexPath];
     cell.accessoryType = UITableViewCellAccessoryNone;
@@ -4871,23 +4725,12 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     UIView *header = self.tableView.tableHeaderView;
-#if (LC_BATCH_MASK & 64)
-    CGFloat tableWidth = self.tableView.bounds.size.width;
-    if (header && tableWidth > 1.0 &&
-        fabs(header.frame.size.width - tableWidth) > 0.5) {
-#else
     if (header && fabs(header.frame.size.width - self.tableView.bounds.size.width) > 0.5) {
-#endif
         [self refreshWarningHeader];
     }
 }
 - (void)refreshWarningHeader {
     CGFloat width = self.tableView.bounds.size.width ?: self.view.bounds.size.width;
-#if (LC_BATCH_MASK & 64)
-    if (width <= 1.0) {
-        return;
-    }
-#endif
     __weak typeof(self) weakSelf = self;
     UIView *header = LCMakeTabHeader(width, _snapshot,
         ^(LCSourceStatus *status) { LCUpdaterOpenSourceDetail(weakSelf.tabBarController, status); },
@@ -4895,14 +4738,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     LCSizeTableHeader(self.tableView, header);
 }
 - (void)applySnapshot:(LCUpdaterSnapshot *)snapshot {
-#if (LC_BATCH_MASK & 64)
-    if (![NSThread isMainThread]) {
-        dispatch_async(dispatch_get_main_queue(), ^{
-            [self applySnapshot:snapshot];
-        });
-        return;
-    }
-#endif
     _snapshot = snapshot;
     // Always reconcile (even mid-chain): banner count must match the
     // update list, stale/duplicate entries must not survive a refresh.
@@ -4972,11 +4807,7 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
             }
             LCUpdaterSourceAppsSection *section = [[LCUpdaterSourceAppsSection alloc] init];
             section.status = status;
-            #if (LC_BATCH_MASK & 64)
-            section.apps = [apps copy];
-#else
             section.apps = apps;
-#endif
             [sections addObject:section];
         }
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -5033,11 +4864,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     if (_sections.count == 0) {
         return 1;
     }
-#if (LC_BATCH_MASK & 64)
-    if (section < 0 || section >= (NSInteger)_sections.count) {
-        return 0;
-    }
-#endif
     LCUpdaterSourceAppsSection *sourceSection = _sections[section];
     if (sourceSection.apps.count == 0) {
         return 1;
@@ -5050,15 +4876,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
     return (NSInteger)sourceSection.apps.count;
 }
 - (UIView *)tableView:(UITableView *)tableView viewForHeaderInSection:(NSInteger)section {
-#if (LC_BATCH_MASK & 64)
-    if (section < 0 || section >= (NSInteger)_sections.count) {
-        return nil;
-    }
-#else
     if (_sections.count == 0) {
         return nil;
     }
-#endif
     LCUpdaterSourceAppsSection *sourceSection = _sections[section];
     LCSourceStatus *status = sourceSection.status;
     NSString *type = status.isGitHub ? @"GitHub" : @"JSON";
@@ -5102,15 +4922,9 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
                   withRowAnimation:UITableViewRowAnimationFade];
 }
 - (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
-#if (LC_BATCH_MASK & 64)
-    if (section < 0 || section >= (NSInteger)_sections.count) {
-        return nil;
-    }
-#else
     if (_sections.count == 0) {
         return nil;
     }
-#endif
     LCSourceStatus *status = _sections[section].status;
     return status.errorMessage.length ? status.errorMessage : nil;
 }
@@ -5133,11 +4947,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         }
         return empty;
     }
-#if (LC_BATCH_MASK & 64)
-    if (indexPath.section < 0 || indexPath.section >= (NSInteger)_sections.count) {
-        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
-    }
-#endif
     LCUpdaterSourceAppsSection *section = _sections[indexPath.section];
     if (section.apps.count == 0) {
         LCUpdaterEmptyCell *empty = [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
@@ -5161,11 +4970,6 @@ static NSString *LCUpdaterSourceKeyForStatus(LCSourceStatus *status) {
         }
         return empty;
     }
-#if (LC_BATCH_MASK & 64)
-    if (indexPath.row < 0 || indexPath.row >= (NSInteger)section.apps.count) {
-        return [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
-    }
-#endif
     LCUpdaterSourceCardCell *cell = [tableView dequeueReusableCellWithIdentifier:@"sourceCard" forIndexPath:indexPath];
     LCSourceApp *app = section.apps[indexPath.row];
     LCUpdaterConfigureSourceAppCell(cell, app, section.status.name, _snapshot, self);
@@ -7253,17 +7057,11 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
         return;
     }
     UIViewController *host = LCUpdaterHostTopViewController();
-#if (LC_BATCH_MASK & 1)
     if (!host || host.isBeingPresented || host.isBeingDismissed ||
         [host isKindOfClass:[UIAlertController class]] ||
         [NSStringFromClass([host class]) hasPrefix:@"LCATGlassAlert"]) {
         return;
     }
-#else
-    if (!host) {
-        return;
-    }
-#endif
     if ([host.restorationIdentifier isEqualToString:@"LCUpdaterRoot"] ||
         [host.tabBarController.restorationIdentifier isEqualToString:@"LCUpdaterRoot"]) {
         return;

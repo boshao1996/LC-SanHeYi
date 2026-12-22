@@ -215,9 +215,13 @@ static NSAttributedString *LCATGlassNormalizedText(NSAttributedString *text, BOO
     // 恢复/更新弹窗：「请打开」起整段红字
     NSRange redStart = [result.string rangeOfString:@"请打开"];
     if (redStart.location != NSNotFound) {
-        [result addAttribute:NSForegroundColorAttributeName
-                       value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
-                       range:NSMakeRange(redStart.location, ({ NSRange e=[result.string rangeOfString:@"签名完成前，新版本不会被加载。"]; e.location==NSNotFound?result.length:NSMaxRange(e); }) - redStart.location)];
+        NSRange redEnd = [result.string rangeOfString:@"签名完成前，新版本不会被加载。"];
+        NSUInteger redLimit = redEnd.location == NSNotFound ? result.length : NSMaxRange(redEnd);
+        if (redLimit > redStart.location) {
+            [result addAttribute:NSForegroundColorAttributeName
+                           value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+                           range:NSMakeRange(redStart.location, redLimit - redStart.location)];
+        }
     }
     return result;
 }
@@ -609,9 +613,13 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
     }
     NSRange redStart = [text rangeOfString:@"请打开"];
     if (redStart.location != NSNotFound) {
-        [result addAttribute:NSForegroundColorAttributeName
-                       value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
-                       range:NSMakeRange(redStart.location, ({ NSRange e=[text rangeOfString:@"签名完成前，新版本不会被加载。"]; e.location==NSNotFound?text.length:NSMaxRange(e); }) - redStart.location)];
+        NSRange redEnd = [text rangeOfString:@"签名完成前，新版本不会被加载。"];
+        NSUInteger redLimit = redEnd.location == NSNotFound ? text.length : NSMaxRange(redEnd);
+        if (redLimit > redStart.location) {
+            [result addAttribute:NSForegroundColorAttributeName
+                           value:[UIColor colorWithRed:224/255.0 green:49/255.0 blue:49/255.0 alpha:1.0]
+                           range:NSMakeRange(redStart.location, redLimit - redStart.location)];
+        }
     }
     return result;
 }

@@ -1033,7 +1033,10 @@ static void LCATSyncVisibleControlTints(UIView *view, UIColor *primary) {
         ![prov hasItemConformingToTypeIdentifier:UTTypeMovie.identifier] &&
         ![prov hasItemConformingToTypeIdentifier:UTTypeGIF.identifier]) {
         [prov loadFileRepresentationForTypeIdentifier:UTTypeImage.identifier completionHandler:^(NSURL *url, NSError *err) {
-            UIImage *img = url ? [UIImage imageWithContentsOfFile:url.path] : nil;
+            // 临时 URL 只保证回调期间有效：回调内读成 NSData 物化，
+            // 再解码，避免文件被回收后裁剪白图（HEIC 懒解码尤甚）。
+            NSData *data = url ? [NSData dataWithContentsOfURL:url] : nil;
+            UIImage *img = data ? [UIImage imageWithData:data] : nil;
             dispatch_async(dispatch_get_main_queue(), ^{
                 [picker dismissViewControllerAnimated:YES completion:^{
                     if (img) [weakSelf presentCropperForImage:img target:target];

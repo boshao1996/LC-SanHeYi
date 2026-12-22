@@ -136,7 +136,9 @@
 @end
 
 extern void LCFloatingMenuRegisterWithOrbit(LCOrbitCore *core);
+extern BOOL LCStrengthenConflictDetected(void);
 __attribute__((constructor)) static void LCOrbitEntry(void) {
+    if (LCStrengthenConflictDetected()) return;
     // Shared global tweaks can load this image into a LiveProcess even though
     // the switcher belongs exclusively to the host. LiveProcess has separate
     // defaults, so do not depend on a host preference being present here.

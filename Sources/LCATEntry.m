@@ -292,8 +292,10 @@ static void LCATPrewarmColdLaunchMedia(void) {
     });
 }
 
+extern BOOL LCStrengthenConflictDetected(void);
 __attribute__((constructor))
 static void LCAnimeThemeInitialize(void) {
+    if (LCStrengthenConflictDetected()) return;
     @autoreleasepool {
         // CRITICAL HOST GUARD: Immediately exit with ZERO memory / timer / audio overhead inside any Guest game!
         if (![LCATHostBridge isLiveContainerHostUI]) {

@@ -6,7 +6,6 @@
 #import "LCUpdaterLocalization.h"
 #import "LCUpdaterSourceDecode.h"
 #import "LCUpdaterUnlockPolicy.h"
-#import "LCDownloadProgressUI.h"
 #import "LCUpdaterMultiDownload.h"
 #import "LCATSpringBoardUI.h"
 #import "LCATCommon.h"
@@ -124,7 +123,6 @@ static NSString * const kEncryptedSourceUserAgent = @"esign/LCSign/CFNetwork";
 /// pre-release stays in the version history, labelled as such. A source
 /// with only pre-releases has no latest (nil), so nothing is pushed.
 static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versions) {
-#if (LC_BATCH_MASK & 16)
     // Highest stable version wins, not the newest-dated entry: sources do
     // not always list versions in version order, and a re-dated older
     // build must not hide a real update.
@@ -143,15 +141,6 @@ static LCSourceVersion *LCStableLatestVersion(NSArray<LCSourceVersion *> *versio
         }
     }
     return best;
-#else
-    // Baseline: first non-prerelease entry (versions arrive newest-first).
-    for (LCSourceVersion *version in versions ?: @[]) {
-        if (!version.prerelease) {
-            return version;
-        }
-    }
-    return nil;
-#endif
 }
 
 // Rearrange the visible entries into their existing stored slots;
@@ -1282,6 +1271,7 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
 - (NSArray<NSURL *> *)jsonSourceURLs {
     // 内置源只种一次：首次把三个默认源补进列表，之后用户删掉不加回。
     static NSString * const kBuiltinSourcesSeededKey = @"LC-SanHeYiBuiltinSourcesSeeded";
+    @synchronized (_persistLock) {
     if (![[self defaults] boolForKey:kBuiltinSourcesSeededKey]) {
         NSArray *existing = LCSafeArray([[self defaults] arrayForKey:LCUpdaterJSONSourceDefaultsKey]) ?: @[];
         NSMutableArray *merged = [existing mutableCopy];
@@ -1300,6 +1290,7 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
         [[self defaults] setObject:merged forKey:LCUpdaterJSONSourceDefaultsKey];
         [[self defaults] setBool:YES forKey:kBuiltinSourcesSeededKey];
         [[self defaults] synchronize];
+    }
     }
     NSArray *stored = LCSafeArray([[self defaults] arrayForKey:LCUpdaterJSONSourceDefaultsKey]);
     NSMutableArray<NSURL *> *urls = [NSMutableArray array];
@@ -2033,9 +2024,6 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
     if (!status) {
         return;
     }
-#if (LC_BATCH_MASK & 64)
-    @synchronized (status) {
-#endif
         if (status.sortedApps) {
             return;
         }
@@ -2052,9 +2040,6 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
         status.sortedApps = [apps sortedArrayUsingComparator:^NSComparisonResult(LCSourceApp *a, LCSourceApp *b) {
             return [a.name localizedStandardCompare:b.name];
         }];
-#if (LC_BATCH_MASK & 64)
-    }
-#endif
 }
 
 - (void)prepareSnapshotForDisplay:(LCUpdaterSnapshot *)snapshot {
@@ -2816,11 +2801,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
 }
 
 - (NSArray<LCSourceApp *> *)loadJSONSource:(NSURL *)url status:(LCSourceStatus *)status forceNetwork:(BOOL)forceNetwork {
-#if !(LC_BATCH_MASK & 8)
-    // Baseline: validators always sent when a cache exists; a forced
-    // refresh never bypasses ETag/304 revalidation.
-    forceNetwork = NO;
-#endif
     status.url = url;
     status.name = url.host.length ? url.host : (url.absoluteString ?: LCLocalized(@"JSON 源"));
     status.isGitHub = NO;
@@ -2916,9 +2896,7 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     if (notModified) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
-#if (LC_BATCH_MASK & 8)
         revalidated = fromCache;
-#endif
         error = nil;
         if (fromCache) {
             // Revalidated: restart the TTL clock without re-downloading.
@@ -3094,9 +3072,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                                   installed:(NSArray<LCInstalledApp *> *)installed
                                     status:(LCSourceStatus *)status
                               forceNetwork:(BOOL)forceNetwork {
-#if !(LC_BATCH_MASK & 8)
-    forceNetwork = NO; // baseline: always send validators (see above)
-#endif
     [self prepareStatus:status forGitHubRepo:repo];
     NSURL *api = [NSURL URLWithString:[NSString stringWithFormat:@"https://api.github.com/repos/%@/%@/releases?per_page=20",
                                        [repo.owner stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLPathAllowedCharacterSet]],
@@ -3120,9 +3095,7 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     if (response && response.statusCode == 304 && cacheURL) {
         data = [NSData dataWithContentsOfURL:cacheURL];
         fromCache = data.length > 0;
-#if (LC_BATCH_MASK & 8)
         revalidated = fromCache;
-#endif
         error = nil;
         if (fromCache) {
             [[NSFileManager defaultManager] setAttributes:@{NSFileModificationDate: [NSDate date]}
@@ -3530,7 +3503,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                 primary = sourceApp;
                 continue;
             }
-#if (LC_BATCH_MASK & 16)
             // Version first across sources: a newer-dated older build in
             // one source must not override a higher version in another
             // (that made updates appear/disappear between refreshes).
@@ -3545,20 +3517,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                 bestLatest = sourceApp.latestVersion;
                 primary = sourceApp;
             }
-#else
-            // Baseline: release date first, version only as tie-break
-            // when the dates do not already decide.
-            if (sourceApp.latestVersion.releaseDate && bestLatest.releaseDate &&
-                [sourceApp.latestVersion.releaseDate compare:bestLatest.releaseDate] == NSOrderedDescending) {
-                bestLatest = sourceApp.latestVersion;
-                primary = sourceApp;
-            } else if (LCVersionsAreComparable(sourceApp.latestVersion.version, bestLatest.version) &&
-                       LCCompareVersions(sourceApp.latestVersion.version, sourceApp.latestVersion.buildVersion,
-                                         bestLatest.version, bestLatest.buildVersion) == NSOrderedDescending) {
-                bestLatest = sourceApp.latestVersion;
-                primary = sourceApp;
-            }
-#endif
         }
         LCSourceApp *display = [[LCSourceApp alloc] init];
         display.name = primary.name;
@@ -3693,7 +3651,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
             jsonNow = jsonByKey.allValues;
             githubNow = gitHubByKey.allValues;
         }
-#if (LC_BATCH_MASK & 32)
         // Never publish an intermediate set at all. A partial set makes
         // updates vanish/reappear (count jumping 0/1/2), and the first
         // complete intermediate lands exactly when the final snapshot
@@ -3703,12 +3660,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         // publishes the complete set, so intermediate is redundant.
         (void)jsonNow; (void)githubNow;
         return;
-#else
-        // Baseline: publish as soon as any source has landed.
-        if (jsonNow.count == 0 && githubNow.count == 0) {
-            return;
-        }
-#endif
         NSMutableArray<LCSourceApp *> *libraryNow = [NSMutableArray array];
         for (LCSourceStatus *status in jsonNow) [libraryNow addObjectsFromArray:status.apps ?: @[]];
         for (LCSourceStatus *status in githubNow) [libraryNow addObjectsFromArray:status.apps ?: @[]];
@@ -4038,19 +3989,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     NSString *target = norm(downloadURL);
     NSString *targetFile = downloadURL.lastPathComponent.lowercaseString ?: @"";
     NSMutableArray<LCSourceApp *> *candidates = [NSMutableArray array];
-#if (LC_BATCH_MASK & 2)
-    // One snapshot read for the whole tap: refresh publishes swap
-    // latestSnapshot from the main queue, and reading it four
-    // times could mix two generations mid-match.
-    LCUpdaterSnapshot *snapshot = self.latestSnapshot;
-    [candidates addObjectsFromArray:snapshot.library ?: @[]];
-    for (LCAppUpdateMatch *m in snapshot.updates ?: @[]) {
-        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
-    }
-    for (LCAppUpdateMatch *m in snapshot.upToDate ?: @[]) {
-        if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
-    }
-#else
     [candidates addObjectsFromArray:self.latestSnapshot.library ?: @[]];
     for (LCAppUpdateMatch *m in self.latestSnapshot.updates ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
@@ -4058,7 +3996,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     for (LCAppUpdateMatch *m in self.latestSnapshot.upToDate ?: @[]) {
         if (m.sourceApp) { [candidates addObject:m.sourceApp]; }
     }
-#endif
     LCSourceApp *matched = nil;
     LCSourceVersion *matchedVersion = nil;
     LCSourceApp *fileMatched = nil;
@@ -4098,15 +4035,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
             }
         }
     }
-#if (LC_BATCH_MASK & 2)
-    for (LCInstalledApp *app in (freshScanDecided ? @[] : (snapshot.installedApps ?: @[]))) {
-        if (matched.bundleIdentifier.length &&
-            [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) {
-            alreadyInstalled = YES;
-            break;
-        }
-    }
-#else
     for (LCInstalledApp *app in (freshScanDecided ? @[] : (self.latestSnapshot.installedApps ?: @[]))) {
         if ((matched.bundleIdentifier.length &&
              [app.bundleIdentifier isEqualToString:matched.bundleIdentifier]) ||
@@ -4115,7 +4043,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
             break;
         }
     }
-#endif
     // Main channel: post InstallAppNotification with the exact keys
     // LiveContainer's receiver reads (LCAppListView): url (NSURL),
     // name / bundleID / version (NSString), iconURL (NSURL),
@@ -4236,15 +4163,6 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
                           object:payload
                         userInfo:nil];
     }
-#if (LC_BATCH_MASK & 2)
-    // Progress ring/capsule inside plugin pages (own watch). The
-    // manager itself waits for the host queue/capsule to settle
-    // before polling or inserting anything into the window.
-    [[LCDownloadProgressManager sharedManager]
-        noteInstallStartedBundleID:effectiveBundleID
-                              name:effectiveName
-                           iconURL:effectiveIcon];
-#endif // (LC_BATCH_MASK & 2)
 }
 @end
 

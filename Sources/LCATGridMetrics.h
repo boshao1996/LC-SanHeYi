@@ -26,7 +26,6 @@ FOUNDATION_EXPORT LCATGridMetrics LCATComputeGridMetrics(CGSize availableSize,
                                                           BOOL minimal,
                                                           LCATSettingsStore *settings);
 
-FOUNDATION_EXPORT NSInteger LCATBannerTileColumns(CGSize availableSize, BOOL isPad);
 FOUNDATION_EXPORT NSInteger LCATFolderTileColumns(CGSize availableSize, BOOL isPad);
 
 NS_ASSUME_NONNULL_END
