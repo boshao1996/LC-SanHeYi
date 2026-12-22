@@ -14,6 +14,8 @@
 //
 // Download-progress UI is abandoned: only inert stubs remain so
 // existing references link; no observer, timer or window work.
+#import <Foundation/Foundation.h>
+
 NS_ASSUME_NONNULL_BEGIN
 
 typedef NS_ENUM(NSInteger, LCDownloadPhase) {
