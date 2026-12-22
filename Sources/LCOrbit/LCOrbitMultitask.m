@@ -752,7 +752,7 @@ static void InstallAppLifecycleVideoSignals(void) {
         if(entry.window && entry.window==ActiveWindow &&
            [entry.bundle isEqual:guest[@"path"]] &&
            [entry.container isEqual:guest[@"uuid"]] &&
-           (!entry.folder || [entry.folder isEqual:CanonicalFolder(guest[@"folder"])]) return YES;
+           (!entry.folder || [entry.folder isEqual:CanonicalFolder(guest[@"folder"])])) return YES;
     return NO;
 }
 // Use LC's own PiPManager rather than creating another AVKit controller.
