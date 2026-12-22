@@ -1280,6 +1280,27 @@ static NSString *LCProofCacheKey(NSURL *url, NSString *udid) {
 }
 
 - (NSArray<NSURL *> *)jsonSourceURLs {
+    // 内置源只种一次：首次把三个默认源补进列表，之后用户删掉不加回。
+    static NSString * const kBuiltinSourcesSeededKey = @"LC-SanHeYiBuiltinSourcesSeeded";
+    if (![[self defaults] boolForKey:kBuiltinSourcesSeededKey]) {
+        NSArray *existing = LCSafeArray([[self defaults] arrayForKey:LCUpdaterJSONSourceDefaultsKey]) ?: @[];
+        NSMutableArray *merged = [existing mutableCopy];
+        NSMutableSet<NSString *> *keys = [NSMutableSet set];
+        for (id item in existing) {
+            NSString *text = LCSafeString(item);
+            if (text.length) [keys addObject:LCCanonicalSourceURLKey(text)];
+        }
+        for (NSString *builtin in @[@"https://dl.oneduo.app/source.json",
+                                    @"https://raw.githubusercontent.com/vaeann/AltSource/main/apps-all.json",
+                                    @"https://gh-proxy.com/https://raw.githubusercontent.com/bebound/AltGallery/refs/heads/master/all-apps-proxy.json"]) {
+            if (![keys containsObject:LCCanonicalSourceURLKey(builtin)]) {
+                [merged addObject:builtin];
+            }
+        }
+        [[self defaults] setObject:merged forKey:LCUpdaterJSONSourceDefaultsKey];
+        [[self defaults] setBool:YES forKey:kBuiltinSourcesSeededKey];
+        [[self defaults] synchronize];
+    }
     NSArray *stored = LCSafeArray([[self defaults] arrayForKey:LCUpdaterJSONSourceDefaultsKey]);
     NSMutableArray<NSURL *> *urls = [NSMutableArray array];
     NSMutableSet<NSString *> *seen = [NSMutableSet set];

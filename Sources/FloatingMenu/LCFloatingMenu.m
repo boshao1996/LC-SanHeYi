@@ -41,7 +41,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.4"
+#define LCSTRENGTHEN_VERSION "3.5"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -2288,14 +2288,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 下载优化：连接逐步爬坡、停滞自动切断重试、断点续传不重下。\n",
-            @"• 解锁恢复：已解锁的源删掉重加可自动认回，不再报解锁码已使用。\n",
-            @"• 解锁判定修复：91Sign 等源解锁成功不再误报失败。\n",
-            @"• 保活修复：后台保活不再被视频自动暂停误停，回前台恢复原音频类别不打断音乐。\n",
-            @"• 隐藏应用坞内隐藏：已隐藏的应用不再出现在悬浮坞里。\n",
-            @"• 红叉身份判定：只关身份对得上的任务，不再误关同名另一份，关不掉会提示。\n",
-            @"• 视频续播修复：画中画时其他任务照常暂停，切换器预览不续播，进入任务才续播。\n",
-            @"• 显示应用栏开关在新布局生效，关掉后底部应用栏隐藏。\n",
+            @"• 内置源：默认添加 OneDuo 官方源、热门软件合集、AltGallery，删后不加回。\n",
+            @"• 联动 LC-iOSNative：两处设置页新增其仓库入口，点开直达 iOS原生桌面插件。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -7033,6 +7027,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     NSURL *url=[NSURL URLWithString:FMRepositoryURL];
     if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
 }
+- (void)openNativeRepository {
+    NSURL *url=[NSURL URLWithString:@"https://github.com/boshao1996/LC-iOSNative"];
+    if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+}
 - (void)openWeChatContact {
     [UIPasteboard generalPasteboard].string=@"BoShao_Btc";
     NSURL *url=[NSURL URLWithString:@"weixin://"];
@@ -7373,6 +7371,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         badgeColor:[UIColor colorWithRed:0/255.0 green:122/255.0 blue:255/255.0 alpha:1.0]
         action:@selector(openRepository)];
     [repository.heightAnchor constraintEqualToConstant:60].active=YES;
+    UIControl *nativeRepository=[self navigationRow:@"LC-iOSNative 仓库"
+        subtitle:@"iOS原生桌面插件 · github.com/boshao1996/LC-iOSNative"
+        symbol:@"link.circle.fill"
+        badgeColor:[UIColor colorWithRed:88/255.0 green:86/255.0 blue:214/255.0 alpha:1.0]
+        action:@selector(openNativeRepository)];
+    [nativeRepository.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *copyright=[self navigationRow:@"反馈Bug联系VX:BoShao_Btc"
         subtitle:nil
         symbol:@"c.circle.fill"
@@ -7391,6 +7395,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(skippedRow) [configRows addObject:skippedRow];
     if(restoreRow) [configRows addObject:restoreRow];
     if(repository) [configRows addObject:repository];
+    if(nativeRepository) [configRows addObject:nativeRepository];
     if(copyright) [configRows addObject:copyright];
     UIView *configCard=FMCreateGroupedCard(configRows,58);
     if(configCard) [stack addArrangedSubview:configCard];

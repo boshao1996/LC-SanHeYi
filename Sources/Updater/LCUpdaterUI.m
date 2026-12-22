@@ -5810,6 +5810,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowUnskip,
     LCUpdaterSettingsRowRestore,
     LCUpdaterSettingsRowRepo,
+    LCUpdaterSettingsRowNativeRepo,
     LCUpdaterSettingsRowCopyright,
     LCUpdaterSettingsRowNotes,
     LCUpdaterSettingsRowNotify,
@@ -5955,6 +5956,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     }
     [rows addObjectsFromArray:@[@(LCUpdaterSettingsRowRestore),
                                 @(LCUpdaterSettingsRowRepo),
+                                @(LCUpdaterSettingsRowNativeRepo),
                                 @(LCUpdaterSettingsRowCopyright)]];
     LCUpdaterSelfUpdateInfo *info = [LCUpdaterSelfUpdate sharedUpdater].latestInfo;
     if (info.isNewer && info.notes.length) {
@@ -6152,6 +6154,20 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
+        if (kind == LCUpdaterSettingsRowNativeRepo) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"nativeRepo"];
+            if (!cell) {
+                cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"nativeRepo"];
+            }
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"link.circle.fill" tint:[UIColor systemIndigoColor]];
+            cell.textLabel.text = LCLocalized(@"LC-iOSNative 仓库");
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCLocalized(@"iOS原生桌面插件 · github.com/boshao1996/LC-iOSNative");
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+            return cell;
+        }
         if (kind == LCUpdaterSettingsRowCopyright) {
             // Author copyright, mirroring the FloatingMenu settings row.
             UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"copyright"];
@@ -6231,6 +6247,13 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     }
     if (kind == LCUpdaterSettingsRowRepo) {
         NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-SanHeYi"];
+        if (url) {
+            [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
+        }
+        return;
+    }
+    if (kind == LCUpdaterSettingsRowNativeRepo) {
+        NSURL *url = [NSURL URLWithString:@"https://github.com/boshao1996/LC-iOSNative"];
         if (url) {
             [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
         }

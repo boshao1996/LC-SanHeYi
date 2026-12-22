@@ -4,7 +4,9 @@
 
 一个 dylib、一次签名。改的是宿主自己的界面，**不改 IPA、不打包应用、不要求越狱**。
 
-许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.4**（Latest）· 测试版（如有）以最新正式版为基础加测试改动，标题「LC-SanHeYi测试版（勿下载）」不带版本号、标 Pre-release 排在正式版上面，不与正式版同批同内容发布 · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+姊妹插件：[LC-iOSNative](https://github.com/boshao1996/LC-iOSNative) —— iOS原生桌面插件（原生桌面、进应用与关闭动画、软件源/模块/设置/商店），两处设置页均有其仓库入口互链。
+
+许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.5**（Latest）· 测试版（如有）以最新正式版为基础加测试改动，标题「LC-SanHeYi测试版（勿下载）」不带版本号、标 Pre-release 排在正式版上面，不与正式版同批同内容发布 · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
@@ -135,7 +137,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 版本规则
 
-- 版本号递增，当前正式版 **v3.4** 为 Latest；测试版（如有）以最新正式版为基础加测试改动、版本号比基础正式版大一档，标题「LC-SanHeYi测试版（勿下载）」不带版本号，标 Pre-release 排在发布列表上面，不与正式版同批同内容发布
+- 版本号递增，当前正式版 **v3.5** 为 Latest；测试版（如有）以最新正式版为基础加测试改动、版本号比基础正式版大一档，标题「LC-SanHeYi测试版（勿下载）」不带版本号，标 Pre-release 排在发布列表上面，不与正式版同批同内容发布
 - Release 标题、附件包名、插件内部版本号三者对上
 - 替换发布不升版：删旧 Release 与同名标签后同标签重发，刷新发布时间
 

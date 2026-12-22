@@ -7,7 +7,7 @@
 #import <mach-o/dyld.h>
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.4"
+#define LCSTRENGTHEN_VERSION "3.5"
 #endif
 
 static NSString *LCNoGridSelfPath(void) {
