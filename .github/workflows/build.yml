@@ -126,7 +126,7 @@ jobs:
               echo "- （待填：与插件首次弹窗一致的本版更新条目）"
             fi
             echo
-            echo "融合 dompling/LCFloatingMenu（AGPL-3.0）、RainHuih/LCAppUpdater（MIT，经 wdlaoshu fork）、123huaiyy/LCAnimeTheme（MIT），整体按 AGPL-3.0 分发，署名见 NOTICE.md。产物为 ad hoc 签名，需在 LiveContainer 内用当前证书重签后使用；不要与原版三插件同时安装。"
+            echo "融合 dompling/LCFloatingMenu（AGPL-3.0）、RainHuih/LCAppUpdater（MIT）、123huaiyy/LCAnimeTheme（MIT），整体按 AGPL-3.0 分发，署名见 NOTICE.md。产物为 ad hoc 签名，需在 LiveContainer 内用当前证书重签后使用；不要与原版三插件同时安装。"
           } > /tmp/notes.md
           cat /tmp/notes.md
 
