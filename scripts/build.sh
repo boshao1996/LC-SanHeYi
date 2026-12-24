@@ -1,6 +1,6 @@
 #!/bin/bash
 # LC三合一：悬浮微珠（dompling/LCFloatingMenu）+ 更新与源管理
-# （RainHuih/LCAppUpdater，经 wdlaoshu fork）+ 主题美化
+# （RainHuih/LCAppUpdater）+ 主题美化
 # （123huaiyy/LCAnimeTheme）融合为一个 dylib。下载进度 UI 已放弃，
 # 只保留惰性桩。产物 ad hoc 签名，需在 LC 内用当前证书重签。
 set -euo pipefail

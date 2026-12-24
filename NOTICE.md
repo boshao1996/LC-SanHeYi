@@ -15,7 +15,7 @@ LC三合一是下面三个项目的合并衍生作品。合并后的整体按 **
 ## 更新与源管理模块 — LCAppUpdater
 
 - 作品：LCAppUpdater — LiveContainer 宿主侧的源管理与应用更新插件
-- 原作者：RainHuih（<https://github.com/RainHuih/LCAppUpdater>）；经 wdlaoshu fork 取得，1.5.20 为 fork 版本，另选择性同步 RainHuih 原版 1.5.23 的加密/锁定源解锁、更新通知与相关修复（下载相关未同步）
+- 原作者：RainHuih（<https://github.com/RainHuih/LCAppUpdater>）；选择性同步 RainHuih 原版 1.5.23 的加密/锁定源解锁、更新通知与相关修复（下载相关未同步）
 - 许可：MIT License（Copyright (c) 2026 LCAppUpdater contributors）
 - 本仓库采用的版本：1.5.20（fork 基底）+ 选择性同步原版 1.5.23 解锁/通知/修复
 
