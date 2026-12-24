@@ -1,0 +1,26 @@
+version: 2.1
+
+jobs:
+  build:
+    macos:
+      xcode: 26.4.1
+    resource_class: m4pro.medium
+    steps:
+      - checkout
+      - run:
+          name: Build dylib
+          command: bash scripts/build.sh
+      - run:
+          name: Show artifact
+          command: ls -lh dist/ && shasum -a 256 dist/LC-SanHeYi_v3.5.dylib
+      - store_artifacts:
+          path: dist/LC-SanHeYi_v3.5.dylib
+          destination: LC-SanHeYi_v3.5.dylib
+      - store_artifacts:
+          path: logs/build.log
+          destination: build.log
+
+workflows:
+  build:
+    jobs:
+      - build
