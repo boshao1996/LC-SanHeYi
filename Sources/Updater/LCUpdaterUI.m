@@ -2580,6 +2580,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     if (installed && match.hasUpdate && match.sourceApp.latestVersion.displayVersion.length) {
         status.text = LCLocalizedFormat(@"可更新到 %@", match.sourceApp.latestVersion.displayVersion);
         status.textColor = [UIColor systemBlueColor];
+    } else if (installed && match.linkedNoIPA) {
+        status.text = LCLocalizedFormat(@"已关联 %@ · 没有可安装的版本", match.sourceApp.gitHubFullName ?: @"");
+        status.textColor = [UIColor secondaryLabelColor];
     } else if (installed && versions.count > 0) {
         status.text = LCLocalized(@"已是最新版本");
         status.textColor = [UIColor systemGreenColor];
@@ -2743,7 +2746,9 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     }
     if (_versions.count == 0) {
         LCUpdaterEmptyCell *empty = [tableView dequeueReusableCellWithIdentifier:@"empty" forIndexPath:indexPath];
-        if (_installed) {
+        if (_installed && _match.linkedNoIPA) {
+            [empty configureSymbol:@"link" title:LCLocalized(@"已关联") detail:LCLocalizedFormat(@"已关联 %@ · 暂无可用 IPA。", _match.sourceApp.gitHubFullName ?: @"") actionTitle:nil];
+        } else if (_installed) {
             [empty configureSymbol:@"questionmark.circle" title:LCLocalized(@"未匹配软件源") detail:LCLocalized(@"没有找到这个包名对应的 JSON 源或已绑定 GitHub 仓库。") actionTitle:nil];
         } else {
             [empty configureSymbol:@"clock" title:LCLocalized(@"没有可安装的版本") detail:LCLocalized(@"这个应用在当前软件源里还没有可下载的 IPA。") actionTitle:nil];
@@ -6953,6 +6958,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
 @property (nonatomic, assign) NSUInteger appBadgeCount;
 - (void)decrementBadgeCount;
 - (void)recountBadge;
+- (void)applyBadgeValue;
 @end
 
 @implementation LCUpdaterUI
@@ -6999,6 +7005,13 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
     _badgeCount = total;
     LCUpdaterEvaluateUpdateNotification();
     [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterBadgeDidChangeNotification object:nil];
+    [self applyBadgeValue];
+}
+/// Equal-value guarded: rewriting the same badgeValue is what made
+/// the badge flicker off/on when the host rebuilt its tab item on
+/// foreground/tab switches (upstream 2.0).
+- (void)applyBadgeValue {
+    NSUInteger total = _badgeCount;
     NSString *badge = total ? (total > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)total]) : nil;
     for (UIWindow *window in UIApplication.sharedApplication.windows) {
         NSMutableArray *stack = [NSMutableArray arrayWithObject:window.rootViewController ?: [NSNull null]];
@@ -7007,12 +7020,21 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
             if (![vc isKindOfClass:[UIViewController class]]) continue;
             if ([vc isKindOfClass:[UITabBarController class]]) {
                 UITabBarItem *item = [(UITabBarController *)vc tabBar].items.firstObject;
-                if (item) item.badgeValue = badge;
+                if (item && ![item.badgeValue isEqualToString:badge] &&
+                    !(item.badgeValue == nil && badge == nil)) item.badgeValue = badge;
             }
             [stack addObjectsFromArray:[(UIViewController *)vc childViewControllers]];
             if ([(UIViewController *)vc presentedViewController]) [stack addObject:[(UIViewController *)vc presentedViewController]];
         }
     }
+}
+
+- (void)reassertBadge {
+    if (![NSThread isMainThread]) {
+        dispatch_async(dispatch_get_main_queue(), ^{ [self reassertBadge]; });
+        return;
+    }
+    if (_badgeCount > 0) [self applyBadgeValue];
 }
 
 - (void)installOverlay {
@@ -9356,6 +9378,29 @@ static UIView *LCMakeTweakSummaryHeader(CGFloat width,
         return;
     }
     if (_kindIndex != 0) {
+        // Upstream 2.0: plain-HTTP tweak sources warn (tampering in
+        // transit) but never block; LAN/self-hosted sources stay usable.
+        if ([[NSURL URLWithString:source.urlString].scheme.lowercaseString isEqualToString:@"http"]) {
+            LCATGlassAlertController *alert = [LCATGlassAlertController
+                alertControllerWithTitle:LCLocalized(@"HTTP 链接不安全")
+                message:LCLocalized(@"这个更新源使用未加密的 HTTP，下载的插件可能被篡改。仍要保存吗？")
+                preferredStyle:LCATGlassAlertStyleAlert];
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"取消")
+                style:LCATGlassAlertActionStyleCancel handler:nil]];
+            __weak typeof(self) weakSelf = self;
+            [alert addAction:[LCATGlassAlertAction actionWithTitle:LCLocalized(@"仍要保存")
+                style:LCATGlassAlertActionStyleDefault
+                handler:^(__unused LCATGlassAlertAction *action) {
+                    __strong typeof(weakSelf) strongSelf = weakSelf;
+                    if (!strongSelf || strongSelf->_cancelled) return;
+                    [[LCUpdaterTweakManager sharedManager] saveSource:source
+                        forRelativePath:strongSelf->_item.relativePath];
+                    LCUpdaterNotifyHaptic(YES);
+                    [strongSelf matchSHAAndFinishSaving:source];
+                }]];
+            [self presentViewController:alert animated:YES completion:nil];
+            return;
+        }
         // 1.5.11: direct/.deb — match the SHA before dismissing, so the
         // list's re-check (onSaved) does not report a phantom update.
         [[LCUpdaterTweakManager sharedManager] saveSource:source forRelativePath:_item.relativePath];

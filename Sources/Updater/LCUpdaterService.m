@@ -38,6 +38,137 @@ static NSString *LCCanonicalSourceURLKey(NSString *raw) {
     return c.string ?: text;
 }
 
+
+#pragma mark - Tag/IPA version aliases (upstream 2.0)
+
+// A bound GitHub tag can differ from the IPA's internal version
+// (e.g. tag v1.2.8 shipping iOS 1.1.6); comparing tag to installed
+// then false-prompts forever. On a confirmed install we record
+// tag -> actual for that exact source+asset+size, and that release
+// is no longer re-reported. Any change (new tag, new asset, same
+// tag repacked with a different size, different source, installed
+// version no longer the recorded actual) misses the alias and the
+// normal comparison resumes, so real updates are never hidden.
+static NSString * const LCVersionAliasesKey = @"LCAppUpdaterVersionAliases";
+static NSString * const LCVersionAliasPendingKey = @"LCAppUpdaterVersionAliasPending";
+
+static NSString *LCVersionAliasSourceIdentity(LCSourceApp *sourceApp) {
+    if (sourceApp.isGitHub && sourceApp.gitHubFullName.length) {
+        return [@"gh:" stringByAppendingString:sourceApp.gitHubFullName.lowercaseString];
+    }
+    NSString *url = sourceApp.sourceURL.absoluteString;
+    return url.length ? LCCanonicalSourceURLKey(url) : @"";
+}
+static NSString *LCVersionAliasAssetIdentity(LCSourceVersion *version) {
+    NSString *asset = version.assetName.length ? version.assetName
+        : version.downloadURL.lastPathComponent;
+    asset = [asset stringByRemovingPercentEncoding] ?: asset;
+    return asset.lowercaseString ?: @"";
+}
+static NSString *LCVersionAliasKeyFor(NSString *bundleID, NSString *sourceIdentity,
+                                      LCSourceVersion *version) {
+    if (!bundleID.length || !sourceIdentity.length || !version.version.length) return nil;
+    return [NSString stringWithFormat:@"%@|%@|%@|%@|%@",
+            bundleID.lowercaseString, sourceIdentity, version.version,
+            LCVersionAliasAssetIdentity(version),
+            version.size ? version.size.stringValue : @""];
+}
+static NSMutableDictionary *LCVersionAliasesLoad(void) {
+    NSDictionary *stored = [[NSUserDefaults standardUserDefaults]
+                            dictionaryForKey:LCVersionAliasesKey];
+    return stored ? [stored mutableCopy] : [NSMutableDictionary dictionary];
+}
+static BOOL LCVersionIsAliased(LCInstalledApp *app, LCSourceApp *sourceApp,
+                               LCSourceVersion *version) {
+    NSString *key = LCVersionAliasKeyFor(app.bundleIdentifier,
+                                         LCVersionAliasSourceIdentity(sourceApp), version);
+    if (!key) return NO;
+    NSDictionary *record = LCSafeDictionary(LCVersionAliasesLoad()[key]);
+    NSString *actual = LCSafeString(record[@"actualVersion"]);
+    if (!actual.length || ![actual isEqualToString:app.version ?: @""]) return NO;
+    NSString *actualBuild = LCSafeString(record[@"actualBuild"]);
+    if (actualBuild.length && app.buildVersion.length &&
+        ![actualBuild isEqualToString:app.buildVersion]) return NO;
+    return YES;
+}
+static NSTimeInterval LCBundleInfoMtime(NSString *bundlePath) {
+    if (!bundlePath.length) return 0;
+    NSString *info = [bundlePath stringByAppendingPathComponent:@"Info.plist"];
+    NSDate *date = [[NSFileManager defaultManager] attributesOfItemAtPath:info error:nil]
+        [NSFileModificationDate];
+    return date ? date.timeIntervalSince1970 : 0;
+}
+// Record a pending alias at install handoff; it only becomes a real
+// alias once a later scan proves the bundle actually changed
+// (version/build flip, fresh appearance, or Info.plist mtime move
+// for a same-version reinstall). Cancel/failure leaves no trace
+// after the pending entry expires.
+static void LCVersionAliasRecordPending(LCInstalledApp *before, NSString *bundleID,
+                                        LCSourceApp *sourceApp, LCSourceVersion *version) {
+    NSString *key = LCVersionAliasKeyFor(bundleID,
+                                         LCVersionAliasSourceIdentity(sourceApp), version);
+    if (!key) return;
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSMutableDictionary *pending = [[defaults dictionaryForKey:LCVersionAliasPendingKey]
+                                    mutableCopy] ?: [NSMutableDictionary dictionary];
+    pending[key] = @{@"bundle": bundleID.lowercaseString,
+                     @"beforeVersion": before.version ?: @"",
+                     @"beforeBuild": before.buildVersion ?: @"",
+                     @"beforeMtime": @(LCBundleInfoMtime(before.bundlePath)),
+                     @"at": @([[NSDate date] timeIntervalSince1970])};
+    [defaults setObject:pending forKey:LCVersionAliasPendingKey];
+}
+static void LCVersionAliasReconcilePending(NSArray<LCInstalledApp *> *installed) {
+    NSUserDefaults *defaults = [NSUserDefaults standardUserDefaults];
+    NSDictionary *pending = [defaults dictionaryForKey:LCVersionAliasPendingKey];
+    if (!pending.count) return;
+    NSMutableDictionary *remaining = [pending mutableCopy];
+    NSMutableDictionary *aliases = nil;
+    NSTimeInterval now = [[NSDate date] timeIntervalSince1970];
+    for (NSString *key in pending) {
+        NSDictionary *entry = LCSafeDictionary(pending[key]);
+        NSTimeInterval at = [entry[@"at"] doubleValue];
+        if (at <= 0 || now - at > 900) { [remaining removeObjectForKey:key]; continue; }
+        NSString *bundle = LCSafeString(entry[@"bundle"]);
+        LCInstalledApp *app = nil;
+        for (LCInstalledApp *candidate in installed) {
+            if ([candidate.bundleIdentifier.lowercaseString isEqualToString:bundle ?: @""]) {
+                app = candidate; break;
+            }
+        }
+        if (!app || !app.version.length) continue;
+        NSString *beforeVersion = LCSafeString(entry[@"beforeVersion"]) ?: @"";
+        NSString *beforeBuild = LCSafeString(entry[@"beforeBuild"]) ?: @"";
+        BOOL landed = !beforeVersion.length
+            || ![beforeVersion isEqualToString:app.version]
+            || (beforeBuild.length && app.buildVersion.length &&
+                ![beforeBuild isEqualToString:app.buildVersion])
+            || LCBundleInfoMtime(app.bundlePath) > [entry[@"beforeMtime"] doubleValue] + 1;
+        if (!landed) continue;
+        if (!aliases) aliases = LCVersionAliasesLoad();
+        aliases[key] = @{@"actualVersion": app.version,
+                         @"actualBuild": app.buildVersion ?: @"",
+                         @"recordedAt": @(now)};
+        [remaining removeObjectForKey:key];
+    }
+    if (aliases) {
+        // Keep the store bounded: drop the oldest records past 64.
+        while (aliases.count > 64) {
+            NSString *oldest = nil; NSTimeInterval oldestAt = DBL_MAX;
+            for (NSString *key in aliases) {
+                NSTimeInterval recorded = [LCSafeDictionary(aliases[key])[@"recordedAt"] doubleValue];
+                if (recorded < oldestAt) { oldestAt = recorded; oldest = key; }
+            }
+            if (!oldest) break;
+            [aliases removeObjectForKey:oldest];
+        }
+        [defaults setObject:aliases forKey:LCVersionAliasesKey];
+    }
+    if (remaining.count != pending.count) {
+        [defaults setObject:remaining forKey:LCVersionAliasPendingKey];
+    }
+}
+
 @interface LCUpdaterService ()
 @property (atomic, strong, nullable, readwrite) LCUpdaterSnapshot *latestSnapshot;
 
@@ -3369,6 +3500,7 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
 - (void)fillMatchesForSnapshot:(LCUpdaterSnapshot *)snapshot
                         installed:(NSArray<LCInstalledApp *> *)installed
                           library:(NSArray<LCSourceApp *> *)library {
+    LCVersionAliasReconcilePending(installed);
     NSMutableArray<LCAppUpdateMatch *> *updates = [NSMutableArray array];
     NSMutableArray<LCAppUpdateMatch *> *upToDate = [NSMutableArray array];
     NSMutableArray<LCInstalledApp *> *unmatched = [NSMutableArray array];
@@ -3422,12 +3554,29 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         // (installedName; older manual binds stored it in appName), the
         // bundle ID inside that source, or a single-app source.
         BOOL boundDerived = NO;
+        NSString *linkedRepoNoIPA = nil;
         {
             LCSourceApp *bound = nil;
             NSDictionary *binding = app.bundleIdentifier.length
                 ? [self appBindingForBundleIdentifier:app.bundleIdentifier] : nil;
             if ([LCSafeString(binding[@"kind"]) isEqualToString:@"github"]) {
                 bound = gitHubByFullName[LCSafeString(binding[@"repo"]).lowercaseString ?: @""];
+            }
+            if (!bound && [LCSafeString(binding[@"kind"]) isEqualToString:@"github"]) {
+                // Upstream 2.0: a manually linked repo with no IPA in
+                // its Releases shows Linked + no installable version,
+                // not Unmatched. Only when the fetched status proves
+                // the repo answered with zero apps (a deleted repo or
+                // a failed fetch stays on the old unmatched path).
+                NSString *repoName = LCSafeString(binding[@"repo"]);
+                for (LCSourceStatus *status in snapshot.gitHubStatuses ?: @[]) {
+                    if ([status.gitHubFullName caseInsensitiveCompare:repoName ?: @""] == NSOrderedSame &&
+                        status.apps.count == 0 && status.lastRefresh &&
+                        [status.errorMessage containsString:@".ipa"]) {
+                        linkedRepoNoIPA = repoName;
+                        break;
+                    }
+                }
             } else if ([LCSafeString(binding[@"kind"]) isEqualToString:@"json"]) {
                 NSString *url = LCCanonicalSourceURLKey(binding[@"url"]);
                 if (url.length) {
@@ -3460,7 +3609,25 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
             }
         }
         if (matches.count == 0) {
-            [unmatched addObject:app];
+            if (linkedRepoNoIPA.length) {
+                LCSourceApp *linked = [[LCSourceApp alloc] init];
+                linked.name = app.displayName;
+                linked.bundleIdentifier = app.bundleIdentifier;
+                linked.versions = @[];
+                linked.isGitHub = YES;
+                linked.gitHubFullName = linkedRepoNoIPA;
+                linked.sourceName = linkedRepoNoIPA;
+                LCAppUpdateMatch *linkedMatch = [[LCAppUpdateMatch alloc] init];
+                linkedMatch.installed = app;
+                linkedMatch.sourceApp = linked;
+                linkedMatch.allVersions = @[];
+                linkedMatch.bound = YES;
+                linkedMatch.linkedNoIPA = YES;
+                linkedMatch.hasUpdate = NO;
+                [upToDate addObject:linkedMatch];
+            } else {
+                [unmatched addObject:app];
+            }
             continue;
         }
         NSMutableArray<LCSourceVersion *> *allVersions = [NSMutableArray array];
@@ -3544,6 +3711,9 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
         // LCVersionIsOlder already returns NO for them.
         BOOL newer = bestLatest && bestLatest.downloadURL && LCVersionIsOlder(app.version, app.buildVersion, bestLatest.version, bestLatest.buildVersion);
         if (bestLatest && [bestLatest matchesInstalled:app]) {
+            newer = NO;
+        }
+        if (newer && bestLatest && LCVersionIsAliased(app, primary, bestLatest)) {
             newer = NO;
         }
         match.hasUpdate = newer;
@@ -4137,6 +4307,15 @@ static NSDictionary<NSString *, NSString *> *LCSourceCategoryTable(NSDictionary 
     // so the host's own download path remains the safety net — except a
     // user cancel from the capsule's close button, which must stop the
     // install entirely instead of restarting it as a host download.
+    if (matched && matchedVersion && effectiveBundleID.length) {
+        LCInstalledApp *beforeApp = nil;
+        for (LCInstalledApp *candidate in [self scanInstalledApps]) {
+            if ([candidate.bundleIdentifier caseInsensitiveCompare:effectiveBundleID] == NSOrderedSame) {
+                beforeApp = candidate; break;
+            }
+        }
+        LCVersionAliasRecordPending(beforeApp, effectiveBundleID, matched, matchedVersion);
+    }
     NSDictionary *remotePayload = [payload copy];
     BOOL takenOver = [[LCUpdaterMultiDownload sharedDownloader]
         downloadURL:downloadURL

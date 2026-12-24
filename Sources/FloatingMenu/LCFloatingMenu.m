@@ -2280,6 +2280,10 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 联动 LC-iOSNative：两处设置页新增其仓库入口，点开直达 iOS原生桌面插件。\n",
             @"• 竖屏/横屏背景相册选择修复：选图后正常进裁剪并生效。\n",
             @"• 严谨检查修正：旧插件冲突保护做实、死代码清理、相册图与弹窗守卫。\n",
+            @"• 标签与 IPA 版本不一致不再误报更新。\n",
+            @"• 关联仓库暂无 IPA 显示已关联，不再报未匹配。\n",
+            @"• HTTP 插件源保存时警告，可仍要保存。\n",
+            @"• 角标回前台不再闪烁，源页搜索离开收键盘。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

@@ -1725,11 +1725,24 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 
 - (void)refreshPluginSourcesBadge {
     NSUInteger count = [LCUpdaterUI sharedUI].badgeCount;
-    self.pluginSourcesBadge.hidden = count == 0;
-    self.pluginSourcesBadge.text = count > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)count];
-    NSString *badge = count ? self.pluginSourcesBadge.text : nil;
-    self.tabBarItem.badgeValue = badge;
-    self.navigationController.tabBarItem.badgeValue = badge;
+    NSString *text = count > 99 ? @"99+" : [NSString stringWithFormat:@"%lu", (unsigned long)count];
+    // Equal-value guard (upstream 2.0 badge flicker fix).
+    if (self.pluginSourcesBadge.hidden != (count == 0)) {
+        self.pluginSourcesBadge.hidden = count == 0;
+    }
+    if (![self.pluginSourcesBadge.text isEqualToString:text]) {
+        self.pluginSourcesBadge.text = text;
+    }
+    NSString *badge = count ? text : nil;
+    if (![self.tabBarItem.badgeValue isEqualToString:badge] &&
+        !(self.tabBarItem.badgeValue == nil && badge == nil)) {
+        self.tabBarItem.badgeValue = badge;
+    }
+    UITabBarItem *navItem = self.navigationController.tabBarItem;
+    if (![navItem.badgeValue isEqualToString:badge] &&
+        !(navItem.badgeValue == nil && badge == nil)) {
+        navItem.badgeValue = badge;
+    }
 }
 - (void)copySourceURL:(NSString *)url {
     if (!url.length) return;
@@ -2212,6 +2225,9 @@ void LCSGCardPalette(NSString *bundleIdentifier, NSString *tintColorHex, UIColor
 }
 
 - (void)tapPluginSources {
+    // Embedded search: layout never squeezes; just don't leave the
+    // keyboard up over the manager (upstream 2.0).
+    [_searchBar resignFirstResponder];
     [[LCUpdaterUI sharedUI] presentManager];
 }
 
@@ -2806,6 +2822,10 @@ static void *LCSGTabSelectionContext = &LCSGTabSelectionContext;
         return;
     }
     [self observeTabSelectionOf:tbc];
+    // Host may rebuild its tab item on foreground/tab switch and drop
+    // our badge; re-assert on the fast tick (guarded, zero-write when
+    // unchanged) instead of waiting for the next refresh.
+    [[LCUpdaterUI sharedUI] reassertBadge];
 
     BOOL onSources = [self isOnSourcesTab:tbc];
     [self schedulePollTimerWithInterval:onSources ? 0.5 : 2.0];

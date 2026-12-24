@@ -121,6 +121,9 @@ BOOL LCVersionsAreComparable(NSString * _Nullable a, NSString * _Nullable b);
 /// YES when this match comes from a manual app binding
 /// (LCAppUpdaterAppBindings) rather than a bundle-ID match.
 @property (nonatomic, assign) BOOL bound;
+/// Manual GitHub link whose repo has no IPA yet: shown as linked,
+/// never as unmatched (upstream 2.0).
+@property (nonatomic, assign) BOOL linkedNoIPA;
 @end
 
 @interface LCSourceStatus : NSObject

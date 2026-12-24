@@ -12,6 +12,9 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)installOverlay;
 - (void)updateBadgeWithSnapshot:(nullable LCUpdaterSnapshot *)snapshot;
 - (void)decrementBadgeCount;
+/// Re-apply the current badge value (equal-value guarded) after the
+/// host rebuilds its tab item, without recounting or notifying.
+- (void)reassertBadge;
 @property (nonatomic, assign, readonly) NSUInteger badgeCount;
 extern NSNotificationName const LCUpdaterBadgeDidChangeNotification;
 - (void)presentManager;
