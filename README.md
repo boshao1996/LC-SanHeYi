@@ -31,7 +31,7 @@
 - **后台保活**默认开、60 分钟，省电保护默认开
 - 微珠关掉后，在 LC 列表页**双指长按屏幕**进微珠设置页重新打开
 
-### 三、源与更新（来自 LCAppUpdater，原作者 RainHuih）
+### 三、源与更新（来自 LCAppUpdater，作者 RainHuih）
 
 管理与更新**五页**：更新、已安装、软件源、插件、设置。
 
@@ -112,7 +112,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 许可与来源
 
-三项目合并衍生，整体按 **AGPL-3.0** 分发，原作者署名保留：
+三项目合并衍生，整体按 **AGPL-3.0** 分发，作者署名保留：
 
 - **LCFloatingMenu** — 悬浮微珠（dompling，[dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)），AGPL-3.0
 - **LCAppUpdater** — 更新与源管理（[RainHuih/LCAppUpdater](https://github.com/RainHuih/LCAppUpdater)，选择性同步原版 1.5.23 加密/锁定源解锁、更新通知与相关修复，下载相关未同步），MIT
