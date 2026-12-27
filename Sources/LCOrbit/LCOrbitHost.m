@@ -12,7 +12,14 @@
     return [defaults isKindOfClass:NSUserDefaults.class]?defaults:NSUserDefaults.standardUserDefaults;
 }
 + (NSString *)appGroupPath { return [self callHostSelector:@"lcAppGroupPath"]; }
-+ (NSDictionary *)guestInfo { return [self callHostSelector:@"guestAppInfo"]; }
++ (NSDictionary *)guestInfo {
+    // 官方 LC Nightly 从 Tweaks/UIAddOns 加载宿主插件时 guestAppInfo=
+    // @{@"LCTweakFolder":@"UIAddOns"}，该键只是文件夹标记非客体标识，剔除后判。
+    id info=[self callHostSelector:@"guestAppInfo"];
+    if(![info isKindOfClass:NSDictionary.class]) return info;
+    for(id key in (NSDictionary *)info) if(![key isEqual:@"LCTweakFolder"]) return info;
+    return nil;
+}
 + (NSString *)guestIdentifier {
     return [self callHostSelector:@"lcGuestAppId"] ?: NSBundle.mainBundle.bundleIdentifier ?: @"unknown";
 }

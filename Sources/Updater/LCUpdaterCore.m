@@ -35,8 +35,8 @@ BOOL LCUpdaterIsHostUI(void) {
         return NO;
     }
     id guest = LCCallClass(defaults, NSSelectorFromString(@"guestAppInfo"));
-    if ([guest isKindOfClass:[NSDictionary class]] && [(NSDictionary *)guest count] > 0) {
-        return NO;
+    if ([guest isKindOfClass:[NSDictionary class]]) {
+        for (id key in (NSDictionary *)guest) if (![key isEqual:@"LCTweakFolder"]) return NO;
     }
     // 1.5.4: LCGridLayout's LGHost() gate. lcGuestAppId is set to the
     // guest bundle ID whenever a guest app is loaded in-process

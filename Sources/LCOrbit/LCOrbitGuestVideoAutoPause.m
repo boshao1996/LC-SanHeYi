@@ -424,8 +424,14 @@ static void VideoSignalCallback(CFNotificationCenterRef center,void *observer,
     // Guest processes only. The host has no guestAppInfo and its own
     // AVPlayers (theme background) are never hooked.
     SEL info=NSSelectorFromString(@"guestAppInfo");
-    if(![NSUserDefaults respondsToSelector:info] ||
-       !((id(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,info)) return;
+    id guestInfo=[NSUserDefaults respondsToSelector:info] ?
+        ((id(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,info) : nil;
+    BOOL hasGuest=guestInfo!=nil;
+    if([guestInfo isKindOfClass:NSDictionary.class]) {
+        hasGuest=NO;
+        for(id key in (NSDictionary *)guestInfo) if(![key isEqual:@"LCTweakFolder"]) { hasGuest=YES; break; }
+    }
+    if(!hasGuest) return;
     Started=YES;
     Swizzle(AVPlayer.class,@selector(play),(IMP)PlayHook,(IMP *)&OriginalPlay);
     Swizzle(AVPlayer.class,@selector(pause),(IMP)PauseHook,(IMP *)&OriginalPause);

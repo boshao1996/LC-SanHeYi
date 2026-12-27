@@ -109,7 +109,10 @@ static NSString *LCATSafeString(id val) {
     if (LCATSendBool(defaultsClass, @"isLiveProcess", YES)) return NO;
     // Never run in any Guest application
     if (LCATSendId(defaultsClass, @"lcGuestAppId") != nil) return NO;
-    if (LCATSendId(defaultsClass, @"guestAppInfo") != nil) return NO;
+    id guestInfo = LCATSendId(defaultsClass, @"guestAppInfo");
+    if ([guestInfo isKindOfClass:[NSDictionary class]]) {
+        for (id key in (NSDictionary *)guestInfo) if (![key isEqual:@"LCTweakFolder"]) return NO;
+    } else if (guestInfo != nil) return NO;
     // Never run inside built-in SideStore runtime
     if (LCATSendBool(defaultsClass, @"isSideStore", NO)) return NO;
 

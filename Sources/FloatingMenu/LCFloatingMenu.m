@@ -2284,6 +2284,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 关联仓库暂无 IPA 显示已关联，不再报未匹配。\n",
             @"• HTTP 插件源保存时警告，可仍要保存。\n",
             @"• 角标回前台不再闪烁，源页搜索离开收键盘。\n",
+            @"• 适配官方 LC 新版插件管理，宿主加载如常。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

@@ -60,10 +60,9 @@
 要求：**LiveContainer 3.8.0+**、**iOS 16.0+**、arm64。
 
 1. Actions 页下载 artifact，取出 `LC-SanHeYi_v<版本>.dylib`
-2. LC → **Tweaks** → 全局根目录 → **Import Tweak** 导入
-3. 点 Tweaks 页**签名按钮**，用当前证书重签
-4. **Settings** 拉到最底部连点版本号 5 次 → **Developer Settings** → 打开 **Load Tweaks to LiveContainer Itself**
-5. **完全划掉退出 LC** 再打开
+2. 官方新版 LC：dylib 放 `Tweaks/UIAddOns`，进模块页 `UIAddOns` 文件夹点**签名按钮**重签，设置 → 插件管理打开本插件
+3. 旧版 LC：LC → **Tweaks** → 全局根目录 → **Import Tweak** 导入，点签名按钮重签，**Settings** 连点版本号 5 次 → **Developer Settings** → 打开 **Load Tweaks to LiveContainer Itself**
+4. **完全划掉退出 LC** 再打开
 
 > 全局 Tweaks 只有 1 个条目时上游 `TweakLoader` 会跳过加载，目录里至少留两个条目。
 
