@@ -443,7 +443,15 @@ static UIScrollView * _Nullable LCATFindPrimaryListScrollView(UIView *view, NSUI
         [self applyBeautifyToPluginViewController:vc];
         return;
     }
-    if (![clsName containsString:@"HostingController"]) return;
+    // 旧版 SwiftUI 页是 HostingController；LC 3.8.18 起原生页改 UIKit
+    // LC*ViewController（如 LCAppListViewController），同口径放行美化。
+    // App 列表本身是主题宿主（skipVC 跳过、挂载后有子控制器守卫在上），
+    // 这里排除它防主题关时给原生列表刷背景；LCAT 插件页已在上排除。
+    NSString *leafCls = [clsName componentsSeparatedByString:@"."].lastObject;
+    BOOL isNativeUIKitPage = [leafCls hasPrefix:@"LC"] &&
+                             [leafCls hasSuffix:@"ViewController"] &&
+                             ![leafCls isEqualToString:@"LCAppListViewController"];
+    if (![clsName containsString:@"HostingController"] && !isNativeUIKitPage) return;
 
     LCATBeautifyState *state = objc_getAssociatedObject(vc, kLCATBeautifyStateKey);
     if (!state) {

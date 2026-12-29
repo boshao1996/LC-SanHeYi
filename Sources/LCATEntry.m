@@ -57,6 +57,15 @@ static void LCATStopPreCommitObserverIfNeeded(void) {
     }
 }
 
+// LC 3.8.18 起 App 列表改 UIKit 的 LCAppListViewController（旧版是
+// SwiftUI HostingController）。类名可能带 Swift 模块前缀，取末段精确比对，
+// 防源页/详情页等其它 LC*ViewController 误判。
+static BOOL LCATIsNativeAppListController(UIViewController *vc) {
+    NSString *clsName = NSStringFromClass(vc.class);
+    NSString *leaf = [clsName componentsSeparatedByString:@"."].lastObject;
+    return [leaf isEqualToString:@"LCAppListViewController"];
+}
+
 static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
     if (!vc || !vc.isViewLoaded || !vc.view.window || vc.view.hidden) return nil;
     if ([vc isKindOfClass:LCATLauncherViewController.class]) return nil;
@@ -68,10 +77,16 @@ static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
         UIViewController *top = nav.topViewController;
         if (!top || nav.viewControllers.count != 1) return nil;
         NSString *clsName = NSStringFromClass(top.class);
-        if (![clsName containsString:@"HostingController"]) return nil;
+        // 旧版 HostingController / 新版 LCAppListViewController 两路；
+        // 单页导航守卫（count==1）在上，推入详情页不挂载；标题守卫在下。
+        if (![clsName containsString:@"HostingController"] &&
+            !LCATIsNativeAppListController(top)) return nil;
         NSString *title = top.navigationItem.title ?: nav.navigationBar.topItem.title;
         NSString *expectedTitle = [LCATHostBridge localizedMyAppsTitle];
-        BOOL titleOK = (title.length == 0 ||
+        // 精确类名已足够区分源页/详情页，新版标题文案未知时不靠标题卡；
+        // HostingController 路仍走原标题守卫（源页同为 HostingController）。
+        BOOL titleOK = (LCATIsNativeAppListController(top) ||
+                        title.length == 0 ||
                         [title isEqualToString:expectedTitle] ||
                         [title isEqualToString:@"App"] ||
                         [title isEqualToString:@"Apps"] ||
@@ -79,6 +94,9 @@ static UIViewController *LCATFindMyAppsHostController(UIViewController *vc) {
                         [title isEqualToString:@"我的应用"]);
         return titleOK ? top : nil;
     }
+    // 新版若 LCAppListViewController 直接挂 tab/容器（不在导航里）也认；
+    // 在导航里时上面已按单页守卫处理，推入详情页走不到这里。
+    if (LCATIsNativeAppListController(vc)) return vc;
     for (UIViewController *child in vc.childViewControllers) {
         UIViewController *found = LCATFindMyAppsHostController(child);
         if (found) return found;

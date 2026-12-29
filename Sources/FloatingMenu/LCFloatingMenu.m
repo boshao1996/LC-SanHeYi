@@ -279,11 +279,15 @@ static void FMScanHostVC(UIViewController *vc, NSUInteger depth, FMHostScan *sca
             NSString *title=top.navigationItem.title ?: nav.navigationBar.topItem.title;
             NSString *localized=[NSBundle.mainBundle localizedStringForKey:@"lc.appList.myApps"
                                                                       value:@"My Apps" table:nil];
-            if([NSStringFromClass(top.class) containsString:@"HostingController"] &&
-               title.length &&
-               ([title isEqualToString:localized] || [title isEqualToString:@"App"] ||
-                [title isEqualToString:@"Apps"] || [title isEqualToString:@"My Apps"] ||
-                [title isEqualToString:@"我的应用"]))
+            // 新版 LCAppListViewController 精确类名即 App 列表，标题可空；
+            // 旧 HostingController 仍须标题命中防源页误判。
+            NSString *topLeaf=[NSStringFromClass(top.class) componentsSeparatedByString:@"."].lastObject;
+            if([topLeaf isEqualToString:@"LCAppListViewController"] ||
+               ([NSStringFromClass(top.class) containsString:@"HostingController"] &&
+                title.length &&
+                ([title isEqualToString:localized] || [title isEqualToString:@"App"] ||
+                 [title isEqualToString:@"Apps"] || [title isEqualToString:@"My Apps"] ||
+                 [title isEqualToString:@"我的应用"])))
                 scan->nativeMyApps=YES;
         }
         // 整个导航栈都算当前标签内（App 页内推入详情仍是 App 界面）；
