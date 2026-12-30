@@ -2368,11 +2368,11 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"- 自更新找包适配新版 LC：UIAddOns、global、根目录三种放法都能定位更新。\n\n",
-            @"- 关「自动检测更新」后藏角标，更新页刷新按钮一并隐藏。\n\n",
-            @"- 新增宠物商店：悬浮球可换宠物形象，免费下载，不选还是圆球。\n\n",
-            @"- 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n\n",
-            @"- 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n\n",
+            @"• 自更新找包适配新版 LC：UIAddOns、global、根目录三种放法都能定位更新。\n",
+            @"• 关「自动检测更新」后藏角标，更新页刷新按钮一并隐藏。\n",
+            @"• 新增宠物商店：悬浮球可换宠物形象，免费下载，不选还是圆球。\n",
+            @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
+            @"• 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
