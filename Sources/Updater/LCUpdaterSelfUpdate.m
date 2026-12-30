@@ -612,7 +612,7 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         NSMutableURLRequest *areq = [self requestForURL:[NSURL URLWithString:assetsURL] accept:@"text/html"];
         __weak typeof(self) weakSelf = self;
         [[_session dataTaskWithRequest:areq completionHandler:^(NSData *adata, NSURLResponse *aresp, NSError *aerror) {
-            __unused typeof(weakSelf) strongSelf = weakSelf;
+            __strong __unused typeof(self) strongSelf = weakSelf;
             NSString *html = adata.length ? [[NSString alloc] initWithData:adata encoding:NSUTF8StringEncoding] : nil;
             NSString *download = nil;
             NSString *digest = nil;

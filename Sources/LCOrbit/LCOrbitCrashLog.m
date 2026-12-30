@@ -130,8 +130,8 @@ static void SignalHandler(int sig){
     [a addAction:[UIAlertAction actionWithTitle:@"清空" style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x){
         for(NSString *p in @[CrashFile(),PendingFile(),CrumbFile()])
             [NSFileManager.defaultManager removeItemAtPath:p error:nil];
-        typeof(weak) strong=weak;
-        strong->_text.text=[strong logText];
+        __strong typeof(self) strong=weak;
+        if(strong) strong->_text.text=[strong logText];
     }]];
     [self presentViewController:a animated:YES completion:nil];
 }
