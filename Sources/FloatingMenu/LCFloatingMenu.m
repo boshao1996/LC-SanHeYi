@@ -2378,7 +2378,8 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 适配官方 LC 新版插件管理，宿主加载如常。\n",
             @"• 自更新找包适配新版 LC：UIAddOns、global 与根目录三种放法都能定位。\n",
             @"• 关闭自动检测更新后，更新角标与更新页刷新按钮一并隐藏。\n",
-            @"• 新增宠物形象：微珠设置页进宠物商店，免费下载形象换悬浮球样子，Codex 源连不上自动换加速代理。\n",
+            @"• 新增宠物形象：微珠设置页进宠物商店，免费下载形象换悬浮球样子。\n",
+            @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

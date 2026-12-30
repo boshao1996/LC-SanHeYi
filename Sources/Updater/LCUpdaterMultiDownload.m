@@ -5,6 +5,7 @@
 
 #import "LCUpdaterMultiDownload.h"
 #import "LCUpdaterModel.h"
+#import "LCOrbitGitHubProxy.h"
 #import <UIKit/UIKit.h>
 #import <ImageIO/ImageIO.h>
 
@@ -715,6 +716,8 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
 @implementation LCUpdaterMultiDownloadJob {
     NSURL *_url;
     NSURL *_effectiveURL; // final URL after the probe's redirects
+    NSArray<NSURL *> *_proxyCandidates;
+    NSUInteger _proxyCandidateIndex;
     __weak LCUpdaterMultiDownload *_owner;
     dispatch_queue_t _jobQueue;
     dispatch_queue_t _fileQueue;
@@ -779,6 +782,15 @@ typedef NS_ENUM(NSInteger, LCMultiDownloadContextKind) {
     }
     _url = [url copy];
     _effectiveURL = [url copy];
+    // GitHub 加速：候选代理在前、直连最后；失败逐个换线。
+    NSMutableArray<NSURL *> *cands = [NSMutableArray array];
+    for (NSString *cand in LCSHGitHubProxyCandidateURLs(url.absoluteString)) {
+        NSURL *u = [NSURL URLWithString:cand];
+        if (u) [cands addObject:u];
+    }
+    _proxyCandidates = cands;
+    _proxyCandidateIndex = 0;
+    if (cands.count) { _url = cands[0]; _effectiveURL = cands[0]; }
     _name = [name copy];
     _iconURL = [iconURL copy];
     _key = [key copy];
@@ -1589,7 +1601,15 @@ didCompleteWithError:(NSError * _Nullable)error {
                     LCUpdaterMultiDownloadErrorCodeSizeMismatch, @"下载内容为空");
             }
             if (failure) {
-                [self finishWithFile:nil error:failure];
+                if (_proxyCandidateIndex + 1 < _proxyCandidates.count && !self.cancelled) {
+                    _proxyCandidateIndex++;
+                    _url = _proxyCandidates[_proxyCandidateIndex];
+                    _effectiveURL = _url;
+                    _knownTotalLength = -1;
+                    [self startProbe];
+                } else {
+                    [self finishWithFile:nil error:failure];
+                }
             } else {
                 [self validateAndFinish];
             }

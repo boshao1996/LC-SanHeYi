@@ -1,4 +1,5 @@
 #import "LCOrbitPetCatalog.h"
+#import "LCOrbitGitHubProxy.h"
 
 static NSError *CatalogError(NSString *msg) {
     return [NSError errorWithDomain:@"LCOrbitPetCatalog" code:1 userInfo:@{NSLocalizedDescriptionKey: msg}];
@@ -9,17 +10,14 @@ NSArray<NSURL *> *LCOrbitPetFallbackURLs(NSURL *url) {
     if (!url) return @[];
     if (![url.host isEqualToString:@"codex-pets.net"]) return @[url];
     NSString *abs = url.absoluteString;
-    NSString *enc = [abs stringByAddingPercentEncodingWithAllowedCharacters:
-        [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"]];
-    NSMutableArray<NSURL *> *out = [NSMutableArray arrayWithObject:url];
-    for (NSString *prefix in @[@"https://cors.eu.org/",
-                               @"https://api.codetabs.com/v1/proxy?quest=",
-                               @"https://api.allorigins.win/raw?url="]) {
-        NSString *joined = [prefix hasSuffix:@"="] ? [prefix stringByAppendingString:enc]
-                                                   : [prefix stringByAppendingString:abs];
-        NSURL *u = [NSURL URLWithString:joined];
-        if (u) [out addObject:u];
+    NSMutableArray<NSURL *> *out = [NSMutableArray array];
+    NSArray<NSString *> *proxyCands = LCSHGitHubProxyCandidateURLs(abs);
+    if (proxyCands.count > 4) proxyCands = [proxyCands subarrayWithRange:NSMakeRange(0, 4)];
+    for (NSString *cand in proxyCands) {
+        NSURL *u = [NSURL URLWithString:cand];
+        if (u && ![out containsObject:u]) [out addObject:u];
     }
+    if (![out containsObject:url]) [out addObject:url];
     return out;
 }
 
@@ -93,7 +91,7 @@ NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
                 [strongSelf _fetchCodexCandidates:candidates index:index + 1 page:page gen:gen completion:completion];
             } else {
                 strongSelf.catalogTask = nil;
-                if (completion) completion(nil, 0, 0, CatalogError([NSString stringWithFormat:@"Codex Pets 直连与加速代理均失败（%@），请换网络或代理节点后点刷新，或先用 Clawd 官方源。",
+                if (completion) completion(nil, 0, 0, CatalogError([NSString stringWithFormat:@"Codex Pets 加速代理与直连均失败（%@），请换网络或代理节点后点刷新，或先用 Clawd 官方源。",
                     err.localizedDescription ?: @"目录暂时不可用"]));
             }
         });
@@ -245,7 +243,7 @@ didFinishDownloadingToURL:(NSURL *)location {
         ? [(NSHTTPURLResponse *)downloadTask.response statusCode] : 0;
     if (code != 200) {
         if ([self _retryNextDownloadCandidate]) return;
-        [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：直连与加速代理均返回 HTTP %ld，请换网络后重试。", (long)code])];
+        [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：加速代理与直连均返回 HTTP %ld，请换网络后重试。", (long)code])];
         return;
     }
     NSURL *tempZip = [NSURL fileURLWithPath:[NSTemporaryDirectory()
@@ -283,7 +281,7 @@ didFinishDownloadingToURL:(NSURL *)location {
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     if (task != self.downloadTask || self.installingFlag || !error) return;
     if ([self _retryNextDownloadCandidate]) return;
-    [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：直连与加速代理均不通（%@），请换网络或代理节点后重试。", error.localizedDescription])];
+    [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：加速代理与直连均不通（%@），请换网络或代理节点后重试。", error.localizedDescription])];
 }
 
 @end

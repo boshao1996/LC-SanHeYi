@@ -8,6 +8,7 @@
 #import "LCUpdaterService.h"
 #import "LCUpdaterSelfUpdate.h"
 #import "LCOrbitStorage.h"
+#import "LCOrbitGitHubProxy.h"
 #import "LCATGlassAndDecor.h"
 #import "LCATThemeModel.h"
 
@@ -5629,6 +5630,8 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     LCUpdaterSettingsRowCopyright,
     LCUpdaterSettingsRowNotes,
     LCUpdaterSettingsRowNotify,
+    LCUpdaterSettingsRowGitHubProxy,
+    LCUpdaterSettingsRowGitHubProxyCurrent,
 };
 
 @implementation LCUpdaterSettingsViewController {
@@ -5765,7 +5768,8 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
 - (NSArray<NSNumber *> *)settingsUpdateRows {
     NSMutableArray<NSNumber *> *rows = [NSMutableArray arrayWithObjects:
         @(LCUpdaterSettingsRowCheck), @(LCUpdaterSettingsRowAutoCheck),
-        @(LCUpdaterSettingsRowNotify), nil];
+        @(LCUpdaterSettingsRowNotify), @(LCUpdaterSettingsRowGitHubProxy),
+        @(LCUpdaterSettingsRowGitHubProxyCurrent), nil];
     if (LCUpdaterSkippedVersion()) {
         [rows addObject:@(LCUpdaterSettingsRowUnskip)];
     }
@@ -5897,6 +5901,33 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
              forControlEvents:UIControlEventValueChanged];
             cell.accessoryView = toggle;
             cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        if (kind == LCUpdaterSettingsRowGitHubProxy) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghproxy"];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ghproxy"];
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"network" tint:[UIColor systemTealColor]];
+            cell.textLabel.text = @"GitHub 加速";
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = @"自更新、源下载与宠物 Codex 走代理轮换，失败自动换线";
+            UISwitch *toggle = [[UISwitch alloc] init];
+            toggle.on = LCSHGitHubProxyEnabled();
+            [toggle addTarget:self action:@selector(toggleGitHubProxy:) forControlEvents:UIControlEventValueChanged];
+            cell.accessoryView = toggle;
+            cell.selectionStyle = UITableViewCellSelectionStyleNone;
+            return cell;
+        }
+        if (kind == LCUpdaterSettingsRowGitHubProxyCurrent) {
+            UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ghproxycurrent"];
+            if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ghproxycurrent"];
+            [self styleSettingsCell:cell];
+            [self setSettingsRowIcon:cell symbol:@"gauge.with.dots.needle.50percent" tint:[UIColor systemTealColor]];
+            cell.textLabel.text = @"当前代理";
+            cell.textLabel.textColor = [UIColor labelColor];
+            cell.detailTextLabel.text = LCSHGitHubProxyCurrentDetail();
+            cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            cell.selectionStyle = UITableViewCellSelectionStyleDefault;
             return cell;
         }
         if (kind == LCUpdaterSettingsRowUnskip) {
@@ -6033,6 +6064,10 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
     }
     LCUpdaterSettingsUpdateRow kind =
         (LCUpdaterSettingsUpdateRow)[self settingsUpdateRows][indexPath.row].integerValue;
+    if (kind == LCUpdaterSettingsRowGitHubProxyCurrent) {
+        LCSHGitHubProxyPresentList(self);
+        return;
+    }
     if (kind == LCUpdaterSettingsRowUnskip) {
         [[NSUserDefaults standardUserDefaults]
             removeObjectForKey:@"LC-SanHeYi.skippedUpdateVersion"];
@@ -6100,6 +6135,10 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
 }
 - (void)installPluginUpdate {
     LCUpdaterPresentPluginUpdate(self);
+}
+- (void)toggleGitHubProxy:(UISwitch *)toggle {
+    LCSHGitHubProxySetEnabled(toggle.on);
+    [self.tableView reloadData];
 }
 - (void)toggleAutoCheck:(UISwitch *)toggle {
     [LCOrbitStorage setObject:@(toggle.on) forKey:@"autoCheckUpdate" module:@"LCFloatingMenu"];

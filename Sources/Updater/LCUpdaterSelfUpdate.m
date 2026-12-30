@@ -7,6 +7,7 @@
 #import "LCUpdaterModel.h"
 #import "LCUpdaterReleaseSelection.h"
 #import "LCUpdaterTweaks.h"
+#import "LCOrbitGitHubProxy.h"
 #import "LCUpdaterMachO.h"
 #import <objc/message.h>
 #import <dlfcn.h>
@@ -1324,7 +1325,29 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
     NSURL *assetURL = info.browserDownloadURL ?: info.apiAssetURL;
     NSString *accept = [assetURL.host.lowercaseString isEqualToString:@"api.github.com"]
         ? @"application/octet-stream" : @"*/*";
-    NSURLRequest *request = [self requestForURL:assetURL accept:accept];
+    // GitHub 加速候选（代理在前、直连最后），失败逐个换线重试。
+    NSMutableArray<NSURL *> *candidates = [NSMutableArray array];
+    for (NSString *cand in LCSHGitHubProxyCandidateURLs(assetURL.absoluteString)) {
+        NSURL *u = [NSURL URLWithString:cand];
+        if (u) [candidates addObject:u];
+    }
+    if (!candidates.count) [candidates addObject:assetURL];
+    [self _downloadReleaseInfo:info restoring:restoring destination:destination
+                        signer:utils signSelector:signSel accept:accept
+                    candidates:candidates index:0 progress:progress done:done];
+}
+
+- (void)_downloadReleaseInfo:(LCUpdaterSelfUpdateInfo *)info
+                   restoring:(BOOL)restoring
+                 destination:(NSString *)destination
+                      signer:(Class)utils
+                signSelector:(SEL)signSel
+                      accept:(NSString *)accept
+                  candidates:(NSArray<NSURL *> *)candidates
+                       index:(NSUInteger)index
+                    progress:(void (^)(int64_t, int64_t))progress
+                        done:(void (^)(BOOL, NSString *, BOOL))done {
+    NSURLRequest *request = [self requestForURL:candidates[index] accept:accept];
     // 1.5.7: download task (not a data task) so the UI gets real progress.
     // Same ephemeral config as _session, same redirector, so the
     // anonymous-access rule is identical. The session is kept in _installSession until the
@@ -1350,6 +1373,12 @@ static NSArray<NSDictionary *> *LCUpdaterDylibAssetsInReleaseJSON(NSDictionary *
         }
         strongSelf->_installSession = nil;
         if (error || http.statusCode >= 400 || data.length == 0) {
+            if (index + 1 < candidates.count) {
+                [strongSelf _downloadReleaseInfo:info restoring:restoring destination:destination
+                                          signer:utils signSelector:signSel accept:accept
+                                      candidates:candidates index:index + 1 progress:progress done:done];
+                return;
+            }
             NSString *message = error.localizedDescription
                 ?: (http.statusCode >= 400
                         ? [strongSelf messageForStatus:http.statusCode]
