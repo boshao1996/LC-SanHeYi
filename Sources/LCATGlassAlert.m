@@ -834,7 +834,7 @@ static NSAttributedString *LCATGlassStyledText(NSString *text, UIFont *font,
             LCATGlassRoundedFont(20.0, UIFontWeightBold),
             LCATGlassTitleColor(style), 0.3, NO);
         titleLabel.numberOfLines = 0;
-        titleLabel.textAlignment = NSTextAlignmentLeft;
+        titleLabel.textAlignment = [self.title containsString:@"更新内容"] ? NSTextAlignmentCenter : NSTextAlignmentLeft;
         [stack addArrangedSubview:titleLabel];
     }
 
