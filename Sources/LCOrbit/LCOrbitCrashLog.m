@@ -9,7 +9,7 @@
 #import <time.h>
 
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.5"
+#define LCSTRENGTHEN_VERSION "3.6"
 #endif
 
 static char CrashPath[1024];

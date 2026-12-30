@@ -10,7 +10,7 @@ static NSString *const LCSHGHProxyRemoteListURL =
     @"https://git.hiwiki.org/data/mirror-speeds.json";
 static NSString *const LCSHGHProxyProbeOriginalURL =
     @"https://github.com/boshao1996/LC-SanHeYi/releases/download/"
-    @"v3.5/LC-SanHeYi_v3.5.dylib";
+    @"v3.6/LC-SanHeYi_v3.6.dylib";
 
 static id LCSHGHProxyStored(NSString *suffix) {
     NSString *key = [@"LCSanHeYi.githubProxy." stringByAppendingString:suffix];

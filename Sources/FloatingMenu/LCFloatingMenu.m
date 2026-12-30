@@ -48,7 +48,7 @@ void LCUpdaterPresentRestorePreviousVersion(UIViewController * _Nullable host);
 // Semantic version is maintained here; the exact source commit is embedded
 // automatically by LCOrbit/Build/build.sh for reliable update comparison.
 #ifndef LCSTRENGTHEN_VERSION
-#define LCSTRENGTHEN_VERSION "3.5"
+#define LCSTRENGTHEN_VERSION "3.6"
 #endif
 #define FM_MENU_VERSION @LCSTRENGTHEN_VERSION
 // Crash-isolation batch mask (see scripts/build.sh): bit 1 = first-use
@@ -2368,20 +2368,11 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(includeUpdates) {
         append(@"本版更新：\n",heading,red,headingStyle);
         NSArray<NSString *> *bullets=@[
-            @"• 内置源：默认添加 OneDuo 官方源、热门软件合集、AltGallery，删后不加回。\n",
-            @"• 联动 LC-iOSNative：两处设置页新增其仓库入口，点开直达 iOS原生桌面插件。\n",
-            @"• 竖屏/横屏背景相册选择修复：选图后正常进裁剪并生效。\n",
-            @"• 严谨检查修正：旧插件冲突保护做实、死代码清理、相册图与弹窗守卫。\n",
-            @"• 标签与 IPA 版本不一致不再误报更新。\n",
-            @"• 关联仓库暂无 IPA 显示已关联，不再报未匹配。\n",
-            @"• HTTP 插件源保存时警告，可仍要保存。\n",
-            @"• 角标回前台不再闪烁，源页搜索离开收键盘。\n",
-            @"• 适配官方 LC 新版插件管理，宿主加载如常。\n",
-            @"• 自更新找包适配新版 LC：UIAddOns、global 与根目录三种放法都能定位。\n",
-            @"• 关闭自动检测更新后，更新角标与更新页刷新按钮一并隐藏。\n",
-            @"• 新增宠物形象：微珠设置页进宠物商店，免费下载形象换悬浮球样子。\n",
-            @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
-            @"• 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n",
+            @"- 自更新找包适配新版 LC：UIAddOns、global、根目录三种放法都能定位更新。\n\n",
+            @"- 关「自动检测更新」后藏角标，更新页刷新按钮一并隐藏。\n\n",
+            @"- 新增宠物商店：悬浮球可换宠物形象，免费下载，不选还是圆球。\n\n",
+            @"- 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n\n",
+            @"- 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }

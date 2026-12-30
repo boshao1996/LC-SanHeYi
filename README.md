@@ -6,7 +6,7 @@
 
 姊妹插件：[LC-iOSNative](https://github.com/boshao1996/LC-iOSNative) —— iOS原生桌面插件（原生桌面、进应用与关闭动画、软件源/模块/设置/商店），两处设置页均有其仓库入口互链。
 
-许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.5**（Latest），只发正式版 · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
+许可：[AGPL-3.0](LICENSE) · 当前正式版 **v3.6**（Latest），只发正式版 · 产物 `LC-SanHeYi_v<版本>.dylib`，由 GitHub Actions 自动构建（见 Actions 页 artifact）。
 
 ---
 
@@ -105,7 +105,7 @@ VERSION                   版本号（决定产物文件名）
 
 ## 版本规则
 
-- 版本号递增，只发正式版，当前正式版 **v3.5** 为 Latest；同版本号修复删旧附件同标签覆盖重发，说明在原有条目后补新增项
+- 版本号递增，只发正式版，当前正式版 **v3.6** 为 Latest；同版本号修复删旧附件同标签覆盖重发，说明在原有条目后补新增项
 - Release 标题、附件包名、插件内部版本号三者对上
 - 替换发布不升版：删旧 Release 与同名标签后同标签重发，刷新发布时间
 
