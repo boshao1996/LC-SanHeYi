@@ -505,9 +505,19 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
     NSURL *url = ([urlStr isKindOfClass:NSString.class] && urlStr.length) ? [NSURL URLWithString:urlStr] : nil;
     if (!url || self.previewCache[key] || [self.previewInflight containsObject:key] || self.previewInflight.count >= 12) return;
     [self.previewInflight addObject:key];
+    [self _loadPreviewCandidates:LCOrbitPetFallbackURLs(url) index:0 key:key];
+}
+
+- (void)_loadPreviewCandidates:(NSArray<NSURL *> *)candidates index:(NSUInteger)index key:(NSString *)key {
     __weak typeof(self) weakSelf = self;
-    [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+    [[NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequest(candidates[index]) completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
         UIImage *img = (!e && data) ? DownscaledPreviewImage(data, 320) : nil;
+        if (!img && index + 1 < candidates.count) {
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [weakSelf _loadPreviewCandidates:candidates index:index + 1 key:key];
+            });
+            return;
+        }
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) s = weakSelf;
             if (!s) return;

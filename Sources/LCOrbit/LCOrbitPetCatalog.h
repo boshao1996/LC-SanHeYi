@@ -3,6 +3,11 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+/// Codex Pets 网络兜底：直连优先，失败依次换通用 HTTPS 前缀代理。
+/// 仅对 codex-pets.net 生效，其他地址只返回原地址。
+NSArray<NSURL *> *LCOrbitPetFallbackURLs(NSURL *url);
+NSMutableURLRequest *LCOrbitPetRequest(NSURL *url);
+
 @interface LCOrbitPetCatalog : NSObject
 
 @property(nonatomic,readonly) BOOL isDownloading;

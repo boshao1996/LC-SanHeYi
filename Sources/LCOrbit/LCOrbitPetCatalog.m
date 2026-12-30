@@ -4,6 +4,34 @@ static NSError *CatalogError(NSString *msg) {
     return [NSError errorWithDomain:@"LCOrbitPetCatalog" code:1 userInfo:@{NSLocalizedDescriptionKey: msg}];
 }
 
+
+NSArray<NSURL *> *LCOrbitPetFallbackURLs(NSURL *url) {
+    if (!url) return @[];
+    if (![url.host isEqualToString:@"codex-pets.net"]) return @[url];
+    NSString *abs = url.absoluteString;
+    NSString *enc = [abs stringByAddingPercentEncodingWithAllowedCharacters:
+        [NSCharacterSet characterSetWithCharactersInString:@"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-._~"]];
+    NSMutableArray<NSURL *> *out = [NSMutableArray arrayWithObject:url];
+    for (NSString *prefix in @[@"https://cors.eu.org/",
+                               @"https://api.codetabs.com/v1/proxy?quest=",
+                               @"https://api.allorigins.win/raw?url="]) {
+        NSString *joined = [prefix hasSuffix:@"="] ? [prefix stringByAppendingString:enc]
+                                                   : [prefix stringByAppendingString:abs];
+        NSURL *u = [NSURL URLWithString:joined];
+        if (u) [out addObject:u];
+    }
+    return out;
+}
+
+NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
+        forHTTPHeaderField:@"User-Agent"];
+    [req setValue:@"application/json, image/*, */*" forHTTPHeaderField:@"Accept"];
+    return req;
+}
+
 @interface LCOrbitPetCatalog () <NSURLSessionDownloadDelegate>
 @property(nonatomic,strong,nullable) NSURLSessionDataTask *catalogTask;
 @property(nonatomic,strong,nullable) NSURLSessionDownloadTask *downloadTask;
@@ -14,6 +42,8 @@ static NSError *CatalogError(NSString *msg) {
 @property(nonatomic,assign) BOOL installingFlag;
 @property(nonatomic,assign) NSUInteger catalogGen;
 @property(nonatomic,assign) NSUInteger downloadGen;
+@property(nonatomic,strong,nullable) NSArray<NSURL *> *downloadCandidates;
+@property(nonatomic,assign) NSUInteger downloadCandidateIndex;
 @property(nonatomic,copy,nullable) void (^progressHandler)(double, int64_t, int64_t);
 @property(nonatomic,copy,nullable) void (^completionHandler)(LCOrbitInstalledPet * _Nullable, BOOL, NSError * _Nullable);
 @end
@@ -40,19 +70,31 @@ static NSError *CatalogError(NSString *msg) {
         if (completion) completion(nil, 0, 0, CatalogError(@"Codex Pets 目录地址无效。"));
         return;
     }
+    [self _fetchCodexCandidates:LCOrbitPetFallbackURLs(comp.URL) index:0 page:page gen:gen completion:completion];
+}
+
+- (void)_fetchCodexCandidates:(NSArray<NSURL *> *)candidates
+                        index:(NSUInteger)index
+                         page:(NSInteger)page
+                          gen:(NSUInteger)gen
+                   completion:(void (^)(NSArray<NSDictionary *> *, NSInteger, NSInteger, NSError *))completion {
     __weak typeof(self) weakSelf = self;
-    self.catalogTask = [NSURLSession.sharedSession dataTaskWithURL:comp.URL
+    self.catalogTask = [NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequest(candidates[index])
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         BOOL httpOK = [resp isKindOfClass:NSHTTPURLResponse.class] && [(NSHTTPURLResponse *)resp statusCode] == 200;
         NSDictionary *parsed = (httpOK && !err) ? LCOrbitParseCodexPageJSON(data) : nil;
         dispatch_async(dispatch_get_main_queue(), ^{
             typeof(self) strongSelf = weakSelf;
             if (!strongSelf || strongSelf.catalogGen != gen) return;
-            strongSelf.catalogTask = nil;
             if (parsed && [parsed[@"page"] integerValue] == MAX(1, page)) {
+                strongSelf.catalogTask = nil;
                 if (completion) completion(parsed[@"entries"], [parsed[@"page"] integerValue], [parsed[@"totalPages"] integerValue], nil);
+            } else if (index + 1 < candidates.count) {
+                [strongSelf _fetchCodexCandidates:candidates index:index + 1 page:page gen:gen completion:completion];
             } else {
-                if (completion) completion(nil, 0, 0, err ?: CatalogError(@"Codex Pets 目录暂时不可用，请点击刷新重试。"));
+                strongSelf.catalogTask = nil;
+                if (completion) completion(nil, 0, 0, CatalogError([NSString stringWithFormat:@"Codex Pets 直连与加速代理均失败（%@），请换网络或代理节点后点刷新，或先用 Clawd 官方源。",
+                    err.localizedDescription ?: @"目录暂时不可用"]));
             }
         });
     }];
@@ -127,13 +169,28 @@ static NSError *CatalogError(NSString *msg) {
     self.completionHandler = completion;
     self.downloadGen++;
 
+    self.downloadCandidates = LCOrbitPetFallbackURLs(url);
+    self.downloadCandidateIndex = 0;
+    [self _startDownloadCandidate];
+}
+
+- (void)_startDownloadCandidate {
     NSURLSessionConfiguration *cfg = NSURLSessionConfiguration.ephemeralSessionConfiguration;
     cfg.timeoutIntervalForRequest = 45;
     cfg.timeoutIntervalForResource = 600;
     NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:NSOperationQueue.mainQueue];
-    self.downloadTask = [session downloadTaskWithURL:url];
+    self.downloadTask = [session downloadTaskWithRequest:LCOrbitPetRequest(self.downloadCandidates[self.downloadCandidateIndex])];
     [self.downloadTask resume];
     [session finishTasksAndInvalidate];
+}
+
+/// 下载失败换下一个候选（直连→加速代理），全失败才报错。
+- (BOOL)_retryNextDownloadCandidate {
+    if (self.cancelledFlag || self.downloadCandidateIndex + 1 >= self.downloadCandidates.count) return NO;
+    self.downloadCandidateIndex++;
+    self.downloadTask = nil;
+    [self _startDownloadCandidate];
+    return YES;
 }
 
 - (void)cancelActiveDownload {
@@ -187,7 +244,8 @@ didFinishDownloadingToURL:(NSURL *)location {
     NSInteger code = [downloadTask.response isKindOfClass:NSHTTPURLResponse.class]
         ? [(NSHTTPURLResponse *)downloadTask.response statusCode] : 0;
     if (code != 200) {
-        [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载服务器返回 HTTP %ld。", (long)code])];
+        if ([self _retryNextDownloadCandidate]) return;
+        [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：直连与加速代理均返回 HTTP %ld，请换网络后重试。", (long)code])];
         return;
     }
     NSURL *tempZip = [NSURL fileURLWithPath:[NSTemporaryDirectory()
@@ -224,7 +282,8 @@ didFinishDownloadingToURL:(NSURL *)location {
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
     if (task != self.downloadTask || self.installingFlag || !error) return;
-    [self _finishWithPet:nil error:error];
+    if ([self _retryNextDownloadCandidate]) return;
+    [self _finishWithPet:nil error:CatalogError([NSString stringWithFormat:@"下载失败：直连与加速代理均不通（%@），请换网络或代理节点后重试。", error.localizedDescription])];
 }
 
 @end
