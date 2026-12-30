@@ -110,6 +110,9 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
 @property(nonatomic,assign) NSInteger codexPage;
 @property(nonatomic,assign) NSInteger codexTotalPages;
 @property(nonatomic,assign) BOOL loadingCatalog;
+@property(nonatomic,assign) BOOL codexFailed;
+@property(nonatomic,assign) BOOL clawdFailed;
+@property(nonatomic,assign) NSUInteger catalogLoadGen;
 @property(nonatomic,copy,nullable) NSString *catalogErrorText;
 @property(nonatomic,copy) NSString *codexQuery;
 @property(nonatomic,copy) NSString *clawdQuery;
@@ -328,16 +331,18 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
 
 - (void)_loadCatalogIfNeeded {
     if ([self _isCodexTab]) {
-        if (!self.codexEntries) [self _loadNextCodexPageReset:YES];
+        if (!self.codexEntries && !self.codexFailed) [self _loadNextCodexPageReset:YES];
         else { [self.collectionView reloadData]; [self _refreshStatusText]; }
     } else {
-        if (!self.clawdEntries) [self _loadClawd];
+        if (!self.clawdEntries && !self.clawdFailed) [self _loadClawd];
         else { [self.collectionView reloadData]; [self _refreshStatusText]; }
     }
 }
 
 - (void)_forceRefreshCatalog {
     self.catalogErrorText = nil;
+    self.codexFailed = NO;
+    self.clawdFailed = NO;
     if ([self _isCodexTab]) {
         self.codexQuery = [self.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
         [self _loadNextCodexPageReset:YES];
@@ -357,6 +362,7 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
         [self.collectionView reloadData];
     }
     NSInteger nextPage = self.codexPage + 1;
+    NSUInteger gen = ++self.catalogLoadGen;
     self.loadingCatalog = YES;
     self.catalogErrorText = nil;
     if (!self.codexEntries.count) [self.spinner startAnimating];
@@ -364,10 +370,11 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
     __weak typeof(self) weakSelf = self;
     [self.catalog fetchCodexPage:nextPage query:self.codexQuery completion:^(NSArray<NSDictionary *> *entries, NSInteger page, NSInteger totalPages, NSError *error) {
         typeof(self) s = weakSelf;
-        if (!s) return;
+        if (!s || s.catalogLoadGen != gen) return;
         s.loadingCatalog = NO;
         [s.spinner stopAnimating];
         if (entries) {
+            s.codexFailed = NO;
             NSMutableArray *merged = [s.codexEntries mutableCopy] ?: [NSMutableArray array];
             NSSet *existing = [NSSet setWithArray:[merged valueForKey:@"id"]];
             for (NSDictionary *e in entries) if (![existing containsObject:e[@"id"]]) [merged addObject:e];
@@ -375,6 +382,7 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
             s.codexPage = page;
             s.codexTotalPages = totalPages;
         } else {
+            s.codexFailed = YES;
             s.catalogErrorText = error.localizedDescription;
         }
         if ([s _isCodexTab]) {
@@ -386,6 +394,7 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
 
 - (void)_loadClawd {
     if (self.loadingCatalog || self.catalog.isDownloading) return;
+    NSUInteger gen = ++self.catalogLoadGen;
     self.loadingCatalog = YES;
     self.catalogErrorText = nil;
     [self.spinner startAnimating];
@@ -393,11 +402,11 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
     __weak typeof(self) weakSelf = self;
     [self.catalog fetchClawdCatalogWithCompletion:^(NSArray<NSDictionary *> *entries, NSError *error) {
         typeof(self) s = weakSelf;
-        if (!s) return;
+        if (!s || s.catalogLoadGen != gen) return;
         s.loadingCatalog = NO;
         [s.spinner stopAnimating];
-        if (entries) s.clawdEntries = entries;
-        else s.catalogErrorText = error.localizedDescription;
+        if (entries) { s.clawdEntries = entries; s.clawdFailed = NO; }
+        else { s.clawdFailed = YES; s.catalogErrorText = error.localizedDescription; }
         if (![s _isCodexTab]) {
             [s.collectionView reloadData];
             [s _refreshStatusText];
@@ -407,6 +416,8 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
 
 - (void)sourceChanged:(UISegmentedControl *)seg {
     [self.searchBar resignFirstResponder];
+    [self.catalog cancelCatalogFetch];
+    self.catalogLoadGen++;
     self.loadingCatalog = NO;
     [self.spinner stopAnimating];
     self.catalogErrorText = nil;
@@ -510,7 +521,7 @@ static UIImage *DownscaledPreviewImage(NSData *data, CGFloat maxPx) {
 
 - (void)_loadPreviewCandidates:(NSArray<NSURL *> *)candidates index:(NSUInteger)index key:(NSString *)key {
     __weak typeof(self) weakSelf = self;
-    [[NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequest(candidates[index]) completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
+    [[NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequestWithTimeout(candidates[index], 10) completionHandler:^(NSData *data, NSURLResponse *r, NSError *e) {
         UIImage *img = (!e && data) ? DownscaledPreviewImage(data, 320) : nil;
         if (!img && index + 1 < candidates.count) {
             dispatch_async(dispatch_get_main_queue(), ^{

@@ -21,13 +21,17 @@ NSArray<NSURL *> *LCOrbitPetFallbackURLs(NSURL *url) {
     return out;
 }
 
-NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
+NSMutableURLRequest *LCOrbitPetRequestWithTimeout(NSURL *url, NSTimeInterval timeout) {
     NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:url
-        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:30];
+        cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:timeout];
     [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/17.0 Mobile/15E148 Safari/604.1"
         forHTTPHeaderField:@"User-Agent"];
     [req setValue:@"application/json, image/*, */*" forHTTPHeaderField:@"Accept"];
     return req;
+}
+
+NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
+    return LCOrbitPetRequestWithTimeout(url, 30);
 }
 
 @interface LCOrbitPetCatalog () <NSURLSessionDownloadDelegate>
@@ -50,6 +54,12 @@ NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
 
 - (BOOL)isDownloading {
     return self.downloadTask != nil || self.installingFlag;
+}
+
+- (void)cancelCatalogFetch {
+    self.catalogGen++;
+    [self.catalogTask cancel];
+    self.catalogTask = nil;
 }
 
 - (void)fetchCodexPage:(NSInteger)page
@@ -77,7 +87,7 @@ NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
                           gen:(NSUInteger)gen
                    completion:(void (^)(NSArray<NSDictionary *> *, NSInteger, NSInteger, NSError *))completion {
     __weak typeof(self) weakSelf = self;
-    self.catalogTask = [NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequest(candidates[index])
+    self.catalogTask = [NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequestWithTimeout(candidates[index], 10)
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         BOOL httpOK = [resp isKindOfClass:NSHTTPURLResponse.class] && [(NSHTTPURLResponse *)resp statusCode] == 200;
         NSDictionary *parsed = (httpOK && !err) ? LCOrbitParseCodexPageJSON(data) : nil;
@@ -108,7 +118,7 @@ NSMutableURLRequest *LCOrbitPetRequest(NSURL *url) {
         return;
     }
     __weak typeof(self) weakSelf = self;
-    self.catalogTask = [NSURLSession.sharedSession dataTaskWithURL:url
+    self.catalogTask = [NSURLSession.sharedSession dataTaskWithRequest:LCOrbitPetRequestWithTimeout(url, 10)
         completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
         BOOL httpOK = [resp isKindOfClass:NSHTTPURLResponse.class] && [(NSHTTPURLResponse *)resp statusCode] == 200;
         NSArray<NSDictionary *> *entries = (httpOK && !err) ? LCOrbitParseClawdCatalogJSON(data) : nil;

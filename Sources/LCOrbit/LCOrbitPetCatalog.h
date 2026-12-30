@@ -7,6 +7,7 @@ NS_ASSUME_NONNULL_BEGIN
 /// 仅对 codex-pets.net 生效，其他地址只返回原地址。
 NSArray<NSURL *> *LCOrbitPetFallbackURLs(NSURL *url);
 NSMutableURLRequest *LCOrbitPetRequest(NSURL *url);
+NSMutableURLRequest *LCOrbitPetRequestWithTimeout(NSURL *url, NSTimeInterval timeout);
 
 @interface LCOrbitPetCatalog : NSObject
 
@@ -35,6 +36,8 @@ NSMutableURLRequest *LCOrbitPetRequest(NSURL *url);
                                               NSError * _Nullable error))completion;
 
 - (void)cancelActiveDownload;
+/// 取消进行中的目录请求并使旧回调失效（切换源时调用）。
+- (void)cancelCatalogFetch;
 
 @end
 
