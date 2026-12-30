@@ -10,6 +10,7 @@
 #import "../LCOrbit/LCOrbitUpdateRelease.h"
 #import "../LCOrbit/LCOrbitStorage.h"
 #import "../LCOrbit/LCOrbitLog.h"
+#import "../LCOrbit/LCOrbitCrashLog.h"
 #import "../LCOrbit/LCOrbitOverlayManager.h"
 #import "../LCOrbit/LCOrbitGuestService.h"
 #import "../LCOrbit/LCOrbitMultitask.h"
@@ -2380,6 +2381,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 关闭自动检测更新后，更新角标与更新页刷新按钮一并隐藏。\n",
             @"• 新增宠物形象：微珠设置页进宠物商店，免费下载形象换悬浮球样子。\n",
             @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
+            @"• 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -7192,6 +7194,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     };
     [self.navigationController pushViewController:pet animated:YES];
 }
+- (void)openCrashLog { [LCOrbitCrashLog breadcrumb:@"打开日志"]; [LCOrbitCrashLog presentViewerFrom:self]; }
 - (void)openRepository {
     NSURL *url=[NSURL URLWithString:FMRepositoryURL];
     if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
@@ -7567,6 +7570,12 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
         badgeColor:[UIColor colorWithRed:88/255.0 green:86/255.0 blue:214/255.0 alpha:1.0]
         action:@selector(openNativeRepository)];
     [nativeRepository.heightAnchor constraintEqualToConstant:60].active=YES;
+    UIControl *logRow=[self navigationRow:@"日志"
+        subtitle:[LCOrbitCrashLog hasPendingCrash]?@"有新的闪退日志，点开查看复制":@"闪退自动记录，可查看、复制、分享、清空"
+        symbol:@"doc.text.fill"
+        badgeColor:[UIColor colorWithRed:255/255.0 green:59/255.0 blue:48/255.0 alpha:1.0]
+        action:@selector(openCrashLog)];
+    [logRow.heightAnchor constraintEqualToConstant:60].active=YES;
     UIControl *copyright=[self navigationRow:@"反馈Bug联系VX:BoShao_Btc"
         subtitle:nil
         symbol:@"c.circle.fill"
@@ -7586,6 +7595,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     if(restoreRow) [configRows addObject:restoreRow];
     if(repository) [configRows addObject:repository];
     if(nativeRepository) [configRows addObject:nativeRepository];
+    if(logRow) [configRows addObject:logRow];
     if(copyright) [configRows addObject:copyright];
     UIView *configCard=FMCreateGroupedCard(configRows,58);
     if(configCard) [stack addArrangedSubview:configCard];

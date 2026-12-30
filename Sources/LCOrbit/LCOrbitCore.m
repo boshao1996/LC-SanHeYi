@@ -1,5 +1,6 @@
 #import "LCOrbitCore.h"
 #import "LCOrbitHost.h"
+#import "LCOrbitCrashLog.h"
 #import "LCOrbitOverlayManager.h"
 #import "LCOrbitStorage.h"
 #import "LCOrbitGuestUIKitDiagnostics.h"
@@ -157,6 +158,8 @@ __attribute__((constructor)) static void LCOrbitEntry(void) {
     if([NSUserDefaults respondsToSelector:process] &&
        ((BOOL(*)(id,SEL))objc_msgSend)(NSUserDefaults.class,process)) return;
     dispatch_async(dispatch_get_main_queue(), ^{
+        [LCOrbitCrashLog installIfHost];
+        [LCOrbitCrashLog checkPendingCrashAndPrompt];
         LCOrbitCore *core=[LCOrbitCore sharedCore];
         if([LCOrbitHost isHostUI])
             [LCOrbitGuestUIKitDiagnostics synchronizeUIKitModesToGuests];
