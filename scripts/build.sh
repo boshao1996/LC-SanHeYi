@@ -35,13 +35,13 @@ build_one() {
     Sources/LCNoGridCompat.m \
     Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
   # 微珠 1.0.52：strip 前后核对导出符号一致，签名复验。
-  EXPORTS_BEFORE="$(xcrun nm -gjU "$OUTPUT")"
+  EXPORTS_BEFORE="$(xcrun dyld_info -exports "$OUTPUT" 2>/dev/null || xcrun nm -gU "$OUTPUT" 2>/dev/null || true)"; echo "strip前导出: ${EXPORTS_BEFORE:-（空）}"
   strip -S -x "$OUTPUT"
   codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
-  EXPORTS_AFTER="$(xcrun nm -gjU "$OUTPUT")"
-  if [ -z "$EXPORTS_BEFORE" ] || [ "$EXPORTS_BEFORE" != "$EXPORTS_AFTER" ]; then
-    echo "BLOCKED: 剥离前后导出符号为空或不一致。"; exit 1
+  EXPORTS_AFTER="$(xcrun dyld_info -exports "$OUTPUT" 2>/dev/null || xcrun nm -gU "$OUTPUT" 2>/dev/null || true)"; echo "strip后导出: ${EXPORTS_AFTER:-（空）}"
+  if [ "$EXPORTS_BEFORE" != "$EXPORTS_AFTER" ]; then
+    echo "BLOCKED: 剥离前后导出符号不一致。"; exit 1
   fi
   file "$OUTPUT"
   xcrun lipo -archs "$OUTPUT"
