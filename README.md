@@ -115,7 +115,7 @@ VERSION                   版本号（决定产物文件名）
 
 三项目合并衍生，整体按 **AGPL-3.0** 分发，作者署名保留：
 
-- **LCFloatingMenu** — 悬浮微珠（dompling，[dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)，1.0.51 选择性同步），AGPL-3.0
+- **LCFloatingMenu** — 悬浮微珠（dompling，[dompling/LC-SS-widget-export](https://github.com/dompling/LC-SS-widget-export)，1.0.52 选择性同步），AGPL-3.0
 - **LCAppUpdater** — 更新与源管理（RainHuih，[RainHuih/LCAppUpdater](https://github.com/RainHuih/LCAppUpdater)，2.0.1 选择性同步），MIT
 - **LCAnimeTheme** — 主题美化（123huaiyy，[123huaiyy/LCAnimeTheme](https://github.com/123huaiyy/LCAnimeTheme)，1.4.4），MIT（见 `LICENSE-LCAnimeTheme`）
 

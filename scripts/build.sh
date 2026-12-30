@@ -34,9 +34,15 @@ build_one() {
     -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains -Wl,-dead_strip -Wl,-dead_strip_dylibs \
     Sources/LCNoGridCompat.m \
     Sources/Updater/*.m Sources/LCAT*.m Sources/LCOrbit/*.m Sources/FloatingMenu/*.m -o "$OUTPUT"
-  strip -S -x "$OUTPUT" || true
+  # 微珠 1.0.52：strip 前后核对导出符号一致，签名复验。
+  EXPORTS_BEFORE="$(xcrun nm -gjU "$OUTPUT")"
+  strip -S -x "$OUTPUT"
   codesign --force --sign - --timestamp=none --identifier com.boshao1996.lcsanheyi "$OUTPUT"
   codesign --verify --strict --verbose=2 "$OUTPUT"
+  EXPORTS_AFTER="$(xcrun nm -gjU "$OUTPUT")"
+  if [ -z "$EXPORTS_BEFORE" ] || [ "$EXPORTS_BEFORE" != "$EXPORTS_AFTER" ]; then
+    echo "BLOCKED: 剥离前后导出符号为空或不一致。"; exit 1
+  fi
   file "$OUTPUT"
   xcrun lipo -archs "$OUTPUT"
   xcrun otool -L "$OUTPUT"

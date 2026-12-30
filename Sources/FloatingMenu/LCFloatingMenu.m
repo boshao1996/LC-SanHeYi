@@ -2373,6 +2373,7 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 新增宠物商店：悬浮球可换宠物形象，免费下载，不选还是圆球。\n",
             @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
             @"• 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n",
+            @"• 同步微珠 1.0.52：宠物停靠长按反馈修复，包体积减小。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -3271,6 +3272,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
 }
 - (void)hold:(UILongPressGestureRecognizer *)gesture {
     if(gesture.state==UIGestureRecognizerStateBegan) {
+        // 微珠 1.0.52：长按宠物始终触发 peekHeld 反馈，不再只在可见态。
+        if(self.beadPet.usesThemeMotion) [self.beadPet setPeekHeld:YES];
         FMHaptic(UIImpactFeedbackStyleMedium,.55);
         _holdDragMode=self.orbFaded || _panFromFaded;
         if(_holdDragMode) {
@@ -3306,6 +3309,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     } else if(gesture.state==UIGestureRecognizerStateEnded ||
               gesture.state==UIGestureRecognizerStateCancelled ||
               gesture.state==UIGestureRecognizerStateFailed) {
+        if(self.beadPet.usesThemeMotion) [self.beadPet setPeekHeld:NO];
         if(_holdDragMode && !_isPanning && self.orb) {
             [UIView animateWithDuration:.18 animations:^{ self.orb.transform=CGAffineTransformIdentity; }];
             [self scheduleOrbFade];
