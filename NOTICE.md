@@ -8,7 +8,7 @@ LC三合一是下面三个项目的合并衍生作品。合并后的整体按 **
 - 作者：dompling（<https://github.com/dompling>）
 - 仓库：<https://github.com/dompling/LC-SS-widget-export>
 - 许可：GNU Affero General Public License v3.0
-- 本仓库采用的版本：1.0.49
+- 本仓库采用的版本：1.0.51 选择性同步
 
 对应源码：`Sources/FloatingMenu/LCFloatingMenu.m`、`Sources/LCOrbit/`。类名保留 `FM*` / `LCOrbit*` 前缀，未改名。融合时关闭其自更新，检查更新统一走 LC三合一模块设置；左横屏自适应（方向解锁）默认开启。
 

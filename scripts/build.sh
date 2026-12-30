@@ -28,7 +28,7 @@ build_one() {
     -framework ImageIO -framework AVFoundation -framework CoreMotion \
     -framework CoreText -framework CoreMedia \
     -framework GameController -framework UserNotifications \
-    -framework UniformTypeIdentifiers -lz \
+    -framework UniformTypeIdentifiers -lz -lcompression \
     -I Sources -I Sources/Updater -I Sources/LCOrbit -I Sources/FloatingMenu \
     -install_name "@rpath/${OUT_NAME}.dylib" \
     -Wl,-undefined,dynamic_lookup -Wl,-no_fixup_chains -Wl,-dead_strip -Wl,-dead_strip_dylibs \

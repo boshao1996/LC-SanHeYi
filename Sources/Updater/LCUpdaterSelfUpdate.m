@@ -404,10 +404,19 @@ static NSString *LCUpdaterBackupOldPlugin(NSString *destination) {
     }
     // Loaded-path lookup failed: scan the Tweaks folders for our file
     // (LC-SanHeYi.dylib or LC-SanHeYi_v<ver>.dylib), newest first.
-    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:
+    // Newer LC layouts: host plugins in Tweaks/UIAddOns, global
+    // plugins in Tweaks/global, legacy in Tweaks root (upstream
+    // LCFloatingMenu 1.0.51). Scan all three in both homes.
+    NSMutableArray<NSString *> *dirs = [NSMutableArray array];
+    NSMutableArray<NSString *> *roots = [NSMutableArray arrayWithObject:
         [LCUpdaterHomePath() stringByAppendingPathComponent:@"Documents/Tweaks"]];
     if (group.length) {
-        [dirs addObject:[group stringByAppendingPathComponent:@"LiveContainer/Tweaks"]];
+        [roots addObject:[group stringByAppendingPathComponent:@"LiveContainer/Tweaks"]];
+    }
+    for (NSString *root in roots) {
+        [dirs addObject:root];
+        [dirs addObject:[root stringByAppendingPathComponent:@"UIAddOns"]];
+        [dirs addObject:[root stringByAppendingPathComponent:@"global"]];
     }
     NSString *best = nil;
     NSDate *bestDate = nil;

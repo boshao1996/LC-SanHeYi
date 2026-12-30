@@ -200,11 +200,24 @@ static NSDictionary *ReadValues(void) {
         Unlock(lock);StorageError=error;
     }
 }
+- (void)setObjectsFromDictionary:(NSDictionary<NSString *,id> *)objects {
+    // 宠物系统移植自上游补齐：逐键走现有 setObject（NSNull 表示删除），
+    // 不改单键写入行为；上游是单次落盘，这里逐键落盘，最终状态一致。
+    for(NSString *key in objects) {
+        id value=objects[key];
+        [self setObject:value==NSNull.null?nil:value forKey:key];
+    }
+}
 - (void)removeObjectForKey:(NSString *)key { [self setObject:nil forKey:key]; }
+- (BOOL)boolForKey:(NSString *)key { id value=[self objectForKey:key];return [value respondsToSelector:@selector(boolValue)]?[value boolValue]:NO; }
+- (NSInteger)integerForKey:(NSString *)key { id value=[self objectForKey:key];return [value respondsToSelector:@selector(integerValue)]?[value integerValue]:0; }
+- (double)doubleForKey:(NSString *)key { id value=[self objectForKey:key];return [value respondsToSelector:@selector(doubleValue)]?[value doubleValue]:0; }
+- (NSString *)stringForKey:(NSString *)key { id value=[self objectForKey:key];return [value isKindOfClass:NSString.class]?value:nil; }
 - (NSArray *)arrayForKey:(NSString *)key { id value=[self objectForKey:key];return [value isKindOfClass:NSArray.class]?value:nil; }
 - (void)setBool:(BOOL)value forKey:(NSString *)key { [self setObject:@(value) forKey:key]; }
 - (void)setInteger:(NSInteger)value forKey:(NSString *)key { [self setObject:@(value) forKey:key]; }
 - (NSDictionary *)dictionaryRepresentation { return ReadValues(); }
+- (BOOL)synchronize { return [LCOrbitStorage reloadWithError:nil]; }
 @end
 
 // 同名子目录（logs 等）递归合并：新目录先有同名子目录时只跳过会让

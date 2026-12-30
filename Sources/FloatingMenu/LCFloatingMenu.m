@@ -19,6 +19,12 @@
 #import "../LCOrbit/LCOrbitTweakSync.h"
 #import "../LCOrbit/LCOrbitSharedTweaksViewController.h"
 #import "../LCOrbit/LCOrbitGuestUIKitDiagnostics.h"
+#import "../LCOrbit/LCOrbitSettingsPolicy.h"
+#import "../LCOrbit/LCOrbitSettingsViews.h"
+#import "../LCOrbit/LCOrbitPetSettingsVC.h"
+#import "../LCOrbit/LCOrbitPetGalleryVC.h"
+#import "../LCOrbit/LCOrbitPetBeadView.h"
+#import "../LCOrbit/LCOrbitMigration.h"
 #import <QuartzCore/QuartzCore.h>
 #import <AVFoundation/AVFoundation.h>
 #import <CoreMotion/CoreMotion.h>
@@ -985,6 +991,77 @@ static UIColor *FMAccent(void) { return FMThemeColor(FMColorAccent); }
 static UIColor *FMSwitchGreen(void) {
     return [UIColor colorWithRed:52/255.0 green:199/255.0 blue:89/255.0 alpha:1.0];
 }
+// 宠物商店页（LCOrbitPetSettingsVC 等）用的主题：把微珠现有配色喂给上游
+// LCOrbitSettingsTheme，宠物页与微珠设置页同色。移植自上游 FMCurrentSettingsTheme。
+static LCOrbitSettingsTheme *FMCurrentSettingsTheme(void) {
+    LCOrbitSettingsTheme *theme=[LCOrbitSettingsTheme new];
+    theme.background=FMThemeColor(FMColorBackground);
+    theme.surface=FMThemeColor(FMColorSurface);
+    theme.muted=FMThemeColor(FMColorTool);
+    theme.text=FMThemeColor(FMColorText);
+    theme.secondary=FMThemeColor(FMColorSecondary);
+    theme.border=FMThemeColor(FMColorBorder);
+    theme.accent=FMAccent();
+    theme.switchGreen=FMSwitchGreen();
+    theme.dark=FMMenuDark();
+    return theme;
+}
+// 宠物形态判定：先读快照里的 petInBead（便宜），关着时不碰宠物运行时，
+// 没选宠物/没开形态时悬浮球与原来完全一致。
+static BOOL FMPetFormEnabled(void) {
+    return BoolPref(@"petInBead",NO) &&
+        LCOrbitPetRuntime.sharedRuntime.shouldDisplayPetInBead;
+}
+static CGFloat FMPetOrbSize(void) {
+    return (CGFloat)LCOrbitClampPetSize((NSInteger)lround(FloatPref(@"petSize",85)));
+}
+// 宠物靠边/探头/可见三档的中心 X（上游 FMPetCenterX，公式在 LCOrbitPetCenterX）。
+static CGFloat FMPetCenterX(UIView *host, LCOrbitPetPosition position, BOOL onLeft, CGFloat size) {
+    return CGRectGetMinX(host.bounds)+LCOrbitPetCenterX(position,onLeft,CGRectGetWidth(host.bounds),size);
+}
+static CGFloat FMPetCenterY(UIView *host, CGFloat size, CGFloat requested) {
+    CGFloat top=CGRectGetMinY(host.bounds)+host.safeAreaInsets.top+size*.5+6;
+    CGFloat bottom=CGRectGetMaxY(host.bounds)-host.safeAreaInsets.bottom-size*.5-8;
+    return Clamp(requested,top,MAX(top,bottom));
+}
+// 经典宠物（无主题 motion 规格）的靠边隐藏/探头由宿主移动悬浮球实现；
+// 带主题 motion 的宠物自己移动 superview，只需关掉 autoresizing。
+// 移植自上游 FMConnectPetMotion。
+static void FMConnectPetMotion(LCOrbitPetBeadView *pet,UIView *body) {
+    if(pet.usesThemeMotion) {
+        pet.autoresizingMask=UIViewAutoresizingNone;
+        return;
+    }
+    __weak UIView *weakBody=body;
+    __weak LCOrbitPetBeadView *weakPet=pet;
+    pet.onDockStateChanged=^(LCOrbitPetPosition position,CGFloat alpha,BOOL cancelledPeek) {
+        UIView *orb=weakBody;
+        LCOrbitPetBeadView *sprite=weakPet;
+        UIView *host=orb.superview;
+        if(!host || sprite.superview!=orb) return;
+        if(sprite.dragging) {
+            sprite.alpha=1;
+            return;
+        }
+        CGFloat size=orb.bounds.size.width;
+        CGFloat targetX=FMPetCenterX(host,position,sprite.onLeft,size);
+        CGFloat targetY=FMPetCenterY(host,size,orb.center.y);
+        orb.transform=CGAffineTransformIdentity;
+        void (^move)(void)=^{
+            orb.center=CGPointMake(targetX,targetY);
+            sprite.alpha=alpha;
+        };
+        UIViewAnimationOptions options=UIViewAnimationOptionBeginFromCurrentState|UIViewAnimationOptionAllowUserInteraction;
+        if(position==LCOrbitPetPositionDocked) {
+            [UIView animateWithDuration:cancelledPeek?.35:.45 delay:0
+                options:options|UIViewAnimationOptionCurveEaseInOut animations:move completion:nil];
+        } else {
+            [UIView animateWithDuration:position==LCOrbitPetPositionPeeking?.45:.35 delay:0
+                usingSpringWithDamping:.8 initialSpringVelocity:.6
+                options:options|UIViewAnimationOptionCurveEaseOut animations:move completion:nil];
+        }
+    };
+}
 static CGFloat FMOrbScale(void) {
     // 悬浮球大小三档 36/48/72，默认 72（orbScale=72/54）；旧滑杆存值就近归档。
     return Clamp(FloatPref(@"orbScale",72.0/54.0),36.0/54.0,72.0/54.0);
@@ -1796,11 +1873,15 @@ static UIImage *FMGuestIconSized(NSDictionary *app, CGFloat pixels) {
 }
 
 @interface FMHitButton : UIButton
+@property(nonatomic,weak) LCOrbitPetBeadView *pet;
 @end
 @implementation FMHitButton
 // 整个圆圈都能按：热区是按钮 bounds 外扩 6pt 的方形（最小 48pt），
 // 圆圈内任意位置（含边缘）都命中，吸附露出半颗时露出部分照样可按。
+// 宠物形态只认宠物本体热区，靠边隐藏时不挡屏幕边缘触摸（上游同款）。
 - (BOOL)pointInside:(CGPoint)p withEvent:(UIEvent *)event {
+    if(self.pet && !CGRectIsEmpty(self.pet.petHitRect))
+        return CGRectContainsPoint(self.pet.petHitRect,p);
     CGFloat width=MAX(48.,CGRectGetWidth(self.bounds)+12.);
     CGFloat height=MAX(48.,CGRectGetHeight(self.bounds)+12.);
     CGRect hit=CGRectMake((CGRectGetWidth(self.bounds)-width)*.5,
@@ -2129,6 +2210,9 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 @property(nonatomic,strong) UIView *overlayView;
 @property(nonatomic,strong) LCOrbitContext *orbitContext;
 @property(nonatomic,strong) UIButton *orb;
+@property(nonatomic,weak) LCOrbitPetBeadView *beadPet;
+@property(nonatomic,assign) CGSize petOrbHostSize;
+@property(nonatomic,assign) BOOL petSettingsRedrawScheduled;
 @property(nonatomic,strong) UIView *panel;
 @property(nonatomic,assign) CGFloat panelContentScale;
 @property(nonatomic,assign) CGFloat panelFooterHeight;
@@ -2191,6 +2275,9 @@ static void FMPopItems(NSArray<NSDictionary *> *items,NSArray<UIView *> *divider
 - (void)observeAppearanceInScene:(UIWindowScene *)scene;
 - (void)queueAppearanceRefresh;
 - (void)refreshUI;
+- (void)drawOrb;
+- (void)refreshOrbPreview;
+- (void)cancelOrbFade;
 - (void)refreshAppsContent;
 - (void)requestAppsRefresh;
 - (void)refreshInventoryInBackground;
@@ -2289,6 +2376,9 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• HTTP 插件源保存时警告，可仍要保存。\n",
             @"• 角标回前台不再闪烁，源页搜索离开收键盘。\n",
             @"• 适配官方 LC 新版插件管理，宿主加载如常。\n",
+            @"• 自更新找包适配新版 LC：UIAddOns、global 与根目录三种放法都能定位。\n",
+            @"• 关闭自动检测更新后，更新角标与更新页刷新按钮一并隐藏。\n",
+            @"• 新增宠物形象：微珠设置页进宠物商店，免费下载形象换悬浮球样子。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
@@ -2400,10 +2490,20 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     self.page=@"apps";
     self.apps=InstalledAppsCached();
     [self rememberCurrentApp];
+    // 宠物文件夹的安全作用域书签先恢复，宠物扫描才读得到自定义目录。
+    LCOrbitRestorePetStorageAccess();
     if(!self.screenTouchObserver) {
         __weak typeof(self) weakSelf=self;
         self.screenTouchObserver=[NSNotificationCenter.defaultCenter addObserverForName:@"LCOrbitScreenTouchedNotification" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
             [weakSelf wakeOrb];
+        }];
+        // 宠物选择/参数变化（商店选宠、设置页滑杆、删除当前宠物）后重绘悬浮球；
+        // 设置页开着时只刷预览，关设置时 draw 会按新形态重建。
+        [NSNotificationCenter.defaultCenter addObserverForName:LCOrbitPetSelectionDidChangeNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            __strong typeof(weakSelf) self=weakSelf;
+            if(!self || _isPanning || _morphActive) return;
+            if(self.settingsWindow) [self refreshOrbPreview];
+            else if(self.window) [self draw];
         }];
         // 桌面改了应用隐藏后坞列表也要刷新（自己的改动已在 toggle 里刷新）。
         [NSNotificationCenter.defaultCenter addObserverForName:@"LCAppHiddenStateChanged" object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
@@ -2486,6 +2586,11 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
     if(!FMScreenAwakeActiveObserver) {
         __weak typeof(self) weakSelf=self;
         FMScreenAwakeActiveObserver=[NSNotificationCenter.defaultCenter addObserverForName:UIApplicationDidBecomeActiveNotification object:nil queue:NSOperationQueue.mainQueue usingBlock:^(NSNotification * _Nonnull note) {
+            // 回前台恢复宠物目录访问并让宠物重读参数（上游同款）。
+            if(LCOrbitModulesEnabled() && BoolPref(@"petInBead",NO)) {
+                LCOrbitRestorePetStorageAccess();
+                [LCOrbitPetRuntime.sharedRuntime notifyParametersChanged];
+            }
             [weakSelf syncScreenAwakeState];
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(0.25*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
                 [weakSelf syncScreenAwakeState];
@@ -2553,11 +2658,19 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
         [self draw];
     }
 }
-- (CGFloat)orbWidth { return FMOrbDiameter(); }
-- (CGFloat)orbHeight { return FMOrbDiameter(); }
+- (CGFloat)orbWidth { return FMPetFormEnabled()?FMPetOrbSize():FMOrbDiameter(); }
+- (CGFloat)orbHeight { return FMPetFormEnabled()?FMPetOrbSize():FMOrbDiameter(); }
 - (CGRect)orbFrame {
     CGRect b=self.window.bounds;
     CGFloat w=self.orbWidth,h=self.orbHeight; // Real orb: full size. The ~15% shrink belongs to the settings preview only (refreshOrbPreview).
+    if(FMPetFormEnabled()) {
+        // 宠物形态：悬浮对象就是宠物本身，中心 X 与靠边/探头公式同源，
+        // 避免重绘时从可见位跳到靠边位（上游 orbFrame 宠物分支）。
+        UIView *host=self.overlayView?:self.window;
+        CGFloat centerX=FMPetCenterX(host,LCOrbitPetPositionVisible,self.left,w);
+        CGFloat centerY=FMPetCenterY(host,h,CGRectGetMinY(b)+b.size.height*self.orbY);
+        return CGRectMake(centerX-w*.5,centerY-h*.5,w,h);
+    }
     CGFloat x=self.left?8:b.size.width-w-8;
     CGFloat top=MAX(25,self.window.safeAreaInsets.top+6);
     CGFloat bottom=MAX(24,self.window.safeAreaInsets.bottom+8);
@@ -2939,6 +3052,8 @@ static BOOL FMFirstUseGuideShownCached=NO;
     }
 }
 - (void)scheduleOrbFade {
+    // 宠物形态的透明度/靠边隐藏由宠物状态机负责，不套用微珠的淡化与吸附。
+    if(FMPetFormEnabled()) { [self cancelOrbFade]; return; }
     [self scheduleOrbSnap];
     [self.orbFadeTimer invalidate];
     if(!BoolPref(@"idleFade",YES)) return;
@@ -2954,6 +3069,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     self.orbFadeTimer=nil;
 }
 - (void)fadeOrb {
+    if(FMPetFormEnabled()) return;
     if(_morphActive || self.isOpen || !self.orb || self.orbFaded) return;
     self.orbFaded=YES;
     [self syncOrbHoldMovement];
@@ -2962,7 +3078,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
     } completion:nil];
 }
 - (void)wakeOrb {
-    if(!self.orb || self.isOpen || _morphActive) return;
+    if(!self.orb || self.isOpen || _morphActive || self.beadPet) return;
     [self cancelOrbFade];
     BOOL wasFaded = self.orbFaded || self.orb.alpha < (self.orbNormalAlpha?:0.72) - 0.05;
     if(wasFaded) {
@@ -2980,36 +3096,68 @@ static BOOL FMFirstUseGuideShownCached=NO;
 - (void)drawOrb {
     if(_isPanning || _morphActive) return;
     [self cancelOrbFade];
+    BOOL petForm=FMPetFormEnabled();
+    // 宠物已在位且尺寸/宿主没变时不重建：重建会重置宠物状态机
+    // （靠边隐藏计时、探头节奏）。只同步开合状态（上游同款早退）。
+    if(petForm && self.beadPet && self.orb && self.orb.superview==self.overlayView &&
+       fabs(self.orb.bounds.size.width-FMPetOrbSize())<.5 &&
+       CGSizeEqualToSize(self.petOrbHostSize,self.overlayView.bounds.size)) {
+        self.beadPet.onLeft=self.left;
+        self.beadPet.menuPresented=self.isOpen;
+        self.beadPet.hidden=self.isOpen;
+        self.orb.alpha=self.isOpen?0:1;
+        self.orb.userInteractionEnabled=!self.isOpen;
+        self.orb.accessibilityElementsHidden=self.isOpen;
+        return;
+    }
     for(UIView *sub in [self.overlayView.subviews copy]) {
         if([sub isKindOfClass:[FMHitButton class]] || sub.tag==9200 || sub==self.orb) {
             [sub removeFromSuperview];
         }
     }
     self.orb=nil;
+    self.beadPet=nil;
     CGRect f=[self orbFrame];
     FMHitButton *button=[FMHitButton buttonWithType:UIButtonTypeCustom];
     button.tag=9200;
     button.frame=f;
-    button.layer.shadowColor=UIColor.blackColor.CGColor;
-    button.layer.shadowOpacity=FMMenuDark()?.30:.18;
-    button.layer.shadowRadius=10;
-    button.layer.shadowOffset=CGSizeMake(0,3);
-    UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO];
-    FMAddOrbBall(bead);
-    button.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:button.bounds].CGPath;
-    bead.userInteractionEnabled=NO;
-    bead.tag=9202;
-    [button addSubview:bead];
+    if(petForm) {
+        // 宠物形象直接占满悬浮球：不画玻璃圆球、不加投影，
+        // 手势（单击开坞/双击/长按/拖动）与圆球共用下面同一套。
+        LCOrbitPetBeadView *pet=[[LCOrbitPetBeadView alloc] initWithFrame:button.bounds
+                                                                placement:LCOrbitPetPlacementBead];
+        pet.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        pet.onLeft=self.left;
+        pet.menuPresented=self.isOpen;
+        pet.hidden=self.isOpen;
+        FMConnectPetMotion(pet,button);
+        pet.userInteractionEnabled=NO;
+        button.pet=pet;
+        [button addSubview:pet];
+        self.beadPet=pet;
+        self.petOrbHostSize=self.overlayView.bounds.size;
+    } else {
+        button.layer.shadowColor=UIColor.blackColor.CGColor;
+        button.layer.shadowOpacity=FMMenuDark()?.30:.18;
+        button.layer.shadowRadius=10;
+        button.layer.shadowOffset=CGSizeMake(0,3);
+        UIView *bead=[self glass:button.bounds radius:f.size.width*.5 strong:NO];
+        FMAddOrbBall(bead);
+        button.layer.shadowPath=[UIBezierPath bezierPathWithOvalInRect:button.bounds].CGPath;
+        bead.userInteractionEnabled=NO;
+        bead.tag=9202;
+        [button addSubview:bead];
+    }
     CGFloat alpha=BoolPref([@"override." stringByAppendingString:GuestID()],NO)?
         FloatPref([@"appAlpha." stringByAppendingString:GuestID()],FloatPref(@"idleAlpha",.72)):
         FloatPref(@"idleAlpha",.72);
-    self.orbNormalAlpha=Clamp(alpha,.20,1);
+    self.orbNormalAlpha=petForm?1.0:Clamp(alpha,.20,1);
     self.orbSnapped=NO;
     self.orbFaded=NO;
     button.alpha=self.isOpen?0:self.orbNormalAlpha;
     button.userInteractionEnabled=!self.isOpen;
     button.accessibilityElementsHidden=self.isOpen;
-    button.accessibilityLabel=@"LC 悬浮菜单";
+    button.accessibilityLabel=petForm?@"LC 桌面宠物":@"LC 悬浮菜单";
     // The per-app anti-mistouch option keeps opening on double tap only.
     // Otherwise multitask keeps its layout toggle, while classic mode uses
     // double tap for settings (single tap still opens the dock).
@@ -3306,6 +3454,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
         _panOriginalCenter=self.orb.center;
         [self.orb.layer removeAllAnimations];
         [self cancelOrbFade];
+        self.beadPet.dragging=YES;
         self.orbFaded=NO;
         [self syncOrbHoldMovement];
         self.orb.alpha=1;
@@ -3352,6 +3501,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
               g.state==UIGestureRecognizerStateCancelled ||
               g.state==UIGestureRecognizerStateFailed) {
         _isPanning=NO;
+        self.beadPet.dragging=NO;
         _panFromFaded=NO;
         [self syncOrbHoldMovement];
         if(_layoutChangePendingDuringPan) {
@@ -3390,6 +3540,7 @@ static BOOL FMFirstUseGuideShownCached=NO;
             self.left=self.orb.center.x<self.window.bounds.size.width*.5;
             self.orbY=Clamp(self.orb.center.y/self.window.bounds.size.height,.1,.9);
             SetPref(@"onLeft",@(self.left));SetPref(@"orbY",@(self.orbY));
+            self.beadPet.onLeft=self.left;
         }
         UIButton *dragged=self.orb;
         CGPoint destination=CGPointMake(CGRectGetMidX([self orbFrame]),
@@ -3472,7 +3623,10 @@ static BOOL FMFirstUseGuideShownCached=NO;
         self.orb.alpha=self.orbNormalAlpha?:0.72;
         [self scheduleOrbFade];
     }
-    if(opening) {
+    if(FMPetFormEnabled()) {
+        // 宠物形态不走圆球 morph：坞直接开合，宠物由 drawOrb 早退同步显隐。
+        [self draw];
+    } else if(opening) {
         [self draw];
         if(self.panel && self.orb) [self morphDrawerOpen:YES];
     } else if(self.panel && self.orb) {
@@ -4873,6 +5027,17 @@ static void FMDrawAppIcon(UIView *box,NSDictionary *app,CGFloat size,BOOL curren
 - (UIView *)orbPreviewWithFrame:(CGRect)frame left:(BOOL)left {
     UIView *body=[[UIView alloc] initWithFrame:frame];
     body.tag=9211;body.userInteractionEnabled=NO;
+    if(FMPetFormEnabled()) {
+        // 设置预览与悬浮球同形态：宠物直接占满预览框，不画玻璃圆球。
+        LCOrbitPetBeadView *pet=[[LCOrbitPetBeadView alloc] initWithFrame:body.bounds
+                                                                placement:LCOrbitPetPlacementBead];
+        pet.autoresizingMask=UIViewAutoresizingFlexibleWidth|UIViewAutoresizingFlexibleHeight;
+        pet.onLeft=left;
+        pet.menuPresented=YES;
+        pet.userInteractionEnabled=NO;
+        [body addSubview:pet];
+        return body;
+    }
     UIView *glass=[self glass:body.bounds radius:frame.size.width*.5 strong:NO];
     body.layer.shadowColor=UIColor.blackColor.CGColor;
     body.layer.shadowOpacity=FMMenuDark()?.30:.18;
@@ -6441,7 +6606,7 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIViewController *top=self.settingsNavigation.topViewController?:self.settingsWindow.rootViewController;
     if(top.presentedViewController) return;
     LCATGlassAlertController *alert=[LCATGlassAlertController alertControllerWithTitle:@"恢复悬浮与多任务默认？"
-        message:@"会恢复：悬浮球开关（打开）、悬浮球外观与位置、多任务与应用栏、屏幕与旋转、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与排序、自动画中画、独立设置、应用兼容性（顶部安全区模式、Guest UIKit 诊断）、已跳过版本。"
+        message:@"会恢复：悬浮球开关（打开）、悬浮球外观与位置、宠物形象、多任务与应用栏、屏幕与旋转、后台保活、悬浮球管理、自动检测更新、彩蛋主题。\n\n不会重置（保留）：收藏与排序、自动画中画、独立设置、应用兼容性（顶部安全区模式、Guest UIKit 诊断）、已跳过版本、已下载的宠物文件。"
         preferredStyle:LCATGlassAlertStyleAlert];
     [alert addAction:[LCATGlassAlertAction actionWithTitle:@"取消" style:LCATGlassAlertActionStyleCancel handler:nil]];
     __weak typeof(self) weakSelf=self;
@@ -6497,6 +6662,10 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
                                             forKey:@"LCStrengthen.sourceGrid.enabled"];
     [[NSUserDefaults standardUserDefaults] synchronize];
     SetPref(@"fmReturnAppTab",@NO); // 内部回家标志一并清掉，避免残留收坞
+    // 宠物形态回微珠圆球，宠物参数/选择恢复默认（已下载的宠物文件保留）。
+    SetPref(@"petInBead",@NO);
+    SetPref(@"dockPetForm",@NO);
+    [LCOrbitPetSettingsVC resetPetPreferencesOnly];
     // Removed features (handle/wheel, custom colors, appearance mode,
     // close-all, update red dot/breathing light, switcher modes): their old
     // keys are only cleaned up, never written back.
@@ -6988,6 +7157,40 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIControl *row=FMSettingsNavigationRow(name,subtitle,symbol,badgeColor,self,action);
     return row;
 }
+// 宠物形态开关（上游 pickInterfaceForm）：选宠物自动开宠物形态，
+// 这里可切回微珠圆球，宠物选择保留。
+- (void)pickInterfaceForm {
+    BOOL petMode=BoolPref(@"petInBead",NO);
+    __weak typeof(self) weakSelf=self;
+    [LCOrbitValuePickerSheet presentFrom:self
+                                   title:@"侧边栏形态"
+                                 options:LCOrbitInterfaceFormOptions()
+                           selectedIndex:petMode?1:0
+                                   theme:FMCurrentSettingsTheme()
+                                onSelect:^(NSInteger index) {
+        SetPref(@"petInBead",@(index==1));
+        [[FMManager shared] refreshUI];
+        [weakSelf rebuild];
+    }];
+}
+- (void)openPetSettings {
+    LCOrbitPetSettingsVC *pet=[[LCOrbitPetSettingsVC alloc] initWithTheme:FMCurrentSettingsTheme()];
+    __weak typeof(self) weakSelf=self;
+    pet.onPetSettingsChanged=^{
+        // 滑杆/选宠一改就重画悬浮宠物与预览，合并成一次派发（上游同款）。
+        FMManager *manager=[FMManager shared];
+        if(!manager || manager.petSettingsRedrawScheduled) return;
+        manager.petSettingsRedrawScheduled=YES;
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW,(int64_t)(.12*NSEC_PER_SEC)),dispatch_get_main_queue(),^{
+            manager.petSettingsRedrawScheduled=NO;
+            [manager drawOrb];
+            [manager refreshOrbPreview];
+            [LCOrbitPetRuntime.sharedRuntime notifyParametersChanged];
+            [weakSelf rebuild];
+        });
+    };
+    [self.navigationController pushViewController:pet animated:YES];
+}
 - (void)openRepository {
     NSURL *url=[NSURL URLWithString:FMRepositoryURL];
     if(url) [UIApplication.sharedApplication openURL:url options:@{} completionHandler:nil];
@@ -7259,6 +7462,27 @@ static UIImage *FMCreateWinterSnowImage(FMSnowflakeStyle style) {
     UIView *secondGap=[UIView new];
     [secondGap.heightAnchor constraintEqualToConstant:12].active=YES;
     [stack addArrangedSubview:secondGap];
+    // 宠物商店系统（上游移植）：形态切换 + 宠物形象/主题商店入口。
+    [manager section:@"宠物" sub:nil in:stack];
+    BOOL petMode=BoolPref(@"petInBead",NO);
+    UIControl *formRow=[self navigationRow:@"侧边栏形态"
+                                  subtitle:LCOrbitInterfaceFormLabel(petMode)
+                                    symbol:@"sidebar.left"
+                                badgeColor:[UIColor colorWithRed:94/255.0 green:92/255.0 blue:230/255.0 alpha:1]
+                                    action:@selector(pickInterfaceForm)];
+    [formRow.heightAnchor constraintEqualToConstant:60].active=YES;
+    NSString *petName=StringPref(@"petSelectedName",@"");
+    UIControl *petRow=[self navigationRow:@"宠物形象"
+                                 subtitle:petName.length?petName:@"未选择，点开去主题商店下载"
+                                   symbol:@"pawprint.fill"
+                               badgeColor:[UIColor colorWithRed:1 green:149/255.0 blue:0 alpha:1]
+                                   action:@selector(openPetSettings)];
+    [petRow.heightAnchor constraintEqualToConstant:60].active=YES;
+    UIView *petCard=FMCreateGroupedCard(@[formRow,petRow],58);
+    if(petCard) [stack addArrangedSubview:petCard];
+    UIView *petGap=[UIView new];
+    [petGap.heightAnchor constraintEqualToConstant:12].active=YES;
+    [stack addArrangedSubview:petGap];
     [manager section:@"插件管理中心" sub:nil in:stack];
     UIControl *apps=[self navigationRow:@"应用管理" subtitle:FMHostUI()?@"收藏、排序、自动画中画与独立设置":@"收藏、排序与独立设置"
                                symbol:@"square.stack.3d.up.fill"

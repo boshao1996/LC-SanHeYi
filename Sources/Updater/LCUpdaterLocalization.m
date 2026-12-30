@@ -503,7 +503,7 @@ static NSDictionary<NSString *, NSString *> *LCUpdaterEnglishStrings(void) {
             @"链接必须以 .%@ 结尾。": @"The link must end with .%@.",
             @"预览": @"Preview",
             @"自动检测更新": @"Auto-check for Updates",
-            @"关闭后打开管理页不自动检查、不显示更新横幅；手动检查仍可用": @"When off, opening the manager does not auto-check and no update banner is shown; manual check still works",
+            @"关闭后不自动检查、不显示更新横幅与角标，更新页刷新按钮隐藏；手动检查仍可用": @"When off, no auto-check, update banner or badge, and the Updates refresh button is hidden; manual check still works",
             @"源页网格": @"Sources Grid",
             @"在 LiveContainer 源页用网格视图浏览全部 IPA，立即生效": @"Browse all IPAs in a grid on LiveContainer's Sources tab; takes effect immediately",
             @"取消跳过": @"Un-skip",

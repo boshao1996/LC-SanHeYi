@@ -2858,6 +2858,7 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     UIRefreshControl *_refresh;
     UISearchController *_search;
     UIBarButtonItem *_updateAllItem;
+    UIBarButtonItem *_refreshItem;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -2868,10 +2869,10 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
                                                       style:UIBarButtonItemStylePlain
                                                      target:self
                                                      action:@selector(updateAllTapped)];
-    self.navigationItem.rightBarButtonItems = @[
-        LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh)),
-        _updateAllItem
-    ];
+    _refreshItem = LCSymbolBarItem(@"arrow.clockwise", LCLocalized(@"刷新"), self, @selector(manualRefresh));
+    [self applyAutoCheckVisibility];
+    // 开关切换即时生效：toggleAutoCheck 发 SelfUpdateDidChange。
+    [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(applyAutoCheckVisibility) name:LCUpdaterSelfUpdateDidChangeNotification object:nil];
     _search = LCInstallSearch(self, LCLocalized(@"搜索应用、包名或来源"));
     _refresh = [[UIRefreshControl alloc] init];
     [_refresh addTarget:self action:@selector(manualRefresh) forControlEvents:UIControlEventValueChanged];
@@ -2888,6 +2889,11 @@ static UIView *LCMakeAppSummaryHeader(CGFloat width,
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(snapshotArrived:) name:LCUpdaterSnapshotDidRefreshNotification object:nil];
     // 角标同步：插件/自更新计数变化时（无新快照）更新页角标也跟总角标走。
     [[NSNotificationCenter defaultCenter] addObserver:self selector:@selector(syncBadgeValue) name:LCUpdaterBadgeDidChangeNotification object:nil];
+}
+/// 关「自动检测更新」隐藏右上角刷新按钮（上游 1.0.51），重开恢复。
+- (void)applyAutoCheckVisibility {
+    self.navigationItem.rightBarButtonItems = LCUpdaterAutoCheckEnabled()
+        ? @[_refreshItem, _updateAllItem] : @[_updateAllItem];
 }
 - (void)syncBadgeValue {
     NSUInteger total = [LCUpdaterUI sharedUI].badgeCount;
@@ -5884,7 +5890,7 @@ typedef NS_ENUM(NSInteger, LCUpdaterSettingsUpdateRow) {
             [self setSettingsRowIcon:cell symbol:@"arrow.triangle.2.circlepath" tint:[UIColor systemBlueColor]];
             cell.textLabel.text = LCLocalized(@"自动检测更新");
             cell.textLabel.textColor = [UIColor labelColor];
-            cell.detailTextLabel.text = LCLocalized(@"关闭后打开管理页不自动检查、不显示更新横幅；手动检查仍可用");
+            cell.detailTextLabel.text = LCLocalized(@"关闭后不自动检查、不显示更新横幅与角标，更新页刷新按钮隐藏；手动检查仍可用");
             UISwitch *toggle = [[UISwitch alloc] init];
             toggle.on = LCUpdaterAutoCheckEnabled();
             [toggle addTarget:self action:@selector(toggleAutoCheck:)
@@ -6999,9 +7005,11 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
         dispatch_async(dispatch_get_main_queue(), ^{ [self recountBadge]; });
         return;
     }
-    NSUInteger total = _appBadgeCount
+    // Auto-check off hides update badges entirely (upstream
+    // LCFloatingMenu 1.0.51); counts are kept, re-enabling restores.
+    NSUInteger total = LCUpdaterAutoCheckEnabled() ? (_appBadgeCount
         + [LCUpdaterTweakManager sharedManager].availableTweakUpdateCount
-        + ([LCUpdaterSelfUpdate sharedUpdater].latestInfo.isNewer ? 1 : 0);
+        + ([LCUpdaterSelfUpdate sharedUpdater].latestInfo.isNewer ? 1 : 0)) : 0;
     _badgeCount = total;
     LCUpdaterEvaluateUpdateNotification();
     [[NSNotificationCenter defaultCenter] postNotificationName:LCUpdaterBadgeDidChangeNotification object:nil];
@@ -7034,7 +7042,7 @@ NSNotificationName const LCUpdaterBadgeDidChangeNotification = @"LCUpdaterBadgeD
         dispatch_async(dispatch_get_main_queue(), ^{ [self reassertBadge]; });
         return;
     }
-    if (_badgeCount > 0) [self applyBadgeValue];
+    if (_badgeCount > 0 && LCUpdaterAutoCheckEnabled()) [self applyBadgeValue];
 }
 
 - (void)installOverlay {
