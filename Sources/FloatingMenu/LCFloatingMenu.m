@@ -2374,8 +2374,6 @@ static NSAttributedString *FMFirstUseGuideText(BOOL includeUpdates) {
             @"• 新增 GitHub 加速代理：设置里可开关、测速选线，下载失败自动换线。\n",
             @"• 新增闪退日志：闪退自动记录，设置里可查看、复制、分享，下次打开会弹窗提示。\n",
             @"• 同步微珠 1.0.52：宠物停靠长按反馈修复，包体积减小。\n",
-            @"• 修复在线更新后冷启动闪退。\n",
-            @"• 修复后台发热与闪退日志卡死。\n",
         ];
         for(NSString *bullet in bullets) append(bullet,text,body,bulletStyle);
     }
