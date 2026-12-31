@@ -20,9 +20,9 @@
 // 仅当 self 是已跟踪坞面、或刚进 keyWindow 的官方坞面候选时才
 // 改写，其余视图原样放行，不影响应用隐藏、单击/双击与微珠自身
 // 视图。坞面一进窗口（showDock 首帧 alpha=0 时）就认领压掉，
-// 不等 1 秒扫描，避免打开软件时原版坞闪现约 1 秒。坞面身份靠
-// 管理器 KVC hostingController 取得；取不到时用 keyWindow 内窄条
-// hosting 视图兜底识别（插件覆盖层在自有窗口、主题 hosting 是
+// 不等 1 秒扫描，避免打开软件时原版坞闪现约 1 秒。坞面
+// 身份靠 keyWindow 内窄条 hosting 视图几何识别（插件覆盖层在
+// 自有窗口、主题 hosting 是
 // root 视图，均不在此列）。1 秒定时复查只作兜底。全局 hook
 // 零磁盘读：开关/fork 状态静态缓存、仅复查刷新，hook 先做
 // 便宜身份/几何判断再做候选字符串识别。
@@ -61,11 +61,6 @@ static void LCNDRefreshCache(void) {
         NSClassFromString(@"LCHiddenDockHandleView") != nil;
 }
 
-static Class LCNDManagerClass(void) {
-    return NSClassFromString(@"LiveContainerSwiftUI.MultitaskDockManager") ?:
-           NSClassFromString(@"MultitaskDockManager");
-}
-
 static UIWindow *LCNDKeyWindow(void) {
     for (UIScene *scene in UIApplication.sharedApplication.connectedScenes) {
         if (![scene isKindOfClass:UIWindowScene.class]) continue;
@@ -77,41 +72,20 @@ static UIWindow *LCNDKeyWindow(void) {
     return nil;
 }
 
-// 取管理器坞面。管理器 init 会强解 keyWindow/rootViewController，
-// 界面未就绪时绝不主动创建 shared，等 LC 自己建好后再取。
-static UIView *LCNDManagerSurface(void) {
-    Class cls = LCNDManagerClass();
-    if (!cls || !LCNDKeyWindow()) return nil;
-    SEL sharedSel = NSSelectorFromString(@"shared");
-    if (![cls respondsToSelector:sharedSel]) return nil;
-    id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, sharedSel);
-    if (!mgr) return nil;
-    UIViewController *hosting = nil;
-    @try { hosting = [mgr valueForKey:@"hostingController"]; }
-    @catch (__unused NSException *e) {}
-    if ([hosting isKindOfClass:UIViewController.class] && hosting.isViewLoaded)
-        return hosting.view;
-    return nil;
-}
-
-// KVC 取不到时的兜底：keyWindow 直属子视图里的窄条 hosting 视图。
-// 官方坞面宽 50–120、贴左右边缘、高 >80；root 视图与虚拟窗口
-// 容器（windowHostingView）明确排除。
+// 坞面识别只走几何兜底：keyWindow 直属子视图里的窄条 hosting 视图。
+// 官方坞面宽 50–120、贴左右边缘、高 >80；root 视图排除，虚拟窗口
+// 容器类名 VirtualWindowsHostView 不含 HostingView、天然不在此列。
+// 绝不主动取 MultitaskDockManager.shared：冷启动界面未就绪时那会
+// 抢先创建管理器，其 Swift init 强解未就绪对象直接 trap 闪退
+// （v3.6 真机日志：LCNDCheck 内 shared 调用处信号 5）。LC 还没建
+// 管理器时就没有坞面要压；坞面出现时 didMoveToWindow 首帧认领，
+// 1 秒复查用本兜底纠正身份即可。
 static UIView *LCNDFallbackSurface(void) {
     UIWindow *window = LCNDKeyWindow();
     if (!window) return nil;
-    Class cls = LCNDManagerClass();
-    UIView *windowHosting = nil;
-    SEL sharedSel = NSSelectorFromString(@"shared");
-    if (cls && [cls respondsToSelector:sharedSel]) {
-        id mgr = ((id (*)(id, SEL))objc_msgSend)(cls, sharedSel);
-        SEL hostingSel = NSSelectorFromString(@"windowHostingView");
-        if ([mgr respondsToSelector:hostingSel])
-            windowHosting = ((id (*)(id, SEL))objc_msgSend)(mgr, hostingSel);
-    }
     CGFloat width = window.bounds.size.width;
     for (UIView *sub in window.subviews) {
-        if (sub == window.rootViewController.view || sub == windowHosting) continue;
+        if (sub == window.rootViewController.view) continue;
         NSString *name = NSStringFromClass(sub.class);
         if (![name containsString:@"HostingView"]) continue;
         CGRect f = sub.frame;
@@ -170,8 +144,9 @@ static void LCNDApplySuppress(UIView *surface);
 static BOOL LCNDAdoptIfCandidate(UIView *view) {
     if (LCNDIsSurface(view)) return YES;
     if (!LCNDIsCandidate(view)) return NO;
-    // 不在这里取管理器 shared 对照：那会主动创建管理器；
-    // 几何+官方版门控已足够，1 秒复查会用 KVC 纠正身份。
+    // 不在这里取管理器 shared 对照：那会主动创建管理器并可能
+    // 在界面未就绪时 trap；几何+官方版门控已足够，1 秒复查
+    // 用几何兜底纠正身份。
     if (LCNDSurface && LCNDSurface != view) LCNDRestore();
     LCNDSurface = view;
     LCNDDesiredHidden = view.hidden;
@@ -310,7 +285,7 @@ static void LCNDCheck(BOOL refreshCache) {
         LCNDRestore();
         return;
     }
-    UIView *surface = LCNDManagerSurface() ?: LCNDFallbackSurface();
+    UIView *surface = LCNDFallbackSurface();
     if (!surface) return;
     if (surface != LCNDSurface) {
         LCNDRestore();
