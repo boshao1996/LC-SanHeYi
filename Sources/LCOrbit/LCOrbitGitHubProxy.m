@@ -218,6 +218,11 @@ void LCSHGitHubProxyRefreshList(BOOL force,
         }
         return;
     }
+    // force 刷新最小间隔 60 秒（有缓存时），防进页反复全量拉取发热。
+    if (force && hasCache && fetchedAt > 0 && now - fetchedAt < 60.0) {
+        if (completion != nil) dispatch_async(dispatch_get_main_queue(), ^{ completion(NO); });
+        return;
+    }
     @synchronized ([LCOrbitStorage class]) {
         if (LCSHGHProxyRefreshing) {
             // 并发调用合并：等同一次拉取结果，不重复发请求。
@@ -625,8 +630,9 @@ void LCSHGitHubProxySpeedTest(
         }
         LCSHGHProxySpeedTester *tester =
             [[LCSHGHProxySpeedTester alloc] init];
-        tester.list = list.count > 60
-            ? [list subarrayWithRange:NSMakeRange(0, 60)] : list;
+        // 测速上限 20 条（轮换候选最多 12 条），避免全量测速发热耗流量。
+        tester.list = list.count > 20
+            ? [list subarrayWithRange:NSMakeRange(0, 20)] : list;
         tester.results = [NSMutableDictionary dictionary];
         id stored = LCSHGHProxyStored(@"speedResults");
         if ([stored isKindOfClass:[NSDictionary class]]) {
@@ -680,7 +686,10 @@ NSString *LCSHGitHubProxyCurrentDetail(void) {
         if (!LCSHGitHubProxySpeedTesting()) weakSelf.proxies = LCSHGitHubProxyList();
         [weakSelf.tableView reloadData];
     });
-    dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handleSpeedTest]; });
+    // 进页不自动全量测速：已有测速结果直接用缓存，没有才自动测。
+    BOOL hasMeasured = NO;
+    for (NSDictionary *e in self.proxies) if ([e[@"hasMeasured"] boolValue]) { hasMeasured = YES; break; }
+    if (!hasMeasured) dispatch_async(dispatch_get_main_queue(), ^{ [weakSelf handleSpeedTest]; });
 }
 - (NSArray<NSDictionary *> *)visibleProxies {
     NSMutableArray<NSDictionary *> *visible = [NSMutableArray array];

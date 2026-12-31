@@ -1,7 +1,6 @@
 #import "LCOrbitCrashLog.h"
 #import "LCOrbitHost.h"
 #import "LCOrbitLog.h"
-#import <execinfo.h>
 #import <signal.h>
 #import <fcntl.h>
 #import <unistd.h>
@@ -68,16 +67,18 @@ static void SignalHandler(int sig){
     InCrash=1;
     int fd=open(CrashPath,O_CREAT|O_WRONLY|O_APPEND,0600);
     if(fd>=0){
-        char buf[256];
-        time_t t=time(NULL); struct tm tmv; localtime_r(&t,&tmv);
-        int n=snprintf(buf,sizeof buf,"\n==== 闪退 %04d-%02d-%02d %02d:%02d:%02d · LC-SanHeYi v%s ====\n信号: %d (%s)\n调用栈:\n",
-            tmv.tm_year+1900,tmv.tm_mon+1,tmv.tm_mday,tmv.tm_hour,tmv.tm_min,tmv.tm_sec,
-            LCSTRENGTHEN_VERSION,sig,strsignal(sig));
+        // 只做 async-signal-safe 的固定缓冲 write：不调 snprintf/
+        // strsignal/backtrace（崩时持 malloc 锁会死锁变卡死）。
+        // 时间与栈留到下次启动看 breadcrumbs 定位。
+        char buf[128]; int n=0;
+        const char *head="\n==== 闪退 LC-SanHeYi v" LCSTRENGTHEN_VERSION " ====\nsignal: ";
+        while(head[n] && n<100){ buf[n]=head[n]; n++; }
+        if(sig>=10) buf[n++]=(char)('0'+sig/10);
+        buf[n++]=(char)('0'+sig%10);
+        buf[n++]='\n';
         write(fd,buf,n);
-        void *frames[64]; int count=backtrace(frames,64);
-        backtrace_symbols_fd(frames,count,fd);
-        const char *tail="\n崩前步骤见 breadcrumbs.log\n";
-        write(fd,tail,strlen(tail));
+        static const char tail[]="崩前步骤见 breadcrumbs.log\n";
+        write(fd,tail,sizeof(tail)-1);
         close(fd);
     }
     int pf=open(PendingPath,O_CREAT|O_WRONLY|O_TRUNC,0600);

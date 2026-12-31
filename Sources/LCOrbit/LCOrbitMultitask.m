@@ -291,9 +291,15 @@ static void InstallAppLifecycleVideoSignals(void) {
     if(installed || ![LCOrbitHost isHostUI]) return;
     installed=YES;
     CheckNativeActiveTransition();
-    NSTimer *timer=[NSTimer timerWithTimeInterval:0.5 repeats:YES
-        block:^(__unused NSTimer *t) { CheckNativeActiveTransition(); }];
-    [NSRunLoop.mainRunLoop addTimer:timer forMode:NSRunLoopCommonModes];
+    // 0.5 秒轮询只在前台跑：后台保活期间不停会持续唤醒发热。
+    static NSTimer *pollTimer;
+    void (^startPoll)(void)=^{
+        if(pollTimer) return;
+        pollTimer=[NSTimer timerWithTimeInterval:0.5 repeats:YES
+            block:^(__unused NSTimer *t) { CheckNativeActiveTransition(); }];
+        [NSRunLoop.mainRunLoop addTimer:pollTimer forMode:NSRunLoopCommonModes];
+    };
+    startPoll();
     NSNotificationCenter *center=NSNotificationCenter.defaultCenter;
     // WillResignActive covers swipe-up-then-cancel and other brief
     // interruptions that never reach the background; the Guest may
@@ -306,11 +312,13 @@ static void InstallAppLifecycleVideoSignals(void) {
     [center addObserverForName:UIApplicationDidEnterBackgroundNotification
         object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(__unused NSNotification *note) {
+            [pollTimer invalidate]; pollTimer=nil;
             SignalAllGuestVideo(@"appbackground");
         }];
     [center addObserverForName:UIApplicationDidBecomeActiveNotification
         object:nil queue:NSOperationQueue.mainQueue
         usingBlock:^(__unused NSNotification *note) {
+            startPoll();
             SignalAllGuestVideo(@"appactive");
         }];
 }

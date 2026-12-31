@@ -197,7 +197,11 @@ static NSInteger ReadStoredPetInt(NSString *key, NSInteger fallback) {
     if (shouldRun && !_displayLink) {
         _displayLink = [CADisplayLink displayLinkWithTarget:self selector:@selector(_onDisplayLink:)];
         if (@available(iOS 15.0, *)) {
-            _displayLink.preferredFrameRateRange = CAFrameRateRangeMake(12, 30, 24);
+            // 停靠/探头闲置降帧省电，可见态才 24fps。
+            BOOL idle = (_position != LCOrbitPetPositionVisible);
+            _displayLink.preferredFrameRateRange = idle
+                ? CAFrameRateRangeMake(6, 12, 10)
+                : CAFrameRateRangeMake(12, 30, 24);
         }
         [_displayLink addToRunLoop:NSRunLoop.mainRunLoop forMode:NSRunLoopCommonModes];
     } else if (self.hidden || _inBackground || !self.window) {
@@ -392,9 +396,18 @@ static NSInteger ReadStoredPetInt(NSString *key, NSInteger fallback) {
     if (!dec || !host || self.hidden) return;
     _lastDecision = dec;
     _onLeft = dec.onLeft;
+    LCOrbitPetPosition oldPosition = _position;
     _position = !dec.miniMode ? LCOrbitPetPositionVisible :
         (dec.positionStage >= LCOrbitPetMotionPosPeekWaitingMove && dec.positionStage <= LCOrbitPetMotionPosPeekHolding ?
          LCOrbitPetPositionPeeking : LCOrbitPetPositionDocked);
+    if (_position != oldPosition && _displayLink) {
+        if (@available(iOS 15.0, *)) {
+            BOOL idle = (_position != LCOrbitPetPositionVisible);
+            _displayLink.preferredFrameRateRange = idle
+                ? CAFrameRateRangeMake(6, 12, 10)
+                : CAFrameRateRangeMake(12, 30, 24);
+        }
+    }
     BOOL codex = _machine.pet.spriteVersion != 0;
     CGPoint offset = dec.canvasCenterOffsetPt;
     if (dec.imageMirrored && !codex) offset.x = -offset.x;
